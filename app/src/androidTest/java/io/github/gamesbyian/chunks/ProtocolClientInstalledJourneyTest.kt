@@ -373,15 +373,27 @@ class ProtocolClientInstalledJourneyTest {
             scrollToNode(transferFilter)
             rule.onNode(transferFilter).performTextReplacement("")
             val disclosure = hasText("Find files across selected transfers")
-            scrollToNode(disclosure)
-            rule.onNode(disclosure).performClick()
+            LazyComposeActions.activateOnce(rule, disclosure)
             val input = hasTestTag("selected-file-search-query")
-            scrollToNode(input)
-            rule.onNode(input).performTextReplacement(expectedPath)
+            LazyComposeActions.replaceText(rule, input, expectedPath)
             val submit = hasText("Search selected files")
-            scrollToNode(submit)
-            rule.onNode(submit).performClick()
-            waitFor("exact file result from live client", 60_000) { visible(expectedPath) && visible("Open transfer details") }
+            LazyComposeActions.activateOnce(rule, submit)
+            try {
+                waitFor("exact file result from live client", 60_000) {
+                    visible(expectedPath) && visible("Open transfer details")
+                }
+            } catch (failure: AssertionError) {
+                // Report only synthetic state flags; never dump paths, names,
+                // credentials, query contents, or the semantics tree.
+                throw AssertionError("File search did not yield an exact result. " +
+                    "expanded=${visible("Close file search")} " +
+                    "reading=${visible("Reading selected transfers")} " +
+                    "searching=${visible("Searching")} " +
+                    "revoked=${visible("Search stopped because")} " +
+                    "coverageGap=${visible("Some selected transfers were not fully searched")} " +
+                    "resultSummary=${visible("matches in observed file metadata")} " +
+                    "openAction=${visible("Open transfer details")}", failure)
+            }
             assertTrue("File selection cannot arm a Start/Stop review",
                 !visible("Start selected") && !visible("Stop selected"))
             assertEquals("Read-only search leaves fixture registered and stopped", ClientRunState.STOPPED,
