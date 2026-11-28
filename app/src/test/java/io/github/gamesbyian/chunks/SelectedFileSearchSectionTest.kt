@@ -123,6 +123,7 @@ class SelectedFileSearchSectionTest {
         rule.onNodeWithText("Page 2 of 2").performScrollTo().assertExists()
         rule.onNodeWithText("Open transfer details").performScrollTo().performClick()
         assertEquals(targets.first().key, opened)
+        rule.onNodeWithText("Previous files").performScrollTo().assertExists()
         rule.onRoot().captureRoboImage("build/chunks-visual/selected-file-search-page-320x700-200pct.png")
         rule.onNodeWithText("Previous files").performScrollTo().performClick()
         rule.onNodeWithText("Page 1 of 2").performScrollTo().assertExists()
