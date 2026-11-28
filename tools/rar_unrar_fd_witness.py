@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Host-only sealed descriptor roster experiment; no production files."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = "/chunks-synthetic-unrar-no-fs"
+CORPUS = {
+    "legacy4": ["rar3-old.rar", "rar3-old.r00", "rar3-old.r01"],
+    "modern4": ["rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"],
+    "modern5": ["rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"],
+}
+COMPRESSED_SHA = "05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"
+MEMBER_SHA = (
+    "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632",
+    "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1",
+)
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def sealed_reader(data):
+    writer = os.memfd_create("chunks-synthetic-roster", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        offset = 0
+        while offset < len(data):
+            count = os.write(writer, data[offset:])
+            require(count > 0, "short write")
+            offset += count
+        fcntl.fcntl(writer, fcntl.F_ADD_SEALS, 15)
+        require(fcntl.fcntl(writer, fcntl.F_GET_SEALS) & 15 == 15, "seal proof")
+        reader = os.open(f"/proc/self/fd/{writer}", os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            require(os.fstat(reader).st_ino == os.fstat(writer).st_ino, "reader identity")
+            require(os.pread(reader, len(data), 0) == data, "staged bytes")
+            return reader
+        except BaseException:
+            os.close(reader)
+            raise
+    finally:
+        os.close(writer)
+
+
+def run_case(exe, kind, label, payloads, budget, expected, duplicate=False):
+    opened = []
+    try:
+        fds = []
+        for data in payloads:
+            if data is None:
+                fds.append(-1)
+            else:
+                fd = sealed_reader(data)
+                opened.append((fd, data))
+                fds.append(fd)
+        if duplicate:
+            fds[1] = fds[0]
+        result = subprocess.run(
+            [exe, kind, str(budget), *map(str, fds)],
+            pass_fds=tuple(fd for fd, _ in opened), stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, timeout=20, check=False,
+        )
+        for fd, data in opened:
+            require(os.pread(fd, len(data), 0) == data, "source descriptor bytes changed")
+            require(os.fstat(fd).st_nlink == 0, "descriptor became named")
+        if expected is not None:
+            require(result.returncode == 0, f"{kind}/{label}: {result.returncode} {result.stderr!r}")
+            require(result.stdout == expected, f"{kind}/{label}: output mismatch")
+            require(b"CHUNKS_FD_ROSTER: unlisted_open_and_write_refused\n" in result.stderr,
+                    "missing pre-open refusal")
+            require(f"CHUNKS_FD_ROSTER: exact_volumes={len(payloads)} no_unlisted_open=true\n".encode()
+                    in result.stderr, "missing exact roster proof")
+        else:
+            require(result.returncode == 3 and not result.stdout,
+                    f"{kind}/{label}: unexpected result {result.returncode} {result.stderr!r}")
+            marker = (b"CHUNKS_FD_ROSTER: admission_refused\n" if duplicate else
+                      b"CHUNKS_FD_ROSTER: unlisted_open_and_write_refused\n")
+            require(marker in result.stderr, f"{kind}/{label}: missing refusal evidence")
+        print(f"CHUNKS_FD_ROSTER: {kind}/{label} " +
+              ("verified" if expected is not None else "refused"))
+    finally:
+        for fd, _ in opened:
+            os.close(fd)
+
+
+def exercise(exe, kind, inputs, expected):
+    budget = len(expected)
+    changed = bytearray(inputs[1])
+    changed[len(changed) // 2] ^= 0x40
+    run_case(exe, kind, "positive", inputs, budget, expected)
+    run_case(exe, kind, "missing_last", [*inputs[:-1], None], budget, None)
+    run_case(exe, kind, "reversed", list(reversed(inputs)), budget, None)
+    run_case(exe, kind, "corrupt", [inputs[0], bytes(changed), *inputs[2:]], budget, None)
+    run_case(exe, kind, "duplicate_inode", inputs, budget, None, duplicate=True)
+    run_case(exe, kind, "budget", inputs, budget - 1, None)
+    run_case(exe, kind, "positive_after_refusals", inputs, budget, expected)
+
+
+def main():
+    fixture, corpus, exe = sys.argv[1:]
+    require(not os.path.lexists(ROOT), "virtual root must not exist")
+    # Independent expected bytes for the compressed fixture are obtained from
+    # the original host witness output, then checked against the pinned digest.
+    original = os.environ["CHUNKS_ORIGINAL_UNRAR_WITNESS"]
+    decoded = subprocess.run([original, fixture, "1048"], check=True,
+                             stdout=subprocess.PIPE, timeout=20).stdout
+    require(len(decoded) == 1048 and hashlib.sha256(decoded).hexdigest() == COMPRESSED_SHA,
+            "compressed fixture independent expected digest")
+    exercise(exe, "compressed5",
+             [(Path(fixture) / f"Verified.part{i}.rar").read_bytes() for i in (1, 2)], decoded)
+    members = [b"".join(f"{i:40d}\n".encode() for i in range(1, n + 1)) for n in (5000, 50)]
+    require(tuple(hashlib.sha256(m).hexdigest() for m in members) == MEMBER_SHA,
+            "corpus expected member digests")
+    for kind, names in CORPUS.items():
+        exercise(exe, kind, [(Path(corpus) / n).read_bytes() for n in names], b"".join(members))
+    require(not os.path.lexists(ROOT), "virtual root unexpectedly created")
+    print("CHUNKS_FD_ROSTER: PASS host-only 4 formats 8 positives 20 refusals")
+
+
+if __name__ == "__main__":
+    main()
