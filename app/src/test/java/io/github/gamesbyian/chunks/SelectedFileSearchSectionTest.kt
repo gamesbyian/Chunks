@@ -85,6 +85,46 @@ class SelectedFileSearchSectionTest {
         assertEquals(1, reads)
     }
 
+    @Test fun sameTransferKeyOnReplacementOwnerNeverRetainsOrReplaysSearch() {
+        val exact = UnifiedTransferKey.of(EnvironmentId("test-remote"), "c".repeat(40))
+        val owner = mutableStateOf(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger(0)
+        rule.setContent {
+            val boundOwner = owner.value
+            val target = SelectedFileSearch.Target(exact, "Client", "Same transfer", false,
+                read = {
+                    reads.incrementAndGet()
+                    listOf(ClientFile(0, "owner-$boundOwner/target.mkv", 42, null, ClientFilePriority.NORMAL))
+                }, authorized = { owner.value == boundOwner })
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectedFileSearchSection(listOf(target), boundOwner,
+                        { owner.value == boundOwner }, {})
+                }
+            }
+        }
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("target")
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("owner-1/target.mkv").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, reads.get())
+        rule.runOnIdle { owner.value = 2 }
+        rule.onNodeWithText("owner-1/target.mkv").assertDoesNotExist()
+        rule.onNodeWithText("Open transfer details").assertDoesNotExist()
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithText("owner-2/target.mkv").assertDoesNotExist()
+        assertEquals("Changing owner never replays a previous search", 1, reads.get())
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("target")
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("owner-2/target.mkv").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("owner-1/target.mkv").assertDoesNotExist()
+        assertEquals(2, reads.get())
+    }
+
     @Test
     @Config(sdk = [35], qualifiers = "w320dp-h700dp-xhdpi")
     fun narrowLargeTextFullPageAndCoverageRemainReachable() {
