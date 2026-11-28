@@ -320,6 +320,9 @@ class LocalIntakeJourneyInstrumentedTest {
                 assertTrue("Leaving search disposes file results",
                     rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().isEmpty())
                 android.util.Log.i("ChunksIntake", "CHUNKS_INTAKE_FILE_SEARCH kind=$kind exact-read-only")
+                instrumentation.sendStatus(0, android.os.Bundle().apply {
+                    putString("chunks_stage", "selected-file-search-local-$kind-exact-read-only")
+                })
                 enterDeviceControlsFromCatalog()
                 waitForText("100% ·", substring = true)
                 click("Stop")
