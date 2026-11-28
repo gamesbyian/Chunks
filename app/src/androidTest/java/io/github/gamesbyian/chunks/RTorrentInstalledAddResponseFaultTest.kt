@@ -277,6 +277,30 @@ class RTorrentInstalledAddResponseFaultTest {
                 assertArrayEquals("The original remains unchanged", fixture.torrent,
                     requireNotNull(context.contentResolver.openInputStream(document)).use { it.readBytes() })
                 stage("add-fault-$fault-one-write-present-origin-unverified")
+                if (!hideFromMain) {
+                    val reported = runBlocking {
+                        io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(witness).files(hash)
+                    }.single().path
+                    val find = hasTestTag("transfers-find-files")
+                    LazyComposeActions.activateOnce(rule, find)
+                    LazyComposeActions.activateOnce(rule,
+                        androidx.compose.ui.test.hasContentDescription("Select $name on", substring = true))
+                    LazyComposeActions.activateOnce(rule, hasText("Find files across selected transfers"))
+                    LazyComposeActions.replaceText(rule, hasTestTag("selected-file-search-query"), reported)
+                    LazyComposeActions.activateOnce(rule, hasText("Search selected files"))
+                    rule.waitUntil(60_000) {
+                        rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty() &&
+                            rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size == 1
+                    }
+                    assertFalse("Read-only file search must leave the stopped job stopped",
+                        runBlocking { witness.listTransfers("main").single { it.hash.equals(hash, true) }.started })
+                    faultRelay.requireOneWriteAndNoStart()
+                    faultRelay.requireNoViewMutations()
+                    LazyComposeActions.activateOnce(rule, find)
+                    assertTrue("Leaving search disposes file results",
+                        rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().isEmpty())
+                    stage("selected-file-search-rtorrent-exact-read-only")
+                }
                 journey.activate(ChunksSemantics.TRANSFERS_ADD_REVIEW + ".$exactScope")
                 journey.activate(ChunksSemantics.ADD_ANOTHER)
                 assertTrue(runBlocking { witness.eraseFromSession(hash, name, observed.directory) } is
