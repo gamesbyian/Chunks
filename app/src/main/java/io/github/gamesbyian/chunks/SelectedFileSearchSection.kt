@@ -161,7 +161,8 @@ private fun ScopedSelectedFileSearch(
                 }
                 if (current.pageCount > 1) {
                     Text("Page ${page + 1} of ${current.pageCount}")
-                    ResponsiveActionGroup(maxColumns = 2) { cell ->
+                    // Long localized labels must stay intact at narrow widths and large text.
+                    ResponsiveActionGroup(maxColumns = 1) { cell ->
                         OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = cell) {
                             Text("Previous files")
                         }
