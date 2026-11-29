@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/unrar-decoder-witness.yml"
       - "tools/rar_unrar_witness.*"
+      - "tools/rar_unrar_fd_witness.*"
       - "tools/rar_unrar_corpus.py"
       - "experiments/unrar-app-probe/**"
       - "app/src/androidTest/assets/rar-volume-review/**"
@@ -55,6 +56,34 @@ jobs:
           test "$(git -C upstream-rarfile-fixtures rev-parse HEAD)" = d2f7df6fc843dae356fd6b0a85971dc36fd6e757
           test -s upstream-rarfile-fixtures/LICENSE
           timeout 180s python3 tools/rar_unrar_corpus.py upstream-rarfile-fixtures/test/files "$RUNNER_TEMP/unrar-witness" 2>&1 | tee -a unrar-receipt.txt
+      - name: Exact descriptor roster at pre-open boundary (host experiment)
+        run: |
+          set -euo pipefail
+          # Separate build only. The original host and Android witnesses are
+          # still built from unmodified pinned upstream.
+          cp -a upstream-unrar "$RUNNER_TEMP/unrar-fd-source"
+          test "$(git -C "$RUNNER_TEMP/unrar-fd-source" rev-parse HEAD)" = cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
+          python3 - "$RUNNER_TEMP/unrar-fd-source/file.cpp" <<'PY'
+          import sys
+          from pathlib import Path
+          file = Path(sys.argv[1])
+          source = file.read_text()
+          old = "  int handle=open(NameA.c_str(),flags);"
+          new = "  extern int chunks_probe_open(const char *,int);\n  int handle=chunks_probe_open(NameA.c_str(),flags);"
+          if source.count(old) != 1:
+              raise SystemExit("pinned File::Open boundary changed")
+          file.write_text(source.replace(old, new))
+          PY
+          git -C "$RUNNER_TEMP/unrar-fd-source" diff --exit-code -- . ':!file.cpp'
+          git -C "$RUNNER_TEMP/unrar-fd-source" diff -- file.cpp | tee -a unrar-receipt.txt
+          make -C "$RUNNER_TEMP/unrar-fd-source" clean
+          make -C "$RUNNER_TEMP/unrar-fd-source" -j2 lib
+          c++ -std=c++11 -D_UNIX -I "$RUNNER_TEMP/unrar-fd-source" tools/rar_unrar_fd_witness.cpp \
+            "$RUNNER_TEMP/unrar-fd-source/libunrar.a" -pthread -o "$RUNNER_TEMP/unrar-fd-witness"
+          sha256sum "$RUNNER_TEMP/unrar-fd-witness" | tee -a unrar-receipt.txt
+          CHUNKS_ORIGINAL_UNRAR_WITNESS="$RUNNER_TEMP/unrar-witness" timeout 180s python3 \
+            tools/rar_unrar_fd_witness.py app/src/androidTest/assets/rar-volume-review \
+            upstream-rarfile-fixtures/test/files "$RUNNER_TEMP/unrar-fd-witness" 2>&1 | tee -a unrar-receipt.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:
