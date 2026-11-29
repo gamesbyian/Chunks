@@ -36,7 +36,7 @@ public final class WitnessInstrumentation extends Instrumentation {
     private static final String MEMBER1 = "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632";
     private static final String MEMBER2 = "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1";
 
-    private static byte[] corpusAsset(Context context, int kind, int index) throws Exception {
+    static byte[] corpusAsset(Context context, int kind, int index) throws Exception {
         try (InputStream stream = context.getAssets().open(NAMES[kind][index])) {
             int expected = index != 2 ? 102400 : kind == 2 ? 11384 : 2572;
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
@@ -135,7 +135,7 @@ public final class WitnessInstrumentation extends Instrumentation {
 
     private static String name(int i) { return "Verified.part" + (i + 1) + ".rar"; }
 
-    private static byte[] asset(Context context, int i) throws Exception {
+    static byte[] asset(Context context, int i) throws Exception {
         try (InputStream stream = context.getAssets().open(name(i))) {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
