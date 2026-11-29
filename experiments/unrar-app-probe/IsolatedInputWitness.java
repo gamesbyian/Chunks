@@ -151,12 +151,7 @@ final class IsolatedInputWitness {
                 require(result != null && result.length == budget, "decoded length");
                 if (kind == 0)
                     require(digest(result).equals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"), "decoded compressed digest");
-                else {
-                    require(digest(java.util.Arrays.copyOfRange(result, 0, 205000)).equals(
-                        "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632"), "decoded first member");
-                    require(digest(java.util.Arrays.copyOfRange(result, 205000, 207050)).equals(
-                        "6805973b24128edda3148235c77a7f7b5a7b9be6272bc882a6e030871b2b18d1"), "decoded second member");
-                }
+                else WitnessInstrumentation.verifyCorpusOutput(result);
             } else require(result == null, "unexpected decoded data");
             for (int i = 0; i < inputs.length; ++i) if (readers[i] != null) {
                 verifyBytes(readers[i], inputs[i]);
