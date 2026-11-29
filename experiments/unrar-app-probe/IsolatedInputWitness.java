@@ -80,12 +80,95 @@ final class IsolatedInputWitness {
             }
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
             receipt.append("CHUNKS_UNRAR_ISOLATED: PASS\n");
+            decodeCampaign(context, service, receipt);
         } finally {
             if (reader != null) Os.close(reader);
             if (writer != null) Os.close(writer);
             if (bound) context.unbindService(connection);
             // Exclusively created synthetic fixture only.
             Files.deleteIfExists(sentinel.toPath());
+        }
+    }
+
+    private static void decodeCampaign(Context context, IBinder service, StringBuilder receipt) throws Exception {
+        int[] identity = {-1, -1};
+        String[] kinds = {"compressed5", "legacy4", "modern4", "modern5"};
+        for (int kind = 0; kind < kinds.length; ++kind) {
+            byte[][] good = new byte[kind == 0 ? 2 : 3][];
+            for (int i = 0; i < good.length; ++i)
+                good[i] = kind == 0 ? WitnessInstrumentation.asset(context, i) :
+                    WitnessInstrumentation.corpusAsset(context, kind - 1, i);
+            int budget = kind == 0 ? 1048 : 207050;
+            byte[][] missing = good.clone(); missing[missing.length - 1] = null;
+            byte[][] reversed = good.clone();
+            for (int i = 0; i < reversed.length; ++i) reversed[i] = good[good.length - 1 - i];
+            byte[][] corrupt = good.clone(); corrupt[1] = good[1].clone();
+            corrupt[1][corrupt[1].length / 2] ^= 0x40;
+            decodeCase(context, service, identity, kind, kinds[kind], "positive", good, budget, true, false, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "missing_last", missing, budget, false, false, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "reversed", reversed, budget, false, false, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "corrupt", corrupt, budget, false, false, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "duplicate_inode", good, budget, false, true, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "budget", good, budget - 1, false, false, receipt);
+            decodeCase(context, service, identity, kind, kinds[kind], "positive_after_refusals", good, budget, true, false, receipt);
+        }
+        receipt.append("CHUNKS_UNRAR_ISOLATED_DECODE: PASS formats=4 positives=8 refusals=20 distinct_uid=true\n");
+    }
+
+    private static void decodeCase(Context context, IBinder service, int[] identity,
+                                   int kind, String format, String label, byte[][] inputs,
+                                   int budget, boolean positive, boolean duplicate,
+                                   StringBuilder receipt) throws Exception {
+        FileDescriptor[] readers = new FileDescriptor[inputs.length];
+        ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
+        Parcel request = Parcel.obtain(), response = Parcel.obtain();
+        try {
+            for (int i = 0; i < inputs.length; ++i) {
+                if (inputs[i] == null) continue;
+                FileDescriptor writer = Os.open(context.getCacheDir().getAbsolutePath(),
+                    0x410000 | OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0600);
+                try { readers[i] = readonly(writer, inputs[i], false); }
+                finally { Os.close(writer); }
+                pins[i] = ParcelFileDescriptor.dup(readers[i]);
+            }
+            request.writeInterfaceToken(IsolatedInputService.INTERFACE);
+            request.writeInt(kind); request.writeInt(budget); request.writeInt(inputs.length);
+            for (int i = 0; i < inputs.length; ++i) {
+                int source = duplicate && i == 1 ? 0 : i;
+                request.writeInt(inputs[source] == null ? 0 : inputs[source].length);
+                if (pins[source] != null) pins[source].writeToParcel(request, 0);
+            }
+            require(service.transact(IsolatedInputService.DECODE, request, response, 0), "decode Binder response");
+            response.readException();
+            int uid = response.readInt(), pid = response.readInt();
+            require(uid != Process.myUid() && pid != Process.myPid() && uid > 0 && pid > 0,
+                "decoder process identity");
+            if (identity[0] == -1) { identity[0] = uid; identity[1] = pid; }
+            require(identity[0] == uid && identity[1] == pid, "decoder process changed unexpectedly");
+            byte[] result = response.createByteArray();
+            require(response.dataAvail() == 0, "trailing decode reply");
+            if (positive) {
+                require(result != null && result.length == budget, "decoded length");
+                if (kind == 0)
+                    require(digest(result).equals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"), "decoded compressed digest");
+                else {
+                    require(digest(java.util.Arrays.copyOfRange(result, 0, 205000)).equals(
+                        "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632"), "decoded first member");
+                    require(digest(java.util.Arrays.copyOfRange(result, 205000, 207050)).equals(
+                        "6805973b24128edda3148235c77a7f7b5a7b9be6272bc882a6e030871b2b18d1"), "decoded second member");
+                }
+            } else require(result == null, "unexpected decoded data");
+            for (int i = 0; i < inputs.length; ++i) if (readers[i] != null) {
+                verifyBytes(readers[i], inputs[i]);
+                require(Os.fstat(readers[i]).st_nlink == 0, "input became named");
+            }
+            receipt.append("CHUNKS_UNRAR_ISOLATED_DECODE: ").append(format).append("/")
+                .append(label).append(positive ? " verified" : " refused")
+                .append(" source_bytes=verified\n");
+        } finally {
+            request.recycle(); response.recycle();
+            for (ParcelFileDescriptor pin : pins) if (pin != null) pin.close();
+            for (FileDescriptor reader : readers) if (reader != null) Os.close(reader);
         }
     }
 
