@@ -18,6 +18,8 @@ import java.security.MessageDigest;
 public final class IsolatedInputService extends Service {
     static final String INTERFACE = "chunks.synthetic.isolated.input.v1";
     static final int CHECK = IBinder.FIRST_CALL_TRANSACTION;
+    static final int DECODE = CHECK + 1;
+    private static native byte[] decodeRoster(int kind, int budget, int[] fds);
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
     static final int ADD_SEALS = 1033, GET_SEALS = 1034, ALL_SEALS = 15;
@@ -62,6 +64,7 @@ public final class IsolatedInputService extends Service {
 
     private final Binder endpoint = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+            if (code == DECODE) return decode(data, reply);
             if (code != CHECK) return false;
             data.enforceInterface(INTERFACE);
             // Only a test-owned synthetic private sentinel path, for denial
@@ -174,5 +177,63 @@ public final class IsolatedInputService extends Service {
             return true;
         }
     };
+    // The same isolated process, but a distinct path-free synthetic request.
+    // Serialize native access because the experimental roster is process-local.
+    private synchronized boolean decode(Parcel data, Parcel reply) {
+        ParcelFileDescriptor[] pins = new ParcelFileDescriptor[3];
+        try {
+            data.enforceInterface(INTERFACE);
+            int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
+            if (kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
+                (budget != (kind == 0 ? 1048 : 207050) &&
+                 budget != (kind == 0 ? 1047 : 207049)))
+                throw new IOException("request");
+            int[] fds = new int[count];
+            long aggregate = 0;
+            for (int i = 0; i < count; ++i) {
+                int length = data.readInt();
+                if (length == 0) { fds[i] = -1; continue; }
+                if (length < 0 || length > MAX_BYTES) throw new IOException("length");
+                aggregate += length;
+                if (aggregate > 3L * MAX_BYTES) throw new IOException("aggregate");
+                pins[i] = ParcelFileDescriptor.CREATOR.createFromParcel(data);
+                java.io.FileDescriptor fd = pins[i].getFileDescriptor();
+                android.system.StructStat stat = Os.fstat(fd);
+                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0 ||
+                    stat.st_size != length ||
+                    (Os.fcntlInt(fd, OsConstants.F_GETFL, 0) & OsConstants.O_ACCMODE) != OsConstants.O_RDONLY)
+                    throw new IOException("carrier identity");
+                // Synthetic disk carrier only; verify it cannot be reopened
+                // writable from this isolated UID. No original source path.
+                try {
+                    java.io.FileDescriptor write = Os.open("/proc/self/fd/" + pins[i].getFd(),
+                        OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0);
+                    Os.close(write);
+                    throw new IOException("writable reopen");
+                } catch (ErrnoException denied) {
+                    if (denied.errno != OsConstants.EACCES && denied.errno != OsConstants.EPERM) throw denied;
+                }
+                fds[i] = pins[i].getFd();
+            }
+            if (data.dataAvail() != 0) throw new IOException("trailing request");
+            System.loadLibrary("chunks_unrar_fd_probe");
+            byte[] bytes = decodeRoster(kind, budget, fds);
+            if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
+                throw new IOException("output bound");
+            reply.writeNoException();
+            reply.writeInt(Process.myUid());
+            reply.writeInt(Process.myPid());
+            reply.writeByteArray(bytes);
+        } catch (Exception failure) {
+            reply.setDataPosition(0);
+            reply.writeException(new IllegalStateException("isolated decode request failed: " +
+                failure.getClass().getSimpleName()));
+        } finally {
+            for (ParcelFileDescriptor pin : pins)
+                if (pin != null) try { pin.close(); } catch (IOException ignored) {}
+        }
+        return true;
+    }
+
     @Override public IBinder onBind(Intent intent) { return endpoint; }
 }
