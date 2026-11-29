@@ -207,49 +207,80 @@ data class SeedingResolution(
     enum class Source { OVERRIDE, RULE, DEFAULT, PENDING }
 }
 
+/** Ordered, read-only evidence. No announce URLs or host strings in the trace. */
+data class SeedingRuleTrace(
+    val rule: SeedingRule,
+    val order: Int,
+    val status: Status,
+    val conflictsWithWinner: Boolean
+) {
+    enum class Status { INACTIVE_HERE, NOT_MATCHED, PENDING_METADATA, MATCHED, MANUAL_OVERRIDE }
+}
+
+data class SeedingRulePreview(val resolution: SeedingResolution, val trace: List<SeedingRuleTrace>)
+
 object SeedingRuleEngine {
-    /**
-     * Manual override > first matching rule in saved order > environment default.
-     * Missing tracker metadata is PENDING with the default as a disclosed fallback.
-     */
-    fun resolve(facts: TransferFacts, rules: List<SeedingRule>, default: SeedingPolicy): SeedingResolution {
-        val usable = rules.filter { it.appliesTo(facts.environment) }
-        facts.overrideRuleId?.let { id ->
-            usable.firstOrNull { it.id == id }?.let {
-                return SeedingResolution(it.policy, SeedingResolution.Source.OVERRIDE, it.id,
+    private data class Match(val status: SeedingRuleTrace.Status, val host: String? = null)
+
+    private fun match(facts: TransferFacts, rule: SeedingRule, hosts: List<String>?): Match {
+        if (!rule.appliesTo(facts.environment)) return Match(SeedingRuleTrace.Status.INACTIVE_HERE)
+        if (hosts == null) return Match(SeedingRuleTrace.Status.PENDING_METADATA)
+        val hit = hosts.firstOrNull { host -> rule.trackerDomains.any { TrackerHosts.matches(host, it) } }
+            ?: return Match(SeedingRuleTrace.Status.NOT_MATCHED)
+        if (rule.privateOnly != null) {
+            if (facts.isPrivate == null) return Match(SeedingRuleTrace.Status.PENDING_METADATA)
+            if (rule.privateOnly != facts.isPrivate) return Match(SeedingRuleTrace.Status.NOT_MATCHED)
+        }
+        return Match(SeedingRuleTrace.Status.MATCHED, hit)
+    }
+
+    /** Same matching predicates for runtime and explanation. No network or writes. */
+    fun resolve(facts: TransferFacts, rules: List<SeedingRule>, default: SeedingPolicy): SeedingResolution =
+        evaluate(facts, rules, default, false).resolution
+
+    fun preview(facts: TransferFacts, rules: List<SeedingRule>, default: SeedingPolicy): SeedingRulePreview =
+        evaluate(facts, rules, default, true)
+
+    private fun evaluate(facts: TransferFacts, rules: List<SeedingRule>, default: SeedingPolicy,
+                         explain: Boolean): SeedingRulePreview {
+        val hosts = facts.trackerUrls?.mapNotNull(TrackerHosts::host)?.distinct()
+        val override = rules.indexOfFirst { it.id == facts.overrideRuleId && it.appliesTo(facts.environment) }
+        val decisions = rules.map { match(facts, it, hosts) }
+        val first = decisions.indexOfFirst {
+            it.status == SeedingRuleTrace.Status.MATCHED || it.status == SeedingRuleTrace.Status.PENDING_METADATA
+        }
+        val winner = when {
+            override >= 0 -> override
+            first >= 0 && decisions[first].status == SeedingRuleTrace.Status.MATCHED -> first
+            else -> -1
+        }
+        val resolution = when {
+            override >= 0 -> rules[override].let {
+                SeedingResolution(it.policy, SeedingResolution.Source.OVERRIDE, it.id,
                     listOf("Chosen for this transfer: ${it.name}"))
             }
-        }
-        val urls = facts.trackerUrls ?: return SeedingResolution(default, SeedingResolution.Source.PENDING, null,
-            listOf("Tracker details are not known yet; the default applies until they are."))
-        val hosts = urls.mapNotNull(TrackerHosts::host).distinct()
-        val matching = mutableListOf<Pair<SeedingRule, String>>()
-        for (rule in usable) {
-            val hit = hosts.firstOrNull { host -> rule.trackerDomains.any { TrackerHosts.matches(host, it) } }
-                ?: continue
-            if (rule.privateOnly != null) {
-                // A magnet may disclose trackers before metainfo's private flag.
-                // Missing private/public evidence cannot satisfy either condition.
-                // An earlier known match keeps its precedence, but an unknown
-                // higher-priority match blocks lower rules from silently winning.
-                if (facts.isPrivate == null) {
-                    if (matching.isEmpty()) return SeedingResolution(
-                        default, SeedingResolution.Source.PENDING, null,
-                        listOf("The private/public torrent flag is not verified yet; " +
-                            "a matching tracker rule needs it. No seeding rule was selected."))
-                    continue
-                }
-                if (rule.privateOnly != facts.isPrivate) continue
+            hosts == null -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
+                listOf("Tracker details are not known yet; the default applies until they are."))
+            first >= 0 && winner < 0 -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
+                listOf("The private/public torrent flag is not verified yet; " +
+                    "a matching tracker rule needs it. No seeding rule was selected."))
+            winner < 0 -> SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
+                listOf(if (hosts.isEmpty()) "No tracker, so no rule matched; the default applies."
+                    else "No rule matched ${hosts.size} tracker host(s); the default applies."))
+            else -> rules[winner].let { rule ->
+                SeedingResolution(rule.policy, SeedingResolution.Source.RULE, rule.id,
+                    listOf("Tracker host ${decisions[winner].host} matches ${rule.name}"),
+                    rules.indices.filter { it != winner && decisions[it].status == SeedingRuleTrace.Status.MATCHED &&
+                        rules[it].policy != rule.policy }.map { rules[it].name })
             }
-            matching += rule to hit
         }
-        if (matching.isEmpty()) return SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
-            listOf(if (hosts.isEmpty()) "No tracker, so no rule matched; the default applies."
-                else "No rule matched ${hosts.size} tracker host(s); the default applies."))
-        val (winner, host) = matching.first()
-        return SeedingResolution(winner.policy, SeedingResolution.Source.RULE, winner.id,
-            listOf("Tracker host $host matches ${winner.name}"),
-            matching.drop(1).filter { it.first.policy != winner.policy }.map { it.first.name })
+        val trace = if (!explain) emptyList() else rules.mapIndexed { i, rule ->
+            SeedingRuleTrace(rule, i + 1,
+                if (i == override) SeedingRuleTrace.Status.MANUAL_OVERRIDE else decisions[i].status,
+                winner >= 0 && i != winner && decisions[i].status == SeedingRuleTrace.Status.MATCHED &&
+                    rule.policy != rules[winner].policy)
+        }
+        return SeedingRulePreview(resolution, trace)
     }
 }
 
