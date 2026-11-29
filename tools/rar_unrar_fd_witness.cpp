@@ -1,4 +1,4 @@
-// Host-only experiment: exact descriptor roster at the decoder's File::Open
+// Disposable host and isolated Android experiment: exact descriptor roster at File::Open
 // boundary. No production integration, output paths, or Android authority.
 #define main chunks_original_path_witness_main
 #include "rar_unrar_witness.cpp"
@@ -20,7 +20,7 @@ bool same(const struct stat &a, const struct stat &b) {
            a.st_size == b.st_size && b.st_nlink == 0 && S_ISREG(b.st_mode);
 }
 
-bool add(const std::string &name, int fd) {
+bool add(const std::string &name, int fd, bool sealed = true) {
     Input in{name, fd, {}, 0};
     if (fd != -1) {
         if (fd < 3 || fstat(fd, &in.identity) != 0 ||
@@ -30,8 +30,10 @@ bool add(const std::string &name, int fd) {
         const int flags = fcntl(fd, F_GETFL);
         if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY) return false;
         // Host fixture uses kernel-sealed memory, independently read-only.
-        const int seals = fcntl(fd, F_GET_SEALS);
-        if (seals < 0 || (seals & 15) != 15) return false;
+        if (sealed) {
+            const int seals = fcntl(fd, F_GET_SEALS);
+            if (seals < 0 || (seals & 15) != 15) return false;
+        }
         for (const auto &old : roster)
             if (old.fd >= 0 && old.identity.st_dev == in.identity.st_dev &&
                 old.identity.st_ino == in.identity.st_ino) return false;
@@ -67,6 +69,7 @@ int chunks_probe_open(const char *name, int flags) {
     return refuse(ENOENT);
 }
 
+#ifndef CHUNKS_UNRAR_JNI
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     const std::string kind = argv[1], limitText = argv[2];
@@ -116,3 +119,65 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "CHUNKS_FD_ROSTER: exact_volumes=%zu no_unlisted_open=true\n", roster.size());
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() ? 0 : 4;
 }
+
+#else
+// Fixed synthetic JNI request, serialized by the isolated service. No caller
+// path, output path, or general-purpose decoder entrypoint.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
+    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds) {
+    struct Clear {
+        ~Clear() { roster.clear(); rejected = 0; }
+    } clear;
+    auto unexpected = [&]() -> jbyteArray {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
+        return nullptr;
+    };
+    try {
+        roster.clear();
+        rejected = 0;
+        const char *kinds[] = {"compressed5", "legacy4", "modern4", "modern5"};
+        const char *names[][3] = {
+            {"Verified.part1.rar", "Verified.part2.rar", nullptr},
+            {"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"},
+            {"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"},
+            {"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"}
+        };
+        if (kind < 0 || kind > 3 || !fds) return unexpected();
+        const int count = kind == 0 ? 2 : 3;
+        const int expected = kind == 0 ? 1048 : 207050;
+        if (env->GetArrayLength(fds) != count || (budget != expected && budget != expected-1))
+            return unexpected();
+        jint raw[3] = {-1,-1,-1};
+        env->GetIntArrayRegion(fds, 0, count, raw);
+        if (env->ExceptionCheck()) return nullptr;
+        for (int i = 0; i < count; ++i)
+            // Android disk carrier: parent closed writers; isolated UID checks
+            // access, exact lengths, and writable reopen denial separately.
+            if (!add(root + "/" + names[kind][i], raw[i], false)) return nullptr;
+        if (raw[0] < 0) return nullptr;
+        std::string alternate = "/proc/self/fd/" + std::to_string(raw[0]);
+        RAROpenArchiveDataEx forbidden{};
+        forbidden.ArcName = const_cast<char *>(alternate.c_str());
+        forbidden.OpenMode = RAR_OM_EXTRACT;
+        auto handle = RAROpenArchiveEx(&forbidden);
+        if (handle) { RARCloseArchive(handle); return unexpected(); }
+        if (forbidden.OpenResult != ERAR_EOPEN || rejected != 1 ||
+            chunks_probe_open(roster.front().name.c_str(), O_RDWR) != -1 ||
+            rejected != 2) return unexpected();
+        rejected = 0;
+        std::vector<unsigned char> bytes;
+        const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
+            decodeCorpus(root, kinds[kind], budget, bytes);
+        if (status == 3) return nullptr;
+        if (status != 0 || rejected != 0 || bytes.size() != static_cast<size_t>(expected))
+            return unexpected();
+        for (const auto &in : roster)
+            if (in.fd < 0 || in.opens == 0) return unexpected();
+        jbyteArray out = env->NewByteArray(expected);
+        if (out) env->SetByteArrayRegion(out, 0, expected,
+            reinterpret_cast<const jbyte *>(bytes.data()));
+        return out;
+    } catch (...) { return unexpected(); }
+}
+#endif
