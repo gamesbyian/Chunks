@@ -4,12 +4,14 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.system.StructStat;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -17,10 +19,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Exercise real Binder descriptor transfer to an isolated UID. */
 final class IsolatedInputWitness {
+    private static final AtomicLong attempts = new AtomicLong();
+
     private static void require(boolean b, String message) {
         if (!b) throw new AssertionError(message);
     }
@@ -80,7 +87,24 @@ final class IsolatedInputWitness {
             }
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
             receipt.append("CHUNKS_UNRAR_ISOLATED: PASS\n");
-            decodeCampaign(context, service, receipt);
+            int pid = decodeCampaign(context, service, receipt);
+            byte[][] compressed = {fixture, WitnessInstrumentation.asset(context, 1)};
+            for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL}) {
+                String label = mode == IsolatedInputService.STALL_FOR_TIMEOUT ? "timeout" : "cancel";
+                decodeCase(context, service, null, 0, "compressed5", label, compressed,
+                    1048, false, false, receipt, mode);
+                require(!service.isBinderAlive(), "interrupted worker Binder still alive");
+                service = ready.poll(15, TimeUnit.SECONDS);
+                require(service != null && service.isBinderAlive(), "replacement worker did not connect");
+                int[] recovered = {-1, -1};
+                decodeCase(context, service, recovered, 0, "compressed5", "after_" + label, compressed,
+                    1048, true, false, receipt);
+                require(recovered[1] != pid, "replacement worker has the terminated PID");
+                pid = recovered[1];
+                receipt.append("CHUNKS_UNRAR_WORKER: ").append(label)
+                    .append(" pre_open_reached=true binder_death=true fresh_pid=true source_bytes=verified\n");
+            }
+            verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
             if (reader != null) Os.close(reader);
             if (writer != null) Os.close(writer);
@@ -90,7 +114,7 @@ final class IsolatedInputWitness {
         }
     }
 
-    private static void decodeCampaign(Context context, IBinder service, StringBuilder receipt) throws Exception {
+    private static int decodeCampaign(Context context, IBinder service, StringBuilder receipt) throws Exception {
         int[] identity = {-1, -1};
         String[] kinds = {"compressed5", "legacy4", "modern4", "modern5"};
         for (int kind = 0; kind < kinds.length; ++kind) {
@@ -113,12 +137,20 @@ final class IsolatedInputWitness {
             decodeCase(context, service, identity, kind, kinds[kind], "positive_after_refusals", good, budget, true, false, receipt);
         }
         receipt.append("CHUNKS_UNRAR_ISOLATED_DECODE: PASS formats=4 positives=8 refusals=20 distinct_uid=true\n");
+        return identity[1];
     }
 
     private static void decodeCase(Context context, IBinder service, int[] identity,
                                    int kind, String format, String label, byte[][] inputs,
                                    int budget, boolean positive, boolean duplicate,
                                    StringBuilder receipt) throws Exception {
+        decodeCase(context, service, identity, kind, format, label, inputs, budget, positive, duplicate, receipt, 0);
+    }
+
+    private static void decodeCase(Context context, IBinder service, int[] identity,
+                                   int kind, String format, String label, byte[][] inputs,
+                                   int budget, boolean positive, boolean duplicate,
+                                   StringBuilder receipt, int mode) throws Exception {
         FileDescriptor[] readers = new FileDescriptor[inputs.length];
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
         Parcel request = Parcel.obtain(), response = Parcel.obtain();
@@ -131,13 +163,13 @@ final class IsolatedInputWitness {
                 finally { Os.close(writer); }
                 pins[i] = ParcelFileDescriptor.dup(readers[i]);
             }
-            request.writeInterfaceToken(IsolatedInputService.INTERFACE);
-            request.writeInt(kind); request.writeInt(budget); request.writeInt(inputs.length);
-            for (int i = 0; i < inputs.length; ++i) {
-                int source = duplicate && i == 1 ? 0 : i;
-                request.writeInt(inputs[source] == null ? 0 : inputs[source].length);
-                if (pins[source] != null) pins[source].writeToParcel(request, 0);
+            long attempt = attempts.incrementAndGet();
+            if (mode != 0) {
+                interruptAtNativeOpen(service, attempt, mode, inputs, pins);
+                verifyDecodeSources(readers, inputs);
+                return;
             }
+            writeDecodeRequest(request, attempt, mode, kind, budget, inputs, pins, duplicate, null, null);
             require(service.transact(IsolatedInputService.DECODE, request, response, 0), "decode Binder response");
             response.readException();
             int uid = response.readInt(), pid = response.readInt();
@@ -153,10 +185,7 @@ final class IsolatedInputWitness {
                     require(digest(result).equals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"), "decoded compressed digest");
                 else WitnessInstrumentation.verifyCorpusOutput(result);
             } else require(result == null, "unexpected decoded data");
-            for (int i = 0; i < inputs.length; ++i) if (readers[i] != null) {
-                verifyBytes(readers[i], inputs[i]);
-                require(Os.fstat(readers[i]).st_nlink == 0, "input became named");
-            }
+            verifyDecodeSources(readers, inputs);
             receipt.append("CHUNKS_UNRAR_ISOLATED_DECODE: ").append(format).append("/")
                 .append(label).append(positive ? " verified" : " refused")
                 .append(" source_bytes=verified\n");
@@ -164,6 +193,101 @@ final class IsolatedInputWitness {
             request.recycle(); response.recycle();
             for (ParcelFileDescriptor pin : pins) if (pin != null) pin.close();
             for (FileDescriptor reader : readers) if (reader != null) Os.close(reader);
+        }
+    }
+
+    private static void writeDecodeRequest(Parcel request, long attempt, int mode, int kind, int budget,
+                                           byte[][] inputs, ParcelFileDescriptor[] pins, boolean duplicate,
+                                           ParcelFileDescriptor ready, ParcelFileDescriptor release) {
+        request.writeInterfaceToken(IsolatedInputService.INTERFACE);
+        request.writeLong(attempt); request.writeInt(mode);
+        request.writeInt(kind); request.writeInt(budget); request.writeInt(inputs.length);
+        if (mode != 0) { ready.writeToParcel(request, 0); release.writeToParcel(request, 0); }
+        for (int i = 0; i < inputs.length; ++i) {
+            int source = duplicate && i == 1 ? 0 : i;
+            request.writeInt(inputs[source] == null ? 0 : inputs[source].length);
+            if (pins[source] != null) pins[source].writeToParcel(request, 0);
+        }
+    }
+
+    private static void verifyDecodeSources(FileDescriptor[] readers, byte[][] inputs) throws Exception {
+        for (int i = 0; i < inputs.length; ++i) if (readers[i] != null) {
+            verifyBytes(readers[i], inputs[i]);
+            require(Os.fstat(readers[i]).st_nlink == 0, "input became named");
+        }
+    }
+
+    private static void interruptAtNativeOpen(IBinder service, long attempt, int mode,
+                                              byte[][] inputs, ParcelFileDescriptor[] pins) throws Exception {
+        ParcelFileDescriptor[] ready = ParcelFileDescriptor.createPipe();
+        try (ParcelFileDescriptor readyRead = ready[0]; ParcelFileDescriptor readyWrite = ready[1]) {
+            ParcelFileDescriptor[] release = ParcelFileDescriptor.createPipe();
+            try (ParcelFileDescriptor releaseRead = release[0]; ParcelFileDescriptor releaseWrite = release[1]) {
+                CountDownLatch death = new CountDownLatch(1);
+                IBinder.DeathRecipient observer = death::countDown;
+                service.linkToDeath(observer, 0);
+                try {
+                    FutureTask<Void> call = new FutureTask<>(() -> {
+                        Parcel request = Parcel.obtain(), response = Parcel.obtain();
+                        try {
+                            writeDecodeRequest(request, attempt, mode, 0, 1048, inputs, pins, false, readyWrite, releaseRead);
+                            require(service.transact(IsolatedInputService.DECODE, request, response, 0), "stall Binder response");
+                            response.readException();
+                            throw new AssertionError("interrupted native decode returned a result");
+                        } catch (DeadObjectException expected) {
+                            return null;
+                        } finally { request.recycle(); response.recycle(); }
+                    });
+                    Thread rpc = new Thread(call, "synthetic-decode-barrier");
+                    rpc.setDaemon(true);
+                    rpc.start();
+                    StructPollfd signal = new StructPollfd();
+                    signal.fd = readyRead.getFileDescriptor();
+                    signal.events = (short) OsConstants.POLLIN;
+                    byte[] marker = new byte[1];
+                    require(Os.poll(new StructPollfd[]{signal}, 3_000) == 1 &&
+                        (signal.revents & OsConstants.POLLIN) != 0 &&
+                        Os.read(signal.fd, marker, 0, marker.length) == 1 && marker[0] == 1, "native open barrier not reached");
+                    if (mode == IsolatedInputService.STALL_FOR_CANCEL) {
+                        refuseConcurrentDecode(service, inputs, pins);
+                        cancelAttempt(service, attempt - 1, false);
+                        cancelAttempt(service, attempt, true);
+                    }
+                    require(death.await(7, TimeUnit.SECONDS), "no isolated Binder death after interruption");
+                    call.get(2, TimeUnit.SECONDS);
+                } finally { service.unlinkToDeath(observer, 0); }
+            }
+        }
+    }
+
+    private static void refuseConcurrentDecode(IBinder service, byte[][] inputs, ParcelFileDescriptor[] pins) throws Exception {
+        Parcel request = Parcel.obtain(), response = Parcel.obtain();
+        try {
+            writeDecodeRequest(request, attempts.incrementAndGet(), 0, 0, 1048, inputs, pins, false, null, null);
+            require(service.transact(IsolatedInputService.DECODE, request, response, 0), "second decode Binder response");
+            try {
+                response.readException();
+                throw new AssertionError("second native decode entered an active worker");
+            } catch (IllegalStateException refused) {
+                require("isolated worker already active or stale request".equals(refused.getMessage()), "unexpected busy response");
+            }
+        } finally { request.recycle(); response.recycle(); }
+    }
+
+    private static void cancelAttempt(IBinder service, long attempt, boolean active) throws Exception {
+        Parcel request = Parcel.obtain(), response = active ? null : Parcel.obtain();
+        try {
+            request.writeInterfaceToken(IsolatedInputService.INTERFACE);
+            request.writeLong(attempt);
+            require(service.transact(IsolatedInputService.CANCEL, request, response, active ? IBinder.FLAG_ONEWAY : 0),
+                "cancel Binder dispatch");
+            if (response != null) {
+                response.readException();
+                require(response.readInt() == 0 && response.dataAvail() == 0, "stale cancel changed the active request");
+            }
+        } finally {
+            request.recycle();
+            if (response != null) response.recycle();
         }
     }
 
