@@ -21,6 +21,11 @@ for name in rar3-old.rar rar3-old.r00 rar3-old.r01 rar3-vols.part{1,2,3}.rar rar
   cp "upstream-rarfile-fixtures/test/files/$name" "$work/assets/$name"
 done
 cp upstream-rarfile-fixtures/LICENSE "$work/assets/rarfile-fixtures-LICENSE.txt"
+junrar_commit=51ea7dc09262bd56cd191159acddea31bee65c5b
+test "$(git -C upstream-junrar-fixtures rev-parse HEAD)" = "$junrar_commit"
+cp upstream-junrar-fixtures/src/test/resources/com/github/junrar/volumes/new-part/test-documents.part{1,2,3}.rar "$work/assets/"
+cp experiments/unrar-app-probe/compressed4.expected.txt "$work/assets/"
+cp upstream-junrar-fixtures/LICENSE "$work/assets/junrar-fixtures-LICENSE.txt"
 javac --release 8 -classpath "$platform" -d "$work/classes" experiments/unrar-app-probe/*.java
 mapfile -t classes < <(find "$work/classes" -name '*.class' -type f | sort)
 "$bt/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}"

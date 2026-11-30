@@ -17,12 +17,15 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.CRC32;
 
 /** Exercise real Binder descriptor transfer to an isolated UID. */
 final class IsolatedInputWitness {
@@ -246,33 +249,115 @@ final class IsolatedInputWitness {
         }
     }
 
-    private enum StageCase { POSITIVE, BUDGET, CORRUPT, NAMED, READ_WRITE, READBACK_CORRUPT, REPEAT }
+    private enum StageCase {
+        POSITIVE, BUDGET, CORRUPT, NAMED, READ_WRITE, READBACK_CORRUPT, MISSING_LAST, REVERSED, MIXED, SPECIAL, REPEAT
+    }
 
-    private static void decodeOutputCampaign(Context context, IBinder service, int expectedPid,
-                                             StringBuilder receipt) throws Exception {
-        byte[][] exact = new byte[3][];
-        for (int i = 0; i < exact.length; ++i) exact[i] = WitnessInstrumentation.corpusAsset(context, 2, i);
-        for (StageCase control : StageCase.values()) {
-            byte[][] inputs = exact;
-            if (control == StageCase.CORRUPT) {
-                inputs = exact.clone();
-                inputs[1] = exact[1].clone();
-                inputs[1][inputs[1].length / 2] ^= 0x40;
-            }
-            String outcome = decodeOutputCase(context, service, expectedPid, control, inputs);
-            receipt.append("CHUNKS_UNRAR_OUTPUT: ").append(control.name().toLowerCase(java.util.Locale.ROOT))
-                .append(" ").append(outcome).append(" source_bytes=verified\n");
+    private enum StageFixture {
+        STORED_RAR5(3, 207050, 205000, 2, "CHUNKS_UNRAR_OUTPUT"),
+        COMPRESSED_RAR4(4, 115328, 95872, 9, "CHUNKS_UNRAR_COMPRESSED4_OUTPUT"),
+        LEGACY_COMPRESSED_RAR4(5, 115328, 95872, 9, "CHUNKS_UNRAR_COMPRESSED4_LEGACY_OUTPUT");
+
+        final int kind, size, partialSize, rows;
+        final String marker;
+        StageFixture(int kind, int size, int partialSize, int rows, String marker) {
+            this.kind = kind;
+            this.size = size;
+            this.partialSize = partialSize;
+            this.rows = rows;
+            this.marker = marker;
         }
     }
 
+    private static void decodeOutputCampaign(Context context, IBinder service, int expectedPid,
+                                             StringBuilder receipt) throws Exception {
+        for (StageFixture fixture : StageFixture.values()) {
+            byte[][] exact = new byte[3][];
+            for (int i = 0; i < exact.length; ++i) {
+                exact[i] = fixture.kind == 3 ? WitnessInstrumentation.corpusAsset(context, 2, i) :
+                    WitnessInstrumentation.compressed4Asset(context, i);
+                if (fixture == StageFixture.LEGACY_COMPRESSED_RAR4)
+                    exact[i] = asLegacyVolume(exact[i], i);
+            }
+            for (StageCase control : StageCase.values()) {
+                byte[][] inputs = exact.clone();
+                switch (control) {
+                case CORRUPT:
+                    inputs[1] = exact[1].clone();
+                    inputs[1][inputs[1].length / 2] ^= 0x40;
+                    break;
+                case MISSING_LAST:
+                    if (fixture.kind == 3) continue;
+                    inputs[2] = null;
+                    break;
+                case REVERSED:
+                    if (fixture.kind == 3) continue;
+                    inputs[1] = exact[2];
+                    inputs[2] = exact[1];
+                    break;
+                case MIXED:
+                    if (fixture.kind == 3) continue;
+                    inputs[1] = WitnessInstrumentation.corpusAsset(context, 1, 1);
+                    break;
+                case SPECIAL:
+                    if (fixture.kind == 3) continue;
+                    inputs[0] = asFifo(exact[0]);
+                    break;
+                default:
+                    break;
+                }
+                String outcome = decodeOutputCase(context, service, expectedPid, fixture, control, inputs);
+                receipt.append(fixture.marker).append(": ").append(control.name().toLowerCase(java.util.Locale.ROOT))
+                    .append(" ").append(outcome).append(" source_bytes=verified\n");
+            }
+        }
+    }
+
+    private static byte[] asFifo(byte[] input) {
+        byte[] altered = input.clone();
+        ByteBuffer volume = ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN);
+        int header = 7 + Short.toUnsignedInt(volume.getShort(12));
+        int size = Short.toUnsignedInt(volume.getShort(header + 5));
+        require(headerCrc(altered, header, size) == volume.getShort(header),
+            "expected original compressed RAR4 header integrity");
+        volume.put(header + 15, (byte) 3); // Unix.
+        volume.putInt(header + 28, 0x11a4); // FIFO + 0644.
+        volume.putShort(header, headerCrc(altered, header, size));
+        return altered;
+    }
+
+    private static byte[] asLegacyVolume(byte[] input, int index) throws Exception {
+        String[] expected = {
+            "68c6fdd26fe6e0dd3433ab6e0b61118d04626020d45f359b7f9e825165e2a4e8",
+            "9ef08e44fe5e12d1288dd85c2037d5954e426e7d90e3ca844c857b5700853497",
+            "a5b33242eefbfbd8c41fd6cdb48b1de996d14e2a7d530964f10c53e98124b5be"
+        };
+        byte[] altered = input.clone();
+        ByteBuffer volume = ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN);
+        int size = Short.toUnsignedInt(volume.getShort(12));
+        int flags = Short.toUnsignedInt(volume.getShort(10));
+        require(volume.get(9) == 0x73 && (flags & 0x11) == 0x11 &&
+            headerCrc(altered, 7, size) == volume.getShort(7), "expected modern RAR4 volume header");
+        volume.putShort(10, (short) (flags & ~0x10));
+        volume.putShort(7, headerCrc(altered, 7, size));
+        require(digest(altered).equals(expected[index]), "derived legacy RAR4 input identity");
+        return altered;
+    }
+
+    private static short headerCrc(byte[] bytes, int header, int size) {
+        CRC32 crc = new CRC32();
+        crc.update(bytes, header + 2, size - 2);
+        return (short) crc.getValue();
+    }
+
     private static String decodeOutputCase(Context context, IBinder service, int expectedPid,
-                                           StageCase control, byte[][] inputs) throws Exception {
+                                           StageFixture fixture, StageCase control, byte[][] inputs) throws Exception {
         FileDescriptor[] readers = new FileDescriptor[inputs.length];
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
         File named = control == StageCase.NAMED ?
             Files.createTempFile(context.getCacheDir().toPath(), "output-canary-", ".bin").toFile() : null;
         FileDescriptor independent = null;
-        int expectedSize = 207050;
+        int expectedSize = fixture.size;
         int budget = control == StageCase.BUDGET ? expectedSize - 1 : expectedSize;
         boolean invalidSink = control == StageCase.NAMED || control == StageCase.READ_WRITE;
         try {
@@ -288,7 +373,7 @@ final class IsolatedInputWitness {
                 try (ParcelFileDescriptor output = ParcelFileDescriptor.dup(writable)) {
                     independent = Os.open("/proc/self/fd/" + output.getFd(),
                         OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
-                    staged = requestStagedOutput(service, expectedPid, inputs, pins, budget, output, invalidSink);
+                    staged = requestStagedOutput(service, expectedPid, fixture.kind, inputs, pins, budget, output, invalidSink);
                     if (control == StageCase.READBACK_CORRUPT) {
                         require(staged.bytes == expectedSize, "worker output required before corruption");
                         byte[] firstByte = new byte[1];
@@ -307,10 +392,10 @@ final class IsolatedInputWitness {
             verifyDecodeSources(readers, inputs);
             if (control == StageCase.POSITIVE || control == StageCase.REPEAT || control == StageCase.READBACK_CORRUPT) {
                 require(staged.bytes == expectedSize && after.st_size == expectedSize, "exact stage length");
-                require(("205000:vols/bigfile.txt:" +
+                String expectedManifest = fixture.kind == 3 ? "205000:vols/bigfile.txt:" +
                     WitnessInstrumentation.MEMBER1 + "\n2050:vols/smallfile.txt:" +
-                    WitnessInstrumentation.MEMBER2 + "\n").equals(staged.manifest),
-                    "ordered member manifest did not match the independent fixture");
+                    WitnessInstrumentation.MEMBER2 + "\n" : WitnessInstrumentation.compressed4Manifest(context);
+                require(expectedManifest.equals(staged.manifest), "ordered member manifest did not match the independent fixture");
                 boolean stageMatches = matchesStagedManifest(independent, staged);
                 require(stageMatches == (control != StageCase.READBACK_CORRUPT),
                     "reread member digest did not distinguish stage corruption");
@@ -321,21 +406,27 @@ final class IsolatedInputWitness {
                     offset += size;
                 }
                 try {
-                    WitnessInstrumentation.verifyCorpusOutput(bytes);
+                    if (fixture.kind == 3) WitnessInstrumentation.verifyCorpusOutput(bytes);
+                    else require(digest(bytes).equals(
+                        "058fc9769c94f23167b2406972d78d9761ec05223c67cc55c3228e6597a8d283"),
+                        "compressed RAR4 oracle disagrees");
                 } catch (AssertionError corrupt) {
                     if (control == StageCase.READBACK_CORRUPT &&
-                            corrupt.getMessage().startsWith("corpus first member bytes;"))
+                            (fixture.kind == 3 ? corrupt.getMessage().startsWith("corpus first member bytes;") :
+                             "compressed RAR4 oracle disagrees".equals(corrupt.getMessage())))
                         return "readback_refused after_worker_success=true manifest_reread=refused";
                     throw corrupt;
                 }
                 require(control != StageCase.READBACK_CORRUPT, "same-length stage corruption went undetected");
-                return "member_digests=verified bytes=207050 manifest_rows=2 manifest_reread=verified";
+                return "member_digests=verified bytes=" + fixture.size + " manifest_rows=" + fixture.rows +
+                    " manifest_reread=verified";
             }
             require(staged.bytes == 0 && staged.manifest == null, "refused stage reported success");
-            if (invalidSink) require(after.st_size == 0, "invalid output was modified");
+            if (invalidSink || control == StageCase.SPECIAL)
+                require(after.st_size == 0, "refused sink or special first member produced bytes");
             if (control == StageCase.BUDGET)
-                require(after.st_size == 205000, "budget refusal should leave only the bounded first member");
-            return control == StageCase.BUDGET ? "refused partial_bytes=205000" : "refused";
+                require(after.st_size == fixture.partialSize, "budget refusal should leave only the bounded prefix");
+            return control == StageCase.BUDGET ? "refused partial_bytes=" + fixture.partialSize : "refused";
         } finally {
             if (independent != null) Os.close(independent);
             for (ParcelFileDescriptor pin : pins) if (pin != null) pin.close();
@@ -378,12 +469,12 @@ final class IsolatedInputWitness {
         return offset == receipt.bytes && Os.pread(stage, buffer, 0, 1, offset) == 0;
     }
 
-    private static StageReceipt requestStagedOutput(IBinder service, int expectedPid, byte[][] inputs,
+    private static StageReceipt requestStagedOutput(IBinder service, int expectedPid, int kind, byte[][] inputs,
                                            ParcelFileDescriptor[] pins, int budget,
                                            ParcelFileDescriptor output, boolean invalidSink) throws Exception {
         Parcel request = Parcel.obtain(), response = Parcel.obtain();
         try {
-            writeDecodeRequest(request, attempts.incrementAndGet(), 0, 3, budget, inputs, pins, false, null, null);
+            writeDecodeRequest(request, attempts.incrementAndGet(), 0, kind, budget, inputs, pins, false, null, null);
             output.writeToParcel(request, 0);
             require(service.transact(IsolatedInputService.DECODE_TO_STAGE, request, response, 0),
                 "staged output Binder response");
