@@ -316,9 +316,10 @@ final class IsolatedInputWitness {
                     }
                     if (mode == IsolatedInputService.STALL_FOR_KERNEL_CPU) {
                         requireKernelCpuSignal(signal, marker, death, call);
+                        requireKernelCpuDeath(signal, marker, death, call);
+                    } else {
+                        require(death.await(7, TimeUnit.SECONDS), "no isolated Binder death after interruption");
                     }
-                    require(death.await(mode == IsolatedInputService.STALL_FOR_KERNEL_CPU ? 4 : 7,
-                        TimeUnit.SECONDS), "no isolated Binder death after interruption");
                     call.get(2, TimeUnit.SECONDS);
                 } finally { service.unlinkToDeath(observer, 0); }
             }
@@ -342,6 +343,28 @@ final class IsolatedInputWitness {
         throw new AssertionError("kernel SIGXCPU witness missing, diagnostic markers=" + observed +
             " (6=other origin 7=running 8=cpu second 9=soft CPU reached 10=soft limit advanced)" +
             " binderDeath=" + (death.getCount() == 0) + " rpcDone=" + call.isDone());
+    }
+
+    private static void requireKernelCpuDeath(StructPollfd signal, byte[] marker,
+                                              CountDownLatch death, FutureTask<Void> call) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + 4_000;
+        StringBuilder observed = new StringBuilder();
+        // The parent owns a write end, so pipe EOF cannot substitute for Binder
+        // death. Sample its latch while draining only fixed diagnostic bytes.
+        while (death.getCount() != 0 && observed.length() < 24) {
+            long remaining = until - android.os.SystemClock.elapsedRealtime();
+            if (remaining <= 0) break;
+            signal.revents = 0;
+            if (Os.poll(new StructPollfd[]{signal}, (int) Math.min(remaining, 250L)) == 1 &&
+                (signal.revents & OsConstants.POLLIN) != 0 &&
+                Os.read(signal.fd, marker, 0, marker.length) == 1) {
+                observed.append(Byte.toUnsignedInt(marker[0])).append(',');
+            }
+        }
+        require(death.getCount() == 0,
+            "kernel SIGXCPU observed, but no Binder death in 4000ms; CPU diagnostics=" + observed +
+            " (10-13=quarters between soft and hard while limit advanced 14=hard CPU reached)" +
+            " rpcDone=" + call.isDone());
     }
 
     private static void refuseConcurrentDecode(IBinder service, byte[][] inputs, ParcelFileDescriptor[] pins) throws Exception {

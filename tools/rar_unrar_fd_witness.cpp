@@ -77,7 +77,9 @@ void spin_until_kernel_cpu_limit(int signal_fd) {
         unsigned char progress = 7;
         if (used.tv_sec > 0) progress = 8;
         if (used.tv_sec >= static_cast<time_t>(cpu_soft_seconds)) progress = 9;
-        if (observed.rlim_cur > cpu_soft_seconds) progress = 10;
+        if (observed.rlim_cur > cpu_soft_seconds && used.tv_sec == static_cast<time_t>(cpu_soft_seconds))
+            progress = static_cast<unsigned char>(10 + used.tv_nsec / 250000000);
+        if (used.tv_sec >= static_cast<time_t>(cpu_soft_seconds + 1)) progress = 14;
         if (progress > previous) {
             const ssize_t written = write(signal_fd, &progress, 1);
             if (written == 1) previous = progress;
