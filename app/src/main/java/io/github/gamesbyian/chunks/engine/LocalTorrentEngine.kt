@@ -1567,7 +1567,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * handle escapes and no skipped/padding backing is admitted. */
     @Synchronized
     internal fun readArchivePiecePlan(infoHash: String, token: String, place: String,
-                                      selected: List<LocalTransferFile>): LocalArchivePiecePlan? {
+                                      selected: List<LocalTransferFile>,
+                                      budget: LocalArchivePiecePlan.CaptureBudget =
+                                          LocalArchivePiecePlan.CaptureBudget.MEMORY): LocalArchivePiecePlan? {
         if (token.isBlank() || place.isBlank() || selected.size !in 1..32) return null
         return try {
             synchronized(handles) {
@@ -1592,7 +1594,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     LocalArchivePiecePlan.Span(file.copy(doneBytes = 0L), storage.fileOffset(file.index))
                 }
                 val plan = LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
-                    info.pieceLength(), info.numPieces()) { index ->
+                    info.pieceLength(), info.numPieces(), budget) { index ->
                     if (!bits.getBit(index)) null else info.hashForPiece(index).toHex()
                 } ?: return null
                 val after = readVerifiedFileInventory(key) ?: return null

@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
  * extraction, download priority, deletion or settings authority. */
 @Composable
 internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?) {
+    val app = LocalContext.current.applicationContext
     var expanded by remember(infoHash) { mutableStateOf(false) }
     var busy by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<LocalArchiveInventory.Review?>(null) }
@@ -128,7 +130,7 @@ internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDet
                     if (headerStatus != null) Text(headerStatus,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
-                if (LocalArchiveInventory.canReviewExactBytes(candidate)) {
+                if (LocalArchiveInventory.canStageExactBytes(candidate)) {
                     OutlinedButton(onClick = {
                         inspecting = true
                         exactAttempted = false
@@ -136,7 +138,7 @@ internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDet
                         scope.launch {
                             try {
                                 exactBytes = runInterruptible(Dispatchers.IO) {
-                                    engine()?.reviewExactArchiveBytes(shown, candidate)
+                                    engine()?.reviewExactArchiveBytes(shown, candidate, app.cacheDir)
                                 }
                                 exactAttempted = true
                             } finally { inspecting = false }
@@ -144,7 +146,7 @@ internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDet
                     }, enabled = !inspecting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Recheck exact archive source bytes")
                     }
-                    Text("Small v1 archive groups up to 8 MiB. Rechecks complete torrent pieces, including shared file boundaries; no extraction or output.",
+                    Text("Checks v1 archive groups up to 128 MiB, including shared piece boundaries. Larger groups use temporary app storage.",
                         style = MaterialTheme.typography.bodySmall)
                     if (exactAttempted) Text(exactBytes?.let {
                         "At last review: $it archive bytes matched torrent piece hashes. Decoded integrity is unknown."

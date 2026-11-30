@@ -61,7 +61,7 @@ internal interface LocalDetailsPort {
         candidate: RarVolumeCandidates.Candidate) =
         RarVolumeStructure.UNCONFIRMED
     fun reviewExactArchiveBytes(review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate): Long? = null
+        candidate: RarVolumeCandidates.Candidate, privateCache: java.io.File): Long? = null
     fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean): LocalPayloadAccess.Prepared? = null
     fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
@@ -93,8 +93,12 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         candidate: RarVolumeCandidates.Candidate) =
         LocalArchiveInventory.inspectHeaders(engine, review, candidate)
     override fun reviewExactArchiveBytes(review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate) =
-        LocalArchiveInventory.captureExactBytes(engine, review, candidate)?.sizeBytes
+        candidate: RarVolumeCandidates.Candidate, privateCache: java.io.File): Long? =
+        if (LocalArchiveInventory.canReviewExactBytes(candidate)) {
+            LocalArchiveInventory.captureExactBytes(engine, review, candidate)?.sizeBytes
+        } else {
+            LocalArchiveInventory.captureExactDiskStage(engine, review, candidate, privateCache)?.use { it.sizeBytes }
+        }
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =
         LocalPayloadAccess.prepare(context, engine, review, file, cancelled)
