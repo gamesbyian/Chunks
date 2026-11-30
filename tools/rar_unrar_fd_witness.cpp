@@ -16,6 +16,7 @@ std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
+bool spin_cpu = false;
 #endif
 
 bool same(const struct stat &a, const struct stat &b) {
@@ -67,6 +68,11 @@ int chunks_probe_open(const char *name, int flags) {
             do { n = write(ready_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
             if (n != 1) return refuse(EIO);
             ready_pipe = -1;
+            // Synthetic CPU-only stall; the isolated watchdog owns termination.
+            if (spin_cpu) {
+                volatile unsigned work = 0;
+                for (;;) { work = work + 1u; }
+            }
             do { n = read(release_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
             if (n != 1) return refuse(EIO);
         }
@@ -141,9 +147,9 @@ int main(int argc, char **argv) {
 // path, output path, or general-purpose decoder entrypoint.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
-    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release) {
+    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = false; }
     } clear;
     auto unexpected = [&]() -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -184,6 +190,7 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
         rejected = 0;
         ready_pipe = ready;
         release_pipe = release;
+        spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
         std::vector<unsigned char> bytes;
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
             decodeCorpus(root, kinds[kind], budget, bytes);
