@@ -102,6 +102,66 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         self.assertIn('if ! await_source_review; then\n  diagnose_missing_source_review\n  fail ', source)
         self.assertIn('tee "$out/document-window-diagnostic.txt"', source)
 
+    def first_failure(self, **inputs):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        parser = source.split("<<'PY_FIRST_FAILURE'\n", 1)[1].split("\nPY_FIRST_FAILURE\n", 1)[0]
+        with tempfile.TemporaryDirectory() as scratch:
+            for name, value in inputs.items():
+                (Path(scratch) / name).write_text(value)
+            result = subprocess.run([sys.executable, "-c", parser, scratch, "io.github.gamesbyian.chunks"],
+                                    capture_output=True, text=True, check=True)
+        self.assertNotIn("private-document-uri", result.stdout)
+        return dict(field.split("=", 1) for field in result.stdout.strip().split())
+
+    def test_first_failure_retains_only_allowlisted_chronological_categories(self):
+        observed = self.first_failure(**{
+            "ui-probe.status": "1",
+            "ui-probe.err": "ERROR: null root node returned private-document-uri",
+            "focused-window.txt": "mTopFocusedDisplayId=0",
+            "first-view-events.txt": (
+                "x wm_create_activity: [0,x,41,io.github.gamesbyian.chunks.test/.Sender,private-document-uri]\n"
+                "x wm_resume_activity: [0,x,42,io.github.gamesbyian.chunks/.MainActivity]\n"
+                "x wm_finish_activity: [0,x,1,io.github.gamesbyian.chunks.unrelated/.Activity]\n"
+                "x wm_finish_activity: [0,x,42,io.github.gamesbyian.chunks/.MainActivity]\n"
+                "x am_proc_died: [0,123,io.github.gamesbyian.chunks,private-document-uri]\n"
+                "x obscure_event: [io.github.gamesbyian.chunks,private-document-uri]\n"
+            ),
+            "first-view-crash.txt": "AndroidRuntime: Process: io.github.gamesbyian.chunks.test, PID: 89",
+        })
+        self.assertEqual("null-root", observed["uiautomator"])
+        self.assertEqual("default", observed["focused_display"])
+        self.assertEqual("1", observed["app_finishes"])
+        self.assertEqual("1", observed["app_process_deaths"])
+        self.assertEqual("not-observed", observed["app_crash"])
+        self.assertEqual("wm_create_activity:external-sender,wm_resume_activity:chunks,"
+                         "wm_finish_activity:chunks,am_proc_died:chunks", observed["recent"])
+
+    def test_first_failure_distinguishes_missing_buffers_and_transport(self):
+        observed = self.first_failure(**{
+            "ui-probe.status": "255",
+            "ui-probe.err": "adb: device offline",
+            "focused-window.txt": "mTopFocusedDisplayId=1",
+        })
+        self.assertEqual("transport", observed["uiautomator"])
+        self.assertEqual("non-default", observed["focused_display"])
+        self.assertEqual("unavailable", observed["events"])
+        self.assertEqual("unknown", observed["app_finishes"])
+        self.assertEqual("unknown", observed["app_crash"])
+        observed = self.first_failure(**{
+            "ui-probe.status": "124",
+            "first-view-crash.txt": "AndroidRuntime: Process: io.github.gamesbyian.chunks, PID: 89",
+        })
+        self.assertEqual("timeout", observed["uiautomator"])
+        self.assertEqual("observed", observed["app_crash"])
+
+    def test_first_failure_lifecycle_is_captured_before_focus_and_the_later_phase(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        receipt = source.index("CHUNKS_DOCUMENT_FIRST_FAILURE:")
+        self.assertLess(source.index("adb logcat -b events -d -t 1800"), receipt)
+        self.assertLess(source.index("adb logcat -b crash -d -t 300"), receipt)
+        self.assertLess(receipt, source.index('adb shell am task focus "$exact_task"', receipt))
+        self.assertIn('tee "$out/document-first-failure.txt"', source)
+
     def test_sender_retains_real_foreign_grant_and_bounded_task_flag(self):
         sender = (ROOT / "app/src/androidTest/java/io/github/gamesbyian/chunks/external/ExternalSourceSenderActivity.java").read_text()
         self.assertIn('Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION', sender)
