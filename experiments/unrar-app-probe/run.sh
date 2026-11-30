@@ -59,13 +59,13 @@ grep -Fx 'CHUNKS_UNRAR_WORKER: resident_growth_threshold_kib=32768 observed=true
 grep -Fx 'CHUNKS_UNRAR_WORKER: address_space_limit_readback=true small_mapping=true oversized_mapping_enomem=true worker_retired=true' "$tmp/result.txt"
 grep -Fx 'CHUNKS_UNRAR_WORKER: kernel_sigxcpu=true binder_death_before_wall=true' "$tmp/result.txt"
 for label in positive repeat; do
-  grep -Fx "CHUNKS_UNRAR_OUTPUT: $label member_digests=verified bytes=207050 manifest_rows=2 source_bytes=verified" "$tmp/result.txt"
+  grep -Fx "CHUNKS_UNRAR_OUTPUT: $label member_digests=verified bytes=207050 manifest_rows=2 manifest_reread=verified source_bytes=verified" "$tmp/result.txt"
 done
 for label in corrupt named read_write; do
   grep -Fx "CHUNKS_UNRAR_OUTPUT: $label refused source_bytes=verified" "$tmp/result.txt"
 done
 grep -Fx 'CHUNKS_UNRAR_OUTPUT: budget refused partial_bytes=205000 source_bytes=verified' "$tmp/result.txt"
-grep -Fx 'CHUNKS_UNRAR_OUTPUT: readback_corrupt readback_refused after_worker_success=true source_bytes=verified' "$tmp/result.txt"
+grep -Fx 'CHUNKS_UNRAR_OUTPUT: readback_corrupt readback_refused after_worker_success=true manifest_reread=refused source_bytes=verified' "$tmp/result.txt"
 grep -E 'CHUNKS_UNRAR_JNI: PASS app_uid=[1-9][0-9]{4,}' "$tmp/result.txt"
 grep -E '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$tmp/result.txt"
 if grep -E 'CHUNKS_UNRAR_JNI: FAIL|INSTRUMENTATION_FAILED|Process crashed' "$tmp/result.txt"; then exit 1; fi

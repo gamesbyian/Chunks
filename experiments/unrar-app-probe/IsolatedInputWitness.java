@@ -32,8 +32,12 @@ final class IsolatedInputWitness {
         if (!b) throw new AssertionError(message);
     }
     private static String digest(byte[] data) throws Exception {
+        return hex(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+
+    private static String hex(byte[] digest) {
         StringBuilder text = new StringBuilder();
-        for (byte b : MessageDigest.getInstance("SHA-256").digest(data))
+        for (byte b : digest)
             text.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
         return text.toString();
     }
@@ -303,8 +307,13 @@ final class IsolatedInputWitness {
             verifyDecodeSources(readers, inputs);
             if (control == StageCase.POSITIVE || control == StageCase.REPEAT || control == StageCase.READBACK_CORRUPT) {
                 require(staged.bytes == expectedSize && after.st_size == expectedSize, "exact stage length");
-                require("205000:vols/bigfile.txt\n2050:vols/smallfile.txt\n".equals(staged.manifest),
+                require(("205000:vols/bigfile.txt:" +
+                    WitnessInstrumentation.MEMBER1 + "\n2050:vols/smallfile.txt:" +
+                    WitnessInstrumentation.MEMBER2 + "\n").equals(staged.manifest),
                     "ordered member manifest did not match the independent fixture");
+                boolean stageMatches = matchesStagedManifest(independent, staged);
+                require(stageMatches == (control != StageCase.READBACK_CORRUPT),
+                    "reread member digest did not distinguish stage corruption");
                 byte[] bytes = new byte[expectedSize];
                 for (int offset = 0; offset < bytes.length;) {
                     int size = Os.pread(independent, bytes, offset, Math.min(32 * 1024, bytes.length - offset), offset);
@@ -316,11 +325,11 @@ final class IsolatedInputWitness {
                 } catch (AssertionError corrupt) {
                     if (control == StageCase.READBACK_CORRUPT &&
                             corrupt.getMessage().startsWith("corpus first member bytes;"))
-                        return "readback_refused after_worker_success=true";
+                        return "readback_refused after_worker_success=true manifest_reread=refused";
                     throw corrupt;
                 }
                 require(control != StageCase.READBACK_CORRUPT, "same-length stage corruption went undetected");
-                return "member_digests=verified bytes=207050 manifest_rows=2";
+                return "member_digests=verified bytes=207050 manifest_rows=2 manifest_reread=verified";
             }
             require(staged.bytes == 0 && staged.manifest == null, "refused stage reported success");
             if (invalidSink) require(after.st_size == 0, "invalid output was modified");
@@ -343,6 +352,30 @@ final class IsolatedInputWitness {
             this.bytes = bytes;
             this.manifest = manifest;
         }
+    }
+
+    private static boolean matchesStagedManifest(FileDescriptor stage, StageReceipt receipt) throws Exception {
+        String[] rows = receipt.manifest.split("\n", -1);
+        if (rows.length < 2 || rows.length > 33 || !rows[rows.length - 1].isEmpty()) return false;
+        byte[] buffer = new byte[32 * 1024];
+        int offset = 0;
+        for (int row = 0; row < rows.length - 1; row++) {
+            String[] fields = rows[row].split(":", -1);
+            if (fields.length != 3 || !fields[0].matches("0|[1-9][0-9]{0,8}") ||
+                !fields[2].matches("[a-f0-9]{64}")) return false;
+            int remaining = Integer.parseInt(fields[0]);
+            if (remaining > receipt.bytes - offset) return false;
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            while (remaining > 0) {
+                int size = Os.pread(stage, buffer, 0, Math.min(buffer.length, remaining), offset);
+                if (size <= 0) return false;
+                digest.update(buffer, 0, size);
+                offset += size;
+                remaining -= size;
+            }
+            if (!hex(digest.digest()).equals(fields[2])) return false;
+        }
+        return offset == receipt.bytes && Os.pread(stage, buffer, 0, 1, offset) == 0;
     }
 
     private static StageReceipt requestStagedOutput(IBinder service, int expectedPid, byte[][] inputs,
