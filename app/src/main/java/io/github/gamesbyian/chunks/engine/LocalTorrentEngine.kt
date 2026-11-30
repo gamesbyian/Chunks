@@ -1516,6 +1516,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }.toList()
     }
 
+    /** Explicit metadata search: refuse oversized native vectors before reading
+     * priorities or progress. Padding is bounded too; never return a prefix. */
+    @Synchronized
+    internal fun readSearchFiles(infoHash: String, maxFiles: Int): List<LocalTransferFile>? {
+        require(maxFiles in 1..10_000)
+        val key = normal(infoHash)
+        return synchronized(handles) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return@synchronized null
+            val layout = readNativeFilePriorities(key, handle, maxFiles, searchBudget = true)
+                ?: return@synchronized null
+            val progress = handle.fileProgress()
+            if (progress.size != layout.values.size) return@synchronized null
+            val rows = layout.files.map { file ->
+                val done = progress[file.index]
+                if (file.sizeBytes < 0 || done !in 0..file.sizeBytes || file.priority !in 0..7)
+                    return@synchronized null
+                file.copy(doneBytes = done)
+            }
+            val after = handle.torrentFile()?.takeIf { it.isValid } ?: return@synchronized null
+            if (handles[key] !== handle || !handle.isValid || identity(after) != key ||
+                after.files().numFiles() != layout.values.size) null else rows
+        }
+    }
+
     private data class NativeFilePriorities(
         val files: List<LocalTransferFile>,
         val values: Array<Priority>
@@ -1615,15 +1639,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun readNativeFilePriorities(
-        key: String, handle: TorrentHandle, maxFiles: Int
+        key: String, handle: TorrentHandle, maxFiles: Int, searchBudget: Boolean = false
     ): NativeFilePriorities? {
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         if (identity(info) != key) return null
         val storage = info.files()
         val count = storage.numFiles()
         // Bound the native vector before retrieving it, including padding.
+        if (searchBudget && count > maxFiles * 2)
+            throw io.github.gamesbyian.chunks.rpc.FileSearchLimitReached()
         if (count !in 1..(maxFiles * 2)) return null
         val content = (0 until count).filterNot(storage::padFileAt)
+        if (searchBudget && content.size > maxFiles)
+            throw io.github.gamesbyian.chunks.rpc.FileSearchLimitReached()
         if (content.size !in 1..maxFiles) return null
         val priorities = handle.filePriorities()
         if (priorities.size != count || !handle.isValid) return null

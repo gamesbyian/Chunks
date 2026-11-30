@@ -101,6 +101,19 @@ class LocalTorrentEngineInstrumentedTest {
         val seeder = engine()
         val seed = (seeder.addStopped(torrent, requireNotNull(seedRoot.parentFile)) as LocalAddResult.AddedStopped).status
         assertTrue(seed.stopped)
+        // Exact real metadata, including a refusal before obtaining an oversized
+        // native vector. Ordinary file observation is unchanged.
+        val search = requireNotNull(seeder.readSearchFiles(seed.infoHash, 2))
+        assertEquals(setOf("payload.bin", "readme.txt"), search.map { it.path.substringAfterLast('/') }.toSet())
+        assertEquals(2, search.size)
+        try {
+            seeder.readSearchFiles(seed.infoHash, 1)
+            fail("A real two-file roster must exceed a one-file search budget")
+        } catch (_: io.github.gamesbyian.chunks.rpc.FileSearchLimitReached) {
+            assertEquals(search.map { it.index to it.path }, requireNotNull(seeder.readSearchFiles(seed.infoHash, 2))
+                .map { it.index to it.path })
+        }
+        assertEquals(null, seeder.readSearchFiles("a".repeat(40), 2))
         assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed.infoHash).outcome)
         waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
 

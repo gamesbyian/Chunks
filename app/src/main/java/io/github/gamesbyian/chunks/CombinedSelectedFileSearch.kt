@@ -8,7 +8,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,10 +84,10 @@ internal fun CombinedSelectedFileSearch(
             if (!currentSource || !v1) null else when {
                 env == EnvironmentSnapshots.LOCAL && localAllowed && localEngine != null -> {
                     { withContext(Dispatchers.IO) {
-                        ClientOperations(LocalTorrentClient(
+                        LocalTorrentClient(
                             engine = { localEngine.takeIf { LocalEngineHolder.current() === it } },
                             places = LocalClientPlaces.forApp(app)
-                        )).files(exact.infoHash)
+                        ).searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
                     } }
                 }
                 env == serverId && serverAllowed && remote != null &&
