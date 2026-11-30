@@ -19,10 +19,9 @@ public final class IsolatedInputService extends Service {
     static final int CHECK = IBinder.FIRST_CALL_TRANSACTION;
     static final int DECODE = CHECK + 1;
     static final int CANCEL = DECODE + 1;
-    static final int STALL_FOR_TIMEOUT = 1, STALL_FOR_CANCEL = 2, STALL_FOR_CPU = 3;
+    static final int STALL_FOR_TIMEOUT = 1, STALL_FOR_CANCEL = 2;
     private static final long DECODE_TIMEOUT_MS = 15_000, STALL_TIMEOUT_MS = 4_000;
-    private static final long CPU_BUDGET_MS = 5_000, STALL_CPU_BUDGET_MS = 1_000;
-    private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release, int mode);
+    private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release);
     private final WorkerDeadline watchdog = new WorkerDeadline();
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
@@ -200,7 +199,7 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
-            if (mode < 0 || mode > STALL_FOR_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
+            if (mode < 0 || mode > STALL_FOR_CANCEL || (mode != 0 && (kind != 0 || budget != 1048)) ||
                 kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
                 (budget != (kind == 0 ? 1048 : 207050) &&
                  budget != (kind == 0 ? 1047 : 207049)))
@@ -242,22 +241,9 @@ public final class IsolatedInputService extends Service {
                 fds[i] = pins[i].getFd();
             }
             if (data.dataAvail() != 0) throw new IOException("trailing request");
-            final java.io.FileDescriptor cpuSignal = mode == STALL_FOR_CPU ? ready.getFileDescriptor() : null;
-            // Synthetic only: the separate byte proves the watchdog sampled
-            // the CPU threshold before termination, not just Binder death.
-            Runnable signalCpuLimit = cpuSignal == null ? null : () -> {
-                try {
-                    if (Os.write(cpuSignal, new byte[]{2}, 0, 1) != 1)
-                        throw new IOException("short CPU witness");
-                } catch (Exception failure) {
-                    throw new IllegalStateException("CPU witness failed", failure);
-                }
-            };
-            if (!watchdog.limitCpu(attempt, mode == STALL_FOR_CPU ? STALL_CPU_BUDGET_MS : CPU_BUDGET_MS,
-                    signalCpuLimit)) throw new IOException("CPU watchdog admission");
             System.loadLibrary("chunks_unrar_fd_probe");
             byte[] bytes = decodeRoster(kind, budget, fds,
-                ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd(), mode);
+                ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd());
             if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
                 throw new IOException("output bound");
             reply.writeNoException();
