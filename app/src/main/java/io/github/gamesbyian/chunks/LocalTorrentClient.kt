@@ -99,6 +99,17 @@ internal class LocalTorrentClient(
         files.map(::fileOf)
     }
 
+    internal suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> = withContext(io) {
+        val exact = ClientHashes.requireHash(hash)
+        val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
+        val status = running.status(exact) ?: throw IOException("Transfer is not in this client")
+        if (!status.metadataKnown) return@withContext emptyList()
+        val files = running.readSearchFiles(exact, maxFiles)
+            ?: throw IOException("This transfer's file roster could not be confirmed")
+        if (engine() !== running) throw IOException("Local engine changed during file search")
+        files.map(::fileOf)
+    }
+
     override suspend fun add(request: ClientAddRequest) {
         val hash = request.source.infoHash
         if (request.hasFileChoices) {
