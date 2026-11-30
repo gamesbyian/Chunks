@@ -46,6 +46,7 @@ internal class DelugeClient(
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
     override suspend fun files(hash: String) = routed { core.files(hash) }
+    override suspend fun searchFiles(hash: String, maxFiles: Int) = routed { core.searchFiles(hash, maxFiles) }
     override suspend fun add(request: ClientAddRequest) = routed { core.add(request) }
     override suspend fun setStarted(hash: String, started: Boolean) = routed { core.setStarted(hash, started) }
     override suspend fun remove(hash: String, deleteData: Boolean) = routed { core.remove(hash, deleteData) }
@@ -131,16 +132,24 @@ internal class DelugeClientCore(
         return exactProtocolRow(status(JSONObject().put("id", JSONArray().put(exact))), exact) { it.hash }
     }
 
-    override suspend fun files(hash: String): List<ClientFile> {
+    override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
+
+    override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
+        require(maxFiles in 1..10_000)
+        return readFiles(hash, maxFiles)
+    }
+
+    private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
         val exact = ClientHashes.requireHash(hash)
         connect()
         val row = call("core.get_torrent_status", JSONArray().put(exact)
-            .put(JSONArray(listOf("files", "file_priorities", "file_progress")))) as? JSONObject
+            .put(JSONArray(listOf("files", "file_priorities", "file_progress"))), searchBounded = maxFiles != null) as? JSONObject
             ?: throw IOException("Deluge file list unavailable")
         val files = row.optJSONArray("files") ?: throw ClientRefusedException("Deluge does not know this transfer")
         if (files.length() == 0) return emptyList()
         val priorities = row.optJSONArray("file_priorities") ?: JSONArray()
         if (priorities.length() != files.length()) throw IOException("Inconsistent Deluge file priorities")
+        if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
         val progress = row.optJSONArray("file_progress")?.takeIf { it.length() == files.length() }
         return exactIndexedFiles(files).map { (index, file) ->
             val size = file.exactFileInteger("size")?.takeIf { it >= 0 }
@@ -424,11 +433,11 @@ internal class DelugeClientCore(
     }
 
     private suspend fun call(
-        method: String, params: JSONArray, mutating: Boolean = false, beforeWrite: () -> Unit = {}
-    ): Any? = routing.bracket(daemonHostId) { callBracketed(method, params, mutating, beforeWrite) }
+        method: String, params: JSONArray, mutating: Boolean = false, searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
+    ): Any? = routing.bracket(daemonHostId) { callBracketed(method, params, mutating, beforeWrite, searchBounded) }
 
     private suspend fun callBracketed(
-        method: String, params: JSONArray, mutating: Boolean, beforeWrite: () -> Unit
+        method: String, params: JSONArray, mutating: Boolean, beforeWrite: () -> Unit, searchBounded: Boolean
     ): Any? =
         withContext(Dispatchers.IO) {
             var relogged = false
@@ -443,8 +452,12 @@ internal class DelugeClientCore(
                 beforeWrite()
                 routing.step(method, "sent")
                 val response = try {
-                    wire.exchange(DelugeReadOnlyRpc.Request(endpoint, body, session))
-                } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                    wire.exchange(DelugeReadOnlyRpc.Request(endpoint, body, session, searchBounded))
+                } catch (e: CancellationException) { throw e } catch (limit: FileSearchLimitReached) {
+                    if (searchBounded && !mutating) throw limit
+                    if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
+                    throw IOException("Deluge RPC transport failed")
+                } catch (_: Exception) {
                     if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
                     throw IOException("Deluge RPC transport failed")
                 }
@@ -453,6 +466,8 @@ internal class DelugeClientCore(
                     if (mutating && response.status >= 500) throw ClientWriteUncertainException("Deluge client returned an HTTP server error")
                     throw ClientRefusedException("Deluge HTTP ${response.status}")
                 }
+                if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > DelugeReadOnlyRpc.MAX_BODY)
+                    throw FileSearchLimitReached()
                 val fullInventory = method == "core.get_torrents_status" &&
                     params.optJSONObject(0)?.has("id") != true
                 val capObservation = !mutating && method == "core.get_torrents_status" &&
