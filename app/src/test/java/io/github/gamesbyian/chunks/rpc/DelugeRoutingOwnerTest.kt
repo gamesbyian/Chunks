@@ -173,15 +173,21 @@ class DelugeRoutingOwnerTest {
         DelugeRoutingOwner.referenceFactory = { owner -> java.lang.ref.WeakReference(owner).also { created += it } }
         try {
             val held = DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/held/json"))
-            repeat(300) { DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/p$it/json")) }
+            // Keep every owner strongly reachable until the explicit simulated collection.
+            // Otherwise the real GC may purge entries before the 301-owner assertion.
+            val abandoned = (0 until 300).map { DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/p$it/json")) }
             // Structural property: while a strong reference exists every lookup returns the same lock.
             assertSame(held, DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/held/json")))
             assertEquals(301, DelugeRoutingOwner.registrySize())
             // Simulate the collector clearing every abandoned owner (the held one keeps its strong reference).
-            created.filter { it.get() !== held }.forEach { it.clear() }
+            assertEquals(300, abandoned.size)
+            abandoned.forEach { owner ->
+                created.single { it.get() === owner }.clear()
+            }
             assertEquals(1, DelugeRoutingOwner.registrySize())
-            DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/new/json")) // insertion purges the dead entries
+            val fresh = DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/new/json")) // insertion purges the dead entries
             assertEquals(2, DelugeRoutingOwner.registrySize())
+            assertSame(fresh, DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/new/json")))
             assertSame(held, DelugeRoutingOwner.forEndpoint(URI("http://127.0.0.1:1/held/json")))
             assertEquals(1, withTimeout(5_000) { held.bracket("a") { 1 } })
         } finally { DelugeRoutingOwner.clearForTest() }
