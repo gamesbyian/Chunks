@@ -66,6 +66,14 @@ for label in corrupt named read_write; do
 done
 grep -Fx 'CHUNKS_UNRAR_OUTPUT: budget refused partial_bytes=205000 source_bytes=verified' "$tmp/result.txt"
 grep -Fx 'CHUNKS_UNRAR_OUTPUT: readback_corrupt readback_refused after_worker_success=true manifest_reread=refused source_bytes=verified' "$tmp/result.txt"
+for label in positive repeat; do
+  grep -Fx "CHUNKS_UNRAR_COMPRESSED4_OUTPUT: $label member_digests=verified bytes=115328 manifest_rows=9 manifest_reread=verified source_bytes=verified" "$tmp/result.txt"
+done
+for label in corrupt named read_write missing_last reversed mixed; do
+  grep -Fx "CHUNKS_UNRAR_COMPRESSED4_OUTPUT: $label refused source_bytes=verified" "$tmp/result.txt"
+done
+grep -Fx 'CHUNKS_UNRAR_COMPRESSED4_OUTPUT: budget refused partial_bytes=95872 source_bytes=verified' "$tmp/result.txt"
+grep -Fx 'CHUNKS_UNRAR_COMPRESSED4_OUTPUT: readback_corrupt readback_refused after_worker_success=true manifest_reread=refused source_bytes=verified' "$tmp/result.txt"
 grep -E 'CHUNKS_UNRAR_JNI: PASS app_uid=[1-9][0-9]{4,}' "$tmp/result.txt"
 grep -E '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$tmp/result.txt"
 if grep -E 'CHUNKS_UNRAR_JNI: FAIL|INSTRUMENTATION_FAILED|Process crashed' "$tmp/result.txt"; then exit 1; fi

@@ -132,17 +132,23 @@ static int decodeFixture(const std::string &directory, size_t limit,
     return 0;
 }
 
-// Independently generated upstream regression corpus: exact named members
-// and volume transitions, two stored members, no arbitrary archive API.
-// The original compressed fixture and installed JNI tests stay mandatory.
+static const size_t compressed4OutputBytes = 115328;
+static const std::vector<std::string> compressed4Volumes = {
+    "test-documents.part1.rar", "test-documents.part2.rar", "test-documents.part3.rar"
+};
+
+// Independently generated upstream regression corpus, exact volume transitions
+// and output limits. The original fixed fixtures remain mandatory.
 static int decodeCorpus(const std::string &root, const std::string &kind,
                         size_t limit, std::vector<unsigned char> &decoded,
                         WriteDecoded output = nullptr, void *outputContext = nullptr,
                         std::string *manifest = nullptr) {
     const bool legacy = kind == "legacy4";
-    if (!legacy && kind != "modern4" && kind != "modern5") return 2;
-    if (limit != 207050 && limit != 207049) return 2;
-    std::vector<std::string> names = legacy ?
+    const bool compressed4 = kind == "compressed4";
+    if (!legacy && kind != "modern4" && kind != "modern5" && (!compressed4 || !manifest)) return 2;
+    const size_t expectedBytes = compressed4 ? compressed4OutputBytes : 207050;
+    if (limit != expectedBytes && limit != expectedBytes - 1) return 2;
+    const std::vector<std::string> names = compressed4 ? compressed4Volumes : legacy ?
         std::vector<std::string>{"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"} :
         (kind == "modern4" ?
             std::vector<std::string>{"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"} :
@@ -216,7 +222,7 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
         }
         w.limit = limit;
     }
-    if (count == 0 || (!manifest && count != 2) || w.refused ||
+    if (count == 0 || (!manifest && count != 2) || w.written != expectedBytes || w.refused ||
         w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
         return finish(3);
     if (finish(0) != 0) return 3;
@@ -229,7 +235,8 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4 && argc != 5) return 2;
     const bool withManifest = argc == 5;
-    if (withManifest && (std::string(argv[3]) != "modern5" || std::string(argv[4]) != "--manifest"))
+    if (withManifest && ((std::string(argv[3]) != "modern5" && std::string(argv[3]) != "compressed4") ||
+                        std::string(argv[4]) != "--manifest"))
         return 2;
 #ifdef __ANDROID__
     // Android shell subprocess only. Scudo reserves large virtual regions,
@@ -243,7 +250,8 @@ int main(int argc, char **argv) {
 #endif
     const std::string limitText = argv[2];
     if (argc == 3 && limitText != "1048" && limitText != "1047") return 2;
-    if (argc >= 4 && limitText != "207050" && limitText != "207049") return 2;
+    if (argc >= 4 && limitText != "207050" && limitText != "207049" &&
+        (!withManifest || (limitText != "115328" && limitText != "115327"))) return 2;
     std::vector<unsigned char> bytes;
     const size_t limit = static_cast<size_t>(std::stoul(limitText));
     std::string manifest;

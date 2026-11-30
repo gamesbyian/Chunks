@@ -26,7 +26,7 @@ public final class IsolatedInputService extends Service {
     private static final long CPU_BUDGET_MS = 5_000, STALL_CPU_BUDGET_MS = 1_000;
     static final long STALL_RESIDENT_GROWTH_KIB = 32 * 1024;
     private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release, int mode);
-    private static native String decodeStage(int budget, int[] fds, int outputFd);
+    private static native String decodeStage(int kind, int budget, int[] fds, int outputFd);
     private final WorkerDeadline watchdog = new WorkerDeadline();
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
@@ -204,11 +204,12 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
-            if (toStage && (kind != 3 || mode != 0)) throw new IOException("stage fixture");
+            int expectedBytes = kind == 0 ? 1048 : kind == 4 ? 115328 : 207050;
+            if ((toStage && ((kind != 3 && kind != 4) || mode != 0)) || (!toStage && kind == 4))
+                throw new IOException("stage fixture");
             if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
-                kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
-                (budget != (kind == 0 ? 1048 : 207050) &&
-                 budget != (kind == 0 ? 1047 : 207049)))
+                kind < 0 || kind > 4 || count != (kind == 0 ? 2 : 3) ||
+                (budget != expectedBytes && budget != expectedBytes - 1))
                 throw new IOException("request");
             admitted = watchdog.begin(attempt, mode == STALL_FOR_TIMEOUT ? STALL_TIMEOUT_MS : DECODE_TIMEOUT_MS);
             if (!admitted) {
@@ -277,17 +278,17 @@ public final class IsolatedInputService extends Service {
             String manifest = null;
             byte[] bytes = null;
             if (toStage) {
-                manifest = decodeStage(budget, fds, stage.getFd());
+                manifest = decodeStage(kind, budget, fds, stage.getFd());
                 if (manifest != null) {
                     long size = Os.fstat(stage.getFileDescriptor()).st_size;
-                    if (manifest.isEmpty() || manifest.length() > 4096 || size != 207050 || size > budget)
+                    if (manifest.isEmpty() || manifest.length() > 4096 || size != expectedBytes || size > budget)
                         throw new IOException("stage output bound");
                     stageBytes = (int) size;
                 }
             } else {
                 bytes = decodeRoster(kind, budget, fds,
                     ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd(), mode);
-                if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
+                if (bytes != null && (bytes.length != expectedBytes || bytes.length > budget))
                     throw new IOException("output bound");
             }
             reply.writeNoException();
