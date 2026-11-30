@@ -84,7 +84,8 @@ def main(root, program):
                         [str(program.resolve()), str(directory), str(budget), kind, "--manifest"],
                         cwd=directory, capture_output=True, timeout=20, preexec_fn=limits)
                     if label == "positive":
-                        wanted = b"205000:vols/bigfile.txt\n2050:vols/smallfile.txt\n"
+                        wanted = (f"205000:vols/bigfile.txt:{SHA[0]}\n"
+                                  f"2050:vols/smallfile.txt:{SHA[1]}\n").encode("ascii")
                         if manifest.returncode != 0 or manifest.stdout != b"".join(EXPECTED) or manifest.stderr != wanted:
                             raise RuntimeError("header-derived manifest did not match independent fixture")
                     elif manifest.returncode != 3 or manifest.stdout or manifest.stderr:
