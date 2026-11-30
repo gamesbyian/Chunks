@@ -24,7 +24,11 @@ def limits():
 
 
 def adb(*args, timeout=20, check=True):
-    return subprocess.run(["adb", *args], capture_output=True, timeout=timeout, check=check)
+    try:
+        return subprocess.run(["adb", *args], capture_output=True, timeout=timeout, check=check)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failure:
+        failure.add_note(f"ADB stderr (first 1000 bytes): {(failure.stderr or b'')[:1000]!r}")
+        raise
 
 
 def shell(*args, check=True, timeout=20):
@@ -32,10 +36,25 @@ def shell(*args, check=True, timeout=20):
     return adb("shell", "-T", shlex.join(args), check=check, timeout=timeout)
 
 
-def run_android(program, directory, budget, expected_files):
+def android_failure_snapshot():
+    # Sample before cleanup and emulator-runner teardown. Never wait for a device
+    # to come back or use a successful diagnostic as a substitute for readback.
+    for args in (("get-state",), ("shell", "-T", "getprop sys.boot_completed"),
+                 ("logcat", "-b", "crash", "-d", "-t", "40")):
+        try:
+            result = adb(*args, timeout=3, check=False)
+            print(f"CHUNKS_UNRAR_ADB: {args!r} exit={result.returncode} "
+                  f"stdout={result.stdout[:4000]!r} stderr={result.stderr[:1000]!r}", flush=True)
+        except (OSError, subprocess.TimeoutExpired) as failure:
+            print(f"CHUNKS_UNRAR_ADB: {args!r} {failure} "
+                  f"stderr={getattr(failure, 'stderr', b'') or b''!r}", flush=True)
+
+
+def run_android(program, directory, budget, expected_files, label):
     remote = shell("mktemp", "-d", "/data/local/tmp/chunks-unrar-XXXXXXXX").stdout.decode("ascii").strip()
     if not re.fullmatch(r"/data/local/tmp/chunks-unrar-[A-Za-z0-9]{8}", remote):
         raise RuntimeError("unexpected disposable remote root")
+    failure = None
     try:
         executable = remote + "/witness"
         adb("push", str(program.resolve()), executable)
@@ -49,15 +68,32 @@ def run_android(program, directory, budget, expected_files):
         if hashlib.sha256(binary).digest() != hashlib.sha256(program.read_bytes()).digest():
             raise RuntimeError("staged Android executable differs")
         result = shell(executable, remote, str(budget), check=False, timeout=22)
+        if result.returncode not in (0, 3):
+            raise RuntimeError(f"unexpected decoder exit {result.returncode}; "
+                               f"stderr={result.stderr[:1000]!r}")
         if sorted(shell("ls", "-1A", remote).stdout.decode("ascii").splitlines()) != expected:
             raise RuntimeError("decoder produced unexpected Android files")
         if shell("cat", executable).stdout != binary or any(
                 shell("cat", remote + "/" + name).stdout != data for name, data in expected_files.items()):
             raise RuntimeError("decoder modified staged Android inputs")
         return result
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        failure = error
+        failure.add_note(f"Android shell witness case: {label}")
+        android_failure_snapshot()
+        raise
     finally:
         # Only the verified mktemp root, never a caller-supplied path.
-        shell("rm", "-rf", remote)
+        try:
+            shell("rm", "-rf", remote)
+        except (OSError, subprocess.SubprocessError) as cleanup:
+            if failure is None:
+                cleanup.add_note(f"Android shell witness case: {label}; cleanup failed")
+                android_failure_snapshot()
+                raise
+            failure.add_note(f"Android shell cleanup also failed: {cleanup}")
+            for note in getattr(cleanup, "__notes__", ()):
+                failure.add_note(note)
 
 
 def main(root, program, android=False):
@@ -81,7 +117,7 @@ def main(root, program, android=False):
             expected_files = {f"Verified.part{i}.rar": v for i, v in enumerate(inputs, 1)}
             for name, data in expected_files.items():
                 (directory / name).write_bytes(data)
-            result = (run_android(program, directory, budget, expected_files) if android else
+            result = (run_android(program, directory, budget, expected_files, label) if android else
                       subprocess.run([str(program.resolve()), str(directory), str(budget)],
                                      cwd=directory, capture_output=True, timeout=20,
                                      preexec_fn=limits))
