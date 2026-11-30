@@ -99,7 +99,7 @@ internal class LocalTorrentClient(
         files.map(::fileOf)
     }
 
-    internal suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> = withContext(io) {
+    override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
         val status = running.status(exact) ?: throw IOException("Transfer is not in this client")

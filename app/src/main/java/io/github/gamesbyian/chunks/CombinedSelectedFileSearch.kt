@@ -97,7 +97,7 @@ internal fun CombinedSelectedFileSearch(
                     } }
                 }
                 profile != null && profile.operations != null && env in protocolAllowed -> {
-                    { withContext(Dispatchers.IO) { requireNotNull(profile.operations).invoke().files(exact.infoHash) } }
+                    { withContext(Dispatchers.IO) { requireNotNull(profile.operations).invoke().client.searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER) } }
                 }
                 else -> null
             }

@@ -34,6 +34,12 @@ internal interface TorrentClient {
 
     suspend fun files(hash: String): List<ClientFile>
 
+    /** Search-only observation; adapters may enforce stricter native/wire admission. */
+    suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
+        require(maxFiles in 1..10_000)
+        return files(hash).also { if (it.size > maxFiles) throw FileSearchLimitReached() }
+    }
+
     suspend fun add(request: ClientAddRequest)
     suspend fun setStarted(hash: String, started: Boolean)
     /** True only if a normal data-removal return includes independent exact-payload absence proof. */

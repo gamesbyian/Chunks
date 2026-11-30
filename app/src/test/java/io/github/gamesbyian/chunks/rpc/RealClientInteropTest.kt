@@ -166,7 +166,7 @@ class RealClientInteropTest {
         assertEquals(listOf("a.bin", "b.bin"), files.sortedBy { it.index }.map { it.path.substringAfterLast('/') })
         assertEquals(fx.files.values.map { it.size.toLong() }, files.sortedBy { it.index }.map { it.sizeBytes })
         stage("files=2")
-        if (disposableLoopback && client is RTorrentClientAdapter) {
+        if (disposableLoopback && (client is RTorrentClientAdapter || client is QBittorrentClient)) {
             assertEquals(files, client.searchFiles(hash, maxFiles = 2))
             try {
                 client.searchFiles(hash, maxFiles = 1)

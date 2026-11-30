@@ -83,13 +83,21 @@ internal class QBittorrentClient(
         return exactProtocolRow(info(exact), exact) { it.hash }
     }
 
-    override suspend fun files(hash: String): List<ClientFile> {
+    override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
+
+    override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
+        require(maxFiles in 1..10_000)
+        return readFiles(hash, maxFiles)
+    }
+
+    private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
         val exact = ClientHashes.requireHash(hash)
-        val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$exact")) } catch (e: CancellationException) {
+        val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$exact", searchBounded = maxFiles != null)) } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
             throw e
         } catch (_: Exception) { throw IOException("Invalid qBittorrent file list") }
+        if (maxFiles != null && rows.length() > maxFiles) throw FileSearchLimitReached()
         return exactIndexedFiles(rows).map { (index, row) ->
             val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
                 ?: throw IOException("Invalid qBittorrent file length")
@@ -312,7 +320,8 @@ internal class QBittorrentClient(
 
     private suspend fun request(
         method: String, path: String, body: ByteArray? = null,
-        contentType: String = "application/x-www-form-urlencoded", mutating: Boolean = false, beforeWrite: () -> Unit = {}
+        contentType: String = "application/x-www-form-urlencoded", mutating: Boolean = false,
+        searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         var relogged = false
         while (true) {
@@ -321,15 +330,23 @@ internal class QBittorrentClient(
             beforeWrite()
             val response = try {
                 wire.exchange(QBittorrentReadOnlyRpc.Request(
-                    URI(webRoot.toString() + "api/v2/" + path), method, body, origin, session, contentType))
+                    URI(webRoot.toString() + "api/v2/" + path), method, body, origin, session, contentType, searchBounded))
             } catch (e: CancellationException) {
                 throw e
+            } catch (limit: FileSearchLimitReached) {
+                if (searchBounded && !mutating) throw limit
+                if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
+                throw IOException("qBittorrent connection or response failed")
             } catch (_: Exception) {
                 if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
                 throw IOException("qBittorrent connection or response failed")
             }
             when (response.status) {
-                200, 204 -> return@withContext response.body
+                200, 204 -> {
+                    if (searchBounded && (response.raw?.size ?: response.body.toByteArray(Charsets.UTF_8).size) > QBittorrentReadOnlyRpc.MAX_BODY)
+                        throw FileSearchLimitReached()
+                    return@withContext response.body
+                }
                 403 -> {
                     // Unauthenticated: rejected before the handler ran.
                     cookie = null
