@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Process
 import android.provider.DocumentsContract
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -194,6 +195,35 @@ class RTorrentInstalledAddResponseFaultTest {
                 .none { it.name.startsWith("$hash-") })
     }
 
+    private fun submitFailureUiFacts(): String {
+        val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
+        val actions = rule.onAllNodes(submit, useUnmergedTree = true).fetchSemanticsNodes().size
+        val enabledActions = rule.onAllNodes(submit and isEnabled(), useUnmergedTree = true)
+            .fetchSemanticsNodes().size
+        val status = hasTestTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS)
+        val receipts = rule.onAllNodes(status, useUnmergedTree = true).fetchSemanticsNodes()
+        val state = receipts.singleOrNull()?.config?.let {
+            val property = SemanticsProperties.StateDescription
+            if (property in it) it[property] else null
+        }
+        val receipt = when (state) {
+            "Not added" -> "known_no_write"
+            "Adding" -> "adding"
+            "Added, checking" -> "checking"
+            "Add unverified" -> "unconfirmed"
+            "Present, origin unverified" -> "present_unattributed"
+            "Start unverified" -> "start_unconfirmed"
+            "Verified" -> "verified"
+            else -> "unobserved"
+        }
+        fun reasonVisible(prefix: String) = rule.onAllNodes(hasAnyAncestor(status) and hasText(prefix, substring = true),
+            useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val authorizationRefused = reasonVisible("Add could not be authorized for this exact remote client.")
+        val busy = reasonVisible("Another Add to this exact remote client is still settling.")
+        return "submit_nodes=$actions enabled_submit_nodes=$enabledActions receipt_nodes=${receipts.size} receipt=$receipt " +
+            "authorization_refused=$authorizationRefused client_busy=$busy"
+    }
+
     @Test fun stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost() {
         requireDisposableRunner()
         val exactScope = EnvironmentSnapshots.serverId(appUrl, credentials.username).value
@@ -243,8 +273,10 @@ class RTorrentInstalledAddResponseFaultTest {
                             else -> "exact_stopped"
                         }
                     } catch (_: Exception) { "unavailable" }
-                    stage("add-fault-$fault-registration-timeout $relay session=$session main=$main")
-                    throw AssertionError("Exact stopped registration did not appear: $relay session=$session main=$main", failure)
+                    // Fixed classifications and counts only. This read must not replace the first failure.
+                    val ui = try { submitFailureUiFacts() } catch (_: Exception) { "ui=unavailable" }
+                    stage("add-fault-$fault-registration-timeout $relay session=$session main=$main $ui")
+                    throw AssertionError("Exact stopped registration did not appear: $relay session=$session main=$main $ui", failure)
                 }
                 stage("add-fault-$fault-exact-stopped-registration-observed")
                 val hideFromMain = fault == "timeout"
