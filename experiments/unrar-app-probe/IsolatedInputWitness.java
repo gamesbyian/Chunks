@@ -38,25 +38,50 @@ final class IsolatedInputWitness {
         return text.toString();
     }
 
+    // Own exactly one binding per worker generation. Rebinding explicitly
+    // after observed death avoids depending on Android's crash-restart backoff
+    // or a callback queued for a previous ServiceConnection.
+    private static final class WorkerBinding implements AutoCloseable {
+        private final Context context;
+        private final ArrayBlockingQueue<IBinder> ready = new ArrayBlockingQueue<>(1);
+        private final ServiceConnection connection = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+                ready.offer(binder);
+            }
+            @Override public void onServiceDisconnected(ComponentName name) {}
+        };
+        private boolean bound;
+
+        WorkerBinding(Context context) { this.context = context; }
+
+        IBinder connect() throws Exception {
+            require(!bound, "worker binding already owned");
+            bound = context.bindService(new Intent(context, IsolatedInputService.class),
+                    connection, Context.BIND_AUTO_CREATE);
+            require(bound, "isolated service bind refused");
+            IBinder service = ready.poll(15, TimeUnit.SECONDS);
+            require(service != null && service.isBinderAlive(), "isolated service bind timeout or dead Binder");
+            return service;
+        }
+
+        @Override public void close() {
+            if (bound) {
+                bound = false;
+                context.unbindService(connection);
+            }
+        }
+    }
+
     static void run(Context context, byte[] fixture, StringBuilder receipt) throws Exception {
         File sentinel = Files.createTempFile(context.getCacheDir().toPath(), "isolation-", ".bin").toFile();
         Files.write(sentinel.toPath(), new byte[]{12, 34, 56});
         final byte[] sentinelBefore = new byte[]{12, 34, 56};
         final StructStat sentinelIdentity = Os.lstat(sentinel.getAbsolutePath());
         verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
-        ArrayBlockingQueue<IBinder> ready = new ArrayBlockingQueue<>(1);
-        ServiceConnection connection = new ServiceConnection() {
-            @Override public void onServiceConnected(ComponentName name, IBinder binder) { ready.offer(binder); }
-            @Override public void onServiceDisconnected(ComponentName name) {}
-        };
-        boolean bound = false;
+        WorkerBinding binding = new WorkerBinding(context);
         FileDescriptor writer = null, reader = null;
         try {
-            bound = context.bindService(new Intent(context, IsolatedInputService.class),
-                    connection, Context.BIND_AUTO_CREATE);
-            require(bound, "isolated service bind refused");
-            IBinder service = ready.poll(15, TimeUnit.SECONDS);
-            require(service != null, "isolated service bind timeout");
+            IBinder service = binding.connect();
             // The previous run proved this transport works. Now require the
             // full positive/negative contract on this exact carrier.
             writer = Os.open(context.getCacheDir().getAbsolutePath(),
@@ -89,13 +114,15 @@ final class IsolatedInputWitness {
             receipt.append("CHUNKS_UNRAR_ISOLATED: PASS\n");
             int pid = decodeCampaign(context, service, receipt);
             byte[][] compressed = {fixture, WitnessInstrumentation.asset(context, 1)};
-            for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL}) {
-                String label = mode == IsolatedInputService.STALL_FOR_TIMEOUT ? "timeout" : "cancel";
+            for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL, IsolatedInputService.STALL_FOR_CPU}) {
+                String label = mode == IsolatedInputService.STALL_FOR_TIMEOUT ? "timeout" :
+                    mode == IsolatedInputService.STALL_FOR_CANCEL ? "cancel" : "cpu";
                 decodeCase(context, service, null, 0, "compressed5", label, compressed,
                     1048, false, false, receipt, mode);
                 require(!service.isBinderAlive(), "interrupted worker Binder still alive");
-                service = ready.poll(15, TimeUnit.SECONDS);
-                require(service != null && service.isBinderAlive(), "replacement worker did not connect");
+                binding.close();
+                binding = new WorkerBinding(context);
+                service = binding.connect();
                 int[] recovered = {-1, -1};
                 decodeCase(context, service, recovered, 0, "compressed5", "after_" + label, compressed,
                     1048, true, false, receipt);
@@ -103,12 +130,14 @@ final class IsolatedInputWitness {
                 pid = recovered[1];
                 receipt.append("CHUNKS_UNRAR_WORKER: ").append(label)
                     .append(" pre_open_reached=true binder_death=true fresh_pid=true source_bytes=verified\n");
+                if (mode == IsolatedInputService.STALL_FOR_CPU)
+                    receipt.append("CHUNKS_UNRAR_WORKER: process_cpu_threshold_ms=1000 observed=true\n");
             }
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
             if (reader != null) Os.close(reader);
             if (writer != null) Os.close(writer);
-            if (bound) context.unbindService(connection);
+            binding.close();
             // Exclusively created synthetic fixture only.
             Files.deleteIfExists(sentinel.toPath());
         }
@@ -252,6 +281,13 @@ final class IsolatedInputWitness {
                         refuseConcurrentDecode(service, inputs, pins);
                         cancelAttempt(service, attempt - 1, false);
                         cancelAttempt(service, attempt, true);
+                    }
+                    if (mode == IsolatedInputService.STALL_FOR_CPU) {
+                        signal.revents = 0;
+                        require(Os.poll(new StructPollfd[]{signal}, 7_000) == 1 &&
+                            (signal.revents & OsConstants.POLLIN) != 0 &&
+                            Os.read(signal.fd, marker, 0, marker.length) == 1 && marker[0] == 2,
+                            "process CPU threshold witness missing");
                     }
                     require(death.await(7, TimeUnit.SECONDS), "no isolated Binder death after interruption");
                     call.get(2, TimeUnit.SECONDS);
