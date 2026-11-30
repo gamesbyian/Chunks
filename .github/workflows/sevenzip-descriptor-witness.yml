@@ -1,0 +1,83 @@
+name: 7-Zip descriptor decoder qualification
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - ".github/workflows/sevenzip-descriptor-witness.yml"
+      - "tools/sevenzip_descriptor_witness.*"
+      - "tools/build_sevenzip_descriptor_witness.sh"
+      - "tools/rar_unrar_witness.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-sevenzip-descriptors-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-and-shell:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      NDK_VERSION: "27.3.13750724"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ip7z/7zip
+          ref: d3296e39e1f1f92c7b41c0c3848e65640428d42d
+          path: upstream-sevenzip
+          persist-credentials: false
+      - name: Build host decoder and verify genuine split fixtures
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh 7zip
+          {
+            printf 'CHUNKS_7ZIP_SOURCE: tree=%s decoder=%s\n' "$(git rev-parse HEAD^{tree})" "$(git -C upstream-sevenzip rev-parse HEAD)"
+            sha256sum upstream-sevenzip/DOC/{License,copying}.txt
+            dpkg-query -W 7zip
+          } | tee sevenzip-receipt.txt
+          bash tools/build_sevenzip_descriptor_witness.sh cc upstream-sevenzip "$RUNNER_TEMP/sevenzip-host"
+          python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-host" "$RUNNER_TEMP/sevenzip-fixtures" \
+            --generate-with "$(command -v 7z)" | tee -a sevenzip-receipt.txt
+      - name: Cross-build disposable Android shell executables for both ABIs
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$bin/clang" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          grep -Fx "Pkg.Revision = $NDK_VERSION" "$ndk/source.properties"
+          for target in x86_64-linux-android aarch64-linux-android; do
+            bash tools/build_sevenzip_descriptor_witness.sh "$bin/${target}29-clang" upstream-sevenzip "$RUNNER_TEMP/sevenzip-$target"
+            "$bin/llvm-readelf" -h "$RUNNER_TEMP/sevenzip-$target" | tee -a sevenzip-receipt.txt
+            sha256sum "$RUNNER_TEMP/sevenzip-$target" | tee -a sevenzip-receipt.txt
+          done
+      - name: Enable KVM for disposable emulator
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Real split compressed 7-Zip bytes through Android descriptors
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash -o pipefail -c 'python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android 2>&1 | tee -a sevenzip-receipt.txt'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sevenzip-descriptor-receipt-${{ github.run_attempt }}
+          path: sevenzip-receipt.txt
+          retention-days: 14
+          if-no-files-found: warn
