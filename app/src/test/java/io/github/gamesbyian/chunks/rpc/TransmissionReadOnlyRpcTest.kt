@@ -47,20 +47,62 @@ class TransmissionReadOnlyRpcTest {
     private fun client(script: Scripted, username: String = "alice") =
         TransmissionReadOnlyRpc(RemoteCredentials(endpoint, username, "dont-log-this-password"), script)
 
+    private fun fileRoster(identity: String, count: Int = 2) =
+        legacyTorrents("""{$identity,"files":[${List(count) { i ->
+            """{"name":"file-$i.bin","length":1,"bytesCompleted":0}"""
+        }.joinToString()}],"fileStats":[${List(count) {
+            """{"wanted":true,"priority":0,"bytesCompleted":0}"""
+        }.joinToString()}]}""")
+
     @Test fun searchLimitsPreserveExactIdentityAndOrdinaryFileRead() = runBlocking {
-        val roster = legacyTorrents("""{"hashString":"$hashA","files":[{"name":"a.bin","length":1,"bytesCompleted":0},{"name":"b.bin","length":2,"bytesCompleted":0}],"fileStats":[{"wanted":true,"priority":0,"bytesCompleted":0},{"wanted":true,"priority":0,"bytesCompleted":0}]}""")
-        val script = Scripted(roster, roster, response(200, " ".repeat(TransmissionReadOnlyRpc.MAX_BODY + 1)), roster)
+        val identity = """"hashString":"$hashA","id":42,"file-count":2"""
+        val stamp = legacyTorrents("{$identity}")
+        val roster = fileRoster(identity)
+        val script = Scripted(stamp, roster, stamp, stamp,
+            response(200, " ".repeat(TransmissionReadOnlyRpc.MAX_BODY + 1)), roster)
         val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
         assertEquals(2, adapter.searchFiles(hashA, 2).size)
-        try { adapter.searchFiles(hashA, 1); fail("over-budget roster") } catch (_: FileSearchLimitReached) {}
+        try { adapter.searchFiles(hashA, 1); fail("over-budget preflight") } catch (_: FileSearchLimitReached) {}
         try { adapter.searchFiles(hashA, 2); fail("over-budget wire body") } catch (_: FileSearchLimitReached) {}
         assertEquals(2, adapter.files(hashA).size)
-        assertEquals(listOf(true, true, true, false), script.seen.map { it.searchBounded })
-        assertTrue(script.seen.all {
+        assertEquals(listOf(true, true, true, true, true, false), script.seen.map { it.searchBounded })
+        val fields = script.seen.map {
             val rpc = JSONObject(it.body.toString(Charsets.UTF_8))
-            rpc.getString("method") == "torrent-get" &&
-                rpc.getJSONObject("arguments").getJSONArray("ids").getString(0) == hashA
-        })
+            assertEquals("torrent-get", rpc.getString("method"))
+            val args = rpc.getJSONObject("arguments")
+            assertEquals(hashA, args.getJSONArray("ids").getString(0))
+            val requested = args.getJSONArray("fields")
+            List(requested.length()) { index -> requested.getString(index) }
+        }
+        val preflight = listOf("hashString", "id", "file-count")
+        val full = listOf("files", "fileStats")
+        assertEquals(listOf(preflight, preflight + full, preflight, preflight, preflight + full,
+            listOf("hashString") + full), fields)
+    }
+
+    @Test fun searchRefusesTruncationAndNativeReplacementButKeepsLegacyRead() = runBlocking {
+        val legacy = """"hashString":"$hashA","id":42"""
+        val exact = """$legacy,"file-count":2"""
+        val stamp = legacyTorrents("{$exact}")
+        val zero = """$legacy,"file-count":0"""
+        val script = Scripted(stamp, fileRoster(exact, count = 1),
+            stamp, fileRoster(exact.replace("42", "43")),
+            stamp, fileRoster(legacy),
+            legacyTorrents("{$zero}"), fileRoster(zero), legacySession(17),
+            legacyTorrents("{$legacy}"), fileRoster(legacy), legacySession(16),
+            legacyTorrents("{$zero}"), fileRoster(zero), legacySession(16))
+        val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        repeat(4) {
+            try {
+                adapter.searchFiles(hashA, 2)
+                fail("inconsistent Transmission roster")
+            } catch (failure: IOException) {
+                assertEquals("Transmission file roster changed or was incomplete", failure.message)
+            }
+        }
+        repeat(2) {
+            assertEquals(listOf("file-0.bin", "file-1.bin"), adapter.searchFiles(hashA, 2).map { it.path })
+        }
     }
 
     @Test fun legacySessionAndFullInventoryUseOldFieldNamesWithoutAssumingNativeIdsArePortable() = runBlocking {
