@@ -73,6 +73,9 @@ internal class RTorrentClientAdapter(
     override suspend fun files(hash: String): List<ClientFile> =
         fileRows(remote.listFiles(ClientHashes.requireHash(hash)))
 
+    internal suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> =
+        fileRows(remote.readSearchFiles(ClientHashes.requireHash(hash), maxFiles))
+
     private fun fileRows(files: List<RemoteFile>): List<ClientFile> =
         files.mapIndexed { index, file ->
             ClientFile(index, file.path, file.sizeBytes, null, when (file.priority) {

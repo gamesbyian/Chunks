@@ -147,6 +147,73 @@ class RTorrentRemoteFixtureTest {
         }
     }
 
+    @Test fun fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster() = runBlocking<Unit> {
+        val hash = "a".repeat(40)
+        val wrongHash = "b".repeat(40)
+        val roster = """<array><data><value><array><data>
+            <value><string>dir/marker.bin</string></value>
+            <value><i8>64</i8></value><value><int>1</int></value>
+            </data></array></value></data></array>"""
+        var beforeHash = hash
+        var afterHash = hash
+        var beforeCount = 1L
+        var afterCount = 1L
+        var headerReads = 0
+        Fixture { request, _ ->
+            assertTrue(request.contains("<string>$hash</string>"))
+            when {
+                request.contains("<methodName>system.multicall</methodName>") -> {
+                    assertTrue(request.contains("<string>d.hash</string>"))
+                    assertTrue(request.contains("<string>d.size_files</string>"))
+                    val before = headerReads++ == 0
+                    val identity = if (before) beforeHash else afterHash
+                    val count = if (before) beforeCount else afterCount
+                    Reply(200, result("""<array><data>
+                        <value><array><data><value><string>$identity</string></value></data></array></value>
+                        <value><array><data><value><i8>$count</i8></value></data></array></value>
+                        </data></array>"""))
+                }
+                request.contains("<methodName>f.multicall</methodName>") -> Reply(200, result(roster))
+                else -> Reply(200, fault(404, "Unexpected request"))
+            }
+        }.use { fixture ->
+            val client = RTorrentClientAdapter(RTorrentRemote(RemoteCredentials(fixture.endpoint, "", "")))
+            assertEquals(listOf(ClientFile(0, "dir/marker.bin", 64, null, ClientFilePriority.NORMAL)),
+                client.searchFiles(hash, 2))
+            assertEquals(3, fixture.methods.size)
+
+            fun reset() { fixture.methods.clear(); headerReads = 0 }
+            reset()
+            beforeCount = 3
+            assertThrows(FileSearchLimitReached::class.java) { runBlocking { client.searchFiles(hash, 2) } }
+            assertEquals(1, fixture.methods.size)
+            assertTrue(fixture.methods.none { it.contains("f.multicall") })
+
+            reset()
+            beforeCount = 2
+            afterCount = 2
+            assertThrows(IOException::class.java) { runBlocking { client.searchFiles(hash, 2) } }
+            assertEquals(2, fixture.methods.size)
+
+            reset()
+            beforeCount = 1
+            beforeHash = wrongHash
+            assertThrows(IOException::class.java) { runBlocking { client.searchFiles(hash, 2) } }
+            assertEquals(1, fixture.methods.size)
+
+            reset()
+            beforeHash = hash
+            assertThrows(IOException::class.java) { runBlocking { client.searchFiles(hash, 2) } }
+            assertEquals(3, fixture.methods.size)
+
+            reset()
+            afterCount = 1
+            afterHash = wrongHash
+            assertThrows(IOException::class.java) { runBlocking { client.searchFiles(hash, 2) } }
+            assertEquals(3, fixture.methods.size)
+        }
+    }
+
     @Test fun methodProbeDifferentiatesUnavailableEnumeration() = runBlocking {
         Fixture { request, _ ->
             when {

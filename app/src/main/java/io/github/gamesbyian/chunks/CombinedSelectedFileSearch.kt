@@ -94,7 +94,7 @@ internal fun CombinedSelectedFileSearch(
                 env == serverId && serverAllowed && remote != null &&
                     authenticatedExactRemovalRow(exact, server, serverId) != null -> {
                     { withContext(Dispatchers.IO) {
-                        ClientOperations(RTorrentClientAdapter(remote)).files(exact.infoHash)
+                        RTorrentClientAdapter(remote).searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
                     } }
                 }
                 profile != null && profile.operations != null && env in protocolAllowed -> {
