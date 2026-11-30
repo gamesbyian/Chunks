@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import time
 
 EXPECTED = "05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"
 INPUT_HASHES = (
@@ -48,6 +49,35 @@ def android_failure_snapshot():
         except (OSError, subprocess.TimeoutExpired) as failure:
             print(f"CHUNKS_UNRAR_ADB: {args!r} {failure} "
                   f"stderr={getattr(failure, 'stderr', b'') or b''!r}", flush=True)
+
+
+def await_android_transport():
+    # Emulator booted can precede a short ADB disconnect. Require a stable
+    # read-only window before dispatch; an interruption inside any witness
+    # still fails that exact case and preserves the first error.
+    deadline = time.monotonic() + 18
+    consecutive = 0
+    failed_samples = 0
+    while time.monotonic() < deadline:
+        try:
+            state = adb("get-state", check=False, timeout=1)
+            boot = (shell("getprop", "sys.boot_completed", check=False, timeout=1)
+                    if state.returncode == 0 and state.stdout.strip() == b"device" else None)
+            ready = boot is not None and boot.returncode == 0 and boot.stdout.strip() == b"1"
+        except (OSError, subprocess.TimeoutExpired):
+            ready = False
+        if ready:
+            consecutive += 1
+            if consecutive == 6:
+                print(f"CHUNKS_UNRAR_ADB_READY: consecutive={consecutive} "
+                      f"failed_samples={failed_samples}", flush=True)
+                return
+        else:
+            consecutive = 0
+            failed_samples += 1
+        time.sleep(1)
+    android_failure_snapshot()
+    raise RuntimeError(f"ADB did not stabilize before witness dispatch; failed_samples={failed_samples}")
 
 
 def run_android(program, directory, budget, expected_files, label):
@@ -111,6 +141,8 @@ def main(root, program, android=False):
         ("truncated", [volumes[0], volumes[1][:-64]], 1048),
         ("budget", volumes, 1047),
     )
+    if android:
+        await_android_transport()
     for label, inputs, budget in cases:
         with tempfile.TemporaryDirectory(prefix="chunks-unrar-probe-") as tmp:
             directory = Path(tmp)

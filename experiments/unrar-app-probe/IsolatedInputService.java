@@ -20,7 +20,7 @@ public final class IsolatedInputService extends Service {
     static final int DECODE = CHECK + 1;
     static final int CANCEL = DECODE + 1;
     static final int STALL_FOR_TIMEOUT = 1, STALL_FOR_CANCEL = 2, STALL_FOR_CPU = 3, STALL_FOR_MEMORY = 4;
-    static final int LIMIT_ADDRESS_SPACE = 5;
+    static final int LIMIT_ADDRESS_SPACE = 5, STALL_FOR_KERNEL_CPU = 6;
     private static final long DECODE_TIMEOUT_MS = 15_000, STALL_TIMEOUT_MS = 4_000;
     private static final long CPU_BUDGET_MS = 5_000, STALL_CPU_BUDGET_MS = 1_000;
     static final long STALL_RESIDENT_GROWTH_KIB = 32 * 1024;
@@ -202,7 +202,7 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
-            if (mode < 0 || mode > LIMIT_ADDRESS_SPACE || (mode != 0 && (kind != 0 || budget != 1048)) ||
+            if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
                 kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
                 (budget != (kind == 0 ? 1048 : 207050) &&
                  budget != (kind == 0 ? 1047 : 207049)))
@@ -255,7 +255,7 @@ public final class IsolatedInputService extends Service {
                     throw new IllegalStateException("CPU witness failed", failure);
                 }
             };
-            if (!watchdog.limitCpu(attempt, mode == STALL_FOR_CPU ? STALL_CPU_BUDGET_MS : CPU_BUDGET_MS,
+            if (mode != STALL_FOR_KERNEL_CPU && !watchdog.limitCpu(attempt, mode == STALL_FOR_CPU ? STALL_CPU_BUDGET_MS : CPU_BUDGET_MS,
                     signalCpuLimit)) throw new IOException("CPU watchdog admission");
             System.loadLibrary("chunks_unrar_fd_probe");
             if (mode == STALL_FOR_MEMORY) {
