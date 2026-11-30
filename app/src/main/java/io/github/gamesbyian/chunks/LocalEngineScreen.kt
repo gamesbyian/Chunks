@@ -154,12 +154,26 @@ private data class LocalScreenReadout(
  * cannot create a second blocked worker or a growing backlog of reads.
  */
 private object LocalScreenReader {
+    // Fixed phase only; no paths, transfer identity or native exception text.
+    val diagnosticPhase = java.util.concurrent.atomic.AtomicReference("not-observed")
     val revision get() = LocalMutationFence.revision
     val pump = LocalScreenObservationPump<LocalScreenReadout>(
         java.util.concurrent.Executors.newSingleThreadExecutor { task ->
             Thread(task, "chunks-local-screen-status").apply { isDaemon = true }
         }
     )
+}
+
+/** Read-only first-failure evidence; never starts, retries or consumes a poll. */
+internal fun localInventoryObservationDiagnostic(): String {
+    val age = LocalScreenReader.pump.inFlightMillis()
+    val phase = LocalScreenReader.diagnosticPhase.get()
+    val flight = when {
+        age == null -> "idle"
+        age >= 15_000 -> "overdue"
+        else -> "active"
+    }
+    return "local_poll=$flight local_poll_phase=$phase"
 }
 
 /**
@@ -738,6 +752,7 @@ internal fun LocalEngineScreen(
                     // A sample scheduled before an uncertain mutation cannot
                     // clear its safety latch, even if it finishes afterward.
                     if (LocalScreenReader.revision.acceptObservation(frame.revision, frame.transfers)) {
+                        LocalScreenReader.diagnosticPhase.set(if (frame.transfers == null) "accepted-unavailable" else "accepted-inventory")
                         if (frame.transfers != null) {
                             hasConfirmedLocalInventory = true
                             lastAcceptedInventoryAt = System.currentTimeMillis()
@@ -755,6 +770,7 @@ internal fun LocalEngineScreen(
                     }
                 }
                 LocalScreenPollOutcome.Unavailable -> {
+                    LocalScreenReader.diagnosticPhase.set("worker-unavailable")
                     progressHistory.clear()
                     observedDeltas = emptyMap()
                     inventoryFrame = LocalInventoryFreshness.advance(inventoryFrame, null)
@@ -775,7 +791,9 @@ internal fun LocalEngineScreen(
             val saveDue = ++tick % 30 == 0
             LocalScreenReader.pump.tryObserve {
                 try {
+                    LocalScreenReader.diagnosticPhase.set("restore-check")
                     val engine = LocalEngineHolder.current() ?: LocalEngineHolder.restoreIfSaved(context)
+                    LocalScreenReader.diagnosticPhase.set(if (engine == null) "cold-inventory" else "native-list")
                     val problems = engine?.restoreProblems.orEmpty()
                     val notice = if (problems.isEmpty()) null
                         else problems.size.toString() + " saved transfer record(s) could not be restored and were left untouched."
@@ -787,8 +805,10 @@ internal fun LocalEngineScreen(
                     // Persist periodically off the screen coroutine. A blocked
                     // native save occupies this same bounded observation slot.
                     if (saveDue) try { engine?.saveResumeData() } catch (_: Exception) { }
+                    LocalScreenReader.diagnosticPhase.set(if (observed == null) "list-unavailable" else "read-complete")
                     LocalScreenReadout(observed, chosenFilesHash, observedFiles, notice, sampleRevision)
                 } catch (_: Exception) {
+                    LocalScreenReader.diagnosticPhase.set("restore-or-read-exception")
                     LocalScreenReadout(null, chosenFilesHash, null, "Saved transfers could not be restored.", sampleRevision)
                 }
             }
