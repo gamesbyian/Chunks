@@ -4,6 +4,8 @@
 
 # Chunks: dependency-ordered completion and validation
 
+> **Owner scope clarification 2026-11-30:** R5 P2 archive extraction and associated cleanup are Local Device only; R5 P4 includes comprehensive capability-qualified [native remote client configuration](REMOTE-CLIENT-SETTINGS.md) (#2264), including dual entry, native familiarity, reciprocal shared placements and Client Colours. Both are Android v1 scope; [WORK-QUEUE](WORK-QUEUE.md) controls sequence and functional/experience gates remain required.
+
 > **Forensic follow-through (2026-11-23):** [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) integrates FE-01–20 from the [audit](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md). Correctness/security first (#2025/#2026/#2027), then ownership convergence and measured optimization alongside independent functional completion. No rewrite or new calendar. Final R4 retains actual-client, physical, release and accessibility gates; atlas stays future scope.
 
 > **Owner client naming and summary count · 2026-11-15:** R1 batch must adopt [user-facing client terminology and included scope](design/CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md), validate actual selected-client count backing `N clients included`, and preserve internal stable environment identities. Include All/Local/remote, offline/stale, number of configured/selected clients and accessibility acceptance.

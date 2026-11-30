@@ -4,6 +4,14 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+## D-LOCAL-ARCHIVE-ONLY-20261130 | Owner, binding
+
+Torrent archive extraction, publication and post-extraction cleanup are Local Device only. Both automatic switches OFF, exact Local admission including restored rules; remote-only hides controls. Remote unpackers independent; ordinary remote file management separate. [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), #70.
+
+## D-NATIVE-CLIENT-SETTINGS-20261130 | Owner, binding; implementation pending
+
+Comprehensive capability-qualified native configuration across four remotes; canonical categories, native labels, Connections and Options/search access, intentional repeated editable placements with generated reciprocal links, shared authority, persistent Client Colours/profile/backend, exact-client readback. Existing eight root cards and host administration boundaries unchanged. [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md), #2264.
+
 ## D-CLIENT-VOCABULARY-AND-INCLUDED-COUNT-20261115 | Owner, binding; implementation pending
 
 User-facing terminology throughout Chunks becomes **client**, not **environment**, where referring to torrent clients, while retaining user-chosen short labels like Wood and existing Local. Code/identity/authentication/routing may keep stable `environment` concepts and identifiers. The compact Transfers summary shall use **N clients included** for actual selected client scope (including selected offline/stale sources without asserting live rates), instead of misleading **N sources excluded**. Verify and correct underlying count derivation before changing copy. Preserve diagnostic exclusion semantics separately. See [client terminology/count contract](design/CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md). Pending Android verification.

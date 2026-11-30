@@ -7,9 +7,9 @@
 
 ## Scope, exclusions and identities
 
-This contract specifies **10** previously ambiguous items: F10.13/14/16/17; F12.08/12; F14.03/10/11/12. First-class remote support remains **rTorrent**, not a promise of heterogeneous BitTorrent daemon support. Optional integrations require separate authorization, compatible endpoints and capability verification. Everyday rTorrent monitoring/management never depends on a paid account, cloud relay, developer-operated infrastructure, media-server stack, SSH shell or companion installation.
+This contract specifies **10** previously ambiguous items: F10.13/14/16/17; F12.08/12; F14.03/10/11/12. First-class remote support includes rTorrent, Transmission, qBittorrent and Deluge. Comprehensive native client configuration is governed by [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md), separate from secondary host administration. Optional integrations require separate authorization, compatible endpoints and capability verification. Everyday rTorrent monitoring/management never depends on a paid account, cloud relay, developer-operated infrastructure, media-server stack, SSH shell or companion installation.
 
-**Profile identity** is immutable Chunks UUID plus authenticated exact server instance fingerprint, independent of editable friendly name or provider brand. **Secrets** reside in Android device-bound storage and are not exportable through ordinary settings backups. A **remote adapter** is an authenticated bounded rTorrent control transport; a **file adapter**, **media integration**, **tunnel provider** or **admin service** is a separate authority, not automatically supplied by RPC login.
+**Profile identity** is immutable Chunks UUID plus authenticated exact server instance fingerprint, independent of editable friendly name or provider brand. **Secrets** reside in Android device-bound storage and are not exportable through ordinary settings backups. A **remote adapter** is an authenticated bounded client-specific control transport; a **file adapter**, **media integration**, **tunnel provider** or **admin service** is a separate authority, not automatically supplied by RPC login.
 
 ## Remote setup and managed service boundaries
 

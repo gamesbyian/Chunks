@@ -20,7 +20,11 @@
 
 ## Archive extraction preferences (binding owner direction, 2026-11-27)
 
-Under **Options → Downloads & storage → Archive extraction**, place adjacent persistent switches **Auto-extract archives** (default OFF) and **Extract completed archives before torrent finishes** (default OFF). The subordinate switch is disabled when the master is OFF; show that it permits early extraction only of independently verified complete archive sets. With early extraction OFF, automatic extraction waits for the whole torrent to be verified complete. Use one canonical preference owner and retain manual extraction and existing scoped consent controls; see [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md#archive-extraction-experience) for exact effective authorization, safety and acceptance. Search aliases: RAR, multipart, archive, extract, unpack.
+Under **Options → Downloads & storage → Archive extraction** (Local Device settings only), place adjacent persistent switches **Auto-extract archives** (default OFF) and **Extract completed archives before torrent finishes** (default OFF). The subordinate switch is disabled when the master is OFF; show that it permits early extraction only of independently verified complete archive sets. With early extraction OFF, automatic extraction waits for the whole torrent to be verified complete. Use one canonical Local preference owner and retain manual extraction and existing Local scoped consent controls. Hide this category in remote-only mode; in combined mode label the scope Local Device. Neither switch, per-transfer rule, imported setting nor background scheduler can affect any remote client; see [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md#archive-extraction-experience) for exact effective authorization, safety and acceptance. Search aliases: RAR, multipart, archive, extract, unpack.
+
+## Native client configuration (binding owner 2026-11-30)
+
+Retain eight root cards. Connections Manage and relevant main Options categories/search reach one authoritative exact-client instance. Use canonical subordinate categories, native labels, intentional duplicate placements with generated reciprocal navigable Also found in links, deduplicated scoped search, persistent Client Colours/name/backend and shared live/pending/error state. [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md) defines scope and acceptance.
 
 ## Goal and boundary
 
