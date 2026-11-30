@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.TreeMap
 
 /**
  * Read-only ZIP central-directory preflight. Entries are untrusted; passing this scan
@@ -47,7 +48,7 @@ object ZipEntryPreflight {
     ): ZipPreflightResult {
         val problems = mutableListOf<String>()
         val names = mutableListOf<String>()
-        val seen = mutableMapOf<String, Boolean>()
+        val seen = TreeMap<String, Boolean>()
         var total: Long? = 0
         var files = 0
         if (entries.size > limits.maxEntries)
@@ -92,10 +93,15 @@ object ZipEntryPreflight {
                 }
             }
         }
-        // ZIP files can masquerade as directories for case-insensitive targets.
-        val fileKeys = seen.filterValues { !it }.keys
-        if (fileKeys.any { file -> seen.keys.any { it.startsWith("$file/") } })
+        // The first key at or after the exact directory prefix is the only
+        // candidate needed. Neighbors such as "name-extra" can sort between
+        // the file itself and its descendants.
+        if (seen.entries.any { (path, directory) ->
+                val prefix = "$path/"
+                !directory && seen.ceilingKey(prefix)?.startsWith(prefix) == true
+            }) {
             problems += "ZIP has a file that is also a parent directory"
+        }
 
         return ZipPreflightResult(
             if (problems.isEmpty()) ZipPreflightStatus.BOUNDED_STREAM_CHECK_REQUIRED
