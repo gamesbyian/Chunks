@@ -46,6 +46,18 @@ class ZipEntryPreflightTest {
         assertTrue(result.reasons.any { it.contains("parent directory") })
     }
 
+    @Test fun parentLookupSkipsSimilarNamesAndUsesCanonicalCaseFold() {
+        val fileAndNeighbor = listOf(file("Café"), file("Café-extra"))
+        assertEquals(ZipPreflightStatus.BOUNDED_STREAM_CHECK_REQUIRED,
+            ZipEntryPreflight.inspect(fileAndNeighbor).status)
+        val collision = fileAndNeighbor + file("CAFÉ/child/file.mp4")
+        for (order in listOf(collision, collision.reversed())) {
+            val result = ZipEntryPreflight.inspect(order)
+            assertEquals(ZipPreflightStatus.BLOCKED, result.status)
+            assertTrue(result.reasons.any { it.contains("parent directory") })
+        }
+    }
+
     @Test fun declaredZipBombAndZeroCompressedDataAreBlocked() {
         assertEquals(ZipPreflightStatus.BLOCKED,
             ZipEntryPreflight.inspect(listOf(file("bad.zip", 1_000_000, 1))).status)
