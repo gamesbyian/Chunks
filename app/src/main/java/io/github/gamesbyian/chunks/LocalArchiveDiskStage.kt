@@ -16,22 +16,83 @@ import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns one private, independently re-read roster of anonymous read-only files. */
 internal class LocalArchiveDiskStage private constructor(
     private val volumes: List<Volume>, val sha256: List<String>
 ) : Closeable {
     private data class Volume(val descriptor: ParcelFileDescriptor, val size: Long)
+    internal data class ReadOnlyVolume(val descriptor: ParcelFileDescriptor, val size: Long, val sha256: String)
     private data class Writer(val descriptor: ParcelFileDescriptor, val digest: MessageDigest)
 
-    private val closed = AtomicBoolean()
+    private val lifecycle = Any()
+    private var closed = false
+    private var lending = false
     val sizeBytes: Long get() = volumes.sumOf { it.size }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        synchronized(lifecycle) {
+            if (closed) return
+            closed = true
+            if (!lending) closeStage()
+        }
+    }
+
+    /**
+     * Lend one exact ordered roster for a synchronous consumer. Each view
+     * opens a new file description so seeking cannot change a retained offset.
+     * The consumer must finish descriptor use before returning.
+     */
+    fun <T> withReadOnlyVolumes(consume: (List<ReadOnlyVolume>) -> T): T? {
+        synchronized(lifecycle) {
+            if (closed || lending || Thread.currentThread().isInterrupted) return null
+            lending = true
+        }
+        val borrowed = mutableListOf<ReadOnlyVolume>()
+        try {
+            for ((index, volume) in volumes.withIndex()) {
+                if (Thread.currentThread().isInterrupted) return null
+                val descriptor = reopenForHandoff(volume) ?: return null
+                borrowed += ReadOnlyVolume(descriptor, volume.size, sha256[index])
+            }
+            if (Thread.currentThread().isInterrupted) return null
+            return consume(borrowed.toList())
+        } finally {
+            closeAll(borrowed.map { it.descriptor })
+            synchronized(lifecycle) {
+                lending = false
+                if (closed) closeStage()
+            }
+        }
+    }
+
+    private fun closeStage() {
         closeAll(volumes.map { it.descriptor })
         active.release()
+    }
+
+    private fun reopenForHandoff(volume: Volume): ParcelFileDescriptor? {
+        return try {
+            val retained = Os.fstat(volume.descriptor.fileDescriptor)
+            val view = ParcelFileDescriptor.open(File("/proc/self/fd/" + volume.descriptor.fd),
+                ParcelFileDescriptor.MODE_READ_ONLY)
+            var accepted = false
+            try {
+                val fd = view.fileDescriptor
+                val observed = Os.fstat(fd)
+                val flags = Os.fcntlInt(fd, OsConstants.F_GETFL, 0)
+                accepted = observed.st_dev == retained.st_dev && observed.st_ino == retained.st_ino &&
+                    OsConstants.S_ISREG(observed.st_mode) && observed.st_nlink == 0L &&
+                    observed.st_size == volume.size && flags and OsConstants.O_ACCMODE == OsConstants.O_RDONLY
+                if (accepted) view else null
+            } finally {
+                if (!accepted) view.close()
+            }
+        } catch (_: android.system.ErrnoException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
     }
 
     companion object {
