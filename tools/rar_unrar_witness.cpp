@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <utility>
 #include <algorithm>
+#include <iterator>
 #ifdef CHUNKS_UNRAR_JNI
 #include <jni.h>
 #endif
 #include "dll.hpp"
+#include "rar_unrar_witness.manifest.hpp"
 #ifdef __ANDROID__
 #include <sys/resource.h>
 #include <unistd.h>
@@ -131,7 +133,8 @@ static int decodeFixture(const std::string &directory, size_t limit,
 // The original compressed fixture and installed JNI tests stay mandatory.
 static int decodeCorpus(const std::string &root, const std::string &kind,
                         size_t limit, std::vector<unsigned char> &decoded,
-                        WriteDecoded output = nullptr, void *outputContext = nullptr) {
+                        WriteDecoded output = nullptr, void *outputContext = nullptr,
+                        std::string *manifest = nullptr) {
     const bool legacy = kind == "legacy4";
     if (!legacy && kind != "modern4" && kind != "modern5") return 2;
     if (limit != 207050 && limit != 207049) return 2;
@@ -172,40 +175,48 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
     const wchar_t *expectedNames[] = {L"vols/bigfile.txt", L"vols/smallfile.txt"};
     const size_t sizes[] = {205000, 2050};
     const unsigned crc[] = {0x509ad74c, 0xd08a1f86};
-    for (size_t i = 0; i < 2; ++i) {
+    BoundedMemberManifest members;
+    size_t count = 0;
+    for (;; ++count) {
         RARHeaderDataEx h{};
-        if (RARReadHeaderEx(handle, &h) != ERAR_SUCCESS || w.refused ||
+        const int headerStatus = RARReadHeaderEx(handle, &h);
+        if (headerStatus == ERAR_END_ARCHIVE) break;
+        if (headerStatus != ERAR_SUCCESS || w.refused ||
             (h.Flags & (RHDF_ENCRYPTED | RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
-            h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize != sizes[i] ||
-            // The first split header carries a packed-segment CRC, not
-            // the final decoded member CRC. Native test plus independent
-            // full decoded bytes verify the first member.
-            (i == 1 && h.FileCRC != crc[i]) || sizes[i] > w.limit - w.written)
+            h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize > limit - w.written)
             return finish(3);
-        std::wstring name(h.FileNameW);
-        std::replace(name.begin(), name.end(), L'\\', L'/');
-        if (name != expectedNames[i]) return finish(3);
+        if (manifest) {
+            if (!members.add(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
+                return finish(3);
+        } else {
+            // Keep the original corpus checks on the original entrypoints.
+            std::wstring name(h.FileNameW, std::find(std::begin(h.FileNameW), std::end(h.FileNameW), L'\0'));
+            std::replace(name.begin(), name.end(), L'\\', L'/');
+            if (count >= 2 || name != expectedNames[count] || h.UnpSize != sizes[count] ||
+                (count == 1 && h.FileCRC != crc[count])) return finish(3);
+        }
         const size_t before = w.written;
-        // Even if a malformed member expands beyond its header, never
-        // write into the following member's portion of the stage.
-        w.limit = before + sizes[i];
+        w.limit = before + h.UnpSize;
         if (RARProcessFile(handle, RAR_TEST, nullptr, nullptr) != ERAR_SUCCESS ||
-            w.refused || w.written - before != sizes[i])
+            w.refused || w.written - before != h.UnpSize)
             return finish(3);
         w.limit = limit;
     }
-    RARHeaderDataEx end{};
-    if (RARReadHeaderEx(handle, &end) != ERAR_END_ARCHIVE || w.refused ||
+    if (count == 0 || (!manifest && count != 2) || w.refused ||
         w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
         return finish(3);
     if (finish(0) != 0) return 3;
+    if (manifest) *manifest = members.wire();
     decoded = std::move(w.bytes);
     return 0;
 }
 
 #ifndef CHUNKS_UNRAR_JNI
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4) return 2;
+    if (argc != 3 && argc != 4 && argc != 5) return 2;
+    const bool withManifest = argc == 5;
+    if (withManifest && (std::string(argv[3]) != "modern5" || std::string(argv[4]) != "--manifest"))
+        return 2;
 #ifdef __ANDROID__
     // Android shell subprocess only. Scudo reserves large virtual regions,
     // so do not use a host RLIMIT_AS ceiling as an Android memory proof.
@@ -218,12 +229,14 @@ int main(int argc, char **argv) {
 #endif
     const std::string limitText = argv[2];
     if (argc == 3 && limitText != "1048" && limitText != "1047") return 2;
-    if (argc == 4 && limitText != "207050" && limitText != "207049") return 2;
+    if (argc >= 4 && limitText != "207050" && limitText != "207049") return 2;
     std::vector<unsigned char> bytes;
     const size_t limit = static_cast<size_t>(std::stoul(limitText));
+    std::string manifest;
     const int status = argc == 3 ? decodeFixture(argv[1], limit, bytes) :
-        decodeCorpus(argv[1], argv[3], limit, bytes);
+        decodeCorpus(argv[1], argv[3], limit, bytes, nullptr, nullptr, withManifest ? &manifest : nullptr);
     if (status != 0) return status;
+    if (withManifest) std::fputs(manifest.c_str(), stderr);
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() ? 0 : 4;
 }
 #else

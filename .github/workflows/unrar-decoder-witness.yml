@@ -47,6 +47,10 @@ jobs:
           ref: d2f7df6fc843dae356fd6b0a85971dc36fd6e757
           path: upstream-rarfile-fixtures
           persist-credentials: false
+      - name: Verify bounded member metadata policy
+        run: |
+          c++ -std=c++11 -Wall -Wextra -Werror tools/rar_unrar_witness.manifest_test.cpp -o "$RUNNER_TEMP/unrar-manifest-test"
+          "$RUNNER_TEMP/unrar-manifest-test"
       - name: Actual test-mode callback bytes and refusal proof
         run: |
           set -euo pipefail

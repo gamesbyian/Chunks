@@ -308,7 +308,7 @@ bool writeStage(void *context, const unsigned char *bytes, size_t count) {
 // can exercise an output descriptor. Return zero for a decoder refusal.
 int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
                          jint ready, jint release, jint mode, jint outputFd,
-                         std::vector<unsigned char> &bytes) {
+                         std::vector<unsigned char> &bytes, std::string *manifest = nullptr) {
     struct Clear {
         ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = limit_kernel_cpu = false; }
     } clear;
@@ -371,7 +371,7 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
         }
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
             decodeCorpus(root, kinds[kind], budget, bytes,
-                outputFd < 0 ? nullptr : writeStage, &stage);
+                outputFd < 0 ? nullptr : writeStage, &stage, manifest);
         if (status == 3) return 0;
         const auto written = outputFd < 0 ? bytes.size() : stage.offset;
         if (status != 0 || rejected != 0 || written != static_cast<size_t>(expected))
@@ -402,7 +402,7 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     return out;
 }
 
-extern "C" JNIEXPORT jint JNICALL
+extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
     JNIEnv *env, jclass, jint budget, jintArray fds, jint outputFd) {
     if (outputFd < 3) {
@@ -410,6 +410,9 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
         return 0;
     }
     std::vector<unsigned char> unused;
-    return decodeIsolatedRoster(env, 3, budget, fds, -1, -1, 0, outputFd, unused);
+    std::string manifest;
+    if (decodeIsolatedRoster(env, 3, budget, fds, -1, -1, 0, outputFd, unused, &manifest) == 0)
+        return nullptr;
+    return env->NewStringUTF(manifest.c_str());
 }
 #endif

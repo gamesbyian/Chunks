@@ -274,7 +274,7 @@ final class IsolatedInputWitness {
         try {
             openDecodeInputs(context, inputs, readers, pins);
             StructStat before;
-            int stageBytes;
+            StageReceipt staged;
             int access = control == StageCase.READ_WRITE ? OsConstants.O_RDWR : OsConstants.O_WRONLY;
             String location = named == null ? context.getCacheDir().getAbsolutePath() : named.getAbsolutePath();
             FileDescriptor writable = Os.open(location, (named == null ? 0x410000 : OsConstants.O_NOFOLLOW) |
@@ -284,9 +284,9 @@ final class IsolatedInputWitness {
                 try (ParcelFileDescriptor output = ParcelFileDescriptor.dup(writable)) {
                     independent = Os.open("/proc/self/fd/" + output.getFd(),
                         OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
-                    stageBytes = requestStagedOutput(service, expectedPid, inputs, pins, budget, output, invalidSink);
+                    staged = requestStagedOutput(service, expectedPid, inputs, pins, budget, output, invalidSink);
                     if (control == StageCase.READBACK_CORRUPT) {
-                        require(stageBytes == expectedSize, "worker output required before corruption");
+                        require(staged.bytes == expectedSize, "worker output required before corruption");
                         byte[] firstByte = new byte[1];
                         require(Os.pread(independent, firstByte, 0, 1, 0) == 1, "readback fault byte");
                         firstByte[0] ^= 0x40;
@@ -302,7 +302,9 @@ final class IsolatedInputWitness {
                 "stage identity or size changed");
             verifyDecodeSources(readers, inputs);
             if (control == StageCase.POSITIVE || control == StageCase.REPEAT || control == StageCase.READBACK_CORRUPT) {
-                require(stageBytes == expectedSize && after.st_size == expectedSize, "exact stage length");
+                require(staged.bytes == expectedSize && after.st_size == expectedSize, "exact stage length");
+                require("205000:vols/bigfile.txt\n2050:vols/smallfile.txt\n".equals(staged.manifest),
+                    "ordered member manifest did not match the independent fixture");
                 byte[] bytes = new byte[expectedSize];
                 for (int offset = 0; offset < bytes.length;) {
                     int size = Os.pread(independent, bytes, offset, Math.min(32 * 1024, bytes.length - offset), offset);
@@ -318,9 +320,9 @@ final class IsolatedInputWitness {
                     throw corrupt;
                 }
                 require(control != StageCase.READBACK_CORRUPT, "same-length stage corruption went undetected");
-                return "member_digests=verified bytes=207050";
+                return "member_digests=verified bytes=207050 manifest_rows=2";
             }
-            require(stageBytes == 0, "refused stage reported success");
+            require(staged.bytes == 0 && staged.manifest == null, "refused stage reported success");
             if (invalidSink) require(after.st_size == 0, "invalid output was modified");
             if (control == StageCase.BUDGET)
                 require(after.st_size == 205000, "budget refusal should leave only the bounded first member");
@@ -333,7 +335,17 @@ final class IsolatedInputWitness {
         }
     }
 
-    private static int requestStagedOutput(IBinder service, int expectedPid, byte[][] inputs,
+    private static final class StageReceipt {
+        final int bytes;
+        final String manifest;
+
+        StageReceipt(int bytes, String manifest) {
+            this.bytes = bytes;
+            this.manifest = manifest;
+        }
+    }
+
+    private static StageReceipt requestStagedOutput(IBinder service, int expectedPid, byte[][] inputs,
                                            ParcelFileDescriptor[] pins, int budget,
                                            ParcelFileDescriptor output, boolean invalidSink) throws Exception {
         Parcel request = Parcel.obtain(), response = Parcel.obtain();
@@ -345,15 +357,17 @@ final class IsolatedInputWitness {
             try {
                 response.readException();
             } catch (IllegalStateException rejected) {
-                if (invalidSink) return 0;
+                if (invalidSink) return new StageReceipt(0, null);
                 throw rejected;
             }
             require(!invalidSink, "invalid stage descriptor admitted");
             int uid = response.readInt(), pid = response.readInt();
             require(uid > 0 && uid != Process.myUid() && pid == expectedPid, "staged output worker identity");
             int total = response.readInt();
+            require(response.dataAvail() >= 4 && response.dataAvail() <= 8200, "manifest reply bound");
+            String manifest = response.readString();
             require(response.dataAvail() == 0, "staged output reply carried unexpected data");
-            return total;
+            return new StageReceipt(total, manifest);
         } finally { request.recycle(); response.recycle(); }
     }
 

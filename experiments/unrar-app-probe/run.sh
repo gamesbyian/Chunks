@@ -59,7 +59,7 @@ grep -Fx 'CHUNKS_UNRAR_WORKER: resident_growth_threshold_kib=32768 observed=true
 grep -Fx 'CHUNKS_UNRAR_WORKER: address_space_limit_readback=true small_mapping=true oversized_mapping_enomem=true worker_retired=true' "$tmp/result.txt"
 grep -Fx 'CHUNKS_UNRAR_WORKER: kernel_sigxcpu=true binder_death_before_wall=true' "$tmp/result.txt"
 for label in positive repeat; do
-  grep -Fx "CHUNKS_UNRAR_OUTPUT: $label member_digests=verified bytes=207050 source_bytes=verified" "$tmp/result.txt"
+  grep -Fx "CHUNKS_UNRAR_OUTPUT: $label member_digests=verified bytes=207050 manifest_rows=2 source_bytes=verified" "$tmp/result.txt"
 done
 for label in corrupt named read_write; do
   grep -Fx "CHUNKS_UNRAR_OUTPUT: $label refused source_bytes=verified" "$tmp/result.txt"
