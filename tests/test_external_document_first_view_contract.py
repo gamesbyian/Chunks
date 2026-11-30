@@ -157,6 +157,8 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
     def test_first_failure_lifecycle_is_captured_before_focus_and_the_later_phase(self):
         source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
         receipt = source.index("CHUNKS_DOCUMENT_FIRST_FAILURE:")
+        self.assertLess(source.index("adb logcat -b main -b system -b events -b crash -c"),
+                        source.index('open_source "--ez fixture_keep_task true" ||'))
         self.assertLess(source.index("adb logcat -b events -d -t 1800"), receipt)
         self.assertLess(source.index("adb logcat -b crash -d -t 300"), receipt)
         self.assertLess(receipt, source.index('adb shell am task focus "$exact_task"', receipt))

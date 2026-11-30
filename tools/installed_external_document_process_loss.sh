@@ -18,7 +18,8 @@ sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
 source_name="external-first.bin"
 notice="Android restarted Chunks. Check Transfers, then reopen the .torrent to review it again."
 adb shell pm clear --user 0 "$pkg" >/dev/null || { fail "could not reset disposable app"; exit 1; }
-adb logcat -c || { fail "could not isolate lifecycle logs"; exit 1; }
+adb logcat -b main -b system -b events -b crash -c ||
+  { fail "could not isolate lifecycle logs"; exit 1; }
 
 # A real different-UID provider Activity prepares and grants the test document.
 open_source() {
