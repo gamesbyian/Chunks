@@ -6,6 +6,8 @@
 #include <cerrno>
 #include <climits>
 #include <fcntl.h>
+#include <signal.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
 #include <sys/mman.h>
@@ -19,6 +21,71 @@ unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
 bool spin_cpu = false, grow_memory = false, limit_address_space = false;
+
+volatile sig_atomic_t cpu_limit_witness = -1;
+rlim_t cpu_soft_seconds = 0;
+
+// The marker records the kernel's soft-limit signal. Returning lets the
+// kernel enforce the separate hard limit even if userspace keeps running.
+void report_kernel_cpu_limit(int, siginfo_t *info, void *) {
+    if (cpu_limit_witness < 0) return;
+    const int saved = errno;
+    const unsigned char marker = info != nullptr && info->si_code == SI_KERNEL ? 4 : 6;
+    (void)write(cpu_limit_witness, &marker, 1);
+    errno = saved;
+}
+
+bool arm_kernel_cpu_limit(int signal_fd) {
+    struct rusage usage{};
+    struct rlimit previous{};
+    if (signal_fd < 0 || getrusage(RUSAGE_SELF, &usage) != 0 ||
+        getrlimit(RLIMIT_CPU, &previous) != 0) return false;
+    const auto seconds = usage.ru_utime.tv_sec + usage.ru_stime.tv_sec;
+    if (seconds < 0 || seconds > 60) return false;
+    const auto fraction = usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+    const auto soft = static_cast<rlim_t>(seconds + (fraction + 999999) / 1000000 + 1);
+    const struct rlimit requested{soft, soft + 1};
+    if (requested.rlim_max > previous.rlim_max) return false;
+    struct sigaction action{};
+    action.sa_sigaction = report_kernel_cpu_limit;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGXCPU, &action, nullptr) != 0) return false;
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGXCPU);
+    if (sigprocmask(SIG_UNBLOCK, &signals, nullptr) != 0) return false;
+    cpu_limit_witness = signal_fd;
+    cpu_soft_seconds = soft;
+    struct rlimit observed{};
+    return setrlimit(RLIMIT_CPU, &requested) == 0 && getrlimit(RLIMIT_CPU, &observed) == 0 &&
+        observed.rlim_cur == requested.rlim_cur && observed.rlim_max == requested.rlim_max;
+}
+
+// Diagnostic markers alone cannot satisfy the signal witness. They show
+// whether the process accumulated kernel CPU time and if the soft limit moved.
+void spin_until_kernel_cpu_limit(int signal_fd) {
+    unsigned char previous = 0;
+    volatile unsigned work = 0;
+    for (;;) {
+        work = work + 1u;
+        if ((work & ((1u << 20) - 1)) != 0) continue;
+        timespec used{};
+        struct rlimit observed{};
+        if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0 ||
+            getrlimit(RLIMIT_CPU, &observed) != 0) continue;
+        unsigned char progress = 7;
+        if (used.tv_sec > 0) progress = 8;
+        if (used.tv_sec >= static_cast<time_t>(cpu_soft_seconds)) progress = 9;
+        if (observed.rlim_cur > cpu_soft_seconds && used.tv_sec == static_cast<time_t>(cpu_soft_seconds))
+            progress = static_cast<unsigned char>(10 + used.tv_nsec / 250000000);
+        if (used.tv_sec >= static_cast<time_t>(cpu_soft_seconds + 1)) progress = 14;
+        if (progress > previous) {
+            const ssize_t written = write(signal_fd, &progress, 1);
+            if (written == 1) previous = progress;
+        }
+    }
+}
 
 // Disposable control. The ceiling bounds virtual address space, including
 // existing mappings. Keep a small allowance for the positive allocation.
@@ -122,6 +189,7 @@ int chunks_probe_open(const char *name, int flags) {
                 _exit(0);
             }
             ready_pipe = -1;
+            if (cpu_limit_witness >= 0) spin_until_kernel_cpu_limit(cpu_limit_witness);
             // Synthetic CPU-only stall; the isolated watchdog owns termination.
             if (spin_cpu) {
                 volatile unsigned work = 0;
@@ -217,7 +285,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = grow_memory = limit_address_space = false; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = false; }
     } clear;
     auto unexpected = [&]() -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -258,6 +326,7 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
         rejected = 0;
         ready_pipe = ready;
         release_pipe = release;
+        if (mode == 6 && !arm_kernel_cpu_limit(ready)) return unexpected();
         spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
         grow_memory = mode == 4; // IsolatedInputService.STALL_FOR_MEMORY
         limit_address_space = mode == 5; // IsolatedInputService.LIMIT_ADDRESS_SPACE

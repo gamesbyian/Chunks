@@ -66,3 +66,29 @@ class AndroidShellFailureTest(unittest.TestCase):
         self.assertIn("cleanup unavailable", "\n".join(failure.__notes__))
         self.assertIn("device offline", receipt)
         self.assertIn(["shell", "-T", f"{self.REMOTE}/witness {self.REMOTE} 1048"], commands)
+
+
+    def test_readiness_requires_a_full_clean_window_after_disconnect(self):
+        def status(code, text):
+            return subprocess.CompletedProcess([], code, text, b"")
+        receipt = io.StringIO()
+        state_samples = [status(0, b"device")] * 2 + [status(1, b"offline")] + [status(0, b"device")] * 6
+        with contextlib.redirect_stdout(receipt), patch.object(witness, "adb", side_effect=state_samples) as state, \
+                patch.object(witness, "shell", return_value=status(0, b"1")) as boot, \
+                patch.object(witness.time, "sleep"):
+            witness.await_android_transport()
+        self.assertEqual(9, state.call_count)
+        self.assertEqual(8, boot.call_count)
+        self.assertIn("consecutive=6 failed_samples=1", receipt.getvalue())
+
+    def test_readiness_refuses_an_unstable_device_without_fixture_dispatch(self):
+        disconnected = subprocess.CompletedProcess([], 1, b"", b"offline")
+        with patch.object(witness, "adb", return_value=disconnected), \
+                patch.object(witness, "shell") as shell, \
+                patch.object(witness, "android_failure_snapshot") as snapshot, \
+                patch.object(witness.time, "monotonic", side_effect=[0, 1, 2, 19]), \
+                patch.object(witness.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "failed_samples=2"):
+                witness.await_android_transport()
+        shell.assert_not_called()
+        snapshot.assert_called_once()
