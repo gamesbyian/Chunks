@@ -108,7 +108,7 @@ def run_android(program, label, volumes, budget):
         adb("shell", "chmod", "700", exe)
         if adb("exec-out", "cat", exe).stdout != program.read_bytes():
             raise RuntimeError("Android staged executable identity")
-        fds, readbacks, shell, expected = [], [], [], []
+        fds, readbacks, redirects, shell, expected = [], [], [], [], []
         with tempfile.TemporaryDirectory(prefix="chunks-sevenzip-android-") as directory:
             for index, volume in enumerate(volumes):
                 if volume is None:
@@ -119,21 +119,24 @@ def run_android(program, label, volumes, budget):
                 source.write_bytes(volume)
                 target = remote + "/source" + str(index)
                 adb("push", str(source), target)
+                inherited = index + 6
                 operator = "<>" if label == "writable" and index == 0 else "<"
-                shell.append(f"exec {fd}{operator}{shlex.quote(target)} || exit 91")
+                shell.append(f"exec {inherited}{operator}{shlex.quote(target)} || exit 91")
                 # A fresh description opened before unlink is independent of the
                 # decoder's offsets and needs no /proc descriptor-path reopening.
-                readback = index + 6
-                shell.append(f"exec {readback}<{shlex.quote(target)} || exit 91")
+                shell.append(f"exec {fd}<{shlex.quote(target)} || exit 91")
+                # Android mksh keeps exec-opened nonstandard descriptors
+                # close-on-exec. Attach distinct dup2 targets to this command.
+                redirects.append(f"{fd}<&{inherited}")
                 if label != "named" or index != 0:
                     shell.append("rm " + shlex.quote(target) + " || exit 92")
                 fds.append(fd)
-                readbacks.append(readback)
+                readbacks.append(fd)
                 expected.append(sha(volume))
         supplied = fds.copy()
         if label == "duplicate":
             supplied[1] = supplied[0]
-        shell += [shlex.join([exe, budget, *map(str, supplied)]), "rc=$?"]
+        shell += [shlex.join([exe, budget, *map(str, supplied)]) + " " + " ".join(redirects), "rc=$?"]
         shell += [f"sha256sum <&{fd} >&2 || exit 93" for fd in readbacks]
         shell.append("exit $rc")
         result = adb("shell", "-T", "\n".join(shell), check=False)
