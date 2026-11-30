@@ -57,14 +57,20 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,190}\\.(json|chunksnap|torrent|txt|bin)")
         private val MIME = setOf("application/json", "application/octet-stream",
             "application/x-bittorrent", "text/plain")
+        private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+        private fun validPayload(size: Long, sha256: String): Boolean =
+            size in 0..OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong() &&
+                SHA.matches(sha256) && (size != 0L || sha256 == EMPTY_SHA256)
 
         /** Caller-provided context must use internal app files, never external Downloads. */
         fun journalRoot(context: Context): Path = context.filesDir.toPath().resolve(DIRECTORY)
 
         fun begin(context: Context, name: String, mime: String, size: Long, sha256: String):
             OwnedMediaStorePublicationJournal {
-            require(NAME.matches(name) && mime in MIME && size in 1..OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong() &&
-                SHA.matches(sha256)) { "Unsafe publication receipt" }
+            require(NAME.matches(name) && mime in MIME && validPayload(size, sha256)) {
+                "Unsafe publication receipt"
+            }
             val dir = journalRoot(context)
             try {
                 Files.createDirectory(dir)
@@ -105,10 +111,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             val first = lines.first().split('\t')
             if (first.size != 7 || first[0] != VERSION || first[1] != "INTENT" ||
                 first[2] != operationId || !NAME.matches(first[3]) ||
-                first[4] !in MIME || !SHA.matches(first[6])) return null
-            val size = first[5].toLongOrNull()
-                ?.takeIf { it in 1..OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong() }
-                ?: return null
+                first[4] !in MIME) return null
+            val size = first[5].toLongOrNull()?.takeIf { validPayload(it, first[6]) } ?: return null
             var phase = Phase.INTENT
             var rowUri: String? = null
             for (line in lines.drop(1)) {

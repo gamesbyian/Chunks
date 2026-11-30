@@ -34,11 +34,14 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
     private val downloads get() = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     private fun zip(vararg paths: String): ByteArray =
+        zipWithContents(paths.associateWith { ("batch content: " + it).toByteArray() })
+
+    private fun zipWithContents(entries: Map<String, ByteArray>): ByteArray =
         ByteArrayOutputStream().also { buffer ->
             ZipOutputStream(buffer).use { writer ->
-                paths.forEach { path ->
+                entries.forEach { (path, data) ->
                     writer.putNextEntry(ZipEntry(path))
-                    writer.write(("batch content: " + path).toByteArray())
+                    writer.write(data)
                     writer.closeEntry()
                 }
             }
@@ -125,6 +128,48 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
                     result.published.forEach {
                         assertEquals(1, resolver.delete(it.uri, null, null))
                     }
+                }
+            }
+        }
+    }
+
+    @Test fun emptyRegularMembersPublishAsVerifiedExactRows() {
+        val base = freshBase()
+        val empty = base + ".txt"
+        val other = "nonempty" + base + ".bin"
+        val nonempty = byteArrayOf(9, 1, 4)
+        val singleBytes = zipWithContents(mapOf(empty to byteArrayOf()))
+        val batchBytes = zipWithContents(linkedMapOf(empty to byteArrayOf(), other to nonempty))
+        createOwned(empty, nonempty) { canary ->
+            createOwned(base + "-single.zip", singleBytes) { source ->
+                assertTrue(LocalSingleZipMediaStoreExport.eligible(LocalZipDocumentInspector.inspect(context, source)))
+                val saved = LocalSingleZipMediaStoreExport.extractNew(context, source)
+                assertEquals(saved.message, LocalSingleZipMediaStoreExport.State.EXPORTED, saved.state)
+                val exactRow = requireNotNull(saved.publishedUri)
+                try {
+                    assertNotEquals(canary, exactRow)
+                    assertArrayEquals(byteArrayOf(), bytes(exactRow))
+                    assertArrayEquals(singleBytes, bytes(source))
+                } finally {
+                    assertEquals(1, resolver.delete(exactRow, null, null))
+                }
+            }
+            createOwned(base + "-batch.zip", batchBytes) { source ->
+                assertTrue(LocalMultiZipMediaStoreExport.eligible(LocalZipDocumentInspector.inspect(context, source)))
+                val saved = LocalMultiZipMediaStoreExport.extractNew(context, source)
+                try {
+                    assertEquals(saved.message, LocalMultiZipMediaStoreExport.State.EXPORTED, saved.state)
+                    assertEquals(listOf(empty, other), saved.published.map { it.originalName })
+                    val first = saved.published.first().uri
+                    val second = saved.published.last().uri
+                    assertNotEquals(canary, first)
+                    assertNotEquals(first, second)
+                    assertArrayEquals(byteArrayOf(), bytes(first))
+                    assertArrayEquals(nonempty, bytes(second))
+                    assertArrayEquals(batchBytes, bytes(source))
+                    assertArrayEquals(nonempty, bytes(canary))
+                } finally {
+                    saved.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
                 }
             }
         }
