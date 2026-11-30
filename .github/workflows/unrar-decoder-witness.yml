@@ -188,7 +188,7 @@ jobs:
       - name: Assemble disposable JNI probe APK (not Chunks)
         run: |
           set -euo pipefail
-          bash experiments/unrar-app-probe/build.sh "$RUNNER_TEMP/unrar-apk"
+          bash experiments/unrar-app-probe/build.sh "$RUNNER_TEMP/unrar-apk" | tee -a unrar-android-receipt.txt
           sha256sum "$RUNNER_TEMP/unrar-apk/probe.apk" | tee -a unrar-android-receipt.txt
       - name: Enable KVM for disposable emulator
         run: |

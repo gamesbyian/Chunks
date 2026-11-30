@@ -7,6 +7,7 @@
 #include <climits>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -17,7 +18,49 @@ std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
-bool spin_cpu = false, grow_memory = false;
+bool spin_cpu = false, grow_memory = false, limit_address_space = false;
+
+// Disposable control. The ceiling bounds virtual address space, including
+// existing mappings. Keep a small allowance for the positive allocation.
+bool arm_address_space_limit() {
+    constexpr rlim_t allowance = 16u * 1024u * 1024u;
+    const long page = sysconf(_SC_PAGESIZE);
+    const int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char record[128]{};
+    ssize_t count;
+    do { count = read(fd, record, sizeof(record) - 1); } while (count < 0 && errno == EINTR);
+    close(fd);
+    if (page <= 0 || count <= 0 || record[0] < '1' || record[0] > '9') return false;
+    char *end = nullptr;
+    errno = 0;
+    const auto pages = std::strtoull(record, &end, 10);
+    if (errno != 0 || *end != ' ' || pages > (RLIM_INFINITY - allowance - 1) / page)
+        return false;
+    const rlim_t ceiling = static_cast<rlim_t>(pages) * page + allowance;
+    const struct rlimit requested{ceiling, ceiling};
+    struct rlimit previous{}, observed{};
+    return getrlimit(RLIMIT_AS, &previous) == 0 &&
+        ceiling <= previous.rlim_cur && ceiling <= previous.rlim_max &&
+        setrlimit(RLIMIT_AS, &requested) == 0 && getrlimit(RLIMIT_AS, &observed) == 0 &&
+        observed.rlim_cur == ceiling && observed.rlim_max == ceiling;
+}
+
+bool can_reserve_address_space(size_t size) {
+    // PROT_NONE exercises virtual address space without forcing physical OOM.
+    void *mapping = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return mapping != MAP_FAILED && munmap(mapping, size) == 0;
+}
+
+bool address_space_refuses_oversized_mapping() {
+    constexpr size_t small = 1u * 1024u * 1024u, large = 64u * 1024u * 1024u;
+    if (!can_reserve_address_space(large) || !arm_address_space_limit() ||
+        !can_reserve_address_space(small)) return false;
+    void *over = mmap(nullptr, large, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (over == MAP_FAILED) return errno == ENOMEM;
+    munmap(over, large);
+    return false;
+}
 #endif
 
 bool same(const struct stat &a, const struct stat &b) {
@@ -68,6 +111,16 @@ int chunks_probe_open(const char *name, int flags) {
             ssize_t n;
             do { n = write(ready_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
             if (n != 1) return refuse(EIO);
+            if (limit_address_space) {
+                if (!address_space_refuses_oversized_mapping())
+                    return refuse(EIO);
+                marker = 5;
+                do { n = write(ready_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
+                if (n != 1) return refuse(EIO);
+                // A process with a lowered hard limit cannot restore it unprivileged.
+                // Retire it after the refusal marker; ENOMEM does not kill it.
+                _exit(0);
+            }
             ready_pipe = -1;
             // Synthetic CPU-only stall; the isolated watchdog owns termination.
             if (spin_cpu) {
@@ -164,7 +217,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = grow_memory = false; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = grow_memory = limit_address_space = false; }
     } clear;
     auto unexpected = [&]() -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -207,6 +260,7 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
         release_pipe = release;
         spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
         grow_memory = mode == 4; // IsolatedInputService.STALL_FOR_MEMORY
+        limit_address_space = mode == 5; // IsolatedInputService.LIMIT_ADDRESS_SPACE
         std::vector<unsigned char> bytes;
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
             decodeCorpus(root, kinds[kind], budget, bytes);
