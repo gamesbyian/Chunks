@@ -1619,7 +1619,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
                 val plan = LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
                     info.pieceLength(), info.numPieces(), budget) { index ->
-                    if (!bits.getBit(index)) null else info.hashForPiece(index).toHex()
+                    if (Thread.currentThread().isInterrupted || !bits.getBit(index)) null
+                    else info.hashForPiece(index).toHex()
                 } ?: return null
                 val after = readVerifiedFileInventory(key) ?: return null
                 if (handles[key] !== handle || after.status.nativeReviewToken != token ||

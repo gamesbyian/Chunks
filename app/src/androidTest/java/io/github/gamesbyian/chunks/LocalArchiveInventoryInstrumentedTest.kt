@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.activity.ComponentActivity
+import android.system.Os
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -99,6 +100,21 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertArrayEquals(archives.getValue(name), source.read(0, source.size.toInt()))
             }
             val staging = File(root, "private-stage").apply { assertTrue(mkdir()) }
+            val stageSource = LocalCompletedMediaFiles(review.savePath,
+                plan.pieces.flatMap { piece -> piece.slices.map { it.file } }.distinct())
+            var stagedCorruptionInjected = false
+            val corruptedStage = LocalArchiveDiskStage.stage(staging, plan, stageSource::openPieceBoundary,
+                cancelled = { false }) { fd, bytes, offset, length, position ->
+                // Leave independently verified source bytes intact. Corrupt only a same-length disk write.
+                val written = if (stagedCorruptionInjected) bytes else bytes.clone().also {
+                    it[offset] = (it[offset].toInt() xor 0x40).toByte()
+                    stagedCorruptionInjected = true
+                }
+                Os.pwrite(fd, written, offset, length, position)
+            }
+            corruptedStage?.close()
+            assertTrue("The fault control reached the staging write", stagedCorruptionInjected)
+            assertNull("Independent staged readback must refuse same-length corruption", corruptedStage)
             requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).use { staged ->
                 assertEquals(snapshot.sizeBytes, staged.sizeBytes)
                 assertEquals(names.map { name ->

@@ -96,6 +96,10 @@ class FooterImeInstalledInstrumentedTest {
             val externalLauncherAnrVisible = runCatching {
                 device.findObject(By.text("Pixel Launcher isn't responding")) != null
             }.getOrNull()
+            android.util.Log.i("ChunksFocusWitness",
+                "CHUNKS_SAFE_DIAG ime-focus foregroundIsChunks=${foregroundIsChunks ?: "unavailable"} " +
+                    "launcherAnr=${externalLauncherAnrVisible ?: "unavailable"} " +
+                    "waitClicked=$externalLauncherWaitClicked")
             throw AssertionError(
                 "Installed keyboard journey did not acquire Chunks window focus; " +
                     "foregroundIsChunks=${foregroundIsChunks ?: "unavailable"}; " +
