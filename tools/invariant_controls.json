@@ -226,6 +226,30 @@
       ]
     },
     {
+      "id": "archive-capture-accepts-unverified-piece",
+      "invariant": "Archive source capture refuses a mismatched whole-piece hash including other files' boundary bytes",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveByteSnapshot.kt",
+      "old": "                if (digest.digest().toHex() != piece.sha1) return false",
+      "new": "                digest.reset() // Mutant: ignore the whole-piece hash",
+      "tests": ["*LocalArchiveByteSnapshotTest"]
+    },
+    {
+      "id": "archive-capture-exceeds-chunk-bound",
+      "invariant": "Scalable archive input capture has a fixed memory bound for each read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveByteSnapshot.kt",
+      "old": "                        val count = minOf(READ_CHUNK_BYTES, slice.length - offset)",
+      "new": "                        val count = slice.length - offset",
+      "tests": ["*LocalArchiveByteSnapshotTest"]
+    },
+    {
+      "id": "archive-capture-continues-cancelled-piece",
+      "invariant": "An interrupted archive source read stops between staged chunks, including within one torrent piece",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveByteSnapshot.kt",
+      "old": "                    while (offset < slice.length) {\n                        if (cancelled()) return false",
+      "new": "                    while (offset < slice.length) {\n                        // Mutant: continue reading after cancellation",
+      "tests": ["*LocalArchiveByteSnapshotTest"]
+    },
+    {
       "id": "rtorrent-add-swallows-cancellation",
       "invariant": "A cancelled rTorrent load propagates cancellation; it never becomes an outcome",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",

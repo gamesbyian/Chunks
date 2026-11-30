@@ -12,6 +12,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
+/** Linux asm-generic O_TMPFILE = (__O_TMPFILE | O_DIRECTORY). */
+internal fun openAnonymousDiskFile(privateCache: File) = Os.open(privateCache.absolutePath,
+    0x410000 or OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0x180)
+
 /**
  * A disposable ZIP verification file with NO directory entry, no filename to
  * replace, and no pathname deletion. The pinned descriptor owns the anonymous
@@ -35,8 +39,6 @@ internal class AnonymousZipReviewStage private constructor(
     override fun close() = pinned.close()
 
     companion object {
-        /** Linux asm-generic O_TMPFILE = (__O_TMPFILE | O_DIRECTORY). */
-        private const val O_TMPFILE_LINUX = 0x410000
         private const val MFD_CLOEXEC_LINUX = 0x0001
 
         /** No named objects are ever created by this method. */
@@ -112,8 +114,7 @@ internal class AnonymousZipReviewStage private constructor(
 
         private fun openAnonymous(privateCache: File): ParcelFileDescriptor {
             val fd = try {
-                Os.open(privateCache.absolutePath,
-                    O_TMPFILE_LINUX or OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0x180)
+                openAnonymousDiskFile(privateCache)
             } catch (tmpError: ErrnoException) {
                 if (Build.VERSION.SDK_INT < 30) {
                     throw IOException("This Android filesystem cannot safely stage a ZIP anonymously", tmpError)
