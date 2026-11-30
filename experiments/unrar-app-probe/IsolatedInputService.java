@@ -13,13 +13,16 @@ import android.system.OsConstants;
 import java.io.IOException;
 import java.security.MessageDigest;
 
-/** Disposable isolated-UID capability witness. NOT a decoder endpoint.
- * No original torrent paths, storage permissions, provider or writes. */
+/** Disposable isolated-UID witness for fixed synthetic fixtures. */
 public final class IsolatedInputService extends Service {
     static final String INTERFACE = "chunks.synthetic.isolated.input.v1";
     static final int CHECK = IBinder.FIRST_CALL_TRANSACTION;
     static final int DECODE = CHECK + 1;
-    private static native byte[] decodeRoster(int kind, int budget, int[] fds);
+    static final int CANCEL = DECODE + 1;
+    static final int STALL_FOR_TIMEOUT = 1, STALL_FOR_CANCEL = 2;
+    private static final long DECODE_TIMEOUT_MS = 15_000, STALL_TIMEOUT_MS = 4_000;
+    private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release);
+    private final WorkerDeadline watchdog = new WorkerDeadline();
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
     static final int ADD_SEALS = 1033, GET_SEALS = 1034, ALL_SEALS = 15;
@@ -65,6 +68,13 @@ public final class IsolatedInputService extends Service {
     private final Binder endpoint = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
             if (code == DECODE) return decode(data, reply);
+            if (code == CANCEL) {
+                data.enforceInterface(INTERFACE);
+                long attempt = data.readLong();
+                boolean aborted = data.dataAvail() == 0 && watchdog.abort(attempt);
+                if (reply != null) { reply.writeNoException(); reply.writeInt(aborted ? 1 : 0); }
+                return true;
+            }
             if (code != CHECK) return false;
             data.enforceInterface(INTERFACE);
             // Only a test-owned synthetic private sentinel path, for denial
@@ -179,15 +189,30 @@ public final class IsolatedInputService extends Service {
     };
     // The same isolated process, but a distinct path-free synthetic request.
     // Serialize native access because the experimental roster is process-local.
-    private synchronized boolean decode(Parcel data, Parcel reply) {
+    private boolean decode(Parcel data, Parcel reply) {
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[3];
+        ParcelFileDescriptor ready = null, release = null;
+        long attempt = 0;
+        boolean admitted = false;
         try {
             data.enforceInterface(INTERFACE);
+            attempt = data.readLong();
+            int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
-            if (kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
+            if (mode < 0 || mode > STALL_FOR_CANCEL || (mode != 0 && (kind != 0 || budget != 1048)) ||
+                kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
                 (budget != (kind == 0 ? 1048 : 207050) &&
                  budget != (kind == 0 ? 1047 : 207049)))
                 throw new IOException("request");
+            admitted = watchdog.begin(attempt, mode == STALL_FOR_TIMEOUT ? STALL_TIMEOUT_MS : DECODE_TIMEOUT_MS);
+            if (!admitted) {
+                reply.writeException(new IllegalStateException("isolated worker already active or stale request"));
+                return true;
+            }
+            if (mode != 0) {
+                ready = readPipe(data, OsConstants.O_WRONLY);
+                release = readPipe(data, OsConstants.O_RDONLY);
+            }
             int[] fds = new int[count];
             long aggregate = 0;
             for (int i = 0; i < count; ++i) {
@@ -217,7 +242,8 @@ public final class IsolatedInputService extends Service {
             }
             if (data.dataAvail() != 0) throw new IOException("trailing request");
             System.loadLibrary("chunks_unrar_fd_probe");
-            byte[] bytes = decodeRoster(kind, budget, fds);
+            byte[] bytes = decodeRoster(kind, budget, fds,
+                ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd());
             if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
                 throw new IOException("output bound");
             reply.writeNoException();
@@ -229,10 +255,35 @@ public final class IsolatedInputService extends Service {
             reply.writeException(new IllegalStateException("isolated decode request failed: " +
                 failure.getClass().getSimpleName()));
         } finally {
-            for (ParcelFileDescriptor pin : pins)
-                if (pin != null) try { pin.close(); } catch (IOException ignored) {}
+            for (ParcelFileDescriptor pin : pins) closePin(pin);
+            closePin(ready);
+            closePin(release);
+            if (admitted) watchdog.complete(attempt);
         }
         return true;
+    }
+
+    private static ParcelFileDescriptor readPipe(Parcel data, int access) throws Exception {
+        ParcelFileDescriptor pin = ParcelFileDescriptor.CREATOR.createFromParcel(data);
+        boolean valid = false;
+        try {
+            java.io.FileDescriptor fd = pin.getFileDescriptor();
+            valid = OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) &&
+                (Os.fcntlInt(fd, OsConstants.F_GETFL, 0) & OsConstants.O_ACCMODE) == access;
+            if (!valid) throw new IOException("invalid synthetic barrier pipe");
+            return pin;
+        } finally {
+            if (!valid) closePin(pin);
+        }
+    }
+
+    private static void closePin(ParcelFileDescriptor pin) {
+        if (pin != null) try { pin.close(); } catch (IOException ignored) {}
+    }
+
+    @Override public void onDestroy() {
+        watchdog.close();
+        super.onDestroy();
     }
 
     @Override public IBinder onBind(Intent intent) { return endpoint; }
