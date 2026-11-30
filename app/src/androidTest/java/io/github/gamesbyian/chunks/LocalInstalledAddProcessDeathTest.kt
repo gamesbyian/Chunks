@@ -98,9 +98,10 @@ class LocalInstalledAddProcessDeathTest {
                 catch (other: Exception) { "unreadable(${other.javaClass.simpleName})" }
                 val engineProbe = probe { if (LocalEngineHolder.current() == null) "absent" else "running" }
                 val mutationLock = probe { LocalMutationFence.revision.blocksMutations().toString() }
+                val observation = probe { localInventoryObservationDiagnostic() }
                 probes.shutdownNow()
                 throw AssertionError("Local submit unavailable: matches=${matches.size} reason=$diagnostic $state " +
-                    "engine=$engineProbe mutationLock=$mutationLock", failure)
+                    "engine=$engineProbe mutationLock=$mutationLock $observation", failure)
             }
             journey.activate(ChunksSemantics.FOOTER_TRANSFERS)
             journey.awaitTransferReceipt("Start unverified")
