@@ -41,6 +41,15 @@ for carrier in tmpfile memfd; do
   grep -F "CHUNKS_UNRAR_ISOLATED: $carrier=verified" "$tmp/result.txt"
 done
 grep -F 'CHUNKS_UNRAR_ISOLATED: PASS' "$tmp/result.txt"
+for kind in compressed5 legacy4 modern4 modern5; do
+  for label in positive positive_after_refusals; do
+    grep -Fx "CHUNKS_UNRAR_ISOLATED_DECODE: $kind/$label verified source_bytes=verified" "$tmp/result.txt"
+  done
+  for label in missing_last reversed corrupt duplicate_inode budget; do
+    grep -Fx "CHUNKS_UNRAR_ISOLATED_DECODE: $kind/$label refused source_bytes=verified" "$tmp/result.txt"
+  done
+done
+grep -Fx 'CHUNKS_UNRAR_ISOLATED_DECODE: PASS formats=4 positives=8 refusals=20 distinct_uid=true' "$tmp/result.txt"
 grep -E 'CHUNKS_UNRAR_JNI: PASS app_uid=[1-9][0-9]{4,}' "$tmp/result.txt"
 grep -E '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$tmp/result.txt"
 if grep -E 'CHUNKS_UNRAR_JNI: FAIL|INSTRUMENTATION_FAILED|Process crashed' "$tmp/result.txt"; then exit 1; fi

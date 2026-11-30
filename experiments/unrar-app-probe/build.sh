@@ -22,7 +22,7 @@ mapfile -t classes < <(find "$work/classes" -name '*.class' -type f | sort)
 "$bt/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}"
 "$bt/aapt2" link -o "$work/unsigned.apk" -I "$platform" --manifest experiments/unrar-app-probe/AndroidManifest.xml -A "$work/assets"
 cp "$work/dex/classes.dex" "$work/classes.dex"
-(cd "$work" && zip -q -0 unsigned.apk classes.dex lib/x86_64/libchunks_unrar_probe.so lib/arm64-v8a/libchunks_unrar_probe.so)
+(cd "$work" && zip -q -0 unsigned.apk classes.dex lib/x86_64/libchunks_unrar_probe.so lib/arm64-v8a/libchunks_unrar_probe.so lib/x86_64/libchunks_unrar_fd_probe.so lib/arm64-v8a/libchunks_unrar_fd_probe.so)
 "$bt/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 keytool -genkeypair -keystore "$work/probe.jks" -storepass throwaway -keypass throwaway -alias t -keyalg RSA -keysize 2048 -validity 2 -dname CN=UnRAR-Probe
 "$bt/apksigner" sign --ks "$work/probe.jks" --ks-pass pass:throwaway --key-pass pass:throwaway --out "$work/probe.apk" "$work/aligned.apk"
