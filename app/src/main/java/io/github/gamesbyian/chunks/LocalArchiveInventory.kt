@@ -1,11 +1,14 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.MediaFileHint
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeHeaderReader
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
+import java.io.File
 import java.io.IOException
 
 /** Bounded exact native registration and verified-piece observation.
@@ -41,34 +44,58 @@ internal object LocalArchiveInventory {
             candidate.volumes.all { it.file.wanted }
 
     fun canReviewExactBytes(candidate: RarVolumeCandidates.Candidate): Boolean =
-        canInspectHeaders(candidate) && candidate.volumes.all {
-            it.file.sizeBytes in 1L..io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan.MAX_INPUT_BYTES.toLong()
-        } && candidate.volumes.sumOf { it.file.sizeBytes } <=
-            io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan.MAX_INPUT_BYTES
+        canCapture(candidate, LocalArchivePiecePlan.CaptureBudget.MEMORY)
+
+    fun canStageExactBytes(candidate: RarVolumeCandidates.Candidate): Boolean =
+        canCapture(candidate, LocalArchivePiecePlan.CaptureBudget.DISK)
+
+    private fun canCapture(candidate: RarVolumeCandidates.Candidate, budget: LocalArchivePiecePlan.CaptureBudget): Boolean =
+        canInspectHeaders(candidate) && candidate.volumes.all { it.file.sizeBytes in 1L..budget.selectedBytes } &&
+            candidate.volumes.sumOf { it.file.sizeBytes } <= budget.selectedBytes
 
     /** Fresh subset flush and independent whole-piece hashes, including
      * boundaries of unrelated files in an incomplete torrent. */
     fun captureExactBytes(engine: LocalTorrentEngine, reviewed: Review,
-                          candidate: RarVolumeCandidates.Candidate): LocalArchiveByteSnapshot? {
-        if (candidate !in reviewed.candidates || !canReviewExactBytes(candidate)) return null
+                          candidate: RarVolumeCandidates.Candidate): LocalArchiveByteSnapshot? =
+        capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.MEMORY, discard = {}) { plan, source ->
+            LocalArchiveByteSnapshot.capture(plan, source, ::interrupted)
+        }
+
+    fun captureExactDiskStage(engine: LocalTorrentEngine, reviewed: Review,
+                              candidate: RarVolumeCandidates.Candidate, privateCache: File): LocalArchiveDiskStage? =
+        capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.DISK, LocalArchiveDiskStage::close) { plan, source ->
+            LocalArchiveDiskStage.stage(privateCache, plan, source, ::interrupted)
+        }
+
+    private fun <T : Any> capture(
+        engine: LocalTorrentEngine, reviewed: Review, candidate: RarVolumeCandidates.Candidate,
+        budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,
+        read: (LocalArchivePiecePlan, (LocalTransferFile) -> MediaByteSource?) -> T?
+    ): T? {
+        if (candidate !in reviewed.candidates || !canCapture(candidate, budget) || interrupted()) return null
         val selected = candidate.volumes.map { it.file }
         return try {
             if (!engine.flushVerifiedFilesForRead(reviewed.infoHash, reviewed.nativeToken,
                     reviewed.savePath, selected)) return null
             fun plan() = engine.readArchivePiecePlan(reviewed.infoHash, reviewed.nativeToken,
-                reviewed.savePath, selected)
+                reviewed.savePath, selected, budget)
             val before = plan() ?: return null
             val files = before.pieces.flatMap { it.slices }.map { it.file }.distinct()
             val reader = LocalCompletedMediaFiles(reviewed.savePath, files)
-            val captured = LocalArchiveByteSnapshot.capture(before, reader::openPieceBoundary) {
-                Thread.currentThread().isInterrupted
-            } ?: return null
-            val after = review(engine, reviewed.infoHash) ?: return null
-            if (after.nativeToken != reviewed.nativeToken || after.savePath != reviewed.savePath ||
-                candidate !in after.candidates || before != plan() || Thread.currentThread().isInterrupted) null
-            else captured
+            val captured = read(before, reader::openPieceBoundary) ?: return null
+            var current = false
+            try {
+                val after = review(engine, reviewed.infoHash) ?: return null
+                current = after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
+                    candidate in after.candidates && !interrupted() && before == plan() && !interrupted()
+                if (current) captured else null
+            } finally {
+                if (!current) discard(captured)
+            }
         } catch (_: Exception) { null }
     }
+
+    private fun interrupted() = Thread.currentThread().isInterrupted
 
     /** Cache readback and pinned header ranges for one reviewed group. No decoder or destination access. */
     fun inspectHeaders(

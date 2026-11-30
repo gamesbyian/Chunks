@@ -790,9 +790,17 @@ class CombinedTransfersScreenTest {
         // Reconnect to the same account also retires the new session's
         // selection even though both its hash and authenticated scope match.
         revealText("Select…")
-        rule.onNodeWithText("Select…").performClick()
+        rule.onNodeWithText("Select…")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.onNodeWithText("Done selecting").assertExists()
         val otherRow = "Select Big Archive on " + serverEnvironmentLabel(otherScope)
-        revealDescription(otherRow)
+        try {
+            revealDescription(otherRow)
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            val selecting = rule.onAllNodesWithText("Done selecting").fetchSemanticsNodes().size
+            val archiveRows = rule.onAllNodesWithText("Big Archive").fetchSemanticsNodes().size
+            throw AssertionError("CHUNKS_SAFE_DIAG phase=replacement-selection-row selecting=$selecting displayed-rows=$archiveRows", timeout)
+        }
         rule.onNodeWithContentDescription(otherRow).performClick()
         revealText("Stop…")
         rule.onNodeWithText("Stop…").performClick()

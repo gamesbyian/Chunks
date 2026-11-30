@@ -54,4 +54,39 @@ class LocalArchiveByteSnapshotTest {
         assertNull(LocalArchivePiecePlan.build(selected,
             listOf(layout[0], layout[1].copy(offset = 3), layout[2]), 10, 4, 3) { good })
     }
+
+    @Test fun diskBudgetVerifiesLargerSetsInBoundedChunksAndStopsOnCancellation() {
+        val pieceBytes = 1024 * 1024
+        val pieceCount = 9
+        val size = pieceBytes.toLong() * pieceCount
+        val file = row(0, size, size)
+        val layout = listOf(LocalArchivePiecePlan.Span(file, 0))
+        val onePiece = ByteArray(pieceBytes) { 5 }
+        val expected = hash(onePiece)
+        assertNull(LocalArchivePiecePlan.build(listOf(file), layout, size, pieceBytes, pieceCount) { expected })
+        val plan = requireNotNull(LocalArchivePiecePlan.build(listOf(file), layout, size, pieceBytes,
+            pieceCount, LocalArchivePiecePlan.CaptureBudget.DISK) { expected })
+        var maximumRead = 0
+        var observed = 0L
+        val read = object : MediaByteSource {
+            override val size = file.sizeBytes
+            override fun read(offset: Long, length: Int): ByteArray {
+                maximumRead = maxOf(maximumRead, length)
+                return ByteArray(length) { 5 }
+            }
+        }
+        assertNull(LocalArchiveByteSnapshot.capture(plan, { read }, { false }))
+        assertTrue(LocalArchiveByteSnapshot.capturePieces(plan, { read }, { false }) { exact, offset, bytes ->
+            assertEquals(file, exact)
+            assertEquals(observed, offset)
+            observed += bytes.size
+        })
+        assertEquals(size, observed)
+        assertEquals(LocalArchiveByteSnapshot.READ_CHUNK_BYTES, maximumRead)
+        observed = 0
+        assertFalse(LocalArchiveByteSnapshot.capturePieces(plan, { read }, { observed > 0 }) { _, _, bytes ->
+            observed += bytes.size
+        })
+        assertEquals(LocalArchiveByteSnapshot.READ_CHUNK_BYTES.toLong(), observed)
+    }
 }

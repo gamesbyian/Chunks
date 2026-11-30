@@ -26,40 +26,69 @@ internal class LocalArchiveByteSnapshot private constructor(
     }
 
     companion object {
+        const val READ_CHUNK_BYTES = 256 * 1024
+
         /** All captured bytes must come from independently matched whole pieces. */
         fun capture(plan: LocalArchivePiecePlan,
                     open: (LocalTransferFile) -> MediaByteSource?,
                     cancelled: () -> Boolean): LocalArchiveByteSnapshot? {
+            val cap = LocalArchivePiecePlan.CaptureBudget.MEMORY.selectedBytes
+            if (plan.selected.any { it.sizeBytes !in 1..cap } || plan.selected.sumOf { it.sizeBytes } > cap) return null
             return try {
                 val captured = plan.selected.associate { it.index to ByteArray(it.sizeBytes.toInt()) }
-                val filled = plan.selected.associate { it.index to 0L }.toMutableMap()
-                val readers = mutableMapOf<Int, MediaByteSource>()
-                for (piece in plan.pieces) {
-                    if (cancelled()) return null
-                    val digest = MessageDigest.getInstance("SHA-1")
-                    for (slice in piece.slices) {
-                        if (cancelled()) return null
-                        val source = readers[slice.file.index] ?: (open(slice.file) ?: return null).also {
-                            if (it.size != slice.file.sizeBytes) return null
-                            readers[slice.file.index] = it
-                        }
-                        val bytes = source.read(slice.offset, slice.length)
-                        if (bytes.size != slice.length) return null
-                        digest.update(bytes)
-                        captured[slice.file.index]?.let { output ->
-                            if (filled[slice.file.index] != slice.offset ||
-                                slice.offset + slice.length > output.size) return null
-                            bytes.copyInto(output, slice.offset.toInt())
-                            filled[slice.file.index] = slice.offset + slice.length
-                        }
-                    }
-                    val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                    if (hex != piece.sha1) return null
+                val verified = capturePieces(plan, open, cancelled) { file, offset, bytes ->
+                    bytes.copyInto(captured.getValue(file.index), offset.toInt())
                 }
-                readers.values.forEach { it.read(0, 0) }
-                if (cancelled() || plan.selected.any { filled[it.index] != it.sizeBytes }) null
+                if (!verified) null
                 else LocalArchiveByteSnapshot(plan.selected.map { it to captured.getValue(it.index) })
             } catch (_: Exception) { null }
+        }
+
+        /** A sink owns all staged writes and discards them unless this entire proof succeeds. */
+        fun capturePieces(plan: LocalArchivePiecePlan,
+                          open: (LocalTransferFile) -> MediaByteSource?,
+                          cancelled: () -> Boolean,
+                          capture: (LocalTransferFile, Long, ByteArray) -> Unit): Boolean {
+            val filled = plan.selected.associate { it.index to 0L }.toMutableMap()
+            val readers = mutableMapOf<Int, MediaByteSource>()
+            val digest = MessageDigest.getInstance("SHA-1")
+            for (piece in plan.pieces) {
+                for (slice in piece.slices) {
+                    if (cancelled()) return false
+                    val source = readers[slice.file.index] ?: (open(slice.file) ?: return false).also {
+                        if (it.size != slice.file.sizeBytes) return false
+                        readers[slice.file.index] = it
+                    }
+                    val selectedOffset = filled[slice.file.index]
+                    if (selectedOffset != null && (selectedOffset != slice.offset ||
+                            slice.length > slice.file.sizeBytes - slice.offset)) return false
+                    var offset = 0
+                    while (offset < slice.length) {
+                        if (cancelled()) return false
+                        val count = minOf(READ_CHUNK_BYTES, slice.length - offset)
+                        val bytes = source.read(slice.offset + offset, count)
+                        if (bytes.size != count) return false
+                        digest.update(bytes)
+                        if (selectedOffset != null) capture(slice.file, slice.offset + offset, bytes)
+                        offset += count
+                    }
+                    if (selectedOffset != null) filled[slice.file.index] = slice.offset + slice.length
+                }
+                if (digest.digest().toHex() != piece.sha1) return false
+            }
+            readers.values.forEach { it.read(0, 0) }
+            return !cancelled() && plan.selected.all { filled[it.index] == it.sizeBytes }
+        }
+
+        private fun ByteArray.toHex(): String {
+            val digits = "0123456789abcdef"
+            return buildString(size * 2) {
+                for (value in this@toHex) {
+                    val unsigned = value.toInt() and 255
+                    append(digits[unsigned ushr 4])
+                    append(digits[unsigned and 15])
+                }
+            }
         }
     }
 }
