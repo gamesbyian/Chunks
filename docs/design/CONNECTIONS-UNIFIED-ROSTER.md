@@ -2,6 +2,8 @@
 
 **Status:** binding UI target, implementation and installed Pixel acceptance pending. Supersedes the separated **Connected** and **Saved servers** lists and the oversized always-visible purple onboarding card. Applies to the one persistent **Connections** footer destination; do not add a second Transfers browser. Related contracts: [UX](../UX.md), [PRODUCT](../PRODUCT.md), [SMART-REMOTE-CONNECTION](../SMART-REMOTE-CONNECTION.md), [UNIFIED-ENVIRONMENTS](../UNIFIED-ENVIRONMENTS.md), [REMOTE-INTEGRATIONS-AND-PREFERENCES](../REMOTE-INTEGRATIONS-AND-PREFERENCES.md), [WORK-QUEUE](../WORK-QUEUE.md).
 
+**Native settings (owner 2026-11-30):** each profile's Manage opens Client settings, also reachable from main Options categories/search. Use persistent Client Colours, profile and backend identity throughout; see [REMOTE-CLIENT-SETTINGS](../REMOTE-CLIENT-SETTINGS.md). No expanded administration panels on the roster.
+
 ## Screen ownership and hierarchy
 
 - Beneath the compact **chunks.** wordmark show the **Connections** heading and **one list of remote profiles**. Each saved remote appears **exactly once**, even when its session is active. Never render separate cards for the same profile under Connected and Saved servers; do not duplicate its action set. Profile identity is the stable saved profile ID, **not** its display name or server hostname. Distinct numbered endpoints on one host remain distinct.
