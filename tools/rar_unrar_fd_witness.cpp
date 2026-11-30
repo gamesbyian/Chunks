@@ -14,6 +14,9 @@ const std::string root = "/chunks-synthetic-unrar-no-fs";
 struct Input { std::string name; int fd; struct stat identity; unsigned opens; };
 std::vector<Input> roster;
 unsigned rejected = 0;
+#ifdef CHUNKS_UNRAR_JNI
+int ready_pipe = -1, release_pipe = -1;
+#endif
 
 bool same(const struct stat &a, const struct stat &b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
@@ -55,6 +58,19 @@ int chunks_probe_open(const char *name, int flags) {
         if (in.fd < 0) return refuse(ENOENT);
         if (fstat(in.fd, &current) != 0 || !same(in.identity, current))
             return refuse(EACCES);
+#ifdef CHUNKS_UNRAR_JNI
+        // Synthetic-only rendezvous at the first admitted native open.
+        // Parent holds the writer without releasing it during this test.
+        if (ready_pipe >= 0) {
+            unsigned char marker = 1;
+            ssize_t n;
+            do { n = write(ready_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
+            if (n != 1) return refuse(EIO);
+            ready_pipe = -1;
+            do { n = read(release_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
+            if (n != 1) return refuse(EIO);
+        }
+#endif
         int copy = fcntl(in.fd, F_DUPFD_CLOEXEC, 3);
         if (copy < 0) return refuse(EACCES);
         // This finite synchronous witness uses a shared open-file description.
@@ -125,9 +141,9 @@ int main(int argc, char **argv) {
 // path, output path, or general-purpose decoder entrypoint.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
-    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds) {
+    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; }
     } clear;
     auto unexpected = [&]() -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -166,6 +182,8 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
             chunks_probe_open(roster.front().name.c_str(), O_RDWR) != -1 ||
             rejected != 2) return unexpected();
         rejected = 0;
+        ready_pipe = ready;
+        release_pipe = release;
         std::vector<unsigned char> bytes;
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
             decodeCorpus(root, kinds[kind], budget, bytes);
