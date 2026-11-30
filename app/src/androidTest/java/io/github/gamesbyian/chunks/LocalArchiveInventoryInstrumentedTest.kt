@@ -1,7 +1,15 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.Parcel
+import android.os.Process
 import androidx.activity.ComponentActivity
 import android.system.Os
+import android.system.OsConstants
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,9 +26,12 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
 import java.io.File
 import java.security.MessageDigest
 import java.util.Random
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -123,6 +134,46 @@ class LocalArchiveInventoryInstrumentedTest {
                 }, staged.sha256)
                 assertTrue(requireNotNull(staging.list()).isEmpty())
                 assertNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging))
+                val firstLend = requireNotNull(staged.withReadOnlyVolumes { volumes ->
+                    assertNull(staged.withReadOnlyVolumes { error("overlapping consumer") })
+                    assertEquals(staged.sha256, volumes.map { it.sha256 })
+                    volumes.zip(names).map { (volume, name) ->
+                        val fd = volume.descriptor.fileDescriptor
+                        val stat = Os.fstat(fd)
+                        assertEquals(volume.size, stat.st_size)
+                        assertEquals(0L, stat.st_nlink)
+                        assertEquals(OsConstants.O_RDONLY, Os.fcntlInt(fd, OsConstants.F_GETFL, 0)
+                            and OsConstants.O_ACCMODE)
+                        val expected = archives.getValue(name)
+                        val actual = ByteArray(expected.size)
+                        var offset = 0
+                        while (offset < actual.size) {
+                            val count = Os.read(fd, actual, offset, actual.size - offset)
+                            assertTrue(count > 0)
+                            offset += count
+                        }
+                        assertArrayEquals(expected, actual)
+                        assertEquals(volume.size, Os.lseek(fd, 0L, OsConstants.SEEK_CUR))
+                        fd
+                    }
+                })
+                assertTrue(firstLend.none { it.valid() })
+
+                // A new lend starts at zero. Closing the parent inside this
+                // callback revokes new loans but retains these views and the
+                // staging permit until this consumer finishes.
+                val closingLend = requireNotNull(staged.withReadOnlyVolumes { volumes ->
+                    assertTrue(volumes.all { Os.lseek(it.descriptor.fileDescriptor, 0L, OsConstants.SEEK_CUR) == 0L })
+                    verifyIsolatedRoster(volumes, names.map { archives.getValue(it) })
+                    staged.close()
+                    assertNull(staged.withReadOnlyVolumes { error("closed loan") })
+                    assertNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging))
+                    volumes.map { it.descriptor.fileDescriptor }.also { descriptors ->
+                        assertTrue(descriptors.all { it.valid() })
+                    }
+                })
+                assertTrue(closingLend.none { it.valid() })
+                assertNull(staged.withReadOnlyVolumes { error("closed stage") })
             }
             val altered = archives.getValue(names.first()).clone().apply {
                 this[100] = (this[100].toInt() xor 0x40).toByte()
@@ -149,6 +200,40 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             engine.close()
             root.deleteRecursively()
+        }
+    }
+
+    private fun verifyIsolatedRoster(volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, expected: List<ByteArray>) {
+        val instruments = InstrumentationRegistry.getInstrumentation().context
+        val ready = ArrayBlockingQueue<IBinder>(1)
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) { ready.offer(service) }
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        val request = Intent().setClassName(instruments.packageName, IsolatedArchiveRosterTestService::class.java.name)
+        assertTrue(context.bindService(request, connection, Context.BIND_AUTO_CREATE))
+        try {
+            val worker = requireNotNull(ready.poll(12, TimeUnit.SECONDS)) { "Isolated roster service did not bind" }
+            val input = Parcel.obtain()
+            val output = Parcel.obtain()
+            try {
+                input.writeInterfaceToken(IsolatedArchiveRosterTestService.INTERFACE)
+                volumes.forEach { it.descriptor.writeToParcel(input, 0) }
+                assertTrue(worker.transact(IsolatedArchiveRosterTestService.CHECK, input, output, 0))
+                output.readException()
+                val workerUid = output.readInt()
+                val workerPid = output.readInt()
+                assertTrue(workerUid > 0 && workerUid != Process.myUid())
+                assertTrue(workerPid > 0 && workerPid != Process.myPid())
+                for (bytes in expected)
+                    assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(bytes), output.createByteArray())
+                assertEquals(0, output.dataAvail())
+            } finally {
+                input.recycle()
+                output.recycle()
+            }
+        } finally {
+            context.unbindService(connection)
         }
     }
 

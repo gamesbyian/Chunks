@@ -97,7 +97,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         if (LocalArchiveInventory.canReviewExactBytes(candidate)) {
             LocalArchiveInventory.captureExactBytes(engine, review, candidate)?.sizeBytes
         } else {
-            LocalArchiveInventory.captureExactDiskStage(engine, review, candidate, privateCache)?.use { it.sizeBytes }
+            LocalArchiveInventory.captureExactDiskStage(engine, review, candidate, privateCache)?.use { stage ->
+                stage.withReadOnlyVolumes { volumes -> volumes.sumOf { it.size } }
+            }
         }
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =

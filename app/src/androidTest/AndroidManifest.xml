@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- Test APK only. Accepts anonymous descriptors from the instrumented target UID. -->
+        <service
+            android:name="io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService"
+            android:exported="true"
+            android:isolatedProcess="true" />
         <!-- Belongs to the separately installed androidTest APK, not Chunks.
              Supplies an opaque external content URI and an actual read grant. -->
         <provider
