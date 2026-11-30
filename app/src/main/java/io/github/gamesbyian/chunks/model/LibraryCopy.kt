@@ -2,11 +2,13 @@ package io.github.gamesbyian.chunks.model
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CancellationException
 
 /** One finished payload file to copy; [outputPath] is relative to the new folder. */
 data class LibraryCopyFile(val source: File, val outputPath: String, val sizeBytes: Long)
@@ -77,6 +79,8 @@ object LibraryCopier {
         var bytes = 0L
         val failure: Pair<ZipExtractionStatus, String>? = try {
             writeFiles(request, target, partial, journal, cancelled) { f, b -> files = f; bytes = b }
+        } catch (_: CancellationException) {
+            ZipExtractionStatus.CANCELLED to "Copy cancelled during verification"
         } catch (_: IOException) {
             ZipExtractionStatus.FAILED_ROLLED_BACK to "Copying to the destination failed"
         } catch (_: SecurityException) {
@@ -167,11 +171,11 @@ object LibraryCopier {
                     while (true) {
                         if (cancelled() || Thread.currentThread().isInterrupted)
                             return ZipExtractionStatus.CANCELLED to "Copy cancelled"
-                        val count = input.read(buffer)
+                        val count = input.read(buffer, 0, probeLength(file.sizeBytes - copied, buffer))
                         if (count < 0) break
-                        copied += count
-                        if (copied > file.sizeBytes)
+                        if (count == 0 || count.toLong() > file.sizeBytes - copied)
                             return ZipExtractionStatus.FAILED_ROLLED_BACK to "A file grew while it was being copied"
+                        copied += count
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
@@ -181,29 +185,20 @@ object LibraryCopier {
             if (copied != file.sizeBytes)
                 return ZipExtractionStatus.FAILED_ROLLED_BACK to "A file changed size while it was being copied"
             val expectedDigest = digest.digest()
-            if (!expectedDigest.contentEquals(sha256(file.source, buffer)))
+            val sourceDigest = Files.newInputStream(file.source.toPath(), LinkOption.NOFOLLOW_LINKS).use {
+                readExactDigest(it, copied, buffer, cancelled)
+            }
+            if (sourceDigest == null || !expectedDigest.contentEquals(sourceDigest))
                 return ZipExtractionStatus.FAILED_ROLLED_BACK to "A file changed while it was being copied"
             // A provider may acknowledge writes but persist fewer or different
             // bytes. Verify the actual destination, not only the write buffer.
             val storedInput = target.openExistingInput(node)
                 ?: return ZipExtractionStatus.FAILED_ROLLED_BACK to
                     "Destination cannot be independently read back for verification"
-            val storedDigest = MessageDigest.getInstance("SHA-256")
-            var storedBytes = 0L
-            storedInput.use { input ->
-                while (true) {
-                    if (cancelled() || Thread.currentThread().isInterrupted)
-                        return ZipExtractionStatus.CANCELLED to "Copy cancelled during destination verification"
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0 || count.toLong() > copied - storedBytes)
-                        return ZipExtractionStatus.FAILED_ROLLED_BACK to
-                            "Destination stored more bytes than the verified source, or made no progress"
-                    storedBytes += count
-                    storedDigest.update(buffer, 0, count)
-                }
+            val storedDigest = storedInput.use {
+                readExactDigest(it, copied, buffer, cancelled)
             }
-            if (storedBytes != copied || !storedDigest.digest().contentEquals(expectedDigest))
+            if (storedDigest == null || !storedDigest.contentEquals(expectedDigest))
                 return ZipExtractionStatus.FAILED_ROLLED_BACK to
                     "Destination bytes failed SHA-256 and size read-back verification"
             total += copied
@@ -212,17 +207,27 @@ object LibraryCopier {
         return null
     }
 
-    private fun sha256(file: File, buffer: ByteArray): ByteArray {
+    private fun readExactDigest(
+        input: InputStream,
+        expectedBytes: Long,
+        buffer: ByteArray,
+        cancelled: () -> Boolean
+    ): ByteArray? {
         val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
+        var remaining = expectedBytes
+        while (true) {
+            if (cancelled() || Thread.currentThread().isInterrupted) throw CancellationException()
+            val count = input.read(buffer, 0, probeLength(remaining, buffer))
+            if (count < 0) return if (remaining == 0L) digest.digest() else null
+            if (count == 0 || count.toLong() > remaining) return null
+            remaining -= count
+            digest.update(buffer, 0, count)
         }
-        return digest.digest()
     }
+
+    // Read at most one byte beyond the reviewed length to distinguish EOF from growth.
+    private fun probeLength(remaining: Long, buffer: ByteArray): Int =
+        minOf(remaining, (buffer.size - 1).toLong()).toInt() + 1
 
     private fun blocked(reason: String) = ZipExtractionResult(ZipExtractionStatus.BLOCKED, null, null, 0, 0, reason)
 }

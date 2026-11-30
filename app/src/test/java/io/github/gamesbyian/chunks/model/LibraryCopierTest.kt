@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
@@ -22,10 +23,12 @@ class LibraryCopierTest {
         var dieAfterFiles = -1
         var failWriteOnFile = -1
         var corruptReadback = false
+        var readBackAttempts = 0
         /** Runs after preflight, while creating a destination file, before source is opened. */
         var afterCreateFile: (() -> Unit)? = null
         /** Runs while the given file number is being written. */
         var duringWrite: Pair<Int, () -> Unit>? = null
+        var afterFirstWrite: (() -> Unit)? = null
         override val root: File get() = real.root
         override fun child(parent: File, name: String) = real.child(parent, name)
         override fun isDirectory(node: File) = real.isDirectory(node)
@@ -45,6 +48,14 @@ class LibraryCopierTest {
                 override fun write(b: Int) = throw IOException("No space left on device")
                 override fun close() = output.close()
             }
+            val afterWrite = afterFirstWrite?.takeIf { number == 1 }
+            if (afterWrite != null) return object : FilterOutputStream(output) {
+                override fun write(bytes: ByteArray, offset: Int, length: Int) = out.write(bytes, offset, length)
+                override fun close() {
+                    super.close()
+                    afterWrite()
+                }
+            }
             val hook = duringWrite?.takeIf { it.first == number }?.second ?: return output
             return object : OutputStream() {
                 var fired = false
@@ -57,9 +68,11 @@ class LibraryCopierTest {
                 override fun close() = output.close()
             }
         }
-        override fun openExistingInput(file: File): java.io.InputStream? =
-            if (corruptReadback) java.io.ByteArrayInputStream(byteArrayOf(0))
+        override fun openExistingInput(file: File): java.io.InputStream? {
+            readBackAttempts++
+            return if (corruptReadback) java.io.ByteArrayInputStream(byteArrayOf(0))
             else real.openExistingInput(file)
+        }
         override fun rename(node: File, parent: File, newName: String) = real.rename(node, parent, newName)
         override fun delete(node: File) = real.delete(node)
         override fun availableBytes() = free
@@ -228,6 +241,39 @@ class LibraryCopierTest {
         assertEquals(ZipExtractionStatus.FAILED_ROLLED_BACK, result.status)
         assertEquals("A file changed while it was being copied", result.reason)
         assertTrue(tree(destination).isEmpty())
+    }
+
+    @Test fun sourceGrowthAfterCopyRefusesBeforeDestinationReadback() {
+        val payload = payload()
+        val episode = File(payload.root, "Episode 1.mkv")
+        val original = episode.readBytes()
+        val growth = byteArrayOf(5)
+        val destination = temp.newFolder("library")
+        val target = Target(destination).apply { afterFirstWrite = { episode.appendBytes(growth) } }
+        File(destination, "Unrelated.txt").writeText("keep")
+
+        val result = LibraryCopier.copy(payload.request(), target, journal())
+
+        assertEquals(ZipExtractionStatus.FAILED_ROLLED_BACK, result.status)
+        assertEquals(0, target.readBackAttempts)
+        assertEquals(listOf("Unrelated.txt"), tree(destination))
+        assertArrayEquals(original + growth, episode.readBytes())
+    }
+
+    @Test fun cancellationDuringSourceVerificationRollsBackBeforeDestinationReadback() {
+        val payload = payload()
+        val destination = temp.newFolder("library")
+        var copyClosed = false
+        var checksAfterClose = 0
+        val target = Target(destination).apply { afterFirstWrite = { copyClosed = true } }
+
+        val result = LibraryCopier.copy(payload.request(), target, journal(),
+            cancelled = { copyClosed && ++checksAfterClose >= 2 })
+
+        assertEquals(ZipExtractionStatus.CANCELLED, result.status)
+        assertEquals(0, target.readBackAttempts)
+        assertTrue(tree(destination).isEmpty())
+        assertSourceIntact(payload)
     }
 
     @Test fun writeFailureAndCancellationRollBack() {
