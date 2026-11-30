@@ -17,11 +17,16 @@
 #include <unistd.h>
 #endif
 
+using WriteDecoded = bool (*)(void *, const unsigned char *, size_t);
+
 struct Witness {
     std::vector<std::string> next;
     std::vector<std::wstring> nextWide;
     std::vector<unsigned char> bytes;
     size_t limit;
+    size_t written = 0;
+    WriteDecoded output = nullptr;
+    void *outputContext = nullptr;
     size_t narrowSeen = 0;
     size_t wideSeen = 0;
     bool refused = false;
@@ -32,11 +37,17 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
     auto refuse = [&]() { w.refused = true; return -1; };
     switch (message) {
     case UCM_PROCESSDATA:
-        if (p1 == 0 || p2 <= 0 || static_cast<size_t>(p2) > w.limit - w.bytes.size())
+        if (w.refused || p1 == 0 || p2 <= 0 || static_cast<size_t>(p2) > w.limit - w.written)
             return refuse();
         try {
             const auto *data = reinterpret_cast<const unsigned char *>(p1);
-            w.bytes.insert(w.bytes.end(), data, data + p2);
+            const auto count = static_cast<size_t>(p2);
+            if (w.output) {
+                if (!w.output(w.outputContext, data, count)) return refuse();
+            } else {
+                w.bytes.insert(w.bytes.end(), data, data + count);
+            }
+            w.written += count;
         } catch (...) { return refuse(); }
         return 1;
     case UCM_CHANGEVOLUME:
@@ -101,10 +112,10 @@ static int decodeFixture(const std::string &directory, size_t limit,
     // RAR_TEST performs the native checksum verification and sends decoded
     // bytes to the callback. RAR_EXTRACT is deliberately never called.
     status = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
-    if (status != ERAR_SUCCESS || w.refused || w.bytes.size() != 1048 ||
+    if (status != ERAR_SUCCESS || w.refused || w.written != 1048 ||
         w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size()) {
         std::fprintf(stderr, "test refused: %d bytes=%zu narrow=%zu wide=%zu\n",
-                     status, w.bytes.size(), w.narrowSeen, w.wideSeen);
+                     status, w.written, w.narrowSeen, w.wideSeen);
         return finish(3);
     }
     RARHeaderDataEx end{};
@@ -119,7 +130,8 @@ static int decodeFixture(const std::string &directory, size_t limit,
 // and volume transitions, two stored members, no arbitrary archive API.
 // The original compressed fixture and installed JNI tests stay mandatory.
 static int decodeCorpus(const std::string &root, const std::string &kind,
-                        size_t limit, std::vector<unsigned char> &decoded) {
+                        size_t limit, std::vector<unsigned char> &decoded,
+                        WriteDecoded output = nullptr, void *outputContext = nullptr) {
     const bool legacy = kind == "legacy4";
     if (!legacy && kind != "modern4" && kind != "modern5") return 2;
     if (limit != 207050 && limit != 207049) return 2;
@@ -130,6 +142,8 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
             std::vector<std::string>{"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"});
     Witness w;
     w.limit = limit;
+    w.output = output;
+    w.outputContext = outputContext;
     for (size_t i = 1; i < names.size(); ++i) {
         w.next.push_back(root + "/" + names[i]);
         w.nextWide.emplace_back(w.next.back().begin(), w.next.back().end());
@@ -166,15 +180,19 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
             // The first split header carries a packed-segment CRC, not
             // the final decoded member CRC. Native test plus independent
             // full decoded bytes verify the first member.
-            (i == 1 && h.FileCRC != crc[i]) || sizes[i] > w.limit - w.bytes.size())
+            (i == 1 && h.FileCRC != crc[i]) || sizes[i] > w.limit - w.written)
             return finish(3);
         std::wstring name(h.FileNameW);
         std::replace(name.begin(), name.end(), L'\\', L'/');
         if (name != expectedNames[i]) return finish(3);
-        const size_t before = w.bytes.size();
+        const size_t before = w.written;
+        // Even if a malformed member expands beyond its header, never
+        // write into the following member's portion of the stage.
+        w.limit = before + sizes[i];
         if (RARProcessFile(handle, RAR_TEST, nullptr, nullptr) != ERAR_SUCCESS ||
-            w.refused || w.bytes.size() - before != sizes[i])
+            w.refused || w.written - before != sizes[i])
             return finish(3);
+        w.limit = limit;
     }
     RARHeaderDataEx end{};
     if (RARReadHeaderEx(handle, &end) != ERAR_END_ARCHIVE || w.refused ||

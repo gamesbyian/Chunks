@@ -144,6 +144,7 @@ final class IsolatedInputWitness {
                 if (mode == IsolatedInputService.STALL_FOR_KERNEL_CPU)
                     receipt.append("CHUNKS_UNRAR_WORKER: kernel_sigxcpu=true binder_death_before_wall=true\n");
             }
+            decodeOutputCampaign(context, service, pid, receipt);
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
             if (reader != null) Os.close(reader);
@@ -195,14 +196,7 @@ final class IsolatedInputWitness {
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
         Parcel request = Parcel.obtain(), response = Parcel.obtain();
         try {
-            for (int i = 0; i < inputs.length; ++i) {
-                if (inputs[i] == null) continue;
-                FileDescriptor writer = Os.open(context.getCacheDir().getAbsolutePath(),
-                    0x410000 | OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0600);
-                try { readers[i] = readonly(writer, inputs[i], false); }
-                finally { Os.close(writer); }
-                pins[i] = ParcelFileDescriptor.dup(readers[i]);
-            }
+            openDecodeInputs(context, inputs, readers, pins);
             long attempt = attempts.incrementAndGet();
             if (mode != 0) {
                 interruptAtNativeOpen(service, attempt, mode, inputs, pins);
@@ -234,6 +228,133 @@ final class IsolatedInputWitness {
             for (ParcelFileDescriptor pin : pins) if (pin != null) pin.close();
             for (FileDescriptor reader : readers) if (reader != null) Os.close(reader);
         }
+    }
+
+    private static void openDecodeInputs(Context context, byte[][] inputs, FileDescriptor[] readers,
+                                         ParcelFileDescriptor[] pins) throws Exception {
+        for (int i = 0; i < inputs.length; ++i) {
+            if (inputs[i] == null) continue;
+            FileDescriptor writer = Os.open(context.getCacheDir().getAbsolutePath(),
+                0x410000 | OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0600);
+            try { readers[i] = readonly(writer, inputs[i], false); }
+            finally { Os.close(writer); }
+            pins[i] = ParcelFileDescriptor.dup(readers[i]);
+        }
+    }
+
+    private enum StageCase { POSITIVE, BUDGET, CORRUPT, NAMED, READ_WRITE, READBACK_CORRUPT, REPEAT }
+
+    private static void decodeOutputCampaign(Context context, IBinder service, int expectedPid,
+                                             StringBuilder receipt) throws Exception {
+        byte[][] exact = new byte[3][];
+        for (int i = 0; i < exact.length; ++i) exact[i] = WitnessInstrumentation.corpusAsset(context, 2, i);
+        for (StageCase control : StageCase.values()) {
+            byte[][] inputs = exact;
+            if (control == StageCase.CORRUPT) {
+                inputs = exact.clone();
+                inputs[1] = exact[1].clone();
+                inputs[1][inputs[1].length / 2] ^= 0x40;
+            }
+            String outcome = decodeOutputCase(context, service, expectedPid, control, inputs);
+            receipt.append("CHUNKS_UNRAR_OUTPUT: ").append(control.name().toLowerCase(java.util.Locale.ROOT))
+                .append(" ").append(outcome).append(" source_bytes=verified\n");
+        }
+    }
+
+    private static String decodeOutputCase(Context context, IBinder service, int expectedPid,
+                                           StageCase control, byte[][] inputs) throws Exception {
+        FileDescriptor[] readers = new FileDescriptor[inputs.length];
+        ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
+        File named = control == StageCase.NAMED ?
+            Files.createTempFile(context.getCacheDir().toPath(), "output-canary-", ".bin").toFile() : null;
+        FileDescriptor independent = null;
+        int expectedSize = 207050;
+        int budget = control == StageCase.BUDGET ? expectedSize - 1 : expectedSize;
+        boolean invalidSink = control == StageCase.NAMED || control == StageCase.READ_WRITE;
+        try {
+            openDecodeInputs(context, inputs, readers, pins);
+            StructStat before;
+            int stageBytes;
+            int access = control == StageCase.READ_WRITE ? OsConstants.O_RDWR : OsConstants.O_WRONLY;
+            String location = named == null ? context.getCacheDir().getAbsolutePath() : named.getAbsolutePath();
+            FileDescriptor writable = Os.open(location, (named == null ? 0x410000 : OsConstants.O_NOFOLLOW) |
+                access | OsConstants.O_CLOEXEC, 0600);
+            try {
+                before = Os.fstat(writable);
+                try (ParcelFileDescriptor output = ParcelFileDescriptor.dup(writable)) {
+                    independent = Os.open("/proc/self/fd/" + output.getFd(),
+                        OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
+                    stageBytes = requestStagedOutput(service, expectedPid, inputs, pins, budget, output, invalidSink);
+                    if (control == StageCase.READBACK_CORRUPT) {
+                        require(stageBytes == expectedSize, "worker output required before corruption");
+                        byte[] firstByte = new byte[1];
+                        require(Os.pread(independent, firstByte, 0, 1, 0) == 1, "readback fault byte");
+                        firstByte[0] ^= 0x40;
+                        require(Os.pwrite(writable, firstByte, 0, 1, 0) == 1, "readback fault write");
+                        Os.fsync(writable);
+                    }
+                }
+            } finally { Os.close(writable); }
+            // All writable aliases are closed before examining the output.
+            StructStat after = Os.fstat(independent);
+            require(before.st_size == 0 && before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+                before.st_nlink == after.st_nlink && after.st_size >= 0 && after.st_size <= budget,
+                "stage identity or size changed");
+            verifyDecodeSources(readers, inputs);
+            if (control == StageCase.POSITIVE || control == StageCase.REPEAT || control == StageCase.READBACK_CORRUPT) {
+                require(stageBytes == expectedSize && after.st_size == expectedSize, "exact stage length");
+                byte[] bytes = new byte[expectedSize];
+                for (int offset = 0; offset < bytes.length;) {
+                    int size = Os.pread(independent, bytes, offset, Math.min(32 * 1024, bytes.length - offset), offset);
+                    require(size > 0, "empty stage read");
+                    offset += size;
+                }
+                try {
+                    WitnessInstrumentation.verifyCorpusOutput(bytes);
+                } catch (AssertionError corrupt) {
+                    if (control == StageCase.READBACK_CORRUPT &&
+                            corrupt.getMessage().startsWith("corpus first member bytes;"))
+                        return "readback_refused after_worker_success=true";
+                    throw corrupt;
+                }
+                require(control != StageCase.READBACK_CORRUPT, "same-length stage corruption went undetected");
+                return "member_digests=verified bytes=207050";
+            }
+            require(stageBytes == 0, "refused stage reported success");
+            if (invalidSink) require(after.st_size == 0, "invalid output was modified");
+            if (control == StageCase.BUDGET)
+                require(after.st_size == 205000, "budget refusal should leave only the bounded first member");
+            return control == StageCase.BUDGET ? "refused partial_bytes=205000" : "refused";
+        } finally {
+            if (independent != null) Os.close(independent);
+            for (ParcelFileDescriptor pin : pins) if (pin != null) pin.close();
+            for (FileDescriptor reader : readers) if (reader != null) Os.close(reader);
+            if (named != null) Files.delete(named.toPath());
+        }
+    }
+
+    private static int requestStagedOutput(IBinder service, int expectedPid, byte[][] inputs,
+                                           ParcelFileDescriptor[] pins, int budget,
+                                           ParcelFileDescriptor output, boolean invalidSink) throws Exception {
+        Parcel request = Parcel.obtain(), response = Parcel.obtain();
+        try {
+            writeDecodeRequest(request, attempts.incrementAndGet(), 0, 3, budget, inputs, pins, false, null, null);
+            output.writeToParcel(request, 0);
+            require(service.transact(IsolatedInputService.DECODE_TO_STAGE, request, response, 0),
+                "staged output Binder response");
+            try {
+                response.readException();
+            } catch (IllegalStateException rejected) {
+                if (invalidSink) return 0;
+                throw rejected;
+            }
+            require(!invalidSink, "invalid stage descriptor admitted");
+            int uid = response.readInt(), pid = response.readInt();
+            require(uid > 0 && uid != Process.myUid() && pid == expectedPid, "staged output worker identity");
+            int total = response.readInt();
+            require(response.dataAvail() == 0, "staged output reply carried unexpected data");
+            return total;
+        } finally { request.recycle(); response.recycle(); }
     }
 
     private static void writeDecodeRequest(Parcel request, long attempt, int mode, int kind, int budget,
