@@ -61,17 +61,25 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
-    override suspend fun files(hash: String): List<ClientFile> {
+    override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
+
+    override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
+        require(maxFiles in 1..10_000)
+        return readFiles(hash, maxFiles)
+    }
+
+    private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
         val exact = ClientHashes.requireHash(hash)
         val args = call("torrent-get", JSONObject()
             .put("ids", JSONArray().put(exact))
-            .put("fields", JSONArray(listOf("hashString", "files", "fileStats"))), mutating = false)
+            .put("fields", JSONArray(listOf("hashString", "files", "fileStats"))), mutating = false, searchBounded = maxFiles != null)
         val rows = args.optJSONArray("torrents") ?: throw IOException("Transmission file list unavailable")
         val row = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
             ?: throw IOException("Transmission transfer not found")
         val files = row.optJSONArray("files") ?: throw IOException("Transmission file list unavailable")
         val stats = row.optJSONArray("fileStats") ?: throw IOException("Transmission file list unavailable")
         if (files.length() != stats.length()) throw IOException("Inconsistent Transmission file list")
+        if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
         return (0 until files.length()).map { i ->
             val file = files.getJSONObject(i)
             val stat = stats.getJSONObject(i)
@@ -256,7 +264,7 @@ internal class TransmissionClient(
      * a mutator's transport failure or unparseable 2xx is uncertain.
      */
     private suspend fun call(
-        method: String, args: JSONObject, mutating: Boolean, beforeWrite: () -> Unit = {}
+        method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("method", method).put("arguments", args)
@@ -268,9 +276,13 @@ internal class TransmissionClient(
                 if (mutating) RemoteWriteOwnerFence.check()
                 beforeWrite()
                 val response = try {
-                    wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body, authorization, csrfSession))
+                    wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body, authorization, csrfSession, searchBounded))
                 } catch (e: CancellationException) {
                     throw e
+                } catch (limit: FileSearchLimitReached) {
+                    if (searchBounded && !mutating) throw limit
+                    if (mutating) throw ClientWriteUncertainException("Transmission reply lost")
+                    throw IOException("Transmission RPC transport failed")
                 } catch (e: Exception) {
                     if (mutating) throw ClientWriteUncertainException("Transmission reply lost")
                     throw IOException("Transmission RPC transport failed")
@@ -295,6 +307,8 @@ internal class TransmissionClient(
                         answeredAuth = true
                     }
                     in 200..299 -> {
+                        if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > TransmissionReadOnlyRpc.MAX_BODY)
+                            throw FileSearchLimitReached()
                         val root = try {
                             if (mutating || (method == "torrent-get" && args.has("ids")) ||
                                 (method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"))

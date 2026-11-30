@@ -7,6 +7,7 @@
 #include <climits>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 namespace {
@@ -16,7 +17,7 @@ std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
-bool spin_cpu = false;
+bool spin_cpu = false, grow_memory = false;
 #endif
 
 bool same(const struct stat &a, const struct stat &b) {
@@ -73,7 +74,21 @@ int chunks_probe_open(const char *name, int flags) {
                 volatile unsigned work = 0;
                 for (;;) { work = work + 1u; }
             }
+            // Synthetic fixed allocation, never derived from archive metadata.
+            // Touch every page to exercise resident growth, not virtual reservation.
+            constexpr size_t bytes = 64u * 1024u * 1024u;
+            void *allocation = MAP_FAILED;
+            if (grow_memory) {
+                const long page = sysconf(_SC_PAGESIZE);
+                if (page <= 0) return refuse(EIO);
+                allocation = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (allocation == MAP_FAILED) return refuse(ENOMEM);
+                volatile unsigned char *p = static_cast<volatile unsigned char *>(allocation);
+                for (size_t i = 0; i < bytes; i += static_cast<size_t>(page)) p[i] = 1;
+            }
             do { n = read(release_pipe, &marker, 1); } while (n < 0 && errno == EINTR);
+            if (allocation != MAP_FAILED) munmap(allocation, bytes);
             if (n != 1) return refuse(EIO);
         }
 #endif
@@ -149,7 +164,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = false; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = -1; spin_cpu = grow_memory = false; }
     } clear;
     auto unexpected = [&]() -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -191,6 +206,7 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
         ready_pipe = ready;
         release_pipe = release;
         spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
+        grow_memory = mode == 4; // IsolatedInputService.STALL_FOR_MEMORY
         std::vector<unsigned char> bytes;
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
             decodeCorpus(root, kinds[kind], budget, bytes);

@@ -47,6 +47,22 @@ class TransmissionReadOnlyRpcTest {
     private fun client(script: Scripted, username: String = "alice") =
         TransmissionReadOnlyRpc(RemoteCredentials(endpoint, username, "dont-log-this-password"), script)
 
+    @Test fun searchLimitsPreserveExactIdentityAndOrdinaryFileRead() = runBlocking {
+        val roster = legacyTorrents("""{"hashString":"$hashA","files":[{"name":"a.bin","length":1,"bytesCompleted":0},{"name":"b.bin","length":2,"bytesCompleted":0}],"fileStats":[{"wanted":true,"priority":0,"bytesCompleted":0},{"wanted":true,"priority":0,"bytesCompleted":0}]}""")
+        val script = Scripted(roster, roster, response(200, " ".repeat(TransmissionReadOnlyRpc.MAX_BODY + 1)), roster)
+        val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        assertEquals(2, adapter.searchFiles(hashA, 2).size)
+        try { adapter.searchFiles(hashA, 1); fail("over-budget roster") } catch (_: FileSearchLimitReached) {}
+        try { adapter.searchFiles(hashA, 2); fail("over-budget wire body") } catch (_: FileSearchLimitReached) {}
+        assertEquals(2, adapter.files(hashA).size)
+        assertEquals(listOf(true, true, true, false), script.seen.map { it.searchBounded })
+        assertTrue(script.seen.all {
+            val rpc = JSONObject(it.body.toString(Charsets.UTF_8))
+            rpc.getString("method") == "torrent-get" &&
+                rpc.getJSONObject("arguments").getJSONArray("ids").getString(0) == hashA
+        })
+    }
+
     @Test fun legacySessionAndFullInventoryUseOldFieldNamesWithoutAssumingNativeIdsArePortable() = runBlocking {
         val script = Scripted(legacySession(17), legacyTorrents(legacyRow(hashA)))
         val snapshot = client(script).inspect()

@@ -28,7 +28,8 @@ internal class TransmissionReadOnlyRpc(
         val endpoint: URI,
         val body: ByteArray,
         val authorization: String?,
-        val csrfSession: String?
+        val csrfSession: String?,
+        val searchBounded: Boolean = false
     ) {
         override fun toString(): String = "Transmission request (<redacted>)"
     }
@@ -279,7 +280,11 @@ internal class TransmissionReadOnlyRpc(
                         it.key?.equals("X-Transmission-Session-Id", true) == true }
                     .associate { it.key!! to it.value.orEmpty() }
                 val stream = if (status in 200..299) connection.inputStream else null
-                val body = if (stream == null) "" else stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val body = if (stream == null) "" else if (request.searchBounded) stream.use { input ->
+                    val bytes = input.readAtMost(MAX_BODY + 1)
+                    if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
+                    String(bytes, Charsets.UTF_8)
+                } else stream.bufferedReader(Charsets.UTF_8).use { reader ->
                     val builder = StringBuilder()
                     val buffer = CharArray(4096)
                     while (true) {
@@ -293,6 +298,8 @@ internal class TransmissionReadOnlyRpc(
                 return Response(status, headers, body)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
+            } catch (limit: FileSearchLimitReached) {
+                throw limit
             } catch (_: IOException) {
                 throw IOException("Transmission RPC transport failed")
             } finally {

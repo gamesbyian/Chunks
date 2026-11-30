@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
 /** One active request in the disposable isolated process. */
 final class WorkerDeadline {
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
-    private ScheduledFuture<?> deadline, cpuPoll;
+    private ScheduledFuture<?> deadline, cpuPoll, memoryPoll;
     private long latest;
     private boolean terminating;
 
@@ -43,11 +43,52 @@ final class WorkerDeadline {
         return true;
     }
 
+    // VmRSS is sampled resident memory, not a hard limit or a heap quota.
+    // Use the already qualified fixed self-status path; never accept a caller path.
+    private static long residentKiB() throws java.io.IOException {
+        try (java.io.BufferedReader reader = java.nio.file.Files.newBufferedReader(
+                java.nio.file.Paths.get("/proc/self/status"))) {
+            for (String line; (line = reader.readLine()) != null;) {
+                if (!line.startsWith("VmRSS:")) continue;
+                String[] fields = line.substring(6).trim().split("\\s+");
+                if (fields.length != 2 || !"kB".equals(fields[1])) break;
+                long value = Long.parseLong(fields[0]);
+                if (value > 0) return value;
+                break;
+            }
+        } catch (NumberFormatException invalid) {
+            throw new java.io.IOException("resident counter malformed");
+        }
+        throw new java.io.IOException("resident counter unavailable");
+    }
+
+    synchronized boolean limitResidentGrowth(long attempt, long kib, Runnable beforeAbort)
+            throws java.io.IOException {
+        if (attempt != latest || deadline == null || terminating || memoryPoll != null || kib <= 0)
+            return false;
+        long baseline = residentKiB();
+        memoryPoll = timer.scheduleWithFixedDelay(() -> {
+            synchronized (WorkerDeadline.this) {
+                if (attempt != latest || deadline == null || terminating) return;
+                try {
+                    if (residentKiB() - baseline >= kib) {
+                        try { beforeAbort.run(); } finally { abort(attempt); }
+                    }
+                } catch (java.io.IOException unavailable) {
+                    // Missing evidence must terminate without a success marker.
+                    abort(attempt);
+                }
+            }
+        }, 50, 50, TimeUnit.MILLISECONDS);
+        return true;
+    }
+
     synchronized void complete(long attempt) {
         if (attempt != latest || deadline == null || terminating) return;
         deadline.cancel(false);
         deadline = null;
         if (cpuPoll != null) { cpuPoll.cancel(false); cpuPoll = null; }
+        if (memoryPoll != null) { memoryPoll.cancel(false); memoryPoll = null; }
     }
 
     synchronized boolean abort(long attempt) {
