@@ -60,12 +60,25 @@ class LocalToolFocusReturnInstrumentedTest {
             rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Options"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        rule.waitUntil(10_000) {
-            rule.onAllNodes(hasText(button) and hasClickAction() and
-                SemanticsMatcher.expectValue(SemanticsProperties.Focused, true))
-                .fetchSemanticsNodes().isNotEmpty()
+        val entry = hasText(button) and hasClickAction()
+        try {
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(entry and SemanticsMatcher.expectValue(SemanticsProperties.Focused, true))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            val activity = rule.activity
+            val tool = if (paneTitle == "ZIP review") "zip" else "seeding"
+            val entryComposed = runCatching {
+                rule.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty()
+            }.getOrNull()
+            android.util.Log.i("ChunksFocusWitness",
+                "CHUNKS_SAFE_DIAG tool-focus tool=$tool windowFocused=${activity.hasWindowFocus()} " +
+                    "touchMode=${activity.window.decorView.isInTouchMode} " +
+                    "entryComposed=${entryComposed ?: "unavailable"}")
+            throw timeout
         }
-        rule.onNode(hasText(button) and hasClickAction()).assertIsFocused()
+        rule.onNode(entry).assertIsFocused()
     }
 
     @Test fun keyboardFocusReturnsToSeedingRules() = keyboardReturn("Seeding rules…", "Seeding rules")
