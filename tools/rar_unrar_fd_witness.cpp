@@ -20,7 +20,7 @@ std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
-bool spin_cpu = false, grow_memory = false, limit_address_space = false;
+bool spin_cpu = false, grow_memory = false, limit_address_space = false, limit_kernel_cpu = false;
 
 volatile sig_atomic_t cpu_limit_witness = -1;
 rlim_t cpu_soft_seconds = 0;
@@ -36,14 +36,16 @@ void report_kernel_cpu_limit(int, siginfo_t *info, void *) {
 }
 
 bool arm_kernel_cpu_limit(int signal_fd) {
-    struct rusage usage{};
+    timespec used{};
     struct rlimit previous{};
-    if (signal_fd < 0 || getrusage(RUSAGE_SELF, &usage) != 0 ||
+    if (signal_fd < 0 || clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0 ||
         getrlimit(RLIMIT_CPU, &previous) != 0) return false;
-    const auto seconds = usage.ru_utime.tv_sec + usage.ru_stime.tv_sec;
-    if (seconds < 0 || seconds > 60) return false;
-    const auto fraction = usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
-    const auto soft = static_cast<rlim_t>(seconds + (fraction + 999999) / 1000000 + 1);
+    if (used.tv_sec < 0 || used.tv_sec > 60) return false;
+    // RLIMIT_CPU is absolute integer seconds. Arm at the first open
+    // immediately before the spin, at the next CPU-second boundary.
+    // Rounding up and then adding one requires almost two CPU seconds
+    // before a signal on a throttled emulator.
+    const auto soft = static_cast<rlim_t>(used.tv_sec) + 1;
     const struct rlimit requested{soft, soft + 1};
     if (requested.rlim_max > previous.rlim_max) return false;
     struct sigaction action{};
@@ -188,8 +190,11 @@ int chunks_probe_open(const char *name, int flags) {
                 // Retire it after the refusal marker; ENOMEM does not kill it.
                 _exit(0);
             }
+            if (limit_kernel_cpu) {
+                if (!arm_kernel_cpu_limit(ready_pipe)) return refuse(EIO);
+                spin_until_kernel_cpu_limit(ready_pipe);
+            }
             ready_pipe = -1;
-            if (cpu_limit_witness >= 0) spin_until_kernel_cpu_limit(cpu_limit_witness);
             // Synthetic CPU-only stall; the isolated watchdog owns termination.
             if (spin_cpu) {
                 volatile unsigned work = 0;
@@ -305,7 +310,7 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
                          jint ready, jint release, jint mode, jint outputFd,
                          std::vector<unsigned char> &bytes) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = false; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = limit_kernel_cpu = false; }
     } clear;
     auto unexpected = [&]() -> int {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
@@ -347,7 +352,7 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
         rejected = 0;
         ready_pipe = ready;
         release_pipe = release;
-        if (mode == 6 && !arm_kernel_cpu_limit(ready)) return unexpected();
+        limit_kernel_cpu = mode == 6; // IsolatedInputService.STALL_FOR_KERNEL_CPU
         spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
         grow_memory = mode == 4; // IsolatedInputService.STALL_FOR_MEMORY
         limit_address_space = mode == 5; // IsolatedInputService.LIMIT_ADDRESS_SPACE
