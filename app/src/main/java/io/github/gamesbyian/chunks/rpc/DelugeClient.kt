@@ -142,10 +142,19 @@ internal class DelugeClientCore(
     private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
         val exact = ClientHashes.requireHash(hash)
         connect()
-        val row = call("core.get_torrent_status", JSONArray().put(exact)
-            .put(JSONArray(listOf("files", "file_priorities", "file_progress"))), searchBounded = maxFiles != null) as? JSONObject
-            ?: throw IOException("Deluge file list unavailable")
+        val identityFields = listOf("hash", "num_files")
+        val expectedCount = maxFiles?.let { budget ->
+            fileRosterCount(readFileRow(exact, identityFields, searchBounded = true), exact).also { count ->
+                if (count > budget) throw FileSearchLimitReached()
+            }
+        }
+        val fields = (if (expectedCount == null) emptyList() else identityFields) +
+            listOf("files", "file_priorities", "file_progress")
+        val row = readFileRow(exact, fields, searchBounded = expectedCount != null)
         val files = row.optJSONArray("files") ?: throw ClientRefusedException("Deluge does not know this transfer")
+        if (expectedCount != null && (fileRosterCount(row, exact) != expectedCount ||
+                files.length().toLong() != expectedCount))
+            throw IOException("Deluge file roster changed or was incomplete")
         if (files.length() == 0) return emptyList()
         val priorities = row.optJSONArray("file_priorities") ?: JSONArray()
         if (priorities.length() != files.length()) throw IOException("Inconsistent Deluge file priorities")
@@ -161,6 +170,17 @@ internal class DelugeClientCore(
                 fraction?.let { (size * it).toLong() },
                 fromDeluge(priority.toInt()))
         }
+    }
+
+    private suspend fun readFileRow(exact: String, fields: List<String>, searchBounded: Boolean): JSONObject =
+        call("core.get_torrent_status", JSONArray().put(exact).put(JSONArray(fields)),
+            searchBounded = searchBounded) as? JSONObject ?: throw IOException("Deluge file list unavailable")
+
+    private fun fileRosterCount(row: JSONObject, exact: String): Long {
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true))
+            throw IOException("Deluge file roster belongs to another transfer")
+        return row.exactFileInteger("num_files")?.takeIf { it >= 0 }
+            ?: throw IOException("Invalid Deluge file count")
     }
 
     override suspend fun add(request: ClientAddRequest) {

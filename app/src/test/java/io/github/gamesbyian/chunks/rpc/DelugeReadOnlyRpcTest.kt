@@ -47,6 +47,7 @@ class DelugeReadOnlyRpcTest {
 
     @Test fun searchLimitsStayInSelectedDaemonAndDoNotChangeOrdinaryRead() = runBlocking {
         val flags = mutableListOf<Boolean>()
+        val fileRequests = mutableListOf<List<String>>()
         val adapter = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon,
             DelugeReadOnlyRpc.Wire { request ->
                 val call = org.json.JSONObject(request.body.toString(Charsets.UTF_8))
@@ -60,10 +61,21 @@ class DelugeReadOnlyRpcTest {
                     "daemon.get_method_list" -> result(id, """["core.get_torrents_status"]""")
                     "web.connected" -> result(id, "true")
                     "core.get_torrent_status" -> {
-                        assertEquals(hash, call.getJSONArray("params").getString(0))
+                        val params = call.getJSONArray("params")
+                        assertEquals(hash, params.getString(0))
+                        val fields = params.getJSONArray(1)
+                        fileRequests += List(fields.length()) { index -> fields.getString(index) }
                         flags += request.searchBounded
-                        if (flags.size == 3) DelugeReadOnlyRpc.Response(200, " ".repeat(DelugeReadOnlyRpc.MAX_BODY + 1))
-                        else result(id, """{"files":[{"index":0,"path":"a.bin","size":1},{"index":1,"path":"b.bin","size":2}],"file_priorities":[4,4]}""")
+                        when (flags.size) {
+                            5 -> DelugeReadOnlyRpc.Response(200, " ".repeat(DelugeReadOnlyRpc.MAX_BODY + 1))
+                            7 -> result(id, """{"hash":"$hash","num_files":2,"files":[{"index":0,"path":"a.bin","size":1}],"file_priorities":[4]}""")
+                            8 -> result(id, """{"hash":"${"b".repeat(40)}","num_files":2}""")
+                            else -> if (fields.length() == 2) {
+                                result(id, """{"hash":"$hash","num_files":2}""")
+                            } else {
+                                result(id, """{"hash":"$hash","num_files":2,"files":[{"index":0,"path":"a.bin","size":1},{"index":1,"path":"b.bin","size":2}],"file_priorities":[4,4]}""")
+                            }
+                        }
                     }
                     else -> error("Unexpected fixture method $method")
                 }
@@ -71,8 +83,25 @@ class DelugeReadOnlyRpcTest {
         assertEquals(2, adapter.searchFiles(hash, 2).size)
         try { adapter.searchFiles(hash, 1); fail("over-budget roster") } catch (_: FileSearchLimitReached) {}
         try { adapter.searchFiles(hash, 2); fail("over-budget wire body") } catch (_: FileSearchLimitReached) {}
+        try {
+            adapter.searchFiles(hash, 2)
+            fail("truncated roster")
+        } catch (failure: IOException) {
+            assertEquals("Deluge file roster changed or was incomplete", failure.message)
+        }
+        try {
+            adapter.searchFiles(hash, 2)
+            fail("wrong hash")
+        } catch (failure: IOException) {
+            assertEquals("Deluge file roster belongs to another transfer", failure.message)
+        }
         assertEquals(2, adapter.files(hash).size)
-        assertEquals(listOf(true, true, true, false), flags)
+        val readIdentity = listOf("hash", "num_files")
+        val readRows = listOf("files", "file_priorities", "file_progress")
+        assertEquals(listOf(readIdentity, readIdentity + readRows, readIdentity,
+            readIdentity, readIdentity + readRows, readIdentity, readIdentity + readRows, readIdentity,
+            readRows), fileRequests)
+        assertEquals(List(8) { true } + false, flags)
     }
 
     @Test fun lateDelugeVectorReadCannotReplaceTheReviewedLayout() = runBlocking {

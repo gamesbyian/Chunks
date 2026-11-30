@@ -45,6 +45,11 @@ if (( adb_status != 0 || junit_status != 0 )); then
   state="$(timeout 5s adb get-state 2>/dev/null || true)"
   case "$state" in device|offline|unauthorized) ;; *) state=unknown ;; esac
   echo "CHUNKS_PREBUILT_INSTRUMENT: shard=$index adb_exit=$adb_status receipt_exit=$junit_status adb_state=$state"
+  # Accept only fixed test-only labels and Boolean fields. Do not print
+  # logcat lines, package/window dumps or arbitrary assertion messages.
+  timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable))$' |
+    tail -n 4 || true
 fi
 mkdir -p "$RUNNER_TEMP/chunks-add-native-review"
 # Retrying screenshot retrieval is allowed; never rerun test mutations.

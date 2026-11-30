@@ -76,7 +76,10 @@ internal class LocalArchiveByteSnapshot private constructor(
                 }
                 if (digest.digest().toHex() != piece.sha1) return false
             }
-            readers.values.forEach { it.read(0, 0) }
+            for (source in readers.values) {
+                if (cancelled()) return false
+                source.read(0, 0)
+            }
             return !cancelled() && plan.selected.all { filled[it.index] == it.sizeBytes }
         }
 
