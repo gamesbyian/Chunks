@@ -114,9 +114,10 @@ final class IsolatedInputWitness {
             receipt.append("CHUNKS_UNRAR_ISOLATED: PASS\n");
             int pid = decodeCampaign(context, service, receipt);
             byte[][] compressed = {fixture, WitnessInstrumentation.asset(context, 1)};
-            for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL, IsolatedInputService.STALL_FOR_CPU}) {
+            for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL, IsolatedInputService.STALL_FOR_CPU, IsolatedInputService.STALL_FOR_MEMORY}) {
                 String label = mode == IsolatedInputService.STALL_FOR_TIMEOUT ? "timeout" :
-                    mode == IsolatedInputService.STALL_FOR_CANCEL ? "cancel" : "cpu";
+                    mode == IsolatedInputService.STALL_FOR_CANCEL ? "cancel" :
+                    mode == IsolatedInputService.STALL_FOR_CPU ? "cpu" : "memory";
                 decodeCase(context, service, null, 0, "compressed5", label, compressed,
                     1048, false, false, receipt, mode);
                 require(!service.isBinderAlive(), "interrupted worker Binder still alive");
@@ -132,6 +133,8 @@ final class IsolatedInputWitness {
                     .append(" pre_open_reached=true binder_death=true fresh_pid=true source_bytes=verified\n");
                 if (mode == IsolatedInputService.STALL_FOR_CPU)
                     receipt.append("CHUNKS_UNRAR_WORKER: process_cpu_threshold_ms=1000 observed=true\n");
+                if (mode == IsolatedInputService.STALL_FOR_MEMORY)
+                    receipt.append("CHUNKS_UNRAR_WORKER: resident_growth_threshold_kib=32768 observed=true\n");
             }
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
@@ -288,6 +291,13 @@ final class IsolatedInputWitness {
                             (signal.revents & OsConstants.POLLIN) != 0 &&
                             Os.read(signal.fd, marker, 0, marker.length) == 1 && marker[0] == 2,
                             "process CPU threshold witness missing");
+                    }
+                    if (mode == IsolatedInputService.STALL_FOR_MEMORY) {
+                        signal.revents = 0;
+                        require(Os.poll(new StructPollfd[]{signal}, 7_000) == 1 &&
+                            (signal.revents & OsConstants.POLLIN) != 0 &&
+                            Os.read(signal.fd, marker, 0, marker.length) == 1 && marker[0] == 3,
+                            "resident growth threshold witness missing");
                     }
                     require(death.await(7, TimeUnit.SECONDS), "no isolated Binder death after interruption");
                     call.get(2, TimeUnit.SECONDS);
