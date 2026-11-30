@@ -132,6 +132,8 @@ on:
       - 'tests/test_docs_check.py'
       - 'tools/verify_release_apk_identity.py'
       - 'tests/test_verify_release_apk_identity.py'
+      - 'tools/verify_native_dependency_notices.py'
+      - 'tests/test_verify_native_dependency_notices.py'
       - 'tools/check_pr_exact_head.py'
       - 'tests/test_check_pr_exact_head.py'
       - 'tools/require_post_stop_nonclobber.py'
@@ -289,6 +291,8 @@ on:
       - 'tests/test_docs_check.py'
       - 'tools/verify_release_apk_identity.py'
       - 'tests/test_verify_release_apk_identity.py'
+      - 'tools/verify_native_dependency_notices.py'
+      - 'tests/test_verify_native_dependency_notices.py'
       - 'tools/check_pr_exact_head.py'
       - 'tests/test_check_pr_exact_head.py'
       - 'tools/require_post_stop_nonclobber.py'
@@ -466,7 +470,9 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_installed_apk_reuse.py'
       - name: Verify release APK identity negative controls (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: python3 -m unittest discover -s tests -p 'test_verify_release_apk_identity.py'
+        run: |
+          python3 -m unittest discover -s tests -p 'test_verify_release_apk_identity.py'
+          python3 -m unittest discover -s tests -p 'test_verify_native_dependency_notices.py'
       - name: Refuse stale, cancelled and mismatched PR CI receipts (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 -m unittest discover -s tests -p 'test_check_pr_exact_head.py'
