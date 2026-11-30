@@ -19,12 +19,14 @@ public final class IsolatedInputService extends Service {
     static final int CHECK = IBinder.FIRST_CALL_TRANSACTION;
     static final int DECODE = CHECK + 1;
     static final int CANCEL = DECODE + 1;
+    static final int DECODE_TO_STAGE = CANCEL + 1;
     static final int STALL_FOR_TIMEOUT = 1, STALL_FOR_CANCEL = 2, STALL_FOR_CPU = 3, STALL_FOR_MEMORY = 4;
     static final int LIMIT_ADDRESS_SPACE = 5, STALL_FOR_KERNEL_CPU = 6;
     private static final long DECODE_TIMEOUT_MS = 15_000, STALL_TIMEOUT_MS = 4_000;
     private static final long CPU_BUDGET_MS = 5_000, STALL_CPU_BUDGET_MS = 1_000;
     static final long STALL_RESIDENT_GROWTH_KIB = 32 * 1024;
     private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release, int mode);
+    private static native int decodeStage(int budget, int[] fds, int outputFd);
     private final WorkerDeadline watchdog = new WorkerDeadline();
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
@@ -70,7 +72,7 @@ public final class IsolatedInputService extends Service {
 
     private final Binder endpoint = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
-            if (code == DECODE) return decode(data, reply);
+            if (code == DECODE || code == DECODE_TO_STAGE) return decode(data, reply, code == DECODE_TO_STAGE);
             if (code == CANCEL) {
                 data.enforceInterface(INTERFACE);
                 long attempt = data.readLong();
@@ -192,9 +194,9 @@ public final class IsolatedInputService extends Service {
     };
     // The same isolated process, but a distinct path-free synthetic request.
     // Serialize native access because the experimental roster is process-local.
-    private boolean decode(Parcel data, Parcel reply) {
+    private boolean decode(Parcel data, Parcel reply, boolean toStage) {
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[3];
-        ParcelFileDescriptor ready = null, release = null;
+        ParcelFileDescriptor ready = null, release = null, stage = null;
         long attempt = 0;
         boolean admitted = false;
         try {
@@ -202,6 +204,7 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
+            if (toStage && (kind != 3 || mode != 0)) throw new IOException("stage fixture");
             if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
                 kind < 0 || kind > 3 || count != (kind == 0 ? 2 : 3) ||
                 (budget != (kind == 0 ? 1048 : 207050) &&
@@ -243,6 +246,7 @@ public final class IsolatedInputService extends Service {
                 }
                 fds[i] = pins[i].getFd();
             }
+            if (toStage) stage = ParcelFileDescriptor.CREATOR.createFromParcel(data);
             if (data.dataAvail() != 0) throw new IOException("trailing request");
             final java.io.FileDescriptor cpuSignal = mode == STALL_FOR_CPU ? ready.getFileDescriptor() : null;
             // Synthetic only: the separate byte proves the watchdog sampled
@@ -269,14 +273,23 @@ public final class IsolatedInputService extends Service {
                     }
                 })) throw new IOException("resident watchdog admission");
             }
-            byte[] bytes = decodeRoster(kind, budget, fds,
-                ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd(), mode);
-            if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
-                throw new IOException("output bound");
+            int stageBytes = 0;
+            byte[] bytes = null;
+            if (toStage) {
+                stageBytes = decodeStage(budget, fds, stage.getFd());
+                if (stageBytes != 0 && (stageBytes != 207050 || stageBytes > budget))
+                    throw new IOException("stage output bound");
+            } else {
+                bytes = decodeRoster(kind, budget, fds,
+                    ready == null ? -1 : ready.getFd(), release == null ? -1 : release.getFd(), mode);
+                if (bytes != null && (bytes.length != (kind == 0 ? 1048 : 207050) || bytes.length > budget))
+                    throw new IOException("output bound");
+            }
             reply.writeNoException();
             reply.writeInt(Process.myUid());
             reply.writeInt(Process.myPid());
-            reply.writeByteArray(bytes);
+            if (toStage) reply.writeInt(stageBytes);
+            else reply.writeByteArray(bytes);
         } catch (Exception failure) {
             reply.setDataPosition(0);
             reply.writeException(new IllegalStateException("isolated decode request failed: " +
@@ -285,6 +298,7 @@ public final class IsolatedInputService extends Service {
             for (ParcelFileDescriptor pin : pins) closePin(pin);
             closePin(ready);
             closePin(release);
+            closePin(stage);
             if (admitted) watchdog.complete(attempt);
         }
         return true;
