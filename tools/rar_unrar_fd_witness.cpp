@@ -508,4 +508,23 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
         return nullptr;
     return env->NewStringUTF(manifest.c_str());
 }
+
+// Separate generic Binder request. No test fixture kind or expected decoded size.
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericStage(
+    JNIEnv *env, jclass, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+    if (!fds || budget <= 0) return nullptr;
+    const auto count = env->GetArrayLength(fds);
+    if (count < 2 || count > 32) return nullptr;
+    try {
+        jint raw[32]{};
+        env->GetIntArrayRegion(fds, 0, count, raw);
+        if (env->ExceptionCheck()) return nullptr;
+        std::vector<int> inputs(raw, raw + count);
+        std::string manifest;
+        if (decodeGeneric(legacy == JNI_TRUE, static_cast<size_t>(budget), inputs,
+                          outputFd, false, manifest) != 0) return nullptr;
+        return env->NewStringUTF(manifest.c_str());
+    } catch (...) { return nullptr; }
+}
 #endif
