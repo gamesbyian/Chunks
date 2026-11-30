@@ -79,12 +79,10 @@ internal class TransmissionClient(
             listOf("files", "fileStats")
         val row = readFileRow(exact, fields, searchBounded = searchStamp != null)
         val files = row.optJSONArray("files") ?: throw IOException("Transmission file list unavailable")
-        if (searchStamp != null && (searchStamp != fileRosterStamp(row) ||
-                searchStamp.count?.let { it != files.length().toLong() } == true))
-            throw IOException("Transmission file roster changed or was incomplete")
         val stats = row.optJSONArray("fileStats") ?: throw IOException("Transmission file list unavailable")
         if (files.length() != stats.length()) throw IOException("Inconsistent Transmission file list")
         if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
+        if (searchStamp != null) verifyFileRoster(searchStamp, fileRosterStamp(row), files.length())
         return (0 until files.length()).map { i ->
             val file = files.getJSONObject(i)
             val stat = stats.getJSONObject(i)
@@ -123,11 +121,24 @@ internal class TransmissionClient(
         // only rejects replacement of the same hash during this observation.
         val id = row.exactFileInteger("id")?.takeIf { it > 0 }
             ?: throw IOException("Transmission file roster lacks a native ID")
-        // Transmission before 4.0 omits this field. Its unchanged absence
-        // leaves the file list a bounded observation without count evidence.
+        // Check the actual RPC version before treating zero or an omitted
+        // count as unsupported. Transmission 3.00 can report a zero placeholder.
         val count = if (row.has("file-count")) row.exactFileInteger("file-count")?.takeIf { it >= 0 }
             ?: throw IOException("Invalid Transmission file count") else null
         return FileRosterStamp(id, count)
+    }
+
+    private suspend fun verifyFileRoster(before: FileRosterStamp, current: FileRosterStamp, observedCount: Int) {
+        if (before == current) {
+            if (before.count == observedCount.toLong()) return
+            if (before.count == null || before.count == 0L) {
+                val session = call("session-get",
+                    JSONObject().put("fields", JSONArray().put("rpc-version")), mutating = false, searchBounded = true)
+                val version = session.exactFileInteger("rpc-version")
+                if (version != null && version in 1L..16L) return
+            }
+        }
+        throw IOException("Transmission file roster changed or was incomplete")
     }
 
     override suspend fun add(request: ClientAddRequest) {

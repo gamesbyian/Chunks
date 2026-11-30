@@ -84,12 +84,15 @@ class TransmissionReadOnlyRpcTest {
         val legacy = """"hashString":"$hashA","id":42"""
         val exact = """$legacy,"file-count":2"""
         val stamp = legacyTorrents("{$exact}")
+        val zero = """$legacy,"file-count":0"""
         val script = Scripted(stamp, fileRoster(exact, count = 1),
             stamp, fileRoster(exact.replace("42", "43")),
             stamp, fileRoster(legacy),
-            legacyTorrents("{$legacy}"), fileRoster(legacy))
+            legacyTorrents("{$zero}"), fileRoster(zero), legacySession(17),
+            legacyTorrents("{$legacy}"), fileRoster(legacy), legacySession(16),
+            legacyTorrents("{$zero}"), fileRoster(zero), legacySession(16))
         val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
-        repeat(3) {
+        repeat(4) {
             try {
                 adapter.searchFiles(hashA, 2)
                 fail("inconsistent Transmission roster")
@@ -97,7 +100,9 @@ class TransmissionReadOnlyRpcTest {
                 assertEquals("Transmission file roster changed or was incomplete", failure.message)
             }
         }
-        assertEquals(listOf("file-0.bin", "file-1.bin"), adapter.searchFiles(hashA, 2).map { it.path })
+        repeat(2) {
+            assertEquals(listOf("file-0.bin", "file-1.bin"), adapter.searchFiles(hashA, 2).map { it.path })
+        }
     }
 
     @Test fun legacySessionAndFullInventoryUseOldFieldNamesWithoutAssumingNativeIdsArePortable() = runBlocking {
