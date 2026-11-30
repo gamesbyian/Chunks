@@ -11,7 +11,9 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -1217,6 +1219,25 @@ class ProtocolClientInstalledJourneyTest {
         removeWitnessFile.delete()
     }
 
+    private fun faultSubmitUiFacts(profileId: String): String {
+        val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
+        fun count(matcher: SemanticsMatcher) =
+            rule.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().size.coerceAtMost(9)
+        val exactTarget = hasTestTag("chunks.add.target.protocol.$profileId")
+        val receipt = when {
+            addJourney.hasReceiptState("Adding") -> "adding"
+            addJourney.hasReceiptState("Add unverified") -> "unverified"
+            addJourney.hasReceiptState("Present, origin unverified") -> "present_unattributed"
+            addJourney.hasReceiptState("Not added") -> "not_added"
+            addJourney.hasReceiptState("Verified") -> "verified"
+            else -> "unobserved"
+        }
+        return "submit=${count(submit)} enabled=${count(submit and isEnabled())} " +
+            "source=${count(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))} " +
+            "exactTarget=${count(exactTarget)} exactSelected=${count(exactTarget and isSelected())} " +
+            "receipt=$receipt"
+    }
+
     @Test fun installedAddAfterTheDaemonResponseIsWithheld() {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_disposable") == "authorized")
         val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
@@ -1247,7 +1268,13 @@ class ProtocolClientInstalledJourneyTest {
                 typeInto(UniversalAddSourceText.FIELD_LABEL, requireNotNull(pending.magnet))
                 ensureStartWhenAddedOff()
                 responseFault.arm(fault)
-                addJourney.submit()
+                try {
+                    addJourney.submit()
+                } catch (failure: AssertionError) {
+                    val facts = runCatching { faultSubmitUiFacts(profileId) }.getOrDefault("ui=unavailable")
+                    stage("add-fault-$fault-submit-failed $facts")
+                    throw failure
+                }
                 stage("add-fault-$fault-dispatched-once")
 
                 waitFor("exact real daemon job while the response is withheld") {
