@@ -79,14 +79,14 @@ class LocalPayloadAccessInstrumentedTest {
             // after the precise URI read permission is explicitly granted.
             val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
             assertNotEquals(context.packageName, testPackage)
-            assertEquals("refused", externalRead(uri, testPackage))
+            assertEquals("refused", externalRead(uri, testPackage, "before-grant"))
             context.grantUriPermission(testPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val expected = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(bytes.copyOfRange(8193, 8225))
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            assertEquals(expected, externalRead(uri, testPackage))
+            assertEquals(expected, externalRead(uri, testPackage, "granted"))
             context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            assertEquals("refused", externalRead(uri, testPackage))
+            assertEquals("refused", externalRead(uri, testPackage, "after-revoke"))
 
             val seek = requireNotNull(resolver.openFileDescriptor(uri, "r"))
             try {
@@ -167,7 +167,7 @@ class LocalPayloadAccessInstrumentedTest {
         }
     }
 
-    private fun externalRead(uri: Uri, testPackage: String): String {
+    private fun externalRead(uri: Uri, testPackage: String, phase: String): String {
         val action = context.packageName + ".payload_test." + java.util.UUID.randomUUID().toString().replace("-", "")
         val receipt = java.util.concurrent.atomic.AtomicReference<String>()
         val uid = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -190,8 +190,8 @@ class LocalPayloadAccessInstrumentedTest {
                 " --es fixture_target " + context.packageName
             val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
             val launch = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
-            assertTrue("Standalone reader did not start", launch.contains("Status: ok"))
-            assertTrue("No receipt from separate reader process", done.await(20, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("Standalone reader did not start phase=$phase", launch.contains("Status: ok"))
+            assertTrue("No receipt from separate reader process phase=$phase", done.await(20, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(uid.get() >= 0)
             assertNotEquals(android.os.Process.myUid(), uid.get())
             return requireNotNull(receipt.get())

@@ -189,6 +189,13 @@ class LocalMagnetDraftCheckTest {
         copy(link)
         rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         rule.waitForIdle()
+        // As with copiedMagnetFillsAnEmptyAddOnceWhenItOpens, foreground
+        // clipboard observation completes asynchronously off the UI thread.
+        // Observe the same required text within the existing 10s budget;
+        // never copy again, recreate the Activity or reissue the user action.
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNode(hasSetTextAction() and hasText(link)).assertExists()
         rule.onNodeWithText("Filled from your clipboard. Nothing is added until you confirm.").assertExists()
         // Cleared once, the same copied magnet is not offered again on the next return.

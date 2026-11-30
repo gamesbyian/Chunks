@@ -64,7 +64,8 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(1, workflow.count("gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest"))
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("if: inputs.artifact_name == ''", workflow)
-        self.assertIn("name: ${{ inputs.artifact_name || 'chunks-protocol-apks' }}", workflow)
+        self.assertIn("inputs.artifact_name || (inputs.diagnostic_local_document && "
+                      "'chunks-local-document-diagnostic-apks' || 'chunks-protocol-apks')", workflow)
         self.assertIn("sha256sum --strict --check SHA256SUMS", workflow)
         caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         self.assertIn("artifact_name: ${{ needs.build-once.outputs.artifact-name }}", caller)
@@ -80,6 +81,16 @@ class LaneTests(unittest.TestCase):
                      "run_local_add_death",
                      "bash tools/installed_external_document_process_loss.sh"):
             self.assertEqual(1, runner.count(call + " || failed=1"))
+
+    def test_one_lane_diagnosis_cannot_produce_the_full_campaign_receipt(self):
+        workflow = (ROOT / ".github/workflows/installed-protocol-client.yml").read_text()
+        self.assertIn("diagnostic_local_document:\n        description:", workflow)
+        self.assertIn("type: boolean\n        default: false", workflow)
+        self.assertIn("\'[\"local-document\"]\' || "
+                      "\'[\"transmission-rtorrent\",\"qbittorrent-deluge\",\"local-document\"]\'", workflow)
+        self.assertIn("'chunks-protocol-diagnostic' || 'chunks-protocol-lane'", workflow)
+        self.assertIn("if: always() && !inputs.diagnostic_local_document", workflow)
+        self.assertIn("pattern: chunks-protocol-lane-*", workflow)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,11 @@ on:
   # Standalone manual campaign retains its own build and established artifact.
   # Automatic PR routing is owned by native-add-instrumentation.yml.
   workflow_dispatch:
+    inputs:
+      diagnostic_local_document:
+        description: Run only the Local document witness for diagnosis
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       artifact_name:
@@ -60,7 +65,7 @@ jobs:
           (cd "$RUNNER_TEMP/protocol-apks" && sha256sum app.apk test.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: chunks-protocol-apks
+          name: ${{ inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || 'chunks-protocol-apks' }}
           path: ${{ runner.temp }}/protocol-apks/
           retention-days: 14
           if-no-files-found: error
@@ -73,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [transmission-rtorrent, qbittorrent-deluge, local-document]
+        lane: ${{ fromJSON(inputs.diagnostic_local_document && '["local-document"]' || '["transmission-rtorrent","qbittorrent-deluge","local-document"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify shared producer artifact identity
@@ -84,7 +89,7 @@ jobs:
           [[ "$APK_ARTIFACT_NAME" =~ ^chunks-shared-debug-apks-attempt-[1-9][0-9]*$ ]]
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.artifact_name || 'chunks-protocol-apks' }}
+          name: ${{ inputs.artifact_name || (inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || 'chunks-protocol-apks') }}
           path: ${{ runner.temp }}/protocol-apks
       - name: Verify source and immutable APK pair
         run: |
@@ -126,14 +131,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: chunks-protocol-lane-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          name: ${{ inputs.diagnostic_local_document && 'chunks-protocol-diagnostic' || 'chunks-protocol-lane' }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/interop/evidence/
           retention-days: 14
           if-no-files-found: warn
 
   installed-protocol-client:
     needs: protocol-lane
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always() && !inputs.diagnostic_local_document && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

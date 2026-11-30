@@ -99,7 +99,7 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         focus = source.index('adb shell am task focus "$exact_task"', witness)
         self.assertLess(start, witness)
         self.assertLess(witness, focus)
-        self.assertIn('if ! await_source_review; then\n  diagnose_missing_source_review\n  fail ', source)
+        self.assertIn('if ! await_source_review; then\n  diagnose_missing_source_review\n  compare_sender_lifetime\n  fail ', source)
         self.assertIn('tee "$out/document-window-diagnostic.txt"', source)
 
     def first_failure(self, **inputs):
@@ -171,6 +171,18 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         self.assertIn('handoff.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);', sender)
         self.assertIn('handoff.setClipData(ClipData.newUri(', sender)
         self.assertIn('startActivity(handoff);', sender)
+
+    def test_sender_lifetime_comparison_cannot_pass_the_original_gate(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        comparison = source.split("compare_sender_lifetime() {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('adb shell pm clear --user 0 "$pkg"', comparison)
+        self.assertIn('open_source "--ez fixture_keep_task true --ez fixture_finish_after_stop true"', comparison)
+        self.assertIn('original=failed finish_after_stop=', comparison)
+        self.assertNotIn('passed-lane', comparison)
+        sender = (ROOT / "app/src/androidTest/java/io/github/gamesbyian/chunks/external/ExternalSourceSenderActivity.java").read_text()
+        self.assertIn('getBooleanExtra("fixture_finish_after_stop", false)', sender)
+        self.assertIn('if (!finishAfterStop) finish();', sender)
+        self.assertIn('if (finishAfterStop && !isFinishing()) finish();', sender)
 
 
 if __name__ == "__main__":

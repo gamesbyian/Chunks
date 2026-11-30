@@ -15,6 +15,8 @@ import java.io.IOException;
  * contain the Kotlin runtime supplied by Chunks during instrumentation.
  */
 public final class ExternalSourceSenderActivity extends Activity {
+    private boolean finishAfterStop;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,7 +54,14 @@ public final class ExternalSourceSenderActivity extends Activity {
             handoff.putExtra(Intent.EXTRA_STREAM, uri);
         }
         handoff.setClipData(ClipData.newUri(getContentResolver(), "External torrent", uri));
+        finishAfterStop = getIntent().getBooleanExtra("fixture_finish_after_stop", false);
         startActivity(handoff);
-        finish();
+        if (!finishAfterStop) finish();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (finishAfterStop && !isFinishing()) finish();
     }
 }

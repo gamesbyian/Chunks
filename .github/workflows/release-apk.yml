@@ -89,6 +89,7 @@ jobs:
           out=app/build/outputs/apk/release
           test ! -e "$out/app-release-unsigned.apk"
           test -s "$out/app-release.apk"
+          python3 tools/verify_native_dependency_notices.py "$out/app-release.apk"
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$apksigner" verify --verbose --print-certs "$out/app-release.apk" > "$RUNNER_TEMP/signature.txt"
           # minSdk 29: a v3 (or v2) APK Signature Scheme block is required.

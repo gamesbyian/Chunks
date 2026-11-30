@@ -394,6 +394,23 @@ PY_FIRST_FAILURE
 # exact foreign-UID content URI, read grant, fresh launch and all later
 # task/process assertions remain unchanged. A passing run does not establish
 # Pixel behavior or repair a genuinely disappearing app window.
+#
+# If the original launch already failed, try a fresh foreign VIEW where the
+# disposable sender stays alive until Android stops it. The comparison tests
+# the sender lifetime hypothesis without salvaging the original verdict.
+compare_sender_lifetime() {
+  local comparison=reset-failed
+  if timeout 15s adb shell pm clear --user 0 "$pkg" >/dev/null 2>&1; then
+    comparison=launch-failed
+    if open_source "--ez fixture_keep_task true --ez fixture_finish_after_stop true"; then
+      comparison=not-visible
+      if await_source_review; then comparison=source-visible; fi
+    fi
+  fi
+  printf 'CHUNKS_DOCUMENT_SENDER_COMPARISON: original=failed finish_after_stop=%s\n' "$comparison" |
+    tee "$out/document-sender-comparison.txt"
+}
+
 # Failure-only post-process-loss witness. Never print UI XML, the provider
 # URI, original intent, content/name, logcat text or exception strings.
 # The bounded categories distinguish task focus, missing saved-state notice
@@ -484,6 +501,7 @@ open_source "--ez fixture_keep_task true" ||
   { fail "foreign provider VIEW not delivered"; exit 1; }
 if ! await_source_review; then
   diagnose_missing_source_review
+  compare_sender_lifetime
   fail "first document review not visible after bounded user scroll"; exit 1
 fi
 old_task="$(task_id)" || { fail "original task identity unavailable"; exit 1; }
