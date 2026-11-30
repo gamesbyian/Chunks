@@ -1679,13 +1679,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** A per-torrent read-only file inspector; never changes file priorities. */
-    suspend fun listFiles(hash: String): List<RemoteFile> {
+    suspend fun listFiles(hash: String): List<RemoteFile> = listFiles(hash, expectedCount = null)
+
+    private suspend fun listFiles(hash: String, expectedCount: Int?): List<RemoteFile> {
         require(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?").matches(hash)) {
             "Invalid info hash"
         }
         val response = call("f.multicall", listOf(hash, "", "f.path=", "f.size_bytes=", "f.priority="))
         val rows = extractRows(response)
         require(rows.size <= 12000) { "Too many files in torrent" }
+        if (expectedCount != null && rows.size != expectedCount)
+            throw IOException("rTorrent file roster did not match the reported file count")
         return rows.map { item ->
             val columns = item as? List<*> ?: error("Invalid remote file")
             require(columns.size == 3) { "Invalid remote file fields" }
@@ -1699,6 +1703,29 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 priority = priority.toInt()
             )
         }
+    }
+
+    /** Check the exact job and file count before and after an explicit search read. */
+    internal suspend fun readSearchFiles(hash: String, maxFiles: Int): List<RemoteFile> {
+        require(maxFiles in 1..12000)
+        val count = searchFileCount(hash)
+        if (count > maxFiles) throw FileSearchLimitReached()
+        if (count == 0L) return emptyList()
+        val files = try {
+            listFiles(hash, expectedCount = count.toInt())
+        } catch (_: RpcReplyTooLarge) {
+            throw FileSearchLimitReached()
+        }
+        if (searchFileCount(hash) != count) throw IOException("rTorrent file count changed during search")
+        return files
+    }
+
+    private suspend fun searchFileCount(hash: String): Long {
+        val (reportedHash, reportedCount) = pagedRows(listOf(hash), listOf("d.hash", "d.size_files")).single()
+        if (!(reportedHash as? String).equals(hash, ignoreCase = true))
+            throw IOException("rTorrent transfer identity changed during file search")
+        return (reportedCount as? Long)?.takeIf { it >= 0L }
+            ?: throw IOException("Invalid rTorrent file count")
     }
 
     /** Snapshot capture may attribute priorities only to an independently observed exact hash. */
@@ -2553,7 +2580,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "download_list", "network.local_address", "network.bind_address",
             "network.listen.port", "d.hash", "d.name", "d.size_bytes",
             "d.completed_bytes", "d.state", "d.directory", "d.down.rate",
-            "d.up.rate", "d.ratio", "d.is_multi_file", "d.size_chunks",
+            "d.up.rate", "d.ratio", "d.is_multi_file", "d.size_chunks", "d.size_files",
             "d.bitfield", "d.is_private", "d.is_active", "d.is_open",
             "d.peers_connected", "d.down.total", "d.up.total", "d.complete",
             "d.timestamp.finished", "d.throttle_name", "d.tracker_size",
@@ -2611,3 +2638,5 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
 /** A well-formed reply was too large for one bounded read; a paged read may work. */
 class RpcReplyTooLarge(message: String) : IOException(message)
+
+internal class FileSearchLimitReached : IOException("This file list exceeds the search limit")

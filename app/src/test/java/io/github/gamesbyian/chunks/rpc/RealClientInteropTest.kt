@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -165,6 +166,15 @@ class RealClientInteropTest {
         assertEquals(listOf("a.bin", "b.bin"), files.sortedBy { it.index }.map { it.path.substringAfterLast('/') })
         assertEquals(fx.files.values.map { it.size.toLong() }, files.sortedBy { it.index }.map { it.sizeBytes })
         stage("files=2")
+        if (disposableLoopback && client is RTorrentClientAdapter) {
+            assertEquals(files, client.searchFiles(hash, maxFiles = 2))
+            try {
+                client.searchFiles(hash, maxFiles = 1)
+                fail("The real two-file roster must exceed a one-file search budget")
+            } catch (_: FileSearchLimitReached) {
+                stage("file_search_roster=verified_over_limit_refused")
+            }
+        }
 
         // 4. Priorities: skip one, raise the other, then restore.
         assertVerified("priorities_set", ops.setFilePriorities(hash,

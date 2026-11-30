@@ -8,11 +8,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
@@ -49,6 +54,26 @@ internal object ReturnToTopPolicy {
         } catch (_: Exception) {
             false // Unknown system setting: the instant jump is the safe option.
         }
+}
+
+/** Scroll offset changes invalidate this visibility decision inside the overlay. */
+@Composable
+internal fun TransferListReturnToTopControl(
+    listState: LazyListState,
+    viewportHeightPx: IntState,
+    hasTransfers: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
+    val visible by remember(listState, viewportHeightPx, hasTransfers) {
+        derivedStateOf {
+            ReturnToTopPolicy.remote(
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                viewportHeightPx.intValue, hasTransfers
+            )
+        }
+    }
+    ReturnToTopControl(visible, onClick, modifier)
 }
 
 /** Shared high-contrast, explicitly labelled and 48dp-minimum scroll action. */
