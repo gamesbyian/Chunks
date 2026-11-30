@@ -76,7 +76,7 @@ internal object LocalSingleZipMediaStoreExport {
             review.inventory.status != ZipPreflightStatus.BLOCKED &&
             review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
             review.verification.verifiedFiles == 1 &&
-            (review.verification.actualOutputBytes ?: -1L) in 1L..MAX_MEMBER_BYTES.toLong() &&
+            (review.verification.actualOutputBytes ?: -1L) in 0L..MAX_MEMBER_BYTES.toLong() &&
             review.inventory.names.size == 1 &&
             supportedName.matches(review.inventory.names.single())
 
@@ -98,11 +98,11 @@ internal object LocalSingleZipMediaStoreExport {
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != 1 ||
-                (verified.actualOutputBytes ?: -1L) !in 1L..MAX_MEMBER_BYTES.toLong() ||
+                (verified.actualOutputBytes ?: -1L) !in 0L..MAX_MEMBER_BYTES.toLong() ||
                 inventory.names.size != 1 ||
                 !supportedName.matches(inventory.names.single()))
                 return@use Result(State.BLOCKED,
-                    "This adapter supports only one verified, nonempty, flat .txt, .json, .bin, .torrent or .chunksnap member up to 8 MiB. Nothing was published.")
+                    "This adapter supports only one verified flat .txt, .json, .bin, .torrent or .chunksnap member up to 8 MiB. Nothing was published.")
 
             val name = inventory.names.single()
             val mime = when (name.substringAfterLast('.')) {
@@ -119,7 +119,7 @@ internal object LocalSingleZipMediaStoreExport {
                     if (!entries.hasMoreElements()) throw IOException("Missing member")
                     val entry = entries.nextElement()
                     if (entries.hasMoreElements() || entry.isDirectory || entry.name != name ||
-                        entry.size !in 1L..MAX_MEMBER_BYTES.toLong() ||
+                        entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
                         entry.crc < 0) throw IOException("Unexpected ZIP structure")
                     val output = ByteArrayOutputStream(entry.size.toInt())
                     val buffer = ByteArray(32 * 1024)

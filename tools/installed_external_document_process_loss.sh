@@ -18,7 +18,8 @@ sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
 source_name="external-first.bin"
 notice="Android restarted Chunks. Check Transfers, then reopen the .torrent to review it again."
 adb shell pm clear --user 0 "$pkg" >/dev/null || { fail "could not reset disposable app"; exit 1; }
-adb logcat -c || { fail "could not isolate lifecycle logs"; exit 1; }
+adb logcat -b main -b system -b events -b crash -c ||
+  { fail "could not isolate lifecycle logs"; exit 1; }
 
 # A real different-UID provider Activity prepares and grants the test document.
 open_source() {
@@ -90,7 +91,11 @@ PY
 # Clear it before each request and require nodes from the exact app package.
 screen_contains() {
   local capture='f=/sdcard/chunks-process-task.xml; rm -f "$f" && uiautomator dump "$f" >/dev/null && cat "$f"'
-  timeout 15s adb shell "$capture" > "$scratch/window.xml" 2>/dev/null || return 1
+  local capture_status=0
+  timeout 15s adb shell "$capture" > "$scratch/window.xml" 2> "$scratch/ui-probe.err" ||
+    capture_status=$?
+  printf '%s\n' "$capture_status" > "$scratch/ui-probe.status"
+  [[ "$capture_status" == 0 ]] || return 1
   python3 - "$scratch/window.xml" "$pkg" "$1" "${2:-}" <<'PY'
 import sys, xml.etree.ElementTree as ET
 try:
@@ -277,6 +282,90 @@ PY_FIRST_VIEW
   fi
   printf 'CHUNKS_DOCUMENT_WINDOW_DIAG: %s\n' "$window_witness" |
     tee "$out/document-window-diagnostic.txt"
+  # The independent Local restart phase clears logcat. Capture the first
+  # failure before task focus or that next phase, and retain only categories.
+  timeout 12s adb logcat -b events -d -t 1800 > "$scratch/first-view-events.txt" 2>/dev/null ||
+    rm -f "$scratch/first-view-events.txt"
+  timeout 12s adb logcat -b crash -d -t 300 > "$scratch/first-view-crash.txt" 2>/dev/null ||
+    rm -f "$scratch/first-view-crash.txt"
+  local temporal="unavailable"
+  temporal="$(python3 - "$scratch" "$pkg" <<'PY_FIRST_FAILURE'
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+root, app = Path(sys.argv[1]), sys.argv[2]
+
+def read(name):
+    try:
+        return (root / name).read_text(errors="replace")
+    except OSError:
+        return None
+
+def belongs(owner, value):
+    return re.search(r"(?<![\w.])" + re.escape(owner) + r"(?=$|[/,:\s\]])", value)
+
+status = (read("ui-probe.status") or "").strip()
+error = (read("ui-probe.err") or "").lower()
+if status == "124":
+    ui = "timeout"
+elif "null root node" in error or "root node is null" in error:
+    ui = "null-root"
+elif "could not get idle state" in error:
+    ui = "no-idle"
+elif "device offline" in error or "device not found" in error or "device closed" in error:
+    ui = "transport"
+elif status == "0":
+    ui = "xml-returned" if read("window.xml") else "empty-xml"
+elif status:
+    ui = "other-error"
+else:
+    ui = "unknown"
+
+focused = re.findall(r"\bmTopFocusedDisplayId=(-?\d+)\b", read("focused-window.txt") or "")
+display = {"0": "default", "-1": "none"}.get(focused[0], "non-default") \
+    if focused and len(set(focused)) == 1 else "unknown"
+
+tags = {
+    "am_proc_start", "am_proc_died", "am_crash", "am_anr",
+    "wm_create_activity", "wm_new_intent", "wm_resume_activity", "wm_pause_activity",
+    "wm_finish_activity", "wm_task_moved", "wm_on_top_resumed_gained_called",
+    "wm_on_top_resumed_lost_called", "wm_set_resumed_activity",
+}
+counts = Counter()
+recent = []
+events = read("first-view-events.txt")
+for line in (events or "").splitlines():
+    hit = re.search(r"\b(\w+)\s*:\s*\[(.*)\]", line)
+    if not hit or hit[1] not in tags:
+        continue
+    tag, value = hit.groups()
+    owner = "chunks" if belongs(app, value) else "external-sender" if belongs(app + ".test", value) else None
+    if owner:
+        counts[tag, owner] += 1
+        recent.append(f"{tag}:{owner}")
+
+crash = read("first-view-crash.txt")
+known_crash = bool(re.search(r"\bProcess:\s+" + re.escape(app) + r"(?:,|:)", crash or ""))
+def app_count(tag):
+    return "unknown" if events is None else str(min(99, counts[tag, "chunks"]))
+
+print(" ".join((
+    "uiautomator=" + ui,
+    "focused_display=" + display,
+    "events=" + ("available" if events is not None else "unavailable"),
+    "app_finishes=" + app_count("wm_finish_activity"),
+    "app_process_deaths=" + app_count("am_proc_died"),
+    "app_anrs=" + app_count("am_anr"),
+    "app_crash=" + ("observed" if known_crash or counts["am_crash", "chunks"] else
+        "not-observed" if crash is not None and events is not None else "unknown"),
+    "recent=" + (",".join(recent[-6:]) or "none"),
+)))
+PY_FIRST_FAILURE
+)" || temporal="unavailable"
+  printf 'CHUNKS_DOCUMENT_FIRST_FAILURE: %s\n' "$temporal" |
+    tee "$out/document-first-failure.txt"
   # Diagnostic only: focusing the *existing* Chunks task is not accepted as
   # proof that the foreign sender foregrounded it. Do not submit/Start/reopen
   # a source or let this salvage the failing first-launch assertion.
@@ -305,6 +394,23 @@ PY_FIRST_VIEW
 # exact foreign-UID content URI, read grant, fresh launch and all later
 # task/process assertions remain unchanged. A passing run does not establish
 # Pixel behavior or repair a genuinely disappearing app window.
+#
+# If the original launch already failed, try a fresh foreign VIEW where the
+# disposable sender stays alive until Android stops it. The comparison tests
+# the sender lifetime hypothesis without salvaging the original verdict.
+compare_sender_lifetime() {
+  local comparison=reset-failed
+  if timeout 15s adb shell pm clear --user 0 "$pkg" >/dev/null 2>&1; then
+    comparison=launch-failed
+    if open_source "--ez fixture_keep_task true --ez fixture_finish_after_stop true"; then
+      comparison=not-visible
+      if await_source_review; then comparison=source-visible; fi
+    fi
+  fi
+  printf 'CHUNKS_DOCUMENT_SENDER_COMPARISON: original=failed finish_after_stop=%s\n' "$comparison" |
+    tee "$out/document-sender-comparison.txt"
+}
+
 # Failure-only post-process-loss witness. Never print UI XML, the provider
 # URI, original intent, content/name, logcat text or exception strings.
 # The bounded categories distinguish task focus, missing saved-state notice
@@ -395,6 +501,7 @@ open_source "--ez fixture_keep_task true" ||
   { fail "foreign provider VIEW not delivered"; exit 1; }
 if ! await_source_review; then
   diagnose_missing_source_review
+  compare_sender_lifetime
   fail "first document review not visible after bounded user scroll"; exit 1
 fi
 old_task="$(task_id)" || { fail "original task identity unavailable"; exit 1; }

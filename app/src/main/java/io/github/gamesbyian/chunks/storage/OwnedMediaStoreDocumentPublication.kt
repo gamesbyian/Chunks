@@ -160,7 +160,7 @@ internal object OwnedMediaStoreDocumentPublication {
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(safeName.matches(requestedName) &&
-            bytes.isNotEmpty() && bytes.size <= MAX_BYTES &&
+            bytes.size <= MAX_BYTES &&
             mime in setOf("application/json", "application/octet-stream",
                 "application/x-bittorrent", "text/plain")) {
             "Unsafe or oversized standalone export"

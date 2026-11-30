@@ -83,22 +83,61 @@ internal class QBittorrentClient(
         return exactProtocolRow(info(exact), exact) { it.hash }
     }
 
-    override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
+    override suspend fun files(hash: String): List<ClientFile> =
+        decodeFiles(fileRows(ClientHashes.requireHash(hash), null))
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
         require(maxFiles in 1..10_000)
-        return readFiles(hash, maxFiles)
+        val exact = ClientHashes.requireHash(hash)
+        val rows = fileRows(exact, maxFiles)
+        val files = decodeFiles(rows)
+        if (files.isEmpty() || !rows.getJSONObject(0).has("index")) return files
+
+        // Prove that this native API honors an exact index before relying on
+        // its boundary response. Older clients may ignore the parameter.
+        val endpoint = "torrents/files?hash=$exact&indexes="
+        val last = files.single { it.index == files.lastIndex }
+        val probe = ExactRpcJson.arrayBody(request("GET", endpoint + last.index, searchBounded = true))
+        if (probe.length() > 1 && matchesReportedFiles(probe, files)) return files
+        val tail = probe.optJSONObject(0)
+        if (probe.length() != 1 || tail?.exactFileInteger("index") != last.index.toLong() ||
+            tail.opt("name") != last.path || tail.exactFileInteger("size") != last.sizeBytes)
+            throw IOException("qBittorrent file roster changed during search")
+
+        try {
+            val successor = ExactRpcJson.arrayBody(request("GET", endpoint + files.size,
+                searchBounded = true, classifyFileIndexEnd = true))
+            // A legacy one-file roster has the same shape as a valid-index
+            // probe, so recognize the ignored parameter here as well.
+            if (files.size == 1 && matchesReportedFiles(successor, files)) return files
+            throw IOException("qBittorrent reported a file beyond the search roster or an ambiguous boundary")
+        } catch (_: FileIndexOutsideRoster) {
+            return files
+        }
     }
 
-    private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
-        val exact = ClientHashes.requireHash(hash)
+    private fun matchesReportedFiles(rows: JSONArray, files: List<ClientFile>): Boolean {
+        if (rows.length() != files.size) return false
+        val byIndex = files.associateBy { it.index }
+        return exactIndexedFiles(rows).all { (index, row) ->
+            val actual = byIndex.getValue(index)
+            row.exactFileInteger("index") == index.toLong() &&
+                row.opt("name") == actual.path && row.exactFileInteger("size") == actual.sizeBytes
+        }
+    }
+
+    private suspend fun fileRows(exact: String, maxFiles: Int?): JSONArray {
         val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$exact", searchBounded = maxFiles != null)) } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
             throw e
         } catch (_: Exception) { throw IOException("Invalid qBittorrent file list") }
         if (maxFiles != null && rows.length() > maxFiles) throw FileSearchLimitReached()
-        return exactIndexedFiles(rows).map { (index, row) ->
+        return rows
+    }
+
+    private fun decodeFiles(rows: JSONArray): List<ClientFile> =
+        exactIndexedFiles(rows).map { (index, row) ->
             val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
                 ?: throw IOException("Invalid qBittorrent file length")
             val progress = exactProgressFraction(row.opt("progress"))
@@ -115,7 +154,6 @@ internal class QBittorrentClient(
                 }
             )
         }
-    }
 
     override suspend fun add(request: ClientAddRequest) {
         val boundary = "chunks-" + UUID.randomUUID().toString().replace("-", "")
@@ -318,10 +356,12 @@ internal class QBittorrentClient(
             "application/x-www-form-urlencoded", mutating = true, beforeWrite = beforeWrite)
     }
 
+    private class FileIndexOutsideRoster : IOException()
+
     private suspend fun request(
         method: String, path: String, body: ByteArray? = null,
         contentType: String = "application/x-www-form-urlencoded", mutating: Boolean = false,
-        searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
+        searchBounded: Boolean = false, classifyFileIndexEnd: Boolean = false, beforeWrite: () -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         var relogged = false
         while (true) {
@@ -354,7 +394,11 @@ internal class QBittorrentClient(
                     relogged = true
                 }
                 404 -> throw ClientRefusedException("qBittorrent does not know this transfer or method")
-                400, 409, 415 -> throw ClientRefusedException("qBittorrent rejected the request (HTTP ${response.status})")
+                409 -> {
+                    if (classifyFileIndexEnd) throw FileIndexOutsideRoster()
+                    throw ClientRefusedException("qBittorrent rejected the request (HTTP 409)")
+                }
+                400, 415 -> throw ClientRefusedException("qBittorrent rejected the request (HTTP ${response.status})")
                 else -> {
                     if (mutating && response.status >= 500)
                         throw ClientWriteUncertainException("qBittorrent client returned an HTTP server error")
