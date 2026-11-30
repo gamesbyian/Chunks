@@ -40,7 +40,8 @@ class QBittorrentReadOnlyRpcTest {
 
     @Test fun searchClassifiesWireAndRosterLimitsWithoutChangingOrdinaryFiles() = runBlocking {
         val rows = """[{"index":0,"name":"a.bin","size":1,"progress":0,"priority":1},{"index":1,"name":"b.bin","size":2,"progress":0,"priority":1}]"""
-        val script = Scripted(loginOk(), ok(rows), ok(rows), ok(" ".repeat(QBittorrentReadOnlyRpc.MAX_BODY + 1)), ok(rows))
+        val script = Scripted(loginOk(), ok(rows), ok(rows), ok(rows),
+            ok(" ".repeat(QBittorrentReadOnlyRpc.MAX_BODY + 1)), ok(rows))
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
         assertEquals(2, adapter.searchFiles(hash, 2).size)
         try {
@@ -52,8 +53,34 @@ class QBittorrentReadOnlyRpcTest {
             fail("over-budget wire body")
         } catch (_: FileSearchLimitReached) {}
         assertEquals(2, adapter.files(hash).size)
-        assertEquals(listOf(true, true, true, false), script.calls.drop(1).map { it.searchBounded })
-        assertTrue(script.calls.drop(1).all { it.method == "GET" && it.url.rawQuery == "hash=$hash" })
+        assertEquals(listOf(true, true, true, true, false), script.calls.drop(1).map { it.searchBounded })
+        assertEquals(listOf("hash=$hash", "hash=$hash&indexes=1", "hash=$hash", "hash=$hash", "hash=$hash"),
+            script.calls.drop(1).map { it.url.rawQuery })
+        assertTrue(script.calls.drop(1).all { it.method == "GET" })
+    }
+
+    @Test fun searchChecksTheSuccessorEvenWhenTheOmittedFileIsEmpty() = runBlocking {
+        val first = """{"index":0,"name":"a.bin","size":1,"progress":0,"priority":1}"""
+        val empty = """{"index":1,"name":"empty.bin","size":0,"progress":1,"priority":1}"""
+        val boundary = QBittorrentReadOnlyRpc.Response(409, "Index 2 is out of bounds.")
+        val truncated = Scripted(loginOk(), ok("[$first]"), ok("[$first]"), ok("[$empty]"))
+        val clean = Scripted(loginOk(), ok("[$first,$empty]"), ok("[$empty]"), boundary)
+        val otherFailure = Scripted(loginOk(), ok("[$first,$empty]"), ok("[$empty]"),
+            QBittorrentReadOnlyRpc.Response(404, "Unknown torrent"))
+        fun adapter(script: Scripted) = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter(truncated).searchFiles(hash, 2)
+            fail("omitted empty tail admitted")
+        } catch (_: IOException) {}
+        assertEquals(listOf("a.bin", "empty.bin"), adapter(clean).searchFiles(hash, 2).map { it.path })
+        try {
+            adapter(otherFailure).searchFiles(hash, 2)
+            fail("404 admitted as a roster boundary")
+        } catch (_: ClientRefusedException) {}
+        assertEquals(listOf("hash=$hash", "hash=$hash&indexes=0", "hash=$hash&indexes=1"),
+            truncated.calls.drop(1).map { it.url.rawQuery })
+        assertEquals(listOf("hash=$hash", "hash=$hash&indexes=1", "hash=$hash&indexes=2"),
+            clean.calls.drop(1).map { it.url.rawQuery })
     }
 
     @Test fun oneLoginAndCompleteReadOnlyInventoryStayAtOneVerifiedOrigin() = runBlocking {
