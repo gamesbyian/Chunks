@@ -7,9 +7,11 @@ import android.system.OsConstants
 import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.openAnonymousDiskFile
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -39,7 +41,8 @@ internal class LocalArchiveDiskStage private constructor(
         /** All sinks remain private and are closed unless the full source and staged byte proof succeeds. */
         fun stage(privateCache: File, plan: LocalArchivePiecePlan,
                   open: (LocalTransferFile) -> MediaByteSource?,
-                  cancelled: () -> Boolean): LocalArchiveDiskStage? {
+                  cancelled: () -> Boolean,
+                  writeChunk: (FileDescriptor, ByteArray, Int, Int, Long) -> Int = Os::pwrite): LocalArchiveDiskStage? {
             val bytes = plan.selected.sumOf { it.sizeBytes }
             if (bytes !in 1..LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes ||
                 !active.tryAcquire()) return null
@@ -62,9 +65,9 @@ internal class LocalArchiveDiskStage private constructor(
                     var written = 0
                     while (written < chunk.size) {
                         if (cancelled()) throw IOException("Archive staging was interrupted")
-                        val n = Os.pwrite(writer.descriptor.fileDescriptor, chunk, written,
+                        val n = writeChunk(writer.descriptor.fileDescriptor, chunk, written,
                             chunk.size - written, offset + written)
-                        if (n <= 0) throw IOException("Archive staging write failed")
+                        if (n !in 1..(chunk.size - written)) throw IOException("Archive staging write failed")
                         written += n
                     }
                 }
@@ -90,11 +93,17 @@ internal class LocalArchiveDiskStage private constructor(
                     } finally { Os.close(raw) }
                 }
                 for (writer in writers.values) writer.descriptor.close()
-                val buffer = ByteArray(LocalArchiveByteSnapshot.READ_CHUNK_BYTES)
                 val hashes = readers.mapIndexed { index, volume ->
                     val expected = writers.getValue(plan.selected[index].index).digest.digest()
-                    if (!readbackMatches(volume, expected, buffer, cancelled)) return null
-                    expected.joinToString("") { "%02x".format(it.toInt() and 255) }
+                        .joinToString("") { "%02x".format(it.toInt() and 255) }
+                    val fd = volume.descriptor.fileDescriptor
+                    val readback = IndependentReadbackWitness.read(volume.size, {
+                        ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd))
+                    }, cancelled) ?: return null
+                    val stat = Os.fstat(fd)
+                    if (readback.sha256 != expected || stat.st_size != volume.size || stat.st_nlink != 0L ||
+                        Os.lseek(fd, 0L, OsConstants.SEEK_SET) != 0L) return null
+                    readback.sha256
                 }
                 if (cancelled()) return null
                 val staged = LocalArchiveDiskStage(readers.toList(), hashes)
@@ -109,23 +118,6 @@ internal class LocalArchiveDiskStage private constructor(
                     active.release()
                 }
             }
-        }
-
-        private fun readbackMatches(volume: Volume, expected: ByteArray, buffer: ByteArray,
-                                    cancelled: () -> Boolean): Boolean {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var offset = 0L
-            while (offset < volume.size) {
-                if (cancelled()) return false
-                val length = minOf(buffer.size.toLong(), volume.size - offset).toInt()
-                val n = Os.pread(volume.descriptor.fileDescriptor, buffer, 0, length, offset)
-                if (n !in 1..length) return false
-                digest.update(buffer, 0, n)
-                offset += n
-            }
-            val stat = Os.fstat(volume.descriptor.fileDescriptor)
-            return stat.st_size == volume.size && stat.st_nlink == 0L &&
-                MessageDigest.isEqual(digest.digest(), expected)
         }
 
         private fun closeAll(descriptors: List<ParcelFileDescriptor>) {
