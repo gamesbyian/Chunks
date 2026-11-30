@@ -108,7 +108,7 @@ def run_android(program, label, volumes, budget):
         adb("shell", "chmod", "700", exe)
         if adb("exec-out", "cat", exe).stdout != program.read_bytes():
             raise RuntimeError("Android staged executable identity")
-        fds, shell, expected = [], [], []
+        fds, readbacks, shell, expected = [], [], [], []
         with tempfile.TemporaryDirectory(prefix="chunks-sevenzip-android-") as directory:
             for index, volume in enumerate(volumes):
                 if volume is None:
@@ -121,27 +121,42 @@ def run_android(program, label, volumes, budget):
                 adb("push", str(source), target)
                 operator = "<>" if label == "writable" and index == 0 else "<"
                 shell.append(f"exec {fd}{operator}{shlex.quote(target)} || exit 91")
+                # A fresh description opened before unlink is independent of the
+                # decoder's offsets and needs no /proc descriptor-path reopening.
+                readback = index + 6
+                shell.append(f"exec {readback}<{shlex.quote(target)} || exit 91")
                 if label != "named" or index != 0:
                     shell.append("rm " + shlex.quote(target) + " || exit 92")
                 fds.append(fd)
+                readbacks.append(readback)
                 expected.append(sha(volume))
         supplied = fds.copy()
         if label == "duplicate":
             supplied[1] = supplied[0]
         shell += [shlex.join([exe, budget, *map(str, supplied)]), "rc=$?"]
-        shell += [shlex.join(["sha256sum", f"/proc/self/fd/{fd}"]) + " >&2 || exit 93" for fd in fds if fd >= 0]
+        shell += [f"sha256sum <&{fd} >&2 || exit 93" for fd in readbacks]
         shell.append("exit $rc")
         result = adb("shell", "-T", "\n".join(shell), check=False)
         if result.returncode not in (0, 3):
-            raise RuntimeError(f"Android attempt or transport failed for {label}, status={result.returncode}")
+            error = result.stderr.lower()
+            reason = next((name for token, name in (
+                (b"permission denied", "permission-denied"),
+                (b"no such file", "missing-file"),
+                (b"device offline", "device-offline"),
+            ) if token in error), "unclassified")
+            raise RuntimeError(
+                f"Android attempt failed for {label}, status={result.returncode}, "
+                f"reason={reason}, stdout_bytes={len(result.stdout)}"
+            )
         if adb("exec-out", "cat", exe).stdout != program.read_bytes():
             raise RuntimeError("Android staged executable changed")
         lines = result.stderr.decode(errors="replace").splitlines()
-        hashes = [line.split()[0] for line in lines if re.fullmatch(r"[0-9a-f]{64}\s+/proc/self/fd/[3-5]", line)]
+        hash_line = re.compile(r"[0-9a-f]{64}\s+-")
+        hashes = [line.split()[0] for line in lines if hash_line.fullmatch(line)]
         if hashes != expected:
             raise RuntimeError(f"Android source readback or transport failed for {label}, status={result.returncode}")
         return result.returncode, result.stdout, "\n".join(line for line in lines
-            if not re.fullmatch(r"[0-9a-f]{64}\s+/proc/self/fd/[3-5]", line)).encode()
+            if not hash_line.fullmatch(line)).encode()
     except Exception as error:
         primary = error
         raise
