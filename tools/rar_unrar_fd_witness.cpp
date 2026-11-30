@@ -20,7 +20,7 @@ std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
 int ready_pipe = -1, release_pipe = -1;
-bool spin_cpu = false, grow_memory = false, limit_address_space = false;
+bool spin_cpu = false, grow_memory = false, limit_address_space = false, limit_kernel_cpu = false;
 
 volatile sig_atomic_t cpu_limit_witness = -1;
 rlim_t cpu_soft_seconds = 0;
@@ -36,14 +36,16 @@ void report_kernel_cpu_limit(int, siginfo_t *info, void *) {
 }
 
 bool arm_kernel_cpu_limit(int signal_fd) {
-    struct rusage usage{};
+    timespec used{};
     struct rlimit previous{};
-    if (signal_fd < 0 || getrusage(RUSAGE_SELF, &usage) != 0 ||
+    if (signal_fd < 0 || clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0 ||
         getrlimit(RLIMIT_CPU, &previous) != 0) return false;
-    const auto seconds = usage.ru_utime.tv_sec + usage.ru_stime.tv_sec;
-    if (seconds < 0 || seconds > 60) return false;
-    const auto fraction = usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
-    const auto soft = static_cast<rlim_t>(seconds + (fraction + 999999) / 1000000 + 1);
+    if (used.tv_sec < 0 || used.tv_sec > 60) return false;
+    // RLIMIT_CPU is absolute integer seconds. Arm at the first open
+    // immediately before the spin, at the next CPU-second boundary.
+    // Rounding up and then adding one requires almost two CPU seconds
+    // before a signal on a throttled emulator.
+    const auto soft = static_cast<rlim_t>(used.tv_sec) + 1;
     const struct rlimit requested{soft, soft + 1};
     if (requested.rlim_max > previous.rlim_max) return false;
     struct sigaction action{};
@@ -188,8 +190,11 @@ int chunks_probe_open(const char *name, int flags) {
                 // Retire it after the refusal marker; ENOMEM does not kill it.
                 _exit(0);
             }
+            if (limit_kernel_cpu) {
+                if (!arm_kernel_cpu_limit(ready_pipe)) return refuse(EIO);
+                spin_until_kernel_cpu_limit(ready_pipe);
+            }
             ready_pipe = -1;
-            if (cpu_limit_witness >= 0) spin_until_kernel_cpu_limit(cpu_limit_witness);
             // Synthetic CPU-only stall; the isolated watchdog owns termination.
             if (spin_cpu) {
                 volatile unsigned work = 0;
@@ -279,17 +284,37 @@ int main(int argc, char **argv) {
 }
 
 #else
-// Fixed synthetic JNI request, serialized by the isolated service. No caller
-// path, output path, or general-purpose decoder entrypoint.
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
-    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
+namespace {
+struct StageWriter {
+    int fd;
+    size_t offset;
+};
+
+bool writeStage(void *context, const unsigned char *bytes, size_t count) {
+    auto &stage = *static_cast<StageWriter *>(context);
+    while (count != 0) {
+        ssize_t written;
+        do { written = pwrite(stage.fd, bytes, count, static_cast<off_t>(stage.offset)); }
+        while (written < 0 && errno == EINTR);
+        if (written <= 0) return false;
+        stage.offset += static_cast<size_t>(written);
+        bytes += written;
+        count -= static_cast<size_t>(written);
+    }
+    return true;
+}
+
+// Serialized fixed input roster. Only the synthetic modern RAR5 corpus
+// can exercise an output descriptor. Return zero for a decoder refusal.
+int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
+                         jint ready, jint release, jint mode, jint outputFd,
+                         std::vector<unsigned char> &bytes) {
     struct Clear {
-        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = false; }
+        ~Clear() { roster.clear(); rejected = 0; ready_pipe = release_pipe = cpu_limit_witness = -1; spin_cpu = grow_memory = limit_address_space = limit_kernel_cpu = false; }
     } clear;
-    auto unexpected = [&]() -> jbyteArray {
+    auto unexpected = [&]() -> int {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "isolated native witness failed");
-        return nullptr;
+        return 0;
     };
     try {
         roster.clear();
@@ -301,19 +326,20 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
             {"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"},
             {"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"}
         };
-        if (kind < 0 || kind > 3 || !fds) return unexpected();
+        if (kind < 0 || kind > 3 || !fds ||
+            (outputFd >= 0 && (kind != 3 || mode != 0))) return unexpected();
         const int count = kind == 0 ? 2 : 3;
         const int expected = kind == 0 ? 1048 : 207050;
         if (env->GetArrayLength(fds) != count || (budget != expected && budget != expected-1))
             return unexpected();
         jint raw[3] = {-1,-1,-1};
         env->GetIntArrayRegion(fds, 0, count, raw);
-        if (env->ExceptionCheck()) return nullptr;
+        if (env->ExceptionCheck()) return 0;
         for (int i = 0; i < count; ++i)
             // Android disk carrier: parent closed writers; isolated UID checks
             // access, exact lengths, and writable reopen denial separately.
-            if (!add(root + "/" + names[kind][i], raw[i], false)) return nullptr;
-        if (raw[0] < 0) return nullptr;
+            if (!add(root + "/" + names[kind][i], raw[i], false)) return 0;
+        if (raw[0] < 0) return 0;
         std::string alternate = "/proc/self/fd/" + std::to_string(raw[0]);
         RAROpenArchiveDataEx forbidden{};
         forbidden.ArcName = const_cast<char *>(alternate.c_str());
@@ -326,22 +352,64 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
         rejected = 0;
         ready_pipe = ready;
         release_pipe = release;
-        if (mode == 6 && !arm_kernel_cpu_limit(ready)) return unexpected();
+        limit_kernel_cpu = mode == 6; // IsolatedInputService.STALL_FOR_KERNEL_CPU
         spin_cpu = mode == 3; // IsolatedInputService.STALL_FOR_CPU
         grow_memory = mode == 4; // IsolatedInputService.STALL_FOR_MEMORY
         limit_address_space = mode == 5; // IsolatedInputService.LIMIT_ADDRESS_SPACE
-        std::vector<unsigned char> bytes;
+        StageWriter stage{outputFd, 0};
+        struct stat outputIdentity{};
+        if (outputFd >= 0) {
+            const int flags = fcntl(outputFd, F_GETFL);
+            if (outputFd < 3 || flags < 0 || (flags & O_ACCMODE) != O_WRONLY ||
+                (flags & O_APPEND) != 0 || fstat(outputFd, &outputIdentity) != 0 ||
+                !S_ISREG(outputIdentity.st_mode) || outputIdentity.st_nlink != 0 ||
+                outputIdentity.st_size != 0)
+                return unexpected();
+            for (const auto &input : roster)
+                if (input.fd >= 0 && input.identity.st_dev == outputIdentity.st_dev &&
+                    input.identity.st_ino == outputIdentity.st_ino) return unexpected();
+        }
         const int status = kind == 0 ? decodeFixture(root, budget, bytes) :
-            decodeCorpus(root, kinds[kind], budget, bytes);
-        if (status == 3) return nullptr;
-        if (status != 0 || rejected != 0 || bytes.size() != static_cast<size_t>(expected))
+            decodeCorpus(root, kinds[kind], budget, bytes,
+                outputFd < 0 ? nullptr : writeStage, &stage);
+        if (status == 3) return 0;
+        const auto written = outputFd < 0 ? bytes.size() : stage.offset;
+        if (status != 0 || rejected != 0 || written != static_cast<size_t>(expected))
             return unexpected();
+        if (outputFd >= 0) {
+            struct stat finalIdentity{};
+            if (fsync(outputFd) != 0 || fstat(outputFd, &finalIdentity) != 0 ||
+                finalIdentity.st_size != expected || finalIdentity.st_nlink != 0 ||
+                finalIdentity.st_dev != outputIdentity.st_dev ||
+                finalIdentity.st_ino != outputIdentity.st_ino)
+                return unexpected();
+        }
         for (const auto &in : roster)
             if (in.fd < 0 || in.opens == 0) return unexpected();
-        jbyteArray out = env->NewByteArray(expected);
-        if (out) env->SetByteArrayRegion(out, 0, expected,
-            reinterpret_cast<const jbyte *>(bytes.data()));
-        return out;
+        return expected;
     } catch (...) { return unexpected(); }
+}
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
+    JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
+    std::vector<unsigned char> bytes;
+    const int size = decodeIsolatedRoster(env, kind, budget, fds, ready, release, mode, -1, bytes);
+    if (size == 0) return nullptr;
+    jbyteArray out = env->NewByteArray(size);
+    if (out) env->SetByteArrayRegion(out, 0, size, reinterpret_cast<const jbyte *>(bytes.data()));
+    return out;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
+    JNIEnv *env, jclass, jint budget, jintArray fds, jint outputFd) {
+    if (outputFd < 3) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "invalid stage descriptor");
+        return 0;
+    }
+    std::vector<unsigned char> unused;
+    return decodeIsolatedRoster(env, 3, budget, fds, -1, -1, 0, outputFd, unused);
 }
 #endif
