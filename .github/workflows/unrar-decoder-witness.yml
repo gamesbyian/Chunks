@@ -47,6 +47,12 @@ jobs:
           ref: d2f7df6fc843dae356fd6b0a85971dc36fd6e757
           path: upstream-rarfile-fixtures
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: junrar/junrar
+          ref: 51ea7dc09262bd56cd191159acddea31bee65c5b
+          path: upstream-junrar-fixtures
+          persist-credentials: false
       - name: Verify bounded member metadata policy
         run: |
           c++ -std=c++11 -Wall -Wextra -Werror tools/rar_unrar_witness.manifest_test.cpp -o "$RUNNER_TEMP/unrar-manifest-test"
@@ -63,6 +69,15 @@ jobs:
           test "$(git -C upstream-rarfile-fixtures rev-parse HEAD)" = d2f7df6fc843dae356fd6b0a85971dc36fd6e757
           test -s upstream-rarfile-fixtures/LICENSE
           timeout 180s python3 tools/rar_unrar_corpus.py upstream-rarfile-fixtures/test/files "$RUNNER_TEMP/unrar-witness" 2>&1 | tee -a unrar-receipt.txt
+      - name: Real compressed multipart RAR4 member manifest and refusal cases
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream-junrar-fixtures rev-parse HEAD)" = 51ea7dc09262bd56cd191159acddea31bee65c5b
+          test -s upstream-junrar-fixtures/LICENSE
+          timeout 90s python3 tools/rar_unrar_witness.compressed4.py \
+            upstream-junrar-fixtures/src/test/resources/com/github/junrar/volumes/new-part \
+            upstream-rarfile-fixtures/test/files/rar3-vols.part2.rar "$RUNNER_TEMP/unrar-witness" \
+            2>&1 | tee -a unrar-receipt.txt
       - name: Exact descriptor roster at pre-open boundary (host experiment)
         run: |
           set -euo pipefail
@@ -121,6 +136,12 @@ jobs:
           repository: markokr/rarfile
           ref: d2f7df6fc843dae356fd6b0a85971dc36fd6e757
           path: upstream-rarfile-fixtures
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: junrar/junrar
+          ref: 51ea7dc09262bd56cd191159acddea31bee65c5b
+          path: upstream-junrar-fixtures
           persist-credentials: false
       - name: Install pinned NDK if absent
         run: |

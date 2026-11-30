@@ -36,6 +36,35 @@ public final class WitnessInstrumentation extends Instrumentation {
     static final String MEMBER1 = "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632";
     static final String MEMBER2 = "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1";
 
+    static byte[] compressed4Asset(Context context, int index) throws Exception {
+        String[] sha256 = {
+            "1ab1fbda1164ac560c908f98be13bd85fcbbd0346b2828c6156b8e70dd201236",
+            "b747d1b9086c7d75614d64ce9792816c22ce9ac88d2940734802685a2b87f3dd",
+            "3251d3886174e0447e641fcd28d3dfe29f9633f5baef929afa92c9eb67a20a0f"
+        };
+        int size = index == 2 ? 6886 : 30720;
+        byte[] bytes = boundedAsset(context, "test-documents.part" + (index + 1) + ".rar", size);
+        require(bytes.length == size && digest(bytes).equals(sha256[index]), "compressed RAR4 input identity");
+        return bytes;
+    }
+
+    static String compressed4Manifest(Context context) throws Exception {
+        return new String(boundedAsset(context, "compressed4.expected.txt", 4096),
+            java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] boundedAsset(Context context, String name, int maximum) throws Exception {
+        try (InputStream input = context.getAssets().open(name)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int n; (n = input.read(buffer)) != -1;) {
+                require(n > 0 && n <= maximum - bytes.size(), "asset size bound");
+                bytes.write(buffer, 0, n);
+            }
+            return bytes.toByteArray();
+        }
+    }
+
     static byte[] corpusAsset(Context context, int kind, int index) throws Exception {
         try (InputStream stream = context.getAssets().open(NAMES[kind][index])) {
             int expected = index != 2 ? 102400 : kind == 2 ? 11384 : 2572;
