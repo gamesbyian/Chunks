@@ -115,11 +115,12 @@ final class IsolatedInputWitness {
             int pid = decodeCampaign(context, service, receipt);
             byte[][] compressed = {fixture, WitnessInstrumentation.asset(context, 1)};
             for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL, IsolatedInputService.STALL_FOR_CPU, IsolatedInputService.STALL_FOR_MEMORY,
-                    IsolatedInputService.LIMIT_ADDRESS_SPACE}) {
+                    IsolatedInputService.LIMIT_ADDRESS_SPACE, IsolatedInputService.STALL_FOR_KERNEL_CPU}) {
                 String label = mode == IsolatedInputService.STALL_FOR_TIMEOUT ? "timeout" :
                     mode == IsolatedInputService.STALL_FOR_CANCEL ? "cancel" :
                     mode == IsolatedInputService.STALL_FOR_CPU ? "cpu" :
-                    mode == IsolatedInputService.STALL_FOR_MEMORY ? "memory" : "address_space";
+                    mode == IsolatedInputService.STALL_FOR_MEMORY ? "memory" :
+                    mode == IsolatedInputService.LIMIT_ADDRESS_SPACE ? "address_space" : "kernel_cpu";
                 decodeCase(context, service, null, 0, "compressed5", label, compressed,
                     1048, false, false, receipt, mode);
                 require(!service.isBinderAlive(), "interrupted worker Binder still alive");
@@ -140,6 +141,8 @@ final class IsolatedInputWitness {
                 if (mode == IsolatedInputService.LIMIT_ADDRESS_SPACE)
                     receipt.append("CHUNKS_UNRAR_WORKER: address_space_limit_readback=true small_mapping=true " +
                         "oversized_mapping_enomem=true worker_retired=true\n");
+                if (mode == IsolatedInputService.STALL_FOR_KERNEL_CPU)
+                    receipt.append("CHUNKS_UNRAR_WORKER: kernel_sigxcpu=true binder_death_before_wall=true\n");
             }
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
@@ -311,11 +314,34 @@ final class IsolatedInputWitness {
                             Os.read(signal.fd, marker, 0, marker.length) == 1 && marker[0] == 5,
                             "kernel address-space refusal witness missing");
                     }
-                    require(death.await(7, TimeUnit.SECONDS), "no isolated Binder death after interruption");
+                    if (mode == IsolatedInputService.STALL_FOR_KERNEL_CPU) {
+                        requireKernelCpuSignal(signal, marker, death, call);
+                    }
+                    require(death.await(mode == IsolatedInputService.STALL_FOR_KERNEL_CPU ? 4 : 7,
+                        TimeUnit.SECONDS), "no isolated Binder death after interruption");
                     call.get(2, TimeUnit.SECONDS);
                 } finally { service.unlinkToDeath(observer, 0); }
             }
         }
+    }
+
+    private static void requireKernelCpuSignal(StructPollfd signal, byte[] marker,
+                                               CountDownLatch death, FutureTask<Void> call) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + 5_000;
+        StringBuilder observed = new StringBuilder();
+        while (observed.length() < 24) {
+            long remaining = until - android.os.SystemClock.elapsedRealtime();
+            if (remaining <= 0) break;
+            signal.revents = 0;
+            if (Os.poll(new StructPollfd[]{signal}, (int) remaining) != 1 ||
+                (signal.revents & OsConstants.POLLIN) == 0 ||
+                Os.read(signal.fd, marker, 0, marker.length) != 1) break;
+            if (marker[0] == 4) return;
+            observed.append(Byte.toUnsignedInt(marker[0])).append(',');
+        }
+        throw new AssertionError("kernel SIGXCPU witness missing, diagnostic markers=" + observed +
+            " (6=other origin 7=running 8=cpu second 9=soft CPU reached 10=soft limit advanced)" +
+            " binderDeath=" + (death.getCount() == 0) + " rpcDone=" + call.isDone());
     }
 
     private static void refuseConcurrentDecode(IBinder service, byte[][] inputs, ParcelFileDescriptor[] pins) throws Exception {
