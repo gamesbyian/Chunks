@@ -28,6 +28,16 @@ class OwnedMediaStorePublicationJournalTest {
         assertNull(OwnedMediaStorePublicationJournal.parse(id, listOf(
             intent.replace("text/plain", "application/x-unsafe"))))
     }
+    @Test fun zeroByteIntentRequiresTheExactEmptyDigest() {
+        val zero = intent.replace("\t4\t", "\t0\t")
+        assertNull(OwnedMediaStorePublicationJournal.parse(id, listOf(zero)))
+        val emptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        val parsed = OwnedMediaStorePublicationJournal.parse(id,
+            listOf(zero.replace("c".repeat(64), emptySha256)))
+        assertEquals(0L, parsed?.expectedSize)
+        assertEquals(emptySha256, parsed?.expectedSha256)
+        assertEquals(OwnedMediaStorePublicationJournal.Phase.INTENT, parsed?.phase)
+    }
     @Test fun outOfOrderOrDuplicatedPublicationTransitionsAreRejected() {
         assertNull(OwnedMediaStorePublicationJournal.parse(id, listOf(
             intent, "CHUNKS_MS1\tSYNCED")))

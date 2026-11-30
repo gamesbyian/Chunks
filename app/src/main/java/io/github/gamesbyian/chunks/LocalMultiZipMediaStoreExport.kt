@@ -53,7 +53,7 @@ internal object LocalMultiZipMediaStoreExport {
             inventory.names.size == inventory.fileCount &&
             inventory.names.all { safeName.matches(it) } &&
             checked.verifiedFiles == inventory.fileCount &&
-            (checked.actualOutputBytes ?: -1L) in 1L..MAX_TOTAL_BYTES.toLong()
+            (checked.actualOutputBytes ?: -1L) in 0L..MAX_TOTAL_BYTES.toLong()
     }
 
     fun extractNew(
@@ -77,7 +77,7 @@ internal object LocalMultiZipMediaStoreExport {
                 names.any { !safeName.matches(it) } ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != inventory.fileCount ||
-                (verified.actualOutputBytes ?: -1L) !in 1L..MAX_TOTAL_BYTES.toLong())
+                (verified.actualOutputBytes ?: -1L) !in 0L..MAX_TOTAL_BYTES.toLong())
                 return@use Result(State.BLOCKED,
                     "Only 2–8 verified flat files up to 8 MiB each and 16 MiB total are supported. No destination was created.")
 
@@ -92,7 +92,7 @@ internal object LocalMultiZipMediaStoreExport {
                         if (cancelled()) throw IOException("Cancelled")
                         val entry = entries.nextElement()
                         if (entry.isDirectory || !safeName.matches(entry.name) ||
-                            entry.size !in 1L..MAX_EACH_BYTES.toLong() ||
+                            entry.size !in 0L..MAX_EACH_BYTES.toLong() ||
                             entry.size > budget || entry.crc < 0 || entry.compressedSize < 0)
                             throw IOException("Unsafe ZIP member")
                         val buffer = ByteArray(32 * 1024)
