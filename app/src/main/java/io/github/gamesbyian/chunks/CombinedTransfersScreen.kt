@@ -1070,13 +1070,7 @@ internal fun CombinedTransfersScreen(
     // Reading LazyListState.layoutInfo during composition creates a feedback
     // loop: layout publishes info, composition reads it, then remeasures.
     // Capture only actual size changes and use stable scroll state for visibility.
-    var viewportHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val showReturnToTop = ReturnToTopPolicy.remote(
-        firstVisibleIndex = listState.firstVisibleItemIndex,
-        firstVisibleOffsetPx = listState.firstVisibleItemScrollOffset,
-        viewportHeightPx = viewportHeightPx,
-        hasTransfers = result.transfers.isNotEmpty()
-    )
+    val viewportHeightPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val focusedKey = detailKey
     val latestServer = rememberUpdatedState(server)
     val latestServerId = rememberUpdatedState(serverId)
@@ -1527,7 +1521,7 @@ internal fun CombinedTransfersScreen(
     Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
-                .onSizeChanged { viewportHeightPx = it.height },
+                .onSizeChanged { viewportHeightPx.intValue = it.height },
             state = listState, contentPadding = PaddingValues(bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // The global wordmark and footer already supply location and navigation.
@@ -2113,8 +2107,10 @@ internal fun CombinedTransfersScreen(
         }
         } // genuine Welcome/probe has no management chrome or list actions
         }
-        ReturnToTopControl(
-            visible = showReturnToTop && !firstRunVisible && !checkingFreshLocal,
+        TransferListReturnToTopControl(
+            listState = listState,
+            viewportHeightPx = viewportHeightPx,
+            hasTransfers = result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal,
             onClick = {
             batchScope.launch {
                 if (ReturnToTopPolicy.animationsEnabled(context)) listState.animateScrollToItem(0)

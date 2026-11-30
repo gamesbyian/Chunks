@@ -1401,6 +1401,36 @@
       "tests": [
         "io.github.gamesbyian.chunks.CombinedDetailProbeOwnerTest"
       ]
+    },
+    {
+      "id": "rtorrent-search-fetches-over-limit-roster",
+      "invariant": "An explicit rTorrent file search does not fetch a roster that exceeds the admitted row budget",
+      "old": "        if (count > maxFiles) throw FileSearchLimitReached()",
+      "new": "        // Mutant: fetch an oversized roster",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentRemoteFixtureTest.fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster"
+      ]
+    },
+    {
+      "id": "rtorrent-search-accepts-partial-roster",
+      "invariant": "File search refuses rows whose number does not match rTorrent's reported exact job count",
+      "old": "        val files = try {\n            listFiles(hash, expectedCount = count.toInt())",
+      "new": "        val files = try {\n            listFiles(hash, expectedCount = null)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentRemoteFixtureTest.fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster"
+      ]
+    },
+    {
+      "id": "rtorrent-search-omits-identity-readback",
+      "invariant": "File search does not return rows after rTorrent's exact hash or reported count changes",
+      "old": "        if (searchFileCount(hash) != count) throw IOException(\"rTorrent file count changed during search\")",
+      "new": "        // Mutant: skip postfetch identity and count readback",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentRemoteFixtureTest.fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster"
+      ]
     }
   ]
 }

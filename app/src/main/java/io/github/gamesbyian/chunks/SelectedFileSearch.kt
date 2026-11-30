@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -97,18 +98,26 @@ internal object SelectedFileSearch {
                 continue
             }
             // A timeout is bounded observation failure, not a missing transfer.
+            var readLimitReached = false
             val files = try {
                 withTimeoutOrNull(READ_TIMEOUT_MILLIS) { requireNotNull(read).invoke() }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (_: FileSearchLimitReached) {
+                readLimitReached = true
+                null
             } catch (_: Exception) {
                 null
             }
             currentCoroutineContext().ensureActive()
             if (!viewCurrent() || !target.authorized()) return Outcome.Revoked
             if (files.isNullOrEmpty()) {
-                sources += SourceResult(target.key,
-                    if (files == null) Coverage.UNAVAILABLE else Coverage.EMPTY_OR_UNKNOWN, 0)
+                val missingCoverage = when {
+                    readLimitReached -> Coverage.LIMITED
+                    files == null -> Coverage.UNAVAILABLE
+                    else -> Coverage.EMPTY_OR_UNKNOWN
+                }
+                sources += SourceResult(target.key, missingCoverage, 0)
                 progress(sources.size, targets.size)
                 continue
             }
