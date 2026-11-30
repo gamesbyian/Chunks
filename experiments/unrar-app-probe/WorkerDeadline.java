@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
 /** One active request in the disposable isolated process. */
 final class WorkerDeadline {
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
-    private ScheduledFuture<?> deadline;
+    private ScheduledFuture<?> deadline, cpuPoll;
     private long latest;
     private boolean terminating;
 
@@ -23,10 +23,31 @@ final class WorkerDeadline {
         return true;
     }
 
+    // Sample cumulative process CPU, not elapsed wall time. This is a
+    // watchdog with scheduling latency, not a kernel-enforced hard limit.
+    synchronized boolean limitCpu(long attempt, long millis, Runnable beforeAbort) {
+        if (attempt != latest || deadline == null || terminating || cpuPoll != null || millis <= 0)
+            return false;
+        long baseline = Process.getElapsedCpuTime();
+        cpuPoll = timer.scheduleWithFixedDelay(() -> {
+            synchronized (WorkerDeadline.this) {
+                if (attempt != latest || deadline == null || terminating) return;
+                long used = Process.getElapsedCpuTime() - baseline;
+                if (used < 0 || used >= millis) {
+                    try {
+                        if (used >= millis && beforeAbort != null) beforeAbort.run();
+                    } finally { abort(attempt); }
+                }
+            }
+        }, 50, 50, TimeUnit.MILLISECONDS);
+        return true;
+    }
+
     synchronized void complete(long attempt) {
         if (attempt != latest || deadline == null || terminating) return;
         deadline.cancel(false);
         deadline = null;
+        if (cpuPoll != null) { cpuPoll.cancel(false); cpuPoll = null; }
     }
 
     synchronized boolean abort(long attempt) {
