@@ -101,6 +101,61 @@ def exercise(exe, kind, inputs, expected):
     run_case(exe, kind, "positive_after_refusals", inputs, budget, expected)
 
 
+def generic_case(exe, kind, payloads, budget, expected, label, duplicate=False, readonly=False):
+    opened = []
+    sink = os.memfd_create("chunks-generic-output", os.MFD_CLOEXEC)
+    writer = -1
+    try:
+        for data in payloads:
+            opened.append((sealed_reader(data), data))
+        writer = os.open(f"/proc/self/fd/{sink}", os.O_RDONLY if readonly else os.O_WRONLY)
+        fds = [fd for fd, _ in opened]
+        if duplicate:
+            fds[1] = fds[0]
+        result = subprocess.run(
+            [exe, kind, str(budget), str(writer), *map(str, fds)],
+            pass_fds=(writer, *(fd for fd, _ in opened)), capture_output=True, timeout=20,
+        )
+        os.close(writer)
+        writer = -1
+        for fd, data in opened:
+            require(os.pread(fd, len(data), 0) == data, "generic input changed")
+        if expected is None:
+            require(result.returncode == 3 and not result.stdout, f"{label}: refused receipt {result.returncode}")
+        else:
+            require(result.returncode == 0, f"{label}: {result.returncode} {result.stderr!r}")
+            data = os.pread(sink, budget + 1, 0)
+            require(data == expected, f"{label}: staged bytes mismatch")
+            require(os.fstat(sink).st_size == len(data), "exact staged EOF")
+            offset = 0
+            for row in result.stdout.decode("ascii").splitlines():
+                count, name, digest = row.split(":")
+                count = int(count)
+                require(name and hashlib.sha256(data[offset:offset+count]).hexdigest() == digest,
+                        "independent member digest")
+                offset += count
+            require(offset == len(data), "manifest covers entire stage")
+        print(f"CHUNKS_GENERIC_RAR: {kind}/{label} " + ("verified" if expected is not None else "refused"))
+    finally:
+        if writer >= 0:
+            os.close(writer)
+        os.close(sink)
+        for fd, _ in opened:
+            os.close(fd)
+
+
+def generic_exercise(exe, kind, inputs, expected):
+    budget = len(expected)
+    changed = bytearray(inputs[1])
+    changed[len(changed)//2] ^= 0x40
+    generic_case(exe, kind, inputs, budget + 1024, expected, "spare_budget")
+    generic_case(exe, kind, inputs, budget - 1, None, "short_budget")
+    generic_case(exe, kind, list(reversed(inputs)), budget, None, "reversed")
+    generic_case(exe, kind, [inputs[0], bytes(changed), *inputs[2:]], budget, None, "corrupt")
+    generic_case(exe, kind, inputs, budget, None, "duplicate", duplicate=True)
+    generic_case(exe, kind, inputs, budget, None, "readonly_sink", readonly=True)
+    generic_case(exe, kind, inputs, budget, expected, "exact_budget")
+
 def main():
     fixture, corpus, exe = sys.argv[1:]
     require(not os.path.lexists(ROOT), "virtual root must not exist")
@@ -111,13 +166,16 @@ def main():
                              stdout=subprocess.PIPE, timeout=20).stdout
     require(len(decoded) == 1048 and hashlib.sha256(decoded).hexdigest() == COMPRESSED_SHA,
             "compressed fixture independent expected digest")
-    exercise(exe, "compressed5",
-             [(Path(fixture) / f"Verified.part{i}.rar").read_bytes() for i in (1, 2)], decoded)
+    compressed = [(Path(fixture) / f"Verified.part{i}.rar").read_bytes() for i in (1, 2)]
+    exercise(exe, "compressed5", compressed, decoded)
+    generic_exercise(exe, "generic-modern", compressed, decoded)
     members = [b"".join(f"{i:40d}\n".encode() for i in range(1, n + 1)) for n in (5000, 50)]
     require(tuple(hashlib.sha256(m).hexdigest() for m in members) == MEMBER_SHA,
             "corpus expected member digests")
     for kind, names in CORPUS.items():
-        exercise(exe, kind, [(Path(corpus) / n).read_bytes() for n in names], b"".join(members))
+        inputs = [(Path(corpus) / n).read_bytes() for n in names]
+        exercise(exe, kind, inputs, b"".join(members))
+        generic_exercise(exe, "generic-legacy" if kind == "legacy4" else "generic-modern", inputs, b"".join(members))
     require(not os.path.lexists(ROOT), "virtual root unexpectedly created")
     print("CHUNKS_FD_ROSTER: PASS host-only 4 formats 8 positives 20 refusals")
 

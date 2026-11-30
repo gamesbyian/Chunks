@@ -137,12 +137,12 @@ bool same(const struct stat &a, const struct stat &b) {
            a.st_size == b.st_size && b.st_nlink == 0 && S_ISREG(b.st_mode);
 }
 
-bool add(const std::string &name, int fd, bool sealed = true) {
+bool add(const std::string &name, int fd, bool sealed = true, size_t maxBytes = 1024*1024) {
     Input in{name, fd, {}, 0};
     if (fd != -1) {
         if (fd < 3 || fstat(fd, &in.identity) != 0 ||
             !S_ISREG(in.identity.st_mode) || in.identity.st_nlink != 0 ||
-            in.identity.st_size <= 0 || in.identity.st_size > 1024*1024)
+            in.identity.st_size <= 0 || static_cast<uint64_t>(in.identity.st_size) > maxBytes)
             return false;
         const int flags = fcntl(fd, F_GETFL);
         if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY) return false;
@@ -232,10 +232,100 @@ int chunks_probe_open(const char *name, int flags) {
     return refuse(ENOENT);
 }
 
+// Shared generic staged entrypoint. No caller-controlled names or paths;
+// derive only a finite canonical modern or legacy volume roster.
+namespace {
+struct GenericStage {
+    int fd;
+    size_t offset;
+    size_t limit;
+};
+bool writeGenericStage(void *context, const unsigned char *bytes, size_t count) {
+    auto &stage = *static_cast<GenericStage *>(context);
+    if (count > stage.limit - stage.offset) return false;
+    while (count) {
+        ssize_t n;
+        do { n = pwrite(stage.fd, bytes, count, static_cast<off_t>(stage.offset)); }
+        while (n < 0 && errno == EINTR);
+        if (n <= 0 || static_cast<size_t>(n) > count) return false;
+        stage.offset += static_cast<size_t>(n);
+        bytes += n;
+        count -= static_cast<size_t>(n);
+    }
+    return true;
+}
+
+int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
+                  int output, bool sealed, std::string &manifest) {
+    struct Clear {
+        ~Clear() { roster.clear(); rejected = 0; }
+    } clear;
+    roster.clear();
+    rejected = 0;
+    manifest.clear();
+    constexpr size_t inputCap = 128u * 1024u * 1024u;
+    if (fds.size() < 2 || fds.size() > 32 || budget == 0 ||
+        budget > 16u * 1024u * 1024u || output < 3) return 3;
+    struct stat sink{};
+    const int flags = fcntl(output, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || (flags & O_APPEND) ||
+        fstat(output, &sink) || !S_ISREG(sink.st_mode) || sink.st_nlink != 0 || sink.st_size != 0)
+        return 3;
+    size_t remaining = inputCap;
+    std::vector<std::string> names;
+    for (size_t i = 0; i < fds.size(); ++i) {
+        if (fds[i] < 3) return 3;
+        std::string name = root + "/archive";
+        if (!legacy) name += ".part" + std::to_string(i + 1) + ".rar";
+        else if (i == 0) name += ".rar";
+        else {
+            const size_t number = i - 1;
+            name += ".r" + std::string(number < 10 ? "0" : "") + std::to_string(number);
+        }
+        if (!add(name, fds[i], sealed, remaining)) return 3;
+        const auto &identity = roster.back().identity;
+        if (identity.st_dev == sink.st_dev && identity.st_ino == sink.st_ino) return 3;
+        remaining -= static_cast<size_t>(identity.st_size);
+        names.push_back(name);
+    }
+    GenericStage stage{output, 0, budget};
+    std::string candidate;
+    if (decodeReviewedRoster(names, budget, writeGenericStage, &stage, candidate) != 0 ||
+        rejected != 0) return 3;
+    for (const auto &input : roster)
+        if (input.opens == 0) return 3;
+    struct stat after{};
+    if (fsync(output) || fstat(output, &after) || after.st_dev != sink.st_dev ||
+        after.st_ino != sink.st_ino || after.st_nlink != 0 || !S_ISREG(after.st_mode) ||
+        after.st_size != static_cast<off_t>(stage.offset)) return 3;
+    manifest = std::move(candidate);
+    return 0;
+}
+}
+
 #ifndef CHUNKS_UNRAR_JNI
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     const std::string kind = argv[1], limitText = argv[2];
+    if (kind == "generic-modern" || kind == "generic-legacy") {
+        // Host witness only: output descriptor followed by ordered input descriptors.
+        if (argc < 6 || argc > 36) return 2;
+        auto parse = [](const char *value) -> long {
+            char *end = nullptr;
+            errno = 0;
+            const long number = std::strtol(value, &end, 10);
+            return errno || end == value || *end || number < 0 || number > INT_MAX ? -1 : number;
+        };
+        const long budget = parse(argv[2]), output = parse(argv[3]);
+        if (budget <= 0 || output < 3) return 3;
+        std::vector<int> fds;
+        for (int i = 4; i < argc; ++i) fds.push_back(static_cast<int>(parse(argv[i])));
+        std::string manifest;
+        const int status = decodeGeneric(kind == "generic-legacy", static_cast<size_t>(budget),
+                                         fds, static_cast<int>(output), true, manifest);
+        if (status != 0) return status;
+        return std::fwrite(manifest.data(), 1, manifest.size(), stdout) == manifest.size() ? 0 : 4;
+    }
     std::vector<std::string> names;
     if (kind == "compressed5") names = {"Verified.part1.rar", "Verified.part2.rar"};
     else if (kind == "legacy4") names = {"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"};

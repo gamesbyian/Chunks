@@ -148,6 +148,77 @@ static bool regularMember(const RARHeaderDataEx &header) {
     return false;
 }
 
+// Format-agnostic bounded member decoding. Callers must supply the exact
+// synthetic roster via the pre-open descriptor gate and a private output sink.
+// No real paths, extraction mode, password callback or fixture-specific output.
+static int decodeReviewedRoster(const std::vector<std::string> &names, size_t limit,
+                                WriteDecoded output, void *context, std::string &manifest) {
+    manifest.clear();
+    if (names.size() < 2 || names.size() > 32 || limit == 0 ||
+        limit > 16u * 1024u * 1024u || !output) return 3;
+    Witness w;
+    w.limit = limit;
+    w.output = output;
+    w.outputContext = context;
+    for (size_t i = 1; i < names.size(); ++i) {
+        w.next.push_back(names[i]);
+        w.nextWide.emplace_back(names[i].begin(), names[i].end());
+    }
+    RAROpenArchiveDataEx open{};
+    open.ArcName = const_cast<char *>(names.front().c_str());
+    open.OpenMode = RAR_OM_EXTRACT;
+    open.Callback = receive;
+    open.UserData = reinterpret_cast<LPARAM>(&w);
+    open.MaxAllocate = 128;
+    open.MaxRuntime = 10;
+    open.MaxDiskWrite = 1;
+    auto handle = RAROpenArchiveEx(&open);
+    if (!handle || open.OpenResult != ERAR_SUCCESS) {
+        if (handle) RARCloseArchive(handle);
+        return 3;
+    }
+    // The handle is closed on every normal failure, including invalid metadata.
+    auto finish = [&](int code) {
+        const int closed = RARCloseArchive(handle);
+        return code == 0 && closed != ERAR_SUCCESS ? 3 : code;
+    };
+    if (w.refused || (open.Flags & (ROADF_VOLUME | ROADF_FIRSTVOLUME)) !=
+        (ROADF_VOLUME | ROADF_FIRSTVOLUME) || (open.Flags & ROADF_ENCHEADERS))
+        return finish(3);
+    BoundedMemberManifest members;
+    size_t count = 0;
+    for (;;) {
+        RARHeaderDataEx h{};
+        const int status = RARReadHeaderEx(handle, &h);
+        if (status == ERAR_END_ARCHIVE) break;
+        if (status != ERAR_SUCCESS || w.refused ||
+            (h.Flags & (RHDF_ENCRYPTED | RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
+            h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize > limit - w.written ||
+            !regularMember(h) ||
+            !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
+            return finish(3);
+        sha256_context memberDigest{};
+        sha256_init(&memberDigest);
+        w.memberDigest = &memberDigest;
+        const size_t before = w.written;
+        w.limit = before + h.UnpSize;
+        const int decoded = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
+        w.memberDigest = nullptr;
+        if (decoded != ERAR_SUCCESS || w.refused || w.written - before != h.UnpSize)
+            return finish(3);
+        BoundedMemberManifest::Digest digest{};
+        sha256_done(&memberDigest, digest.data());
+        if (!members.confirm(digest)) return finish(3);
+        w.limit = limit;
+        ++count;
+    }
+    if (!count || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
+        return finish(3);
+    if (finish(0) != 0) return 3;
+    manifest = members.wire();
+    return 0;
+}
+
 // Independently generated upstream regression corpus, exact volume transitions
 // and output limits. The original fixed fixtures remain mandatory.
 static int decodeCorpus(const std::string &root, const std::string &kind,
