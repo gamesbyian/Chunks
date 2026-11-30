@@ -45,6 +45,36 @@ class DelugeReadOnlyRpcTest {
     private fun client(script: Scripted, host: String = daemon, url: String = endpoint) =
         DelugeReadOnlyRpc(RemoteCredentials(url, "", "only-web-password"), host, script)
 
+    @Test fun searchLimitsStayInSelectedDaemonAndDoNotChangeOrdinaryRead() = runBlocking {
+        val flags = mutableListOf<Boolean>()
+        val adapter = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon,
+            DelugeReadOnlyRpc.Wire { request ->
+                val call = org.json.JSONObject(request.body.toString(Charsets.UTF_8))
+                val id = call.getInt("id")
+                when (val method = call.getString("method")) {
+                    "auth.login" -> DelugeReadOnlyRpc.Response(200,
+                        """{"id":$id,"error":null,"result":true}""",
+                        mapOf("Set-Cookie" to listOf("_session_id=$sid")))
+                    "web.get_hosts" -> result(id, """[["$daemon","127.0.0.1",58846,"fixture"]]""")
+                    "web.get_host_status" -> result(id, """["$daemon","Connected","2.1"]""")
+                    "daemon.get_method_list" -> result(id, """["core.get_torrents_status"]""")
+                    "web.connected" -> result(id, "true")
+                    "core.get_torrent_status" -> {
+                        assertEquals(hash, call.getJSONArray("params").getString(0))
+                        flags += request.searchBounded
+                        if (flags.size == 3) DelugeReadOnlyRpc.Response(200, " ".repeat(DelugeReadOnlyRpc.MAX_BODY + 1))
+                        else result(id, """{"files":[{"index":0,"path":"a.bin","size":1},{"index":1,"path":"b.bin","size":2}],"file_priorities":[4,4]}""")
+                    }
+                    else -> error("Unexpected fixture method $method")
+                }
+            })
+        assertEquals(2, adapter.searchFiles(hash, 2).size)
+        try { adapter.searchFiles(hash, 1); fail("over-budget roster") } catch (_: FileSearchLimitReached) {}
+        try { adapter.searchFiles(hash, 2); fail("over-budget wire body") } catch (_: FileSearchLimitReached) {}
+        assertEquals(2, adapter.files(hash).size)
+        assertEquals(listOf(true, true, true, false), flags)
+    }
+
     @Test fun lateDelugeVectorReadCannotReplaceTheReviewedLayout() = runBlocking {
         var fileReads = 0
         var writes = 0

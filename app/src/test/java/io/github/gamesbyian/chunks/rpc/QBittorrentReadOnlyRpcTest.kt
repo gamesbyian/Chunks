@@ -38,6 +38,24 @@ class QBittorrentReadOnlyRpcTest {
     private fun client(script: Scripted, url: String = root) =
         QBittorrentReadOnlyRpc(RemoteCredentials(url, "alice", "top-secret+password"), script)
 
+    @Test fun searchClassifiesWireAndRosterLimitsWithoutChangingOrdinaryFiles() = runBlocking {
+        val rows = """[{"index":0,"name":"a.bin","size":1,"progress":0,"priority":1},{"index":1,"name":"b.bin","size":2,"progress":0,"priority":1}]"""
+        val script = Scripted(loginOk(), ok(rows), ok(rows), ok(" ".repeat(QBittorrentReadOnlyRpc.MAX_BODY + 1)), ok(rows))
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        assertEquals(2, adapter.searchFiles(hash, 2).size)
+        try {
+            adapter.searchFiles(hash, 1)
+            fail("over-budget roster")
+        } catch (_: FileSearchLimitReached) {}
+        try {
+            adapter.searchFiles(hash, 2)
+            fail("over-budget wire body")
+        } catch (_: FileSearchLimitReached) {}
+        assertEquals(2, adapter.files(hash).size)
+        assertEquals(listOf(true, true, true, false), script.calls.drop(1).map { it.searchBounded })
+        assertTrue(script.calls.drop(1).all { it.method == "GET" && it.url.rawQuery == "hash=$hash" })
+    }
+
     @Test fun oneLoginAndCompleteReadOnlyInventoryStayAtOneVerifiedOrigin() = runBlocking {
         val script = Scripted(loginOk(), ok("v5.0.2"), ok("2.9.3"), ok("[" + row(hash) + "]"))
         val snapshot = client(script).inspect()

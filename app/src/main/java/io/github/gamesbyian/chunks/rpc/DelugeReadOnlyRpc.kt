@@ -34,7 +34,8 @@ internal class DelugeReadOnlyRpc(
         }
     }
 
-    internal class Request(val endpoint: URI, val body: ByteArray, val sessionCookie: String?) {
+    internal class Request(val endpoint: URI, val body: ByteArray, val sessionCookie: String?,
+                           val searchBounded: Boolean = false) {
         override fun toString(): String = "Deluge RPC request (<redacted>)"
     }
 
@@ -362,8 +363,12 @@ internal class DelugeReadOnlyRpc(
                 val headers = connection.headerFields.entries
                     .filter { it.key?.equals("Set-Cookie", true) == true }
                     .associate { it.key!! to it.value.orEmpty() }
-                val text = if (status !in 200..299) "" else
-                    connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val text = if (status !in 200..299) "" else if (request.searchBounded)
+                    connection.inputStream.use { input ->
+                        val bytes = input.readAtMost(MAX_BODY + 1)
+                        if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
+                        String(bytes, Charsets.UTF_8)
+                    } else connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                         val builder = StringBuilder()
                         val buffer = CharArray(4096)
                         while (true) {
@@ -375,6 +380,8 @@ internal class DelugeReadOnlyRpc(
                         builder.toString()
                     }
                 return Response(status, text, headers)
+            } catch (limit: FileSearchLimitReached) {
+                throw limit
             } catch (_: IOException) {
                 throw IOException("Deluge RPC transport failed")
             } finally {
