@@ -177,6 +177,12 @@ def verify(program, root, android):
     if len(expected) != 790000:
         raise RuntimeError("independent byte oracle changed")
     transport = run_android if android else run_host
+    admission = {"missing": "descriptor-number", "duplicate": "descriptor-alias",
+                 "named": "descriptor-linked", "writable": "descriptor-access"}
+    refusal = re.compile(
+        rb"CHUNKS_7ZIP_REFUSED: phase=(?:admission result=descriptor-[a-z]+|"
+        rb"(?:header|manifest|decode) result=[0-9]+ volumes_mask=[0-7])\s*"
+    )
     originals = {path: sha(path.read_bytes()) for path in root.glob("*/*.7z.*")}
     for label, volumes in fixtures(root):
         budget = {"budget": "789999", "memory": "small-memory-control"}.get(label, "790000")
@@ -186,12 +192,22 @@ def verify(program, root, android):
                 rb"CHUNKS_7ZIP_NATIVE: all_descriptors_read=true peak_allocated_bytes=([0-9]+)\s*", diagnostic
             )
             if status != 0 or decoded != expected or not parsed or not 790000 <= int(parsed[1]) <= 8 * 1024 * 1024:
-                raise RuntimeError(f"wrong decoded bytes or receipt: {label}, status={status}")
+                observed = diagnostic.decode().strip() if refusal.fullmatch(diagnostic) else "unclassified"
+                raise RuntimeError(
+                    f"wrong decoded bytes or receipt: {label}, status={status}, "
+                    f"stdout_bytes={len(decoded)}, {observed}"
+                )
             print(f"CHUNKS_7ZIP: {label} bytes=790000 sha256={sha(expected)} "
                   f"peak_allocated_bytes={int(parsed[1])} source_bytes=verified", flush=True)
-        elif status != 3 or decoded or diagnostic:
+        elif status != 3 or decoded or not refusal.fullmatch(diagnostic):
             raise RuntimeError(f"refusal missing or transport interrupted: {label}, status={status}")
         else:
+            expected_admission = admission.get(label)
+            if expected_admission:
+                if diagnostic.strip() != f"CHUNKS_7ZIP_REFUSED: phase=admission result={expected_admission}".encode():
+                    raise RuntimeError(f"wrong admission refusal for {label}: {diagnostic.decode().strip()}")
+            elif b"phase=admission" in diagnostic:
+                raise RuntimeError(f"decoder was not reached for {label}: {diagnostic.decode().strip()}")
             print(f"CHUNKS_7ZIP: {label}=refused source_bytes=verified", flush=True)
     if any(sha(path.read_bytes()) != checksum for path, checksum in originals.items()):
         raise RuntimeError("original fixture bytes changed")

@@ -98,26 +98,29 @@ static void budgetFree(ISzAllocPtr alloc, void *address) {
     free(block);
 }
 
-static int admit(Roster *roster, char **args) {
+static const char *admit(Roster *roster, char **args) {
     struct stat seen[VOLUMES];
     Int64 total = 0;
     for (unsigned i = 0; i < VOLUMES; ++i) {
         char *end;
         errno = 0;
         const long raw = strtol(args[i], &end, 10);
-        if (errno || *args[i] == '\0' || *end || raw < 3 || raw > INT_MAX) return 0;
+        if (errno || *args[i] == '\0' || *end || raw < 3 || raw > INT_MAX) return "descriptor-number";
         const int fd = (int)raw;
         const int flags = fcntl(fd, F_GETFL);
-        if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY ||
-            fstat(fd, &seen[i]) || !S_ISREG(seen[i].st_mode) || seen[i].st_nlink != 0 ||
-            seen[i].st_size <= 0 || seen[i].st_size > INPUT_LIMIT - total) return 0;
+        if (flags < 0) return errno == EBADF ? "descriptor-closed" : "descriptor-flags";
+        if ((flags & O_ACCMODE) != O_RDONLY) return "descriptor-access";
+        if (fstat(fd, &seen[i])) return "descriptor-stat";
+        if (!S_ISREG(seen[i].st_mode)) return "descriptor-type";
+        if (seen[i].st_nlink != 0) return "descriptor-linked";
+        if (seen[i].st_size <= 0 || seen[i].st_size > INPUT_LIMIT - total) return "descriptor-size";
         for (unsigned j = 0; j < i; ++j)
-            if (seen[i].st_dev == seen[j].st_dev && seen[i].st_ino == seen[j].st_ino) return 0;
+            if (seen[i].st_dev == seen[j].st_dev && seen[i].st_ino == seen[j].st_ino) return "descriptor-alias";
         roster->files[i] = fd;
         total += seen[i].st_size;
         roster->stops[i] = total;
     }
-    return 1;
+    return NULL;
 }
 
 static int decode(Roster *roster, size_t outputLimit, size_t memoryLimit) {
@@ -134,6 +137,7 @@ static int decode(Roster *roster, size_t outputLimit, size_t memoryLimit) {
     CSzArEx archive;
     SzArEx_Init(&archive);
     CrcGenerateTable();
+    const char *phase = "header";
     SRes result = SzArEx_Open(&archive, &look.vt, &budget.vtable, &budget.vtable);
     UInt16 name[sizeof(expected) / sizeof(expected[0])];
     UInt32 block = (UInt32)-1;
@@ -144,14 +148,17 @@ static int decode(Roster *roster, size_t outputLimit, size_t memoryLimit) {
          !SzBitWithVals_Check(&archive.CRCs, 0) ||
          SzArEx_GetFileNameUtf16(&archive, 0, NULL) != sizeof(name) / sizeof(name[0]))) result = SZ_ERROR_ARCHIVE;
     if (result == SZ_OK) {
+        phase = "manifest";
         SzArEx_GetFileNameUtf16(&archive, 0, name);
         if (memcmp(name, expected, sizeof(name)) != 0 ||
             archive.db.NumFolders != 1 || SzAr_GetFolderUnpackSize(&archive.db, 0) > outputLimit)
             result = SZ_ERROR_ARCHIVE;
     }
-    if (result == SZ_OK)
+    if (result == SZ_OK) {
+        phase = "decode";
         result = SzArEx_Extract(&archive, &look.vt, 0, &block, &output, &allocated, &offset, &copied,
             &budget.vtable, &budget.vtable);
+    }
     if (result == SZ_OK && (!output || offset > allocated || copied != OUTPUT_SIZE ||
         copied > allocated - offset || copied > outputLimit ||
         roster->readMask != ((1u << VOLUMES) - 1))) result = SZ_ERROR_ARCHIVE;
@@ -160,7 +167,10 @@ static int decode(Roster *roster, size_t outputLimit, size_t memoryLimit) {
     budgetFree(&budget.vtable, output);
     SzArEx_Free(&archive, &budget.vtable);
     if (budget.used != 0) return 4;
-    if (result != SZ_OK) return 3;
+    if (result != SZ_OK) {
+        fprintf(stderr, "CHUNKS_7ZIP_REFUSED: phase=%s result=%d volumes_mask=%u\n", phase, result, roster->readMask);
+        return 3;
+    }
     fprintf(stderr, "CHUNKS_7ZIP_NATIVE: all_descriptors_read=true peak_allocated_bytes=%zu\n", budget.peak);
     return 0;
 }
@@ -181,5 +191,10 @@ int main(int argc, char **argv) {
         return 2;
     alarm(15);
     Roster roster = {{rosterRead, rosterSeek}, {0}, {0}, 0, 0};
-    return admit(&roster, argv + 2) ? decode(&roster, limit, memory) : 3;
+    const char *refused = admit(&roster, argv + 2);
+    if (refused) {
+        fprintf(stderr, "CHUNKS_7ZIP_REFUSED: phase=admission result=%s\n", refused);
+        return 3;
+    }
+    return decode(&roster, limit, memory);
 }
