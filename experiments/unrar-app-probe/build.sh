@@ -10,7 +10,11 @@ if [ ! -x "$bt/aapt2" ] || [ ! -f "$platform" ]; then
 fi
 mkdir -p "$work/classes" "$work/dex" "$work/assets"
 cp app/src/androidTest/assets/rar-volume-review/Verified.part{1,2}.rar "$work/assets/"
-cp upstream-unrar/license.txt "$work/assets/UnRAR-LICENSE.txt"
+unrar_commit=cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
+unrar_license_sha=6ecc1687808b7d66b24f874755abfed7464d9751ed0001cd4e8e5d9bf397ff8a
+test "$(git -C upstream-unrar rev-parse HEAD)" = "$unrar_commit"
+git -C upstream-unrar show "$unrar_commit:license.txt" > "$work/assets/UnRAR-LICENSE.txt"
+printf '%s  %s\n' "$unrar_license_sha" "$work/assets/UnRAR-LICENSE.txt" | sha256sum -c --status
 test "$(git -C upstream-rarfile-fixtures rev-parse HEAD)" = d2f7df6fc843dae356fd6b0a85971dc36fd6e757
 # Only the nine known files; never package the upstream tree or other fixtures.
 for name in rar3-old.rar rar3-old.r00 rar3-old.r01 rar3-vols.part{1,2,3}.rar rar5-vols.part{1,2,3}.rar; do
@@ -28,4 +32,8 @@ keytool -genkeypair -keystore "$work/probe.jks" -storepass throwaway -keypass th
 "$bt/apksigner" sign --ks "$work/probe.jks" --ks-pass pass:throwaway --key-pass pass:throwaway --out "$work/probe.apk" "$work/aligned.apk"
 "$bt/apksigner" verify "$work/probe.apk"
 "$bt/zipalign" -c -P 16 4 "$work/probe.apk"
+notice=assets/UnRAR-LICENSE.txt
+test "$(unzip -Z1 "$work/probe.apk" | grep -Fxc "$notice")" = 1
+unzip -p "$work/probe.apk" "$notice" | cmp - "$work/$notice"
+printf 'CHUNKS_UNRAR_NOTICE: source=%s sha256=%s packaged_bytes=identical\n' "$unrar_commit" "$unrar_license_sha"
 unzip -l "$work/probe.apk"
