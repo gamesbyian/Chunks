@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
+import java.security.MessageDigest
 import java.util.Random
 import org.junit.Assert.*
 import org.junit.Rule
@@ -97,16 +98,29 @@ class LocalArchiveInventoryInstrumentedTest {
             snapshot.sources().zip(names).forEach { (source, name) ->
                 assertArrayEquals(archives.getValue(name), source.read(0, source.size.toInt()))
             }
+            val staging = File(root, "private-stage").apply { assertTrue(mkdir()) }
+            requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).use { staged ->
+                assertEquals(snapshot.sizeBytes, staged.sizeBytes)
+                assertEquals(names.map { name ->
+                    MessageDigest.getInstance("SHA-256").digest(archives.getValue(name))
+                        .joinToString("") { "%02x".format(it.toInt() and 255) }
+                }, staged.sha256)
+                assertTrue(requireNotNull(staging.list()).isEmpty())
+                assertNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging))
+            }
             val altered = archives.getValue(names.first()).clone().apply {
                 this[100] = (this[100].toInt() xor 0x40).toByte()
             }
             val physical = File(payload, names.first())
             physical.writeBytes(altered)
             assertNull(LocalArchiveInventory.captureExactBytes(engine, review, group))
+            assertNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging))
+            assertTrue(requireNotNull(staging.list()).isEmpty())
             assertArrayEquals(altered, physical.readBytes())
             assertArrayEquals(archives.getValue(names.first()),
                 snapshot.sources().first().read(0, archives.getValue(names.first()).size))
             physical.writeBytes(archives.getValue(names.first()))
+            requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).close()
             assertNull(LocalArchiveInventory.captureExactBytes(engine,
                 review.copy(nativeToken = "wrong"), group))
             val after = requireNotNull(engine.status(hash))
@@ -129,7 +143,8 @@ class LocalArchiveInventoryInstrumentedTest {
         // Keep them alongside a real compressed set to distinguish the observations.
         val contents = listOf("Extra.rar", "Extra.r00", "Film.part01.rar", "Film.part03.rar", "Unrelated.bin")
             .mapIndexed { index, name ->
-                File(folder, name) to ByteArray(32_768).also { Random(100L + index).nextBytes(it) }
+                val size = if (name == "Extra.rar") 8 * 1024 * 1024 + 1 else 32_768
+                File(folder, name) to ByteArray(size).also { Random(100L + index).nextBytes(it) }
             }.toMap() + listOf("Verified.part1.rar", "Verified.part2.rar").associate { name ->
                 File(folder, name) to InstrumentationRegistry.getInstrumentation().context.assets
                     .open("rar-volume-review/$name").use { it.readBytes() }
@@ -177,6 +192,14 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             compose.onNodeWithText(namesOnly).assertExists()
             compose.onNodeWithText("Filename candidates and native hash-verified piece counts.", substring = true).assertExists()
+            compose.onNodeWithText("Recheck exact archive source bytes").performScrollTo().performClick()
+            val large = review.candidates.first()
+            assertFalse(LocalArchiveInventory.canReviewExactBytes(large))
+            val largeTotal = large.volumes.sumOf { it.file.sizeBytes }
+            val largeChecked = "At last review: $largeTotal archive bytes matched torrent piece hashes. Decoded integrity is unknown."
+            compose.waitUntil(30_000) {
+                compose.onAllNodes(hasText(largeChecked)).fetchSemanticsNodes().isNotEmpty()
+            }
             val inspect = "Inspect this group’s volume headers"
             compose.onNodeWithText(inspect).performScrollTo().performClick()
             compose.waitUntil(30_000) {

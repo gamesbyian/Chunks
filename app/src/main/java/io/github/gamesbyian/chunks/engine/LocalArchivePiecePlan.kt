@@ -10,20 +10,25 @@ internal data class LocalArchivePiecePlan(
     data class Slice(val file: LocalTransferFile, val offset: Long, val length: Int)
     data class Piece(val index: Int, val sha1: String, val slices: List<Slice>)
 
+    enum class CaptureBudget(val selectedBytes: Long, val checkedBytes: Long, val pieces: Int) {
+        MEMORY(8L * 1024 * 1024, 16L * 1024 * 1024, 1024),
+        DISK(128L * 1024 * 1024, 256L * 1024 * 1024, 16_384),
+    }
+
     companion object {
         const val MAX_INPUT_BYTES = 8 * 1024 * 1024
-        private const val MAX_READ_BYTES = 16 * 1024 * 1024
-        private const val MAX_PIECES = 1024
+        private val sha1Pattern = Regex("[0-9a-f]{40}")
 
         fun build(selected: List<LocalTransferFile>, layout: List<Span>, total: Long,
                   pieceLength: Int, pieceCount: Int,
+                  budget: CaptureBudget = CaptureBudget.MEMORY,
                   verifiedHash: (Int) -> String?): LocalArchivePiecePlan? {
             if (selected.size !in 1..32 || layout.size !in 1..10_000 ||
                 total <= 0 || pieceLength !in 1..MAX_INPUT_BYTES ||
                 pieceCount <= 0 || (total - 1) / pieceLength + 1 != pieceCount.toLong() ||
-                selected.any { !it.wanted || it.sizeBytes !in 1L..MAX_INPUT_BYTES.toLong() ||
+                selected.any { !it.wanted || it.sizeBytes !in 1L..budget.selectedBytes ||
                     it.doneBytes != it.sizeBytes } ||
-                selected.sumOf { it.sizeBytes } > MAX_INPUT_BYTES ||
+                selected.sumOf { it.sizeBytes } > budget.selectedBytes ||
                 selected.map { it.index }.distinct().size != selected.size ||
                 layout.map { it.file.index }.distinct().size != layout.size ||
                 layout.map { it.file.path }.distinct().size != layout.size) return null
@@ -40,10 +45,10 @@ internal data class LocalArchivePiecePlan(
                 if (span.file.copy(doneBytes = file.doneBytes) != file) return null
                 val first = (span.offset / pieceLength).toInt()
                 val last = ((span.offset + file.sizeBytes - 1) / pieceLength).toInt()
-                if (last - first >= MAX_PIECES) return null
+                if (last - first >= budget.pieces) return null
                 for (index in first..last) {
                     indices.add(index)
-                    if (indices.size > MAX_PIECES) return null
+                    if (indices.size > budget.pieces) return null
                 }
             }
             var readBytes = 0L
@@ -54,7 +59,7 @@ internal data class LocalArchivePiecePlan(
                 val length = minOf(pieceLength.toLong(), total - start)
                 val end = start + length
                 readBytes += length
-                if (readBytes > MAX_READ_BYTES) return null
+                if (readBytes > budget.checkedBytes) return null
                 while (layoutIndex < layout.size &&
                     layout[layoutIndex].offset + layout[layoutIndex].file.sizeBytes <= start) layoutIndex++
                 var scan = layoutIndex
@@ -70,7 +75,7 @@ internal data class LocalArchivePiecePlan(
                     covered += until - from
                 }
                 if (covered != length) return null
-                val hash = verifiedHash(index)?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: return null
+                val hash = verifiedHash(index)?.takeIf(sha1Pattern::matches) ?: return null
                 pieces += Piece(index, hash, slices)
             }
             return LocalArchivePiecePlan(selected.toList(), pieces)
