@@ -70,13 +70,18 @@ internal class TransmissionClient(
 
     private suspend fun readFiles(hash: String, maxFiles: Int?): List<ClientFile> {
         val exact = ClientHashes.requireHash(hash)
-        val args = call("torrent-get", JSONObject()
-            .put("ids", JSONArray().put(exact))
-            .put("fields", JSONArray(listOf("hashString", "files", "fileStats"))), mutating = false, searchBounded = maxFiles != null)
-        val rows = args.optJSONArray("torrents") ?: throw IOException("Transmission file list unavailable")
-        val row = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
-            ?: throw IOException("Transmission transfer not found")
+        val searchStamp = maxFiles?.let {
+            fileRosterStamp(readFileRow(exact, FILE_ROSTER_IDENTITY, searchBounded = true)).also { stamp ->
+                if (stamp.count != null && stamp.count > maxFiles) throw FileSearchLimitReached()
+            }
+        }
+        val fields = (if (searchStamp == null) listOf("hashString") else FILE_ROSTER_IDENTITY) +
+            listOf("files", "fileStats")
+        val row = readFileRow(exact, fields, searchBounded = searchStamp != null)
         val files = row.optJSONArray("files") ?: throw IOException("Transmission file list unavailable")
+        if (searchStamp != null && (searchStamp != fileRosterStamp(row) ||
+                searchStamp.count?.let { it != files.length().toLong() } == true))
+            throw IOException("Transmission file roster changed or was incomplete")
         val stats = row.optJSONArray("fileStats") ?: throw IOException("Transmission file list unavailable")
         if (files.length() != stats.length()) throw IOException("Inconsistent Transmission file list")
         if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
@@ -100,6 +105,29 @@ internal class TransmissionClient(
                 priority = if (wanted) priority else ClientFilePriority.SKIP
             )
         }
+    }
+
+    private suspend fun readFileRow(exact: String, fields: List<String>, searchBounded: Boolean): JSONObject {
+        val args = call("torrent-get", JSONObject()
+            .put("ids", JSONArray().put(exact))
+            .put("fields", JSONArray(fields)), mutating = false, searchBounded = searchBounded)
+        val rows = args.optJSONArray("torrents") ?: throw IOException("Transmission file list unavailable")
+        return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
+            ?: throw IOException("Transmission transfer not found")
+    }
+
+    private data class FileRosterStamp(val nativeId: Long, val count: Long?)
+
+    private fun fileRosterStamp(row: JSONObject): FileRosterStamp {
+        // The exact hash still addresses both calls. The transient numeric ID
+        // only rejects replacement of the same hash during this observation.
+        val id = row.exactFileInteger("id")?.takeIf { it > 0 }
+            ?: throw IOException("Transmission file roster lacks a native ID")
+        // Transmission before 4.0 omits this field. Its unchanged absence
+        // leaves the file list a bounded observation without count evidence.
+        val count = if (row.has("file-count")) row.exactFileInteger("file-count")?.takeIf { it >= 0 }
+            ?: throw IOException("Invalid Transmission file count") else null
+        return FileRosterStamp(id, count)
     }
 
     override suspend fun add(request: ClientAddRequest) {
@@ -342,6 +370,7 @@ internal class TransmissionClient(
         }
 
     private companion object {
+        val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
         val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",
             "metadataPercentComplete", "rateDownload", "rateUpload", "downloadDir"
