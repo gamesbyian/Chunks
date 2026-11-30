@@ -33,8 +33,8 @@ public final class WitnessInstrumentation extends Instrumentation {
         {"483812fcb1c3630bdaa006dac709a4327862b8f6", "0fa8f87fae09ce30ac1e25b2b1f5610fdc706ea0", "5d32e160fded21ab5cd2a34a91d13305419c30dd"},
         {"0926f2f8f6d74bd1a7e8c4c1ebe74432c0b8d4e2", "d4f55a2f859d0c7b422b99e111db4fc5e8b7e34f", "ba6e9924a6db984d321364b8788301cda8c3bfba"}
     };
-    private static final String MEMBER1 = "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632";
-    private static final String MEMBER2 = "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1";
+    static final String MEMBER1 = "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632";
+    static final String MEMBER2 = "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1";
 
     static byte[] corpusAsset(Context context, int kind, int index) throws Exception {
         try (InputStream stream = context.getAssets().open(NAMES[kind][index])) {

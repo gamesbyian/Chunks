@@ -13,6 +13,8 @@
 #include <jni.h>
 #endif
 #include "dll.hpp"
+#include "rartypes.hpp"
+#include "sha256.hpp"
 #include "rar_unrar_witness.manifest.hpp"
 #ifdef __ANDROID__
 #include <sys/resource.h>
@@ -29,6 +31,7 @@ struct Witness {
     size_t written = 0;
     WriteDecoded output = nullptr;
     void *outputContext = nullptr;
+    sha256_context *memberDigest = nullptr;
     size_t narrowSeen = 0;
     size_t wideSeen = 0;
     bool refused = false;
@@ -49,6 +52,7 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
             } else {
                 w.bytes.insert(w.bytes.end(), data, data + count);
             }
+            if (w.memberDigest) sha256_process(w.memberDigest, data, count);
             w.written += count;
         } catch (...) { return refuse(); }
         return 1;
@@ -185,9 +189,12 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
             (h.Flags & (RHDF_ENCRYPTED | RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
             h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize > limit - w.written)
             return finish(3);
+        sha256_context memberDigest{};
         if (manifest) {
-            if (!members.add(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
+            if (!members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
                 return finish(3);
+            sha256_init(&memberDigest);
+            w.memberDigest = &memberDigest;
         } else {
             // Keep the original corpus checks on the original entrypoints.
             std::wstring name(h.FileNameW, std::find(std::begin(h.FileNameW), std::end(h.FileNameW), L'\0'));
@@ -197,9 +204,16 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
         }
         const size_t before = w.written;
         w.limit = before + h.UnpSize;
-        if (RARProcessFile(handle, RAR_TEST, nullptr, nullptr) != ERAR_SUCCESS ||
+        const int decodedStatus = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
+        w.memberDigest = nullptr;
+        if (decodedStatus != ERAR_SUCCESS ||
             w.refused || w.written - before != h.UnpSize)
             return finish(3);
+        if (manifest) {
+            BoundedMemberManifest::Digest digest{};
+            sha256_done(&memberDigest, digest.data());
+            if (!members.confirm(digest)) return finish(3);
+        }
         w.limit = limit;
     }
     if (count == 0 || (!manifest && count != 2) || w.refused ||
