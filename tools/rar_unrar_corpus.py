@@ -79,6 +79,19 @@ def main(root, program):
                     if result.returncode != 3 or result.stdout:
                         raise RuntimeError(f"{kind}/{label} did not refuse: {result.returncode} {result.stderr[:500]!r}")
                     print(f"CHUNKS_UNRAR_CORPUS: {kind}/{label}=refused", flush=True)
+                if kind == "modern5":
+                    manifest = subprocess.run(
+                        [str(program.resolve()), str(directory), str(budget), kind, "--manifest"],
+                        cwd=directory, capture_output=True, timeout=20, preexec_fn=limits)
+                    if label == "positive":
+                        wanted = b"205000:vols/bigfile.txt\n2050:vols/smallfile.txt\n"
+                        if manifest.returncode != 0 or manifest.stdout != b"".join(EXPECTED) or manifest.stderr != wanted:
+                            raise RuntimeError("header-derived manifest did not match independent fixture")
+                    elif manifest.returncode != 3 or manifest.stdout or manifest.stderr:
+                        raise RuntimeError(f"manifest mode published a refused result: {label}")
+                    if {p.name: p.read_bytes() for p in directory.iterdir()} != inputs:
+                        raise RuntimeError("manifest mode changed source")
+                    print(f"CHUNKS_UNRAR_MANIFEST: {label}=verified", flush=True)
     print("CHUNKS_UNRAR_CORPUS: PASS", flush=True)
 
 
