@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -46,13 +47,14 @@ class SelectedFileSearchTest {
         val offline = target("offline", emptyList()).copy(read = null)
         val duplicate = target("duplicate", listOf(file(0, "match"), file(0, "other")))
         val failed = target("failed", emptyList()).copy(read = { throw java.io.IOException("not available") })
-        val found = result(SelectedFileSearch.scan("match", listOf(pending, unknown, offline, duplicate, failed), { true }))
+        val limited = target("limited", emptyList()).copy(read = { throw FileSearchLimitReached() })
+        val found = result(SelectedFileSearch.scan("match", listOf(pending, unknown, offline, duplicate, failed, limited), { true }))
         assertEquals(0, calls)
         assertTrue(found.matches.isEmpty())
         assertTrue(found.hasCoverageGap)
         assertEquals(listOf(SelectedFileSearch.Coverage.METADATA_PENDING,
             SelectedFileSearch.Coverage.EMPTY_OR_UNKNOWN, SelectedFileSearch.Coverage.UNAVAILABLE,
-            SelectedFileSearch.Coverage.INVALID, SelectedFileSearch.Coverage.UNAVAILABLE),
+            SelectedFileSearch.Coverage.INVALID, SelectedFileSearch.Coverage.UNAVAILABLE, SelectedFileSearch.Coverage.LIMITED),
             found.sources.map { it.coverage })
     }
 
