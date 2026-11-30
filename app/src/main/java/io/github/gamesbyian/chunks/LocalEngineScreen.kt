@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -48,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -122,6 +124,7 @@ import io.github.gamesbyian.chunks.model.LocalBatchLifecycle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -889,35 +892,13 @@ internal fun LocalEngineScreen(
         }
     }
     val scrollTargets = remember { LocalScrollTargets() }
-    val optionsSearchHolder = optionsSearchState ?: rememberSaveable { mutableStateOf("") }
-    var localOptionsSearch by optionsSearchHolder
-    val categoryHolder = optionsCategoryState ?: rememberSaveable { mutableStateOf<OptionsCategory?>(null) }
-    var optionsCategory by categoryHolder
-    val returnQueryHolder = optionsReturnQueryState ?: rememberSaveable { mutableStateOf("") }
-    var optionsReturnQuery by returnQueryHolder
-    val indexScrollHolder = optionsIndexScrollState ?: rememberSaveable { mutableStateOf(0) }
-    var optionsIndexScroll by indexScrollHolder
-    var optionsLaunchError by remember { mutableStateOf<String?>(null) }
-    fun returnToOptionsIndex() {
-        optionsLaunchError = null
-        optionsCategory = null
-        localOptionsSearch = optionsReturnQuery
-        scope.launch {
-            androidx.compose.runtime.withFrameNanos { }
-            scrollState.scrollTo(optionsIndexScroll)
-        }
-    }
-    fun openOptionsCategory(category: OptionsCategory) {
-        optionsLaunchError = null
-        optionsIndexScroll = scrollState.value
-        optionsReturnQuery = localOptionsSearch
-        localOptionsSearch = ""
-        optionsCategory = category
-        scope.launch { scrollState.scrollTo(0) }
-    }
-    androidx.activity.compose.BackHandler(pane == LocalPane.OPTIONS && optionsCategory != null) {
-        returnToOptionsIndex()
-    }
+    val optionsNavigation = rememberLocalOptionsNavigation(
+        pane, scrollState, scope, optionsSearchState, optionsCategoryState,
+        optionsReturnQueryState, optionsIndexScrollState
+    )
+    var localOptionsSearch by optionsNavigation.search
+    val optionsCategory by optionsNavigation.category
+    var optionsLaunchError by optionsNavigation.launchError
     var showBatchTools by rememberSaveable { mutableStateOf(false) }
     val toolReturnTargets = rememberLocalToolReturnTargets(returnFocusTool, pane, onReturnFocusConsumed)
     val addRequester = remember { BringIntoViewRequester() }
@@ -2838,7 +2819,7 @@ internal fun LocalEngineScreen(
             modifier = Modifier.padding(top = 12.dp)
                 .bringIntoViewRequester(scrollTargets.optionsRequester)
                 .semantics { heading() })
-        if (optionsCategory != null) OutlinedButton(onClick = ::returnToOptionsIndex,
+        if (optionsCategory != null) OutlinedButton(onClick = optionsNavigation::returnToIndex,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("All options") }
         ClearableTransferSearchField(value = localOptionsSearch, onValueChange = { localOptionsSearch = it },
             // The Options root names itself once (MainActivity's section pane title);
@@ -2848,14 +2829,14 @@ internal fun LocalEngineScreen(
             Text(it, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
-        if (optionsCategory == null || localOptionsSearch.isNotBlank()) {
+        if (optionsNavigation.showsIndex()) {
             OptionsCategory.entries.filter { localOptionsSearch.isBlank() || it.matches(localOptionsSearch) }
                 .forEach { category ->
                     OptionsCategoryCard(category) {
                         when (category) {
                             OptionsCategory.CONNECTIONS -> onConnections?.invoke()
                             OptionsCategory.ARTWORK -> onMediaSettings?.invoke()
-                            else -> openOptionsCategory(category)
+                            else -> optionsNavigation.openCategory(category)
                         }
                     }
                 }
@@ -2892,7 +2873,7 @@ internal fun LocalEngineScreen(
                         LocalOptionsShortcut.SERVER_BACKUP)
                     if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
                             LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW))
-                        openOptionsCategory(shortcut.category)
+                        optionsNavigation.openCategory(shortcut.category)
                     when (shortcut) {
                         LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                         LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
@@ -3506,6 +3487,62 @@ internal fun LocalEngineScreen(
         onConnections = onConnections
     )
     } // measured footer + viewport
+}
+
+/** Own the Options index bookmark without taking ownership of transfer or Add state. */
+private class LocalOptionsNavigation(
+    val search: MutableState<String>,
+    val category: MutableState<OptionsCategory?>,
+    val launchError: MutableState<String?>,
+    private val returnQuery: MutableState<String>,
+    private val indexScroll: MutableState<Int>,
+    private val scroll: ScrollState,
+    private val scope: CoroutineScope
+) {
+    fun showsIndex() = category.value == null || search.value.isNotBlank()
+
+    fun returnToIndex() {
+        launchError.value = null
+        category.value = null
+        search.value = returnQuery.value
+        scope.launch {
+            androidx.compose.runtime.withFrameNanos { }
+            scroll.scrollTo(indexScroll.value)
+        }
+    }
+
+    fun openCategory(target: OptionsCategory) {
+        launchError.value = null
+        indexScroll.value = scroll.value
+        returnQuery.value = search.value
+        search.value = ""
+        category.value = target
+        scope.launch { scroll.scrollTo(0) }
+    }
+}
+
+@Composable
+private fun rememberLocalOptionsNavigation(
+    pane: LocalPane,
+    scroll: ScrollState,
+    scope: CoroutineScope,
+    searchOverride: MutableState<String>?,
+    categoryOverride: MutableState<OptionsCategory?>?,
+    returnQueryOverride: MutableState<String>?,
+    indexScrollOverride: MutableState<Int>?
+): LocalOptionsNavigation {
+    val search = searchOverride ?: rememberSaveable { mutableStateOf("") }
+    val category = categoryOverride ?: rememberSaveable { mutableStateOf<OptionsCategory?>(null) }
+    val returnQuery = returnQueryOverride ?: rememberSaveable { mutableStateOf("") }
+    val indexScroll = indexScrollOverride ?: rememberSaveable { mutableStateOf(0) }
+    val launchError = remember { mutableStateOf<String?>(null) }
+    val navigation = remember(search, category, launchError, returnQuery, indexScroll, scroll, scope) {
+        LocalOptionsNavigation(search, category, launchError, returnQuery, indexScroll, scroll, scope)
+    }
+    androidx.activity.compose.BackHandler(pane == LocalPane.OPTIONS && category.value != null) {
+        navigation.returnToIndex()
+    }
+    return navigation
 }
 
 /** Navigation targets belong to this screen; no transfer or Add state is retained here. */
