@@ -204,11 +204,11 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
-            int expectedBytes = kind == 0 ? 1048 : kind == 4 ? 115328 : 207050;
-            if ((toStage && ((kind != 3 && kind != 4) || mode != 0)) || (!toStage && kind == 4))
+            int expectedBytes = kind == 0 ? 1048 : kind >= 4 ? 115328 : 207050;
+            if ((toStage && (kind < 3 || mode != 0)) || (!toStage && kind >= 4))
                 throw new IOException("stage fixture");
             if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
-                kind < 0 || kind > 4 || count != (kind == 0 ? 2 : 3) ||
+                kind < 0 || kind > 5 || count != (kind == 0 ? 2 : 3) ||
                 (budget != expectedBytes && budget != expectedBytes - 1))
                 throw new IOException("request");
             admitted = watchdog.begin(attempt, mode == STALL_FOR_TIMEOUT ? STALL_TIMEOUT_MS : DECODE_TIMEOUT_MS);

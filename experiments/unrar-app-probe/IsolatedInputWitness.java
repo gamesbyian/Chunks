@@ -17,12 +17,15 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.CRC32;
 
 /** Exercise real Binder descriptor transfer to an isolated UID. */
 final class IsolatedInputWitness {
@@ -247,12 +250,13 @@ final class IsolatedInputWitness {
     }
 
     private enum StageCase {
-        POSITIVE, BUDGET, CORRUPT, NAMED, READ_WRITE, READBACK_CORRUPT, MISSING_LAST, REVERSED, MIXED, REPEAT
+        POSITIVE, BUDGET, CORRUPT, NAMED, READ_WRITE, READBACK_CORRUPT, MISSING_LAST, REVERSED, MIXED, SPECIAL, REPEAT
     }
 
     private enum StageFixture {
         STORED_RAR5(3, 207050, 205000, 2, "CHUNKS_UNRAR_OUTPUT"),
-        COMPRESSED_RAR4(4, 115328, 95872, 9, "CHUNKS_UNRAR_COMPRESSED4_OUTPUT");
+        COMPRESSED_RAR4(4, 115328, 95872, 9, "CHUNKS_UNRAR_COMPRESSED4_OUTPUT"),
+        LEGACY_COMPRESSED_RAR4(5, 115328, 95872, 9, "CHUNKS_UNRAR_COMPRESSED4_LEGACY_OUTPUT");
 
         final int kind, size, partialSize, rows;
         final String marker;
@@ -269,9 +273,12 @@ final class IsolatedInputWitness {
                                              StringBuilder receipt) throws Exception {
         for (StageFixture fixture : StageFixture.values()) {
             byte[][] exact = new byte[3][];
-            for (int i = 0; i < exact.length; ++i)
+            for (int i = 0; i < exact.length; ++i) {
                 exact[i] = fixture.kind == 3 ? WitnessInstrumentation.corpusAsset(context, 2, i) :
                     WitnessInstrumentation.compressed4Asset(context, i);
+                if (fixture == StageFixture.LEGACY_COMPRESSED_RAR4)
+                    exact[i] = asLegacyVolume(exact[i], i);
+            }
             for (StageCase control : StageCase.values()) {
                 byte[][] inputs = exact.clone();
                 switch (control) {
@@ -292,6 +299,10 @@ final class IsolatedInputWitness {
                     if (fixture.kind == 3) continue;
                     inputs[1] = WitnessInstrumentation.corpusAsset(context, 1, 1);
                     break;
+                case SPECIAL:
+                    if (fixture.kind == 3) continue;
+                    inputs[0] = asFifo(exact[0]);
+                    break;
                 default:
                     break;
                 }
@@ -300,6 +311,43 @@ final class IsolatedInputWitness {
                     .append(" ").append(outcome).append(" source_bytes=verified\n");
             }
         }
+    }
+
+    private static byte[] asFifo(byte[] input) {
+        byte[] altered = input.clone();
+        ByteBuffer volume = ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN);
+        int header = 7 + Short.toUnsignedInt(volume.getShort(12));
+        int size = Short.toUnsignedInt(volume.getShort(header + 5));
+        require(headerCrc(altered, header, size) == volume.getShort(header),
+            "expected original compressed RAR4 header integrity");
+        volume.put(header + 15, (byte) 3); // Unix.
+        volume.putInt(header + 28, 0x11a4); // FIFO + 0644.
+        volume.putShort(header, headerCrc(altered, header, size));
+        return altered;
+    }
+
+    private static byte[] asLegacyVolume(byte[] input, int index) throws Exception {
+        String[] expected = {
+            "68c6fdd26fe6e0dd3433ab6e0b61118d04626020d45f359b7f9e825165e2a4e8",
+            "9ef08e44fe5e12d1288dd85c2037d5954e426e7d90e3ca844c857b5700853497",
+            "a5b33242eefbfbd8c41fd6cdb48b1de996d14e2a7d530964f10c53e98124b5be"
+        };
+        byte[] altered = input.clone();
+        ByteBuffer volume = ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN);
+        int size = Short.toUnsignedInt(volume.getShort(12));
+        int flags = Short.toUnsignedInt(volume.getShort(10));
+        require(volume.get(9) == 0x73 && (flags & 0x11) == 0x11 &&
+            headerCrc(altered, 7, size) == volume.getShort(7), "expected modern RAR4 volume header");
+        volume.putShort(10, (short) (flags & ~0x10));
+        volume.putShort(7, headerCrc(altered, 7, size));
+        require(digest(altered).equals(expected[index]), "derived legacy RAR4 input identity");
+        return altered;
+    }
+
+    private static short headerCrc(byte[] bytes, int header, int size) {
+        CRC32 crc = new CRC32();
+        crc.update(bytes, header + 2, size - 2);
+        return (short) crc.getValue();
     }
 
     private static String decodeOutputCase(Context context, IBinder service, int expectedPid,
@@ -374,7 +422,8 @@ final class IsolatedInputWitness {
                     " manifest_reread=verified";
             }
             require(staged.bytes == 0 && staged.manifest == null, "refused stage reported success");
-            if (invalidSink) require(after.st_size == 0, "invalid output was modified");
+            if (invalidSink || control == StageCase.SPECIAL)
+                require(after.st_size == 0, "refused sink or special first member produced bytes");
             if (control == StageCase.BUDGET)
                 require(after.st_size == fixture.partialSize, "budget refusal should leave only the bounded prefix");
             return control == StageCase.BUDGET ? "refused partial_bytes=" + fixture.partialSize : "refused";

@@ -319,18 +319,18 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
     try {
         roster.clear();
         rejected = 0;
-        const char *kinds[] = {"compressed5", "legacy4", "modern4", "modern5", "compressed4"};
+        const char *kinds[] = {"compressed5", "legacy4", "modern4", "modern5", "compressed4", "compressed4-legacy"};
         const char *names[][3] = {
             {"Verified.part1.rar", "Verified.part2.rar", nullptr},
             {"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"},
             {"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"},
             {"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"}
         };
-        if (kind < 0 || kind > 4 || !fds ||
-            (outputFd >= 0 && ((kind != 3 && kind != 4) || mode != 0)) ||
-            (kind == 4 && outputFd < 0)) return unexpected();
+        if (kind < 0 || kind > 5 || !fds ||
+            (outputFd >= 0 && (kind < 3 || mode != 0)) ||
+            (kind >= 4 && outputFd < 0)) return unexpected();
         const int count = kind == 0 ? 2 : 3;
-        const int expected = kind == 0 ? 1048 : kind == 4 ? compressed4OutputBytes : 207050;
+        const int expected = kind == 0 ? 1048 : kind >= 4 ? compressed4OutputBytes : 207050;
         if (env->GetArrayLength(fds) != count || (budget != expected && budget != expected-1))
             return unexpected();
         jint raw[3] = {-1,-1,-1};
@@ -339,7 +339,8 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
         for (int i = 0; i < count; ++i)
             // Android disk carrier: parent closed writers; isolated UID checks
             // access, exact lengths, and writable reopen denial separately.
-            if (!add(root + "/" + (kind == 4 ? compressed4Volumes[i] : names[kind][i]), raw[i], false))
+            if (!add(root + "/" + (kind == 5 ? compressed4LegacyVolumes[i] :
+                     kind == 4 ? compressed4Volumes[i] : names[kind][i]), raw[i], false))
                 return 0;
         if (raw[0] < 0) return 0;
         std::string alternate = "/proc/self/fd/" + std::to_string(raw[0]);

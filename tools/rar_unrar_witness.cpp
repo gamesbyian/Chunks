@@ -136,6 +136,17 @@ static const size_t compressed4OutputBytes = 115328;
 static const std::vector<std::string> compressed4Volumes = {
     "test-documents.part1.rar", "test-documents.part2.rar", "test-documents.part3.rar"
 };
+static const std::vector<std::string> compressed4LegacyVolumes = {
+    "test-documents.rar", "test-documents.r00", "test-documents.r01"
+};
+
+static bool regularMember(const RARHeaderDataEx &header) {
+    // RARReadHeaderEx normalizes HostOS to Win32 (2) or Unix (3).
+    // A FIFO or device can have no RedirType, so check file type separately.
+    if (header.HostOS == 3) return (header.FileAttr & 0xf000) == 0x8000;
+    if (header.HostOS == 2) return (header.FileAttr & (0x10 | 0x40 | 0x400)) == 0;
+    return false;
+}
 
 // Independently generated upstream regression corpus, exact volume transitions
 // and output limits. The original fixed fixtures remain mandatory.
@@ -144,11 +155,13 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
                         WriteDecoded output = nullptr, void *outputContext = nullptr,
                         std::string *manifest = nullptr) {
     const bool legacy = kind == "legacy4";
-    const bool compressed4 = kind == "compressed4";
+    const bool compressed4Legacy = kind == "compressed4-legacy";
+    const bool compressed4 = kind == "compressed4" || compressed4Legacy;
     if (!legacy && kind != "modern4" && kind != "modern5" && (!compressed4 || !manifest)) return 2;
     const size_t expectedBytes = compressed4 ? compressed4OutputBytes : 207050;
     if (limit != expectedBytes && limit != expectedBytes - 1) return 2;
-    const std::vector<std::string> names = compressed4 ? compressed4Volumes : legacy ?
+    const std::vector<std::string> names = compressed4Legacy ? compressed4LegacyVolumes :
+        compressed4 ? compressed4Volumes : legacy ?
         std::vector<std::string>{"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"} :
         (kind == "modern4" ?
             std::vector<std::string>{"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"} :
@@ -197,7 +210,8 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
             return finish(3);
         sha256_context memberDigest{};
         if (manifest) {
-            if (!members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
+            if (!regularMember(h) ||
+                !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
                 return finish(3);
             sha256_init(&memberDigest);
             w.memberDigest = &memberDigest;
@@ -235,9 +249,11 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4 && argc != 5) return 2;
     const bool withManifest = argc == 5;
-    if (withManifest && ((std::string(argv[3]) != "modern5" && std::string(argv[3]) != "compressed4") ||
-                        std::string(argv[4]) != "--manifest"))
-        return 2;
+    if (withManifest) {
+        const std::string kind = argv[3];
+        if ((kind != "modern5" && kind != "compressed4" && kind != "compressed4-legacy") ||
+            std::string(argv[4]) != "--manifest") return 2;
+    }
 #ifdef __ANDROID__
     // Android shell subprocess only. Scudo reserves large virtual regions,
     // so do not use a host RLIMIT_AS ceiling as an Android memory proof.
