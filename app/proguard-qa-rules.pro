@@ -86,4 +86,6 @@
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal { public static *** Companion; }
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Companion { public *; }
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Evidence { public *; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Assessment { public *; }
 -keep enum io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Phase { public *; }
+-keep enum io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Verdict { public *; }

@@ -56,6 +56,7 @@ grep -F 'app_worker=published_with_independent_death' <<<"$markers"
 grep -F 'automatic=both_modes_verified off_combinations_refused=true' <<<"$markers"
 grep -F 'automatic_options=defaults_and_persistence_verified' <<<"$markers"
 grep -F 'archive_cold_phase=retained_exact_fixture' <<<"$markers"
+grep -F 'archive_cold_phase=pending_before_publication' <<<"$markers"
 adb shell am force-stop "$pkg"
 adb logcat -c
 run_stage unrar-app-cold \
@@ -63,3 +64,4 @@ run_stage unrar-app-cold \
   -e chunksArchiveRecoveryPhase recover
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'archive_cold_phase=exact_receipt_reused_no_decode' <<<"$markers"
+grep -F 'archive_cold_phase=pending_preserved_no_decode' <<<"$markers"
