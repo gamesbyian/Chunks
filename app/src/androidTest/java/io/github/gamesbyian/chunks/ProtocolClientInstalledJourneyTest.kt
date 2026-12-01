@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientHashes
@@ -45,6 +46,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.io.File
 import java.net.InetSocketAddress
@@ -273,6 +276,55 @@ class ProtocolClientInstalledJourneyTest {
         return URI(uri.scheme, uri.userInfo, "localhost", uri.port, uri.path, uri.query, uri.fragment).toString()
     }
 
+    private fun verifyNativeBandwidthInConnections(
+        kind: RemoteBackendKind, url: String, witnessCredentials: RemoteCredentials, witness: TorrentClient
+    ) {
+        val inventory = runBlocking { witness.torrents().map { it.hash }.toSet() }
+        val expectedDownload = runBlocking {
+            if (kind == RemoteBackendKind.QBITTORRENT) {
+                val observed = requireNotNull(witness.effectiveBandwidth())
+                val rate = if (observed.downloadBytesPerSecond == 0L) "Unlimited"
+                    else "${Units.bytes(observed.downloadBytesPerSecond)}/s"
+                "Effective download · $rate"
+            } else {
+                val observed = if (kind == RemoteBackendKind.TRANSMISSION) {
+                    TransmissionClient(witnessCredentials).authenticatedNativeBandwidth()
+                } else witness.nativeBandwidth()
+                val limit = requireNotNull(observed).download
+                val rate = "${Units.bytes(limit.bytesPerSecond)}/s"
+                when {
+                    limit.enabled -> "Download limit · $rate"
+                    limit.bytesPerSecond > 0 -> "Download limit off · saved $rate"
+                    else -> "Download limit off"
+                }
+            }
+        }
+        val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
+        val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == url }.id
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+        clickOnce("protocol-profile-manage-$profileId", "Manage exact bandwidth profile")
+        val entry = hasText("Client settings") and isEnabled()
+        waitFor("exact profile client settings") {
+            runCatching { scrollToNode(entry); true }.getOrDefault(false)
+        }
+        LazyComposeActions.activateOnce(rule, entry)
+        val rate = hasText(expectedDownload)
+        waitFor("daemon-confirmed bandwidth in Connections") {
+            runCatching { scrollToNode(rate); true }.getOrDefault(false)
+        }
+        val refresh = hasText("Refresh bandwidth limits") and isEnabled()
+        scrollToNode(refresh)
+        LazyComposeActions.activateOnce(rule, refresh)
+        waitFor("daemon-confirmed bandwidth after explicit refresh") {
+            rule.onAllNodes(rate).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodes(refresh).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("Bandwidth view preserved exact transfer inventory", inventory,
+            runBlocking { witness.torrents().map { it.hash }.toSet() })
+        stage("native-bandwidth-confirmed-" + kind.name.lowercase())
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+    }
+
     @Test fun protocolClientConnectTransfersDetailsAddAndRemove() {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_disposable") == "authorized")
         val kind = io.github.gamesbyian.chunks.model.RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
@@ -364,6 +416,7 @@ class ProtocolClientInstalledJourneyTest {
                 runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
             }
             stage("transfers-shows-fixture")
+            verifyNativeBandwidthInConnections(kind, url, credentials, client)
 
             // Read-only file selection is deliberately independent of the
             // lifecycle batch review. Exercise the real canonical host and
