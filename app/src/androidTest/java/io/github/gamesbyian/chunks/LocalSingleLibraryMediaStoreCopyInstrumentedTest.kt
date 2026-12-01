@@ -95,7 +95,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         var copyUri: android.net.Uri? = null
         try {
             val source = File(root, "Source").apply { assertTrue(mkdir()) }
-            val original = ByteArray(275_000).also { Random(7471).nextBytes(it) }
+            val original = ByteArray(9 * 1024 * 1024 + 123).also { Random(7471).nextBytes(it) }
             val file = File(source, "notes.bin").apply { writeBytes(original) }
             val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024)
                 .generate().entry().bencode()
