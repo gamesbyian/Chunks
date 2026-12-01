@@ -30,6 +30,15 @@ class SeedhostAdapterSmokeTest {
         val remote = RTorrentRemote(RemoteCredentials(rawUrl, user, password))
         val count = verifySeedhostReadOnlyAcceptance(remote)
         println("CHUNKS_KOTLIN_SEEDHOST_READONLY: authenticated version and main-view list passed; items=$count")
+        if (System.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true") {
+            val observed = try { remote.nativeBandwidth() }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) {
+                throw AssertionError("CHUNKS_KOTLIN_SEEDHOST_READONLY: native-bandwidth request failed")
+            }
+            check(observed != null) { "CHUNKS_KOTLIN_SEEDHOST_READONLY: native-bandwidth unavailable" }
+            println("CHUNKS_KOTLIN_SEEDHOST_READONLY: native_bandwidth=observed")
+        }
 
         // A prior non-idempotent Add that returned Pending/Uncertain cannot be
         // replayed just because its session did not appear in the main view.

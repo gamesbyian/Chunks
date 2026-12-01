@@ -1,9 +1,12 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import java.net.URI
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -84,6 +87,21 @@ class DedicatedProtocolLiveReadOnlyTest {
         assertTrue(rows.all { it.sizeBytes == null || it.sizeBytes >= 0L })
         assertTrue(rows.all { it.progressPpm == null || it.progressPpm in 0..1_000_000 })
         assertTrue(rows.all { it.downloadBytesPerSecond == null || it.downloadBytesPerSecond >= 0L })
+        if (System.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true") {
+            val observed = try {
+                when (kind) {
+                    RemoteBackendKind.TRANSMISSION -> TransmissionClient(config.credentials).nativeBandwidth()
+                    RemoteBackendKind.DELUGE -> DelugeClient(config.credentials,
+                        requireNotNull(config.delugeDaemonHostId)).nativeBandwidth()
+                    else -> error("Protected configured rates are unavailable for this backend")
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                throw AssertionError("CHUNKS_PROTOCOL_LIVE: native-bandwidth request failed")
+            }
+            check(observed != null) { "CHUNKS_PROTOCOL_LIVE: native-bandwidth unavailable" }
+            println("CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend=" + kind.name)
+        }
         val elapsed = (System.nanoTime() - start) / 1_000_000L
         println("CHUNKS_PROTOCOL_LIVE: accepted backend=" + kind.name +
             " complete=true transfers=" + rows.size + " duration_ms=" + elapsed +
