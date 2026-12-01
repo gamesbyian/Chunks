@@ -123,10 +123,14 @@ jobs:
     needs: decode
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(github.event_name == 'pull_request' && '["debug","qaMinified"]' || (inputs.minified_worker && '["qaMinified"]' || '["debug"]')) }}
     env:
       NDK_VERSION: "27.3.13750724"
       UNRAR_COMMIT: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
-      CHUNKS_ARCHIVE_APK_VARIANT: ${{ inputs.minified_worker && 'qaMinified' || 'debug' }}
+      CHUNKS_ARCHIVE_APK_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -315,7 +319,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unrar-android-probe-${{ github.run_attempt }}
+          name: unrar-android-probe-${{ matrix.variant }}-${{ github.run_attempt }}
           path: |
             unrar-android-receipt.txt
             unrar-app-stages.raw
