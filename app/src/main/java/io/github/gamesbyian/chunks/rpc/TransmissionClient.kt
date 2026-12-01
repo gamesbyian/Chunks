@@ -40,6 +40,27 @@ internal class TransmissionClient(
         return ClientSessionInfo(kind, version, dir, ClientCapability.entries.toSet() - ClientCapability.ADD_WITH_FILE_CHOICES)
     }
 
+    override suspend fun nativeBandwidth(): NativeBandwidth? {
+        // Request just these client-wide fields. Keep units and values in one
+        // session observation, excluding unrelated and secret-bearing settings.
+        val fields = JSONArray(listOf("units", "speed-limit-down", "speed-limit-down-enabled",
+            "speed-limit-up", "speed-limit-up-enabled", "alt-speed-enabled", "alt-speed-down", "alt-speed-up"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        val step = speedUnit(args) ?: return null
+        fun rate(field: String): Long? =
+            exactWireInteger(args.opt(field))?.takeIf { it in 0..Long.MAX_VALUE / step }?.times(step)
+        val download = rate("speed-limit-down") ?: return null
+        val upload = rate("speed-limit-up") ?: return null
+        val altDownload = rate("alt-speed-down") ?: return null
+        val altUpload = rate("alt-speed-up") ?: return null
+        return NativeBandwidth(
+            NativeBandwidth.Limit(args.opt("speed-limit-down-enabled") as? Boolean ?: return null, download),
+            NativeBandwidth.Limit(args.opt("speed-limit-up-enabled") as? Boolean ?: return null, upload),
+            NativeBandwidth.Alternate(args.opt("alt-speed-enabled") as? Boolean ?: return null, altDownload, altUpload),
+            step
+        )
+    }
+
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))
@@ -229,9 +250,12 @@ internal class TransmissionClient(
     // 1000 by default), enabled by uploadLimited.
     override suspend fun uploadCapStepBytes(): Long? {
         val units = call("session-get", JSONObject().put("fields", JSONArray().put("units")), mutating = false)
-            .optJSONObject("units") ?: return null
-        return exactWireInteger(units.opt("speed-bytes"))?.takeIf { it == 1000L || it == 1024L }
+        return speedUnit(units)
     }
+
+    private fun speedUnit(session: JSONObject): Long? =
+        exactWireInteger(session.optJSONObject("units")?.opt("speed-bytes"))
+            ?.takeIf { it == 1000L || it == 1024L }
 
     override suspend fun uploadCapBytesPerSecond(hash: String): Long? {
         val exact = ClientHashes.requireHash(hash)

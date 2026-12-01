@@ -123,6 +123,18 @@ class RealClientInteropTest {
         val payloadRoot = env("PAYLOAD_DIR").takeIf { it.isNotBlank() }?.let(::File)
             ?.takeIf { it.isDirectory }
         val disposableLoopback = payloadRoot != null && URI(env("URL")).host == "127.0.0.1"
+        if (disposableLoopback && kind == RemoteBackendKind.TRANSMISSION) {
+            val bandwidth = requireNotNull(client.nativeBandwidth())
+            assertTrue(bandwidth.nativeStepBytes in setOf(1000L, 1024L))
+            val expected = env("NATIVE_BANDWIDTH")
+            if (expected.isNotEmpty()) {
+                assertEquals(expected, listOf(bandwidth.download.enabled, bandwidth.download.bytesPerSecond,
+                    bandwidth.upload.enabled, bandwidth.upload.bytesPerSecond, bandwidth.alternate.enabled,
+                    bandwidth.alternate.downloadBytesPerSecond, bandwidth.alternate.uploadBytesPerSecond
+                ).joinToString(","))
+            }
+            stage("native_bandwidth=observed_from_session")
+        }
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }
