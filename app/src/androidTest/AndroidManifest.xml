@@ -6,6 +6,11 @@
             android:name="io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService"
             android:exported="true"
             android:isolatedProcess="true" />
+        <service
+            android:name="io.github.gamesbyian.chunks.external.IsolatedArchiveDecoderTestService"
+            android:exported="true"
+            android:isolatedProcess="true"
+            android:process=":archiveDecoderTest" />
         <!-- Belongs to the separately installed androidTest APK, not Chunks.
              Supplies an opaque external content URI and an actual read grant. -->
         <provider

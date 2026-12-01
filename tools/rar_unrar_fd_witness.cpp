@@ -527,4 +527,11 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericSt
         return env->NewStringUTF(manifest.c_str());
     } catch (...) { return nullptr; }
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_gamesbyian_chunks_external_IsolatedArchiveDecoderTestService_decodeStage(
+    JNIEnv *env, jclass type, jint budget, jintArray fds, jint outputFd) {
+    return Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericStage(
+        env, type, JNI_FALSE, budget, fds, outputFd);
+}
 #endif
