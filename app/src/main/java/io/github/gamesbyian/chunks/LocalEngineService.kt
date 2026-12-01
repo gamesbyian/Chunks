@@ -252,6 +252,9 @@ class LocalEngineService : Service() {
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null) {
+            LocalEngineHolder.current()?.let { engine ->
+                LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
+            }
             try { FinishInOrderController.tick(this, observed) }
             catch (_: Exception) {}
             // Smart Seeding: snapshots for transfers added after it was first

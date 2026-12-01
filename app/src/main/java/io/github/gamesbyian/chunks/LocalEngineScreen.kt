@@ -341,6 +341,7 @@ internal fun LocalEngineScreen(
     var lastAcceptedInventoryAt by remember { mutableStateOf(0L) }
     val transfers = inventoryFrame.entries
     val inventoryStale = inventoryFrame.stale || LocalScreenReader.revision.blocksMutations()
+    LocalArchiveAutomaticObservation(transfers, lastAcceptedInventoryAt, inventoryStale)
     val addInventoryReady = LocalUniversalAddAdapter.inventoryReadyForReview(
         hasConfirmedLocalInventory, inventoryStale)
     var transferPage by remember { mutableStateOf(0) }
@@ -2893,6 +2894,7 @@ internal fun LocalEngineScreen(
                     .clearAndSetSemantics { })
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
+        LocalArchiveOptions()
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
