@@ -47,6 +47,34 @@ class TransmissionReadOnlyRpcTest {
     private fun client(script: Scripted, username: String = "alice") =
         TransmissionReadOnlyRpc(RemoteCredentials(endpoint, username, "dont-log-this-password"), script)
 
+    @Test fun nativeBandwidthUsesExactRatesUnitsAndEnableFlagsFromOneReply() = runBlocking {
+        val native = """{"units":{"speed-bytes":1024},"speed-limit-down":75,"speed-limit-down-enabled":false,
+          "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,
+          "alt-speed-down":17,"alt-speed-up":3}"""
+        fun reply(args: String) = response(200, """{"result":"success","arguments":$args}""")
+        val script = Scripted(reply(native), reply(native.replace(":1024", ":1090")),
+            reply(native.replace(":75", ":9223372036854775807")),
+            reply(native.replace(":true", ":1")),
+            reply(native.replace("\"alt-speed-up\":3", "\"alt-speed-up\":3,\"alt-speed-up\":4")))
+        val adapter: TorrentClient = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        assertEquals(NativeBandwidth(NativeBandwidth.Limit(false, 76800),
+            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024),
+            adapter.nativeBandwidth())
+        repeat(3) { assertNull(adapter.nativeBandwidth()) }
+        try {
+            adapter.nativeBandwidth()
+            fail("Ambiguous fields must be rejected")
+        } catch (_: IOException) {}
+        val request = JSONObject(script.seen.first().body.decodeToString())
+        assertEquals("session-get", request.getString("method"))
+        assertEquals(listOf("units", "speed-limit-down", "speed-limit-down-enabled", "speed-limit-up",
+            "speed-limit-up-enabled", "alt-speed-enabled", "alt-speed-down", "alt-speed-up"),
+            request.getJSONObject("arguments").getJSONArray("fields").let { array ->
+                (0 until array.length()).map(array::getString)
+            })
+        assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
+    }
+
     private fun fileRoster(identity: String, count: Int = 2) =
         legacyTorrents("""{$identity,"files":[${List(count) { i ->
             """{"name":"file-$i.bin","length":1,"bytesCompleted":0}"""
