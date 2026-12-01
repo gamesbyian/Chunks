@@ -210,6 +210,9 @@ class LocalArchiveInventoryInstrumentedTest {
             if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
                 Log.i("ChunksArchiveStages", "published=1048 deduplicated=true torrent_incomplete=true source_preserved=true")
             }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchiveAppWorker") == "true") {
+                Log.i("ChunksArchiveStages", "app_worker=published_with_independent_death")
+            }
         } finally {
             engine.close()
             root.deleteRecursively()

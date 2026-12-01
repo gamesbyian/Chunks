@@ -28,6 +28,7 @@ timeout 180s adb shell am instrument -w -r \
   -e class 'io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt' \
   -e chunksArchiveDecode true \
   -e chunksArchivePublish true \
+  -e chunksArchiveAppWorker true \
   "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee unrar-app-stages.raw
 statuses=("${PIPESTATUS[@]}")
 set -e
@@ -39,3 +40,4 @@ grep -Fx 'OK (1 test)' unrar-app-stages.raw
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
+grep -F 'app_worker=published_with_independent_death' <<<"$markers"
