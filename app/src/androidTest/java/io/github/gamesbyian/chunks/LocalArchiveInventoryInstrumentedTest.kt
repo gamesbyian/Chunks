@@ -59,7 +59,9 @@ class LocalArchiveInventoryInstrumentedTest {
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
-            verifyColdAutomaticArchive(requireNotNull(recovery))
+            val fixture = requireNotNull(recovery)
+            verifyColdAutomaticArchive(File(fixture, "interrupted"), interrupted = true)
+            verifyColdAutomaticArchive(fixture)
             return
         }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
@@ -248,7 +250,13 @@ class LocalArchiveInventoryInstrumentedTest {
                 if (recovery != null) assertTrue(recovery.mkdir())
                 val scheduledRoot = File(recovery ?: root, "scheduled").apply { assertTrue(mkdir()) }
                 assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
-                verifyAutomaticObservationPublishes(torrent, scheduledRoot, recovery)
+                verifyAutomaticPublication(torrent, scheduledRoot, recovery)
+                if (recovery != null) {
+                    val interrupted = File(recovery, "interrupted").apply { assertTrue(mkdir()) }
+                    val interruptedRoot = File(interrupted, "scheduled").apply { assertTrue(mkdir()) }
+                    assertTrue(payload.copyRecursively(File(interruptedRoot, seed.name)))
+                    verifyAutomaticPublication(torrent, interruptedRoot, interrupted, interruptPublication = true)
+                }
                 Log.i("ChunksArchiveStages", "automatic_options=defaults_and_persistence_verified")
             }
         } finally {
@@ -263,7 +271,9 @@ class LocalArchiveInventoryInstrumentedTest {
         return File(context.cacheDir, "archive-cold-$id")
     }
 
-    private fun verifyAutomaticObservationPublishes(torrent: ByteArray, root: File, recovery: File?) {
+    private fun verifyAutomaticPublication(
+        torrent: ByteArray, root: File, recovery: File?, interruptPublication: Boolean = false
+    ) {
         val settings = LocalArchiveAutomaticSettings(context)
         val initial = settings.read()
         val engine = LocalEngineHolder.get(context)
@@ -271,6 +281,13 @@ class LocalArchiveInventoryInstrumentedTest {
         val journals = OwnedMediaStorePublicationJournal.journalRoot(context)
         fun journalNames() = journals.toFile().list().orEmpty().toSet()
         val before = journalNames()
+        fun recordedPublication(): OwnedMediaStorePublicationJournal.Evidence? {
+            val addedJournals = journalNames() - before
+            assertTrue(addedJournals.size <= 1)
+            val name = addedJournals.singleOrNull() ?: return null
+            return OwnedMediaStorePublicationJournal.parse(name.removeSuffix(".log"),
+                ExclusiveFsyncJournal.readCompleteLines(journals.resolve(name)))
+        }
         val sourceFiles = root.walkTopDown().filter { it.isFile }.associateWith { it.readBytes() }
         var output: android.net.Uri? = null
         var operationId: String? = null
@@ -292,23 +309,33 @@ class LocalArchiveInventoryInstrumentedTest {
             val exact = requireNotNull(observed)
             assertTrue(settings.setApproved(exact.infoHash, exact.savePath, true))
             assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = true)))
+            val phase = if (interruptPublication) OwnedMediaStorePublicationJournal.Phase.BYTES_SYNCED
+                else OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED
+            if (interruptPublication) {
+                val review = requireNotNull(LocalArchiveInventory.review(engine, added.infoHash))
+                val worker = LocalRarAndroidWorker(context) { false }
+                val interrupted = LocalRarDownloadsExtraction.extractAutomatically(context, engine, review,
+                    review.candidates.single(), context.cacheDir, worker) {
+                    settings.approved(review.infoHash, review.savePath) && recordedPublication()?.phase != phase
+                }
+                val record = requireNotNull(recordedPublication())
+                operationId = record.operationId
+                output = android.net.Uri.parse(requireNotNull(record.rowUri))
+                assertEquals(LocalRarDownloadsExtraction.Outcome.NeedsAttention(record.operationId), interrupted)
+                assertEquals(phase, record.phase)
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING,
+                    OwnedMediaStorePublicationJournal.assess(context, record.operationId).verdict)
+            }
             while (System.nanoTime() < deadline && output == null) {
                 LocalArchiveAutomaticRunner.observe(context, engine, listOf(exact)) { true }
-                val addedJournals = journalNames() - before
-                assertTrue(addedJournals.size <= 1)
-                val name = addedJournals.singleOrNull()
-                if (name != null) {
-                    val id = name.removeSuffix(".log")
-                    val record = OwnedMediaStorePublicationJournal.parse(id,
-                        ExclusiveFsyncJournal.readCompleteLines(journals.resolve(name)))
-                    if (record?.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED) {
-                        operationId = id
-                        output = android.net.Uri.parse(requireNotNull(record.rowUri))
-                    }
+                val record = recordedPublication()
+                if (record?.phase == phase) {
+                    operationId = record.operationId
+                    output = android.net.Uri.parse(requireNotNull(record.rowUri))
                 }
                 if (output == null) Thread.sleep(100)
             }
-            val uri = requireNotNull(output) { "The production Local inventory observer did not publish" }
+            val uri = requireNotNull(output) { "Local archive publication never recorded the expected receipt phase" }
             val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
             assertEquals(1048, bytes.size)
             assertEquals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696",
@@ -330,7 +357,8 @@ class LocalArchiveInventoryInstrumentedTest {
                     file.fd.sync()
                 }
                 keepForRecovery = true
-                Log.i("ChunksArchiveStages", "archive_cold_phase=retained_exact_fixture")
+                val witness = if (interruptPublication) "pending_before_publication" else "retained_exact_fixture"
+                Log.i("ChunksArchiveStages", "archive_cold_phase=$witness")
             }
         } catch (failure: Throwable) {
             primary = failure
@@ -350,7 +378,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
-    private fun verifyColdAutomaticArchive(fixture: File) {
+    private fun verifyColdAutomaticArchive(fixture: File, interrupted: Boolean = false) {
         val receipt = Properties().apply { File(fixture, "fixture.properties").inputStream().use { load(it) } }
         val key = requireNotNull(receipt.getProperty("operation"))
         require(key.matches(Regex("[0-9a-f]{32}")))
@@ -389,19 +417,24 @@ class LocalArchiveInventoryInstrumentedTest {
                 current.candidates.single(), context.cacheDir,
                 LocalRarDownloadsExtraction.Worker { _, _, _, _ -> throw AssertionError("Cold receipt replayed decode") }
             ) { settings.approved(current.infoHash, current.savePath) }
-            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(key), result)
+            if (interrupted) {
+                assertEquals(LocalRarDownloadsExtraction.Outcome.NeedsAttention(key), result)
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING,
+                    OwnedMediaStorePublicationJournal.assess(context, key).verdict)
+            } else assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(key), result)
             assertEquals(before, journalRoot.toFile().list().orEmpty().toSet())
             val bytes = requireNotNull(context.contentResolver.openInputStream(output)).use { it.readBytes() }
             assertEquals(1048, bytes.size)
             assertEquals(record.expectedSha256,
                 MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
-            Log.i("ChunksArchiveStages", "archive_cold_phase=exact_receipt_reused_no_decode")
+            val witness = if (interrupted) "pending_preserved_no_decode" else "exact_receipt_reused_no_decode"
+            Log.i("ChunksArchiveStages", "archive_cold_phase=$witness")
         } catch (failure: Throwable) {
             primary = failure
             throw failure
         } finally {
             try {
-                assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
+                if (!interrupted) assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
                 assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
                 assertEquals(1, context.contentResolver.delete(output, null, null))
                 val exact = requireNotNull(engine.status(added.infoHash))
