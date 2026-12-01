@@ -366,6 +366,17 @@ PY_FIRST_FAILURE
 )" || temporal="unavailable"
   printf 'CHUNKS_DOCUMENT_FIRST_FAILURE: %s\n' "$temporal" |
     tee "$out/document-first-failure.txt"
+  # Capture the actual input display and dispatcher's per-display focus
+  # before the diagnostic task operation can change either decision.
+  if timeout 12s adb shell dumpsys input > "$scratch/input-dispatch.txt" 2>/dev/null; then
+    if ! python3 tools/classify_document_input_focus.py "$scratch/input-dispatch.txt" "$pkg" |
+        tee "$out/document-input-focus-diagnostic.txt"; then
+      printf '%s\n' 'CHUNKS_DOCUMENT_INPUT_FOCUS: parse-unavailable'
+    fi
+  else
+    printf '%s\n' 'CHUNKS_DOCUMENT_INPUT_FOCUS: dump-unavailable'
+  fi
+
   # Diagnostic only: focusing the *existing* Chunks task is not accepted as
   # proof that the foreign sender foregrounded it. Do not submit/Start/reopen
   # a source or let this salvage the failing first-launch assertion.
