@@ -119,9 +119,9 @@ internal data class NativeBandwidth(
     val download: Limit,
     val upload: Limit,
     val alternate: Alternate?,
-    val nativeStepBytes: Long
+    val nativeStepBytes: Long?
 ) {
-    data class Limit(val enabled: Boolean, val bytesPerSecond: Long)
+    data class Limit(val enabled: Boolean, val bytesPerSecond: Long, val unlimitedWireValue: Long? = null)
     data class Alternate(val enabled: Boolean, val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long)
 }
 

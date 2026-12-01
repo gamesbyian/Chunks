@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.io.IOException
+import java.math.BigDecimal
 import java.net.URI
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
@@ -11,6 +12,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 
 /**
  * Authenticated Deluge Web JSON-RPC client bound to ONE explicit daemon host
@@ -42,6 +45,7 @@ internal class DelugeClient(
     private suspend fun <T> routed(block: suspend () -> T): T = routing.bracket(host, block)
 
     override suspend fun session() = routed { core.session() }
+    override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
@@ -89,6 +93,17 @@ internal class DelugeClientCore(
 
     private val legacyPriorities: Boolean
         get() = daemonVersion?.substringBefore('.')?.toIntOrNull()?.let { it < 2 } ?: false
+
+    override suspend fun nativeBandwidth(): NativeBandwidth? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(DELUGE_GLOBAL_RATE_KEYS)))
+            as? JSONObject ?: return null
+        if (result.length() != DELUGE_GLOBAL_RATE_KEYS.size) return null
+        val download = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[0])) ?: return null
+        val upload = delugeBandwidthLimit(result.opt(DELUGE_GLOBAL_RATE_KEYS[1])) ?: return null
+        return NativeBandwidth(download, upload, alternate = null, nativeStepBytes = null)
+    }
 
     override suspend fun session(): ClientSessionInfo {
         connect()
@@ -311,18 +326,22 @@ internal class DelugeClientCore(
         if (result.length() != 1) return null
         val row = result.keys().asSequence().firstOrNull { it.equals(exact, ignoreCase = true) }
             ?.let(result::getJSONObject) ?: return null
-        val kib = row.opt("max_upload_speed") as? Number ?: return null
+        return delugeBandwidthLimit(row.opt("max_upload_speed"))?.bytesPerSecond
+    }
+
+    private fun delugeBandwidthLimit(value: Any?): NativeBandwidth.Limit? {
+        val kib = value as? Number ?: return null
         // Deluge expresses limits in KiB/s, including fractional values.
         // Do not round an inexact read into a false confirmation of a write.
         val decimal = kib.toString().toBigDecimalOrNull() ?: return null
         // Bound exponent/scale before multiplication and exact integer conversion.
         // A KiB fraction representing whole bytes needs at most ten decimal places.
         if (decimal.scale() !in -40..40) return null
-        if (decimal.compareTo(java.math.BigDecimal.valueOf(-1L)) == 0 ||
-            decimal.signum() == 0) return 0L
+        if (decimal.compareTo(BigDecimal.valueOf(-1L)) == 0 || decimal.signum() == 0)
+            return NativeBandwidth.Limit(false, 0L, decimal.toLong())
         if (decimal.signum() < 0) return null
         return try {
-            decimal.multiply(java.math.BigDecimal.valueOf(1024L)).longValueExact()
+            NativeBandwidth.Limit(true, decimal.multiply(BigDecimal.valueOf(1024L)).longValueExact())
         } catch (_: ArithmeticException) { null }
     }
 
@@ -494,12 +513,17 @@ internal class DelugeClientCore(
                     !fullInventory && params.optJSONArray(1)?.let {
                         it.length() == 1 && it.opt(0) == "max_upload_speed"
                     } == true
+                val globalRates = !mutating && method == "core.get_config_values" &&
+                    params.length() == 1 && params.optJSONArray(0)?.let { fields ->
+                        fields.length() == DELUGE_GLOBAL_RATE_KEYS.size &&
+                            DELUGE_GLOBAL_RATE_KEYS.indices.all { fields.opt(it) == DELUGE_GLOBAL_RATE_KEYS[it] }
+                    } == true
                 val json = try {
                     // Keep the existing inventory capacity. An error envelope still
                     // needs strict parsing before it can authorize an auth retry.
                     if (fullInventory) JSONObject(response.body).let {
                         if (it.isNull("error")) it else ExactRpcJson.objectBody(response.body)
-                    } else ExactRpcJson.objectBody(response.body, preserveDecimals = capObservation)
+                    } else ExactRpcJson.objectBody(response.body, preserveDecimals = capObservation || globalRates)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
