@@ -34,7 +34,9 @@ import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Properties
 import java.util.Random
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -50,6 +52,11 @@ class LocalArchiveInventoryInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
+        val recovery = archiveRecoveryFixture()
+        if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
+            verifyColdAutomaticArchive(requireNotNull(recovery))
+            return
+        }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
         val seed = File(root, "Archive fixture").apply { assertTrue(mkdir()) }
         val names = listOf("Verified.part1.rar", "Verified.part2.rar")
@@ -225,9 +232,10 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
                 verifyAutomaticOptionsRenderAndPersist(review)
-                val scheduledRoot = File(root, "scheduled").apply { assertTrue(mkdir()) }
+                if (recovery != null) assertTrue(recovery.mkdir())
+                val scheduledRoot = File(recovery ?: root, "scheduled").apply { assertTrue(mkdir()) }
                 assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
-                verifyAutomaticObservationPublishes(torrent, scheduledRoot)
+                verifyAutomaticObservationPublishes(torrent, scheduledRoot, recovery)
                 Log.i("ChunksArchiveStages", "automatic_options=defaults_and_persistence_verified")
             }
         } finally {
@@ -236,7 +244,13 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
-    private fun verifyAutomaticObservationPublishes(torrent: ByteArray, root: File) {
+    private fun archiveRecoveryFixture(): File? {
+        val id = InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryId") ?: return null
+        require(id.matches(Regex("[0-9a-f]{16}")))
+        return File(context.cacheDir, "archive-cold-$id")
+    }
+
+    private fun verifyAutomaticObservationPublishes(torrent: ByteArray, root: File, recovery: File?) {
         val settings = LocalArchiveAutomaticSettings(context)
         val initial = settings.read()
         val engine = LocalEngineHolder.get(context)
@@ -246,6 +260,8 @@ class LocalArchiveInventoryInstrumentedTest {
         val before = journalNames()
         val sourceFiles = root.walkTopDown().filter { it.isFile }.associateWith { it.readBytes() }
         var output: android.net.Uri? = null
+        var operationId: String? = null
+        var keepForRecovery = false
         var primary: Throwable? = null
         try {
             assertTrue(engine.beginStoppedVerification(added.infoHash))
@@ -272,8 +288,10 @@ class LocalArchiveInventoryInstrumentedTest {
                     val id = name.removeSuffix(".log")
                     val record = OwnedMediaStorePublicationJournal.parse(id,
                         ExclusiveFsyncJournal.readCompleteLines(journals.resolve(name)))
-                    if (record?.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED)
+                    if (record?.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED) {
+                        operationId = id
                         output = android.net.Uri.parse(requireNotNull(record.rowUri))
+                    }
                 }
                 if (output == null) Thread.sleep(100)
             }
@@ -284,16 +302,98 @@ class LocalArchiveInventoryInstrumentedTest {
                 MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
             assertTrue(requireNotNull(engine.status(added.infoHash)).progressPpm in 1 until 1_000_000)
             sourceFiles.forEach { (file, expected) -> assertArrayEquals(expected, file.readBytes()) }
+            if (recovery != null) {
+                FileOutputStream(File(recovery, "source.torrent")).use { file ->
+                    file.write(torrent)
+                    file.fd.sync()
+                }
+                val receipt = Properties().apply {
+                    setProperty("operation", requireNotNull(operationId))
+                    setProperty("process", Process.myPid().toString())
+                    setProperty("nativeToken", exact.nativeReviewToken)
+                }
+                FileOutputStream(File(recovery, "fixture.properties")).use { file ->
+                    receipt.store(file, "Disposable archive process recovery")
+                    file.fd.sync()
+                }
+                keepForRecovery = true
+                Log.i("ChunksArchiveStages", "archive_cold_phase=retained_exact_fixture")
+            }
         } catch (failure: Throwable) {
             primary = failure
             throw failure
         } finally {
             try {
-                assertTrue(settings.save(initial))
-                assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
-                output?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+                if (!keepForRecovery) {
+                    assertTrue(settings.save(initial))
+                    assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                    output?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+                }
                 val exact = requireNotNull(engine.status(added.infoHash))
                 assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    }
+
+    private fun verifyColdAutomaticArchive(fixture: File) {
+        val receipt = Properties().apply { File(fixture, "fixture.properties").inputStream().use { load(it) } }
+        val key = requireNotNull(receipt.getProperty("operation"))
+        require(key.matches(Regex("[0-9a-f]{32}")))
+        assertNotEquals(receipt.getProperty("process"), Process.myPid().toString())
+        val settings = LocalArchiveAutomaticSettings(context)
+        assertEquals(LocalArchiveAutomaticSettings.Values(true, true), settings.read())
+        val source = File(fixture, "scheduled")
+        val engine = LocalEngineHolder.get(context)
+        val added = (engine.addStoppedChecked(File(fixture, "source.torrent").readBytes(), source)
+            as LocalAddResult.AddedStopped).status
+        val journalRoot = OwnedMediaStorePublicationJournal.journalRoot(context)
+        val before = journalRoot.toFile().list().orEmpty().toSet()
+        val record = requireNotNull(OwnedMediaStorePublicationJournal.parse(key,
+            ExclusiveFsyncJournal.readCompleteLines(journalRoot.resolve("$key.log"))))
+        val output = android.net.Uri.parse(requireNotNull(record.rowUri))
+        var primary: Throwable? = null
+        try {
+            assertNotEquals(receipt.getProperty("nativeToken"), added.nativeReviewToken)
+            assertTrue(settings.approved(added.infoHash, added.savePath))
+            assertTrue(engine.beginStoppedVerification(added.infoHash))
+            val deadline = System.nanoTime() + 30_000_000_000L
+            var review: LocalArchiveInventory.Review? = null
+            while (System.nanoTime() < deadline && review == null) {
+                val status = engine.status(added.infoHash)
+                if (status?.stopped == true && !status.stopsAfterCheck &&
+                    status.state != LocalTransferState.CHECKING &&
+                    status.progressPpm in 1 until 1_000_000) {
+                    review = LocalArchiveInventory.review(engine, added.infoHash)?.takeIf {
+                        !it.allFilesVerified && it.candidates.singleOrNull()?.allListedComplete == true
+                    }
+                }
+                if (review == null) Thread.sleep(100)
+            }
+            val current = requireNotNull(review) { "Cold source did not regain verified archive bytes" }
+            val result = LocalRarDownloadsExtraction.extractAutomatically(context, engine, current,
+                current.candidates.single(), context.cacheDir,
+                LocalRarDownloadsExtraction.Worker { _, _, _, _ -> throw AssertionError("Cold receipt replayed decode") }
+            ) { settings.approved(current.infoHash, current.savePath) }
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(key), result)
+            assertEquals(before, journalRoot.toFile().list().orEmpty().toSet())
+            val bytes = requireNotNull(context.contentResolver.openInputStream(output)).use { it.readBytes() }
+            assertEquals(1048, bytes.size)
+            assertEquals(record.expectedSha256,
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
+            Log.i("ChunksArchiveStages", "archive_cold_phase=exact_receipt_reused_no_decode")
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
+                assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                assertEquals(1, context.contentResolver.delete(output, null, null))
+                val exact = requireNotNull(engine.status(added.infoHash))
+                assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
+                assertTrue(fixture.deleteRecursively())
             } catch (cleanup: Throwable) {
                 primary?.addSuppressed(cleanup) ?: throw cleanup
             }
