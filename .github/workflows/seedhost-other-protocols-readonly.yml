@@ -27,7 +27,7 @@ on:
         required: false
         default: ""
       verify_native_bandwidth:
-        description: "Also verify configured bandwidth against Transmission or Deluge"
+        description: "Also verify configured bandwidth (Transmission/Deluge) or effective rates (qBittorrent)"
         type: boolean
         default: false
 
@@ -44,11 +44,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Require a qualified configured-rate endpoint
-        if: inputs.verify_native_bandwidth && inputs.backend == 'QBITTORRENT'
-        run: |
-          echo 'Configured qBittorrent rates lack a qualified narrow read.'
-          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -117,7 +112,9 @@ jobs:
               if line.startswith("CHUNKS_PROTOCOL_LIVE:"):
                   print(line[:180])
           requested = os.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true"
-          marker = "CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend=" + os.environ["CHUNKS_PROTOCOL_LIVE_BACKEND"]
+          backend = os.environ["CHUNKS_PROTOCOL_LIVE_BACKEND"]
+          scope = "effective" if backend == "QBITTORRENT" else "configured"
+          marker = f"CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend={backend} scope={scope}"
           sys.exit(0 if int(sys.argv[1]) == 0 and executed == 1 and failed == 0 and
                    (not requested or lines.count(marker) == 1) else 1)
           PY

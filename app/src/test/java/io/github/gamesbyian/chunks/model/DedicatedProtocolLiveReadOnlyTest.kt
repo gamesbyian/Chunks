@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.DelugeClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import java.net.URI
@@ -88,19 +89,22 @@ class DedicatedProtocolLiveReadOnlyTest {
         assertTrue(rows.all { it.progressPpm == null || it.progressPpm in 0..1_000_000 })
         assertTrue(rows.all { it.downloadBytesPerSecond == null || it.downloadBytesPerSecond >= 0L })
         if (System.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true") {
-            val observed = try {
+            val scope = try {
                 when (kind) {
-                    RemoteBackendKind.TRANSMISSION -> TransmissionClient(config.credentials).nativeBandwidth()
+                    RemoteBackendKind.TRANSMISSION ->
+                        TransmissionClient(config.credentials).authenticatedNativeBandwidth()?.let { "configured" }
                     RemoteBackendKind.DELUGE -> DelugeClient(config.credentials,
-                        requireNotNull(config.delugeDaemonHostId)).nativeBandwidth()
-                    else -> error("Protected configured rates are unavailable for this backend")
+                        requireNotNull(config.delugeDaemonHostId)).nativeBandwidth()?.let { "configured" }
+                    RemoteBackendKind.QBITTORRENT ->
+                        QBittorrentClient(config.credentials).effectiveBandwidth()?.let { "effective" }
+                    RemoteBackendKind.RTORRENT -> error("rTorrent has a separate protected workflow")
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) {
                 throw AssertionError("CHUNKS_PROTOCOL_LIVE: native-bandwidth request failed")
             }
-            check(observed != null) { "CHUNKS_PROTOCOL_LIVE: native-bandwidth unavailable" }
-            println("CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend=" + kind.name)
+            check(scope != null) { "CHUNKS_PROTOCOL_LIVE: native-bandwidth unavailable" }
+            println("CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend=${kind.name} scope=$scope")
         }
         val elapsed = (System.nanoTime() - start) / 1_000_000L
         println("CHUNKS_PROTOCOL_LIVE: accepted backend=" + kind.name +
