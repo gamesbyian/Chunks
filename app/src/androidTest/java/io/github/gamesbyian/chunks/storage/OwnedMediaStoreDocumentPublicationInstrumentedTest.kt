@@ -187,11 +187,14 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
     @Test fun cancellationAfterJournaledRowPreservesAmbiguousPendingObjectForReview() {
         val root = OwnedMediaStorePublicationJournal.journalRoot(context)
         val before = root.toFile().list().orEmpty().toSet()
-        var count = 0
         try {
             OwnedMediaStoreDocumentPublication.publish(context,
                 "cancelled-journal-test.txt", "text/plain", byteArrayOf(1, 2, 3),
-                cancelled = { ++count >= 2 })
+                cancelled = {
+                    val name = (root.toFile().list().orEmpty().toSet() - before).singleOrNull()
+                    name != null && publicationEvidence(name.removeSuffix(".log"))?.phase ==
+                        OwnedMediaStorePublicationJournal.Phase.ROW_RECEIVED
+                })
             throw AssertionError("Cancelled pending publication was accepted")
         } catch (_: IOException) { }
         val newFiles = root.toFile().list().orEmpty().toSet() - before
@@ -202,6 +205,66 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
         assertEquals(OwnedMediaStorePublicationJournal.Phase.ROW_RECEIVED, evidence.phase)
         val uri = android.net.Uri.parse(requireNotNull(evidence.rowUri))
         checkUnverifiedPendingRow(id, uri)
+    }
+
+    private fun publicationEvidence(id: String): OwnedMediaStorePublicationJournal.Evidence? {
+        val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
+        if (!java.nio.file.Files.exists(path)) return null
+        return OwnedMediaStorePublicationJournal.parse(id, ExclusiveFsyncJournal.readCompleteLines(path))
+    }
+
+    @Test fun cancellationAtDurableMutationBoundariesNeverSendsTheNextProviderRequest() {
+        fun cancelAt(phase: OwnedMediaStorePublicationJournal.Phase): OwnedMediaStorePublicationJournal.Evidence {
+            val key = UUID.randomUUID().toString().replace("-", "")
+            val bytes = byteArrayOf(7, 19, 2, 57)
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            try {
+                val unexpected = OwnedMediaStoreDocumentPublication.publishVerified(context, "durable-cancellation.txt",
+                    "text/plain", bytes.inputStream(), bytes.size.toLong(), digest, key,
+                    cancelled = { publicationEvidence(key)?.phase == phase })
+                val failure = AssertionError("Cancelled publication reached the provider at $phase")
+                deleteExactRow(failure, unexpected.uri)
+                throw failure
+            } catch (_: IOException) { }
+            return requireNotNull(publicationEvidence(key))
+        }
+        val beforeInsert = cancelAt(OwnedMediaStorePublicationJournal.Phase.INTENT)
+        assertEquals(OwnedMediaStorePublicationJournal.Phase.INTENT, beforeInsert.phase)
+        assertEquals(null, beforeInsert.rowUri)
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+        val arguments = arrayOf(beforeInsert.requestedName)
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val rows = if (Build.VERSION.SDK_INT == 29) {
+            resolver.query(MediaStore.setIncludePending(collection), projection, selection, arguments, null)
+        } else {
+            val query = android.os.Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arguments)
+            }
+            resolver.query(collection, projection, query, null)
+        }
+        requireNotNull(rows).use { assertEquals("No provider row for the exact create intent", 0, it.count) }
+
+        val beforePublish = cancelAt(OwnedMediaStorePublicationJournal.Phase.PUBLISH_REQUESTED)
+        val uri = android.net.Uri.parse(requireNotNull(beforePublish.rowUri))
+        var primary: Throwable? = null
+        try {
+            assertEquals(OwnedMediaStorePublicationJournal.Phase.PUBLISH_REQUESTED, beforePublish.phase)
+            assertTrue("The verified bytes must still be pending", rowState(uri).contains("isPending=1"))
+            assertArrayEquals(byteArrayOf(7, 19, 2, 57), requireNotNull(resolver.openInputStream(uri)).use {
+                it.readBytes()
+            })
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION,
+                OwnedMediaStorePublicationJournal.assess(context, beforePublish.operationId).verdict)
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            deleteExactRow(primary, uri)
+        }
     }
 
     @Test fun sameLengthWrongStreamStaysPendingAndUnverified() {
