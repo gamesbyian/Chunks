@@ -91,8 +91,7 @@ void spin_until_kernel_cpu_limit(int signal_fd) {
 
 // Disposable control. The ceiling bounds virtual address space, including
 // existing mappings. Keep a small allowance for the positive allocation.
-bool arm_address_space_limit() {
-    constexpr rlim_t allowance = 16u * 1024u * 1024u;
+bool arm_address_space_limit(rlim_t allowance = 16u * 1024u * 1024u) {
     const long page = sysconf(_SC_PAGESIZE);
     const int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
@@ -484,6 +483,7 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
 }
 }
 
+#ifndef CHUNKS_APP_RAR_WORKER
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
@@ -509,10 +509,10 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
     return env->NewStringUTF(manifest.c_str());
 }
 
+#endif
+
 // Separate generic Binder request. No test fixture kind or expected decoded size.
-extern "C" JNIEXPORT jstring JNICALL
-Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericStage(
-    JNIEnv *env, jclass, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
     if (!fds || budget <= 0) return nullptr;
     const auto count = env->GetArrayLength(fds);
     if (count < 2 || count > 32) return nullptr;
@@ -528,10 +528,38 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericSt
     } catch (...) { return nullptr; }
 }
 
+#ifdef CHUNKS_APP_RAR_WORKER
+static bool armWorkerLimits() {
+    struct rlimit cpu{}, observed{};
+    timespec used{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0 ||
+        getrlimit(RLIMIT_CPU, &cpu) != 0 || used.tv_sec < 0 || used.tv_sec > 60)
+        return false;
+    const rlim_t soft = static_cast<rlim_t>(used.tv_sec) + 12;
+    const struct rlimit limit{soft, soft + 1};
+    return limit.rlim_cur <= cpu.rlim_cur && limit.rlim_max <= cpu.rlim_max &&
+        setrlimit(RLIMIT_CPU, &limit) == 0 && getrlimit(RLIMIT_CPU, &observed) == 0 &&
+        observed.rlim_cur == limit.rlim_cur && observed.rlim_max == limit.rlim_max &&
+        arm_address_space_limit(192u * 1024u * 1024u);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage(
+    JNIEnv *env, jobject, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+    if (!armWorkerLimits()) return nullptr;
+    return decodeGenericJni(env, legacy, budget, fds, outputFd);
+}
+#else
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericStage(
+    JNIEnv *env, jclass, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+    return decodeGenericJni(env, legacy, budget, fds, outputFd);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_gamesbyian_chunks_external_IsolatedArchiveDecoderTestService_decodeStage(
-    JNIEnv *env, jclass type, jint budget, jintArray fds, jint outputFd) {
-    return Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeGenericStage(
-        env, type, JNI_FALSE, budget, fds, outputFd);
+    JNIEnv *env, jclass, jint budget, jintArray fds, jint outputFd) {
+    return decodeGenericJni(env, JNI_FALSE, budget, fds, outputFd);
 }
+#endif
 #endif

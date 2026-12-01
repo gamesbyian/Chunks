@@ -56,10 +56,15 @@ internal fun verifyOwnedArchivePublication(
 ) {
     var calls = 0
     var decoderFailure: Throwable? = null
+    val appWorker = if (InstrumentationRegistry.getArguments().getString("chunksArchiveAppWorker") == "true")
+        LocalRarAndroidWorker(context) { false } else null
     val worker = LocalRarDownloadsExtraction.Worker { legacy, input, output, budget ->
         check(!legacy)
         calls++
-        runCatching { decodeInIsolatedTestProcess(context, input, output, budget.toInt()) }
+        runCatching {
+            if (appWorker != null) appWorker.decodeAndRetire(legacy, input, output, budget)
+            else decodeInIsolatedTestProcess(context, input, output, budget.toInt())
+        }
             .onFailure { decoderFailure = it }.getOrNull()
     }
     fun extract(approved: Boolean) =

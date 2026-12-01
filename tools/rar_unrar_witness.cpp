@@ -348,7 +348,7 @@ int main(int argc, char **argv) {
     if (withManifest) std::fputs(manifest.c_str(), stderr);
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() ? 0 : 4;
 }
-#else
+#elif !defined(CHUNKS_APP_RAR_WORKER)
 // Only the separately packaged synthetic witness calls this; no shipping
 // native API or production privileges. Do not change process-wide rlimits.
 extern "C" JNIEXPORT jbyteArray JNICALL
