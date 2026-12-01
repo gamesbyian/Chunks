@@ -103,10 +103,12 @@ android {
     }
     // Test helpers shared by Robolectric JVM tests and installed instrumentation
     // (e.g. LazyComposeActions), so the same interaction contract is tested once on the JVM.
-    sourceSets.getByName("debug") {
-        providers.gradleProperty("chunksArchiveWorkerOverlay").orNull?.let { overlay ->
-            jniLibs.srcDir(file(overlay).resolve("lib"))
-            assets.srcDir(file(overlay).resolve("assets"))
+    providers.gradleProperty("chunksArchiveWorkerOverlay").orNull?.let { overlay ->
+        for (variant in listOf("debug", "qaMinified")) {
+            sourceSets.getByName(variant) {
+                jniLibs.srcDir(file(overlay).resolve("lib"))
+                assets.srcDir(file(overlay).resolve("assets"))
+            }
         }
     }
     sourceSets.getByName("test") { kotlin.srcDir("src/sharedTest/java") }
