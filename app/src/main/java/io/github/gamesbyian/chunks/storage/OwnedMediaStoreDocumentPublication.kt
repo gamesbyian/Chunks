@@ -157,17 +157,20 @@ internal object OwnedMediaStoreDocumentPublication {
     ): Receipt {
         require(bytes.size <= MAX_BYTES) { "Oversized standalone export" }
         return publishVerified(context, requestedName, mime, bytes.inputStream(), bytes.size.toLong(),
-            shaHex(bytes), cancelled)
+            shaHex(bytes), cancelled = cancelled)
     }
 
     /**
      * Publish exactly the upstream-verified size and digest to one new owned row.
      * The caller keeps the input open and grants publication before invoking this operation.
      * Refusals after insertion leave the exact journal and pending row for read-only recovery.
+     * An exact operation ID, when provided by a scoped owner, admits one journal and one
+     * possible create across retries and process restarts.
      */
     fun publishVerified(
         context: Context, requestedName: String, mime: String, input: InputStream,
-        expectedSize: Long, expectedSha256: String, cancelled: () -> Boolean = { false }
+        expectedSize: Long, expectedSha256: String, exactOperationId: String? = null,
+        cancelled: () -> Boolean = { false }
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(safeName.matches(requestedName) &&
@@ -191,7 +194,7 @@ internal object OwnedMediaStoreDocumentPublication {
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val operation = OwnedMediaStorePublicationJournal.begin(context, unique, mime,
-            expectedSize, expectedSha256)
+            expectedSize, expectedSha256, exactOperationId)
         return operation.use { journal ->
             val resolver = context.contentResolver
             // Never call insert without a durably fsynced, exclusive intent.
