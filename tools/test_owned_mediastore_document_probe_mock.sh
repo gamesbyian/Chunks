@@ -30,6 +30,18 @@ case "$1" in
           *) exit 72 ;;
         esac
         ;;
+      dumpsys)
+        [[ "$2" == package && "$3" == io.github.gamesbyian.chunks ]] || exit 79
+        if [[ "${MOCK_WRONG_VERSION:-0}" == 1 ]]; then
+          echo '    versionName=0.1.0-dev'
+        else
+          printf '    versionName=0.1.0-dev+%s\n' "${MOCK_SOURCE_SHA:0:12}"
+        fi
+        ;;
+      pm)
+        [[ "$2" == path && "$3" == io.github.gamesbyian.chunks ]] || exit 79
+        echo 'package:/disposable/base.apk'
+        ;;
       am)
         [[ "$2" == instrument ]] || exit 73
         echo instrument >> "$MOCK_EVENTS"
@@ -82,17 +94,31 @@ case "$1" in
     [[ "${MOCK_INSTALL_FAIL:-0}" != 1 ]] || exit 76
     echo Success
     ;;
+  pull)
+    [[ "${ANDROID_SERIAL:-}" == emulator-5554 && "$2" == /disposable/base.apk ]] || exit 78
+    if [[ "${MOCK_DIFFERENT_APK:-0}" == 1 ]]; then
+      printf 'wrong APK' > "$3"
+    else
+      cp app/build/outputs/apk/debug/app-debug.apk "$3"
+    fi
+    ;;
   *) exit 77 ;;
 esac
 ADB_MOCK
 chmod +x "$temp/bin/adb"
 export PATH="$temp/bin:$PATH" MOCK_EVENTS="$temp/events"
+MOCK_SOURCE_SHA="$(git -C "$root/.." rev-parse HEAD)"
+export MOCK_SOURCE_SHA GITHUB_SHA="$MOCK_SOURCE_SHA"
+cd "$temp"
+mkdir -p app/build/outputs/apk/{debug,androidTest/debug}
+printf 'fixture APK' > app/build/outputs/apk/debug/app-debug.apk
 bash -n "$root/owned_mediastore_document_probe.sh"
 bash -n "$root/test_owned_mediastore_document_probe_mock.sh"
 reset() { : > "$MOCK_EVENTS"; }
 good() {
   bash "$root/owned_mediastore_document_probe.sh" 29 > "$temp/accepted" 2>&1
   grep -Fq 'CHUNKS_OWNED_MEDIASTORE_DOCUMENTS=PASS api=29' "$temp/accepted"
+  grep -Fq 'CHUNKS_INSTALLED_APK: matched size_bytes=11 sha256=' "$temp/accepted"
   [[ "$(grep -Fc install "$MOCK_EVENTS")" == 2 ]]
   [[ "$(grep -Fc instrument "$MOCK_EVENTS")" == 1 ]]
 }
@@ -113,7 +139,7 @@ done
 reset; bad env ANDROID_SERIAL=unknown
 [[ ! -s "$MOCK_EVENTS" ]]
 reset; good
-for item in MOCK_INSTALL_FAIL MOCK_INSTRUMENT_FAIL MOCK_MISSING_CASE MOCK_DUPLICATE_CASE MOCK_MISSING_FIFO MOCK_DUPLICATE_FIFO MOCK_MISSING_BATCH MOCK_DUPLICATE_BATCH MOCK_OLD_COUNT MOCK_DUPLICATE_OK MOCK_SKIP MOCK_TEST_FAILURE MOCK_MISSING_FINAL; do
+for item in MOCK_INSTALL_FAIL MOCK_WRONG_VERSION MOCK_DIFFERENT_APK MOCK_INSTRUMENT_FAIL MOCK_MISSING_CASE MOCK_DUPLICATE_CASE MOCK_MISSING_FIFO MOCK_DUPLICATE_FIFO MOCK_MISSING_BATCH MOCK_DUPLICATE_BATCH MOCK_OLD_COUNT MOCK_DUPLICATE_OK MOCK_SKIP MOCK_TEST_FAILURE MOCK_MISSING_FINAL; do
   reset; bad env "$item=1"
 done
 echo 'CHUNKS_OWNED_DOCS_MOCK: unique physical target, negative receipts and positive emulator acceptance checked'
