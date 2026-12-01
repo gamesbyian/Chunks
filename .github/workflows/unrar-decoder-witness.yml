@@ -300,5 +300,7 @@ jobs:
             unrar-android-receipt.txt
             unrar-app-stages.raw
             unrar-app-stages.xml
+            unrar-app-cold.raw
+            unrar-app-cold.xml
           retention-days: 14
           if-no-files-found: warn

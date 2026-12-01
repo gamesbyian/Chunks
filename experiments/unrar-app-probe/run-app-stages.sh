@@ -23,25 +23,41 @@ pm_path="$(adb shell pm path "$pkg")"
 device_path="$(sed -n 's/^package://p' <<<"$pm_path" | tr -d '\r')"
 timeout 45s bash tools/verify_installed_apk_bytes.sh "$app" "$device_path" "$scratch/installed.apk"
 adb logcat -c
-set +e
-timeout 180s adb shell am instrument -w -r \
-  -e class 'io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt' \
+case_name='io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt'
+recovery_id="$(od -An -N8 -tx1 /dev/urandom | tr -d '[:space:]')"
+[[ "$recovery_id" =~ ^[0-9a-f]{16}$ ]]
+run_stage() {
+  local evidence="$1"
+  shift
+  set +e
+  timeout 180s adb shell am instrument -w -r -e class "$case_name" "$@" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee "$evidence.raw"
+  local statuses=("${PIPESTATUS[@]}")
+  set -e
+  for result in "${statuses[@]}"; do
+    if (( result != 0 )); then return "$result"; fi
+  done
+  python3 tools/parse_instrumentation_stream.py --raw "$evidence.raw" --junit "$evidence.xml"
+  grep -Fx 'OK (1 test)' "$evidence.raw"
+}
+run_stage unrar-app-stages \
   -e chunksArchiveDecode true \
   -e chunksArchivePublish true \
   -e chunksArchiveAppWorker true \
   -e chunksArchiveAutomatic true \
   -e chunksArchiveControls true \
-  "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee unrar-app-stages.raw
-statuses=("${PIPESTATUS[@]}")
-set -e
-for result in "${statuses[@]}"; do
-  if (( result != 0 )); then exit "$result"; fi
-done
-python3 tools/parse_instrumentation_stream.py --raw unrar-app-stages.raw --junit unrar-app-stages.xml
-grep -Fx 'OK (1 test)' unrar-app-stages.raw
+  -e chunksArchiveRecoveryId "$recovery_id"
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"
 grep -F 'automatic=both_modes_verified off_combinations_refused=true' <<<"$markers"
 grep -F 'automatic_options=defaults_and_persistence_verified' <<<"$markers"
+grep -F 'archive_cold_phase=retained_exact_fixture' <<<"$markers"
+adb shell am force-stop "$pkg"
+adb logcat -c
+run_stage unrar-app-cold \
+  -e chunksArchiveRecoveryId "$recovery_id" \
+  -e chunksArchiveRecoveryPhase recover
+markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+grep -F 'archive_cold_phase=exact_receipt_reused_no_decode' <<<"$markers"
