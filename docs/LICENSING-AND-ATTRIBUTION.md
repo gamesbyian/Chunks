@@ -38,6 +38,10 @@ Maintain one machine-readable manifest plus a human-readable Credits / Third-par
 
 Reference-only inspiration and official protocol specifications should be credited in technical docs without incorrectly labeling them included source-code dependencies. Chunks-original elements can be released without demanding personal attribution, but preserve real third-party notices.
 
+### Optional UnRAR decoding worker
+
+The decoder source is pinned to [UnRAR 7.3.2 at `cacdcb8`](https://github.com/pmachapman/unrar/tree/cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41). Alexander Roshal’s [portable UnRAR terms](https://github.com/pmachapman/unrar/blob/cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41/license.txt) permit archive handling and packaging the utility with other software, and restrict reuse for developing a RAR-compatible archiver or recreating its compression algorithm. Chunks uses the source for decoding only. The build inserts the pinned license paragraph into the patched `file.cpp`, replaces the selected pathname open with the pre-open descriptor boundary, and puts the full pinned notice into the APK alongside the two supported native ABIs. Test probe libraries stay in disposable test packages. The unsigned release qualification route checks APK packaging and the exact JNI method under R8. Broader source/binary provenance, owner distribution choices and signed release acceptance remain in #10.
+
 ## Contributor and release policy
 
 1. Contributors must have the right to submit their changes and knowingly agree to the applicable permissive/public-domain or project component license. Do not assume contributors waive their own rights merely because the owner wishes to. Keep accurate Git history and any legally mandated notices. No compulsory copyright transfer to the owner.

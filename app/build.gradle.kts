@@ -104,7 +104,12 @@ android {
     // Test helpers shared by Robolectric JVM tests and installed instrumentation
     // (e.g. LazyComposeActions), so the same interaction contract is tested once on the JVM.
     providers.gradleProperty("chunksArchiveWorkerOverlay").orNull?.let { overlay ->
-        for (variant in listOf("debug", "qaMinified")) {
+        val qualifyUnsigned = providers.gradleProperty("chunks.archiveReleaseQualification").orNull == "true"
+        require(!qualifyUnsigned || !releaseSigningAvailable) {
+            "Archive release qualification requires an unsigned release build"
+        }
+        val variants = if (qualifyUnsigned) listOf("debug", "qaMinified", "release") else listOf("debug", "qaMinified")
+        for (variant in variants) {
             sourceSets.getByName(variant) {
                 jniLibs.srcDir(file(overlay).resolve("lib"))
                 assets.srcDir(file(overlay).resolve("assets"))
