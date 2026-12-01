@@ -230,6 +230,41 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
         checkUnverifiedPendingRow(id, uri)
     }
 
+    @Test fun exactPublicationIntentDoesNotReplayACompletedCreate() {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val source = byteArrayOf(7, 2, 11, 0)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(source)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val first = source.inputStream().use {
+            OwnedMediaStoreDocumentPublication.publishVerified(context, "exact-once.bin",
+                "application/octet-stream", it, source.size.toLong(), digest, exactOperationId = id)
+        }
+        var primary: Throwable? = null
+        try {
+            val root = OwnedMediaStorePublicationJournal.journalRoot(context)
+            val journals = root.toFile().list().orEmpty().toSet()
+            assertEquals(id, first.operationId)
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                OwnedMediaStorePublicationJournal.assess(context, id).verdict)
+            val refusedStream = object : java.io.InputStream() {
+                override fun read(): Int = throw AssertionError("Duplicate publication read the source")
+            }
+            try {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, "exact-once.bin",
+                    "application/octet-stream", refusedStream, source.size.toLong(), digest,
+                    exactOperationId = id)
+                throw AssertionError("An existing exact intent was replayed")
+            } catch (_: PublicationAlreadyRecorded) { }
+            assertEquals(journals, root.toFile().list().orEmpty().toSet())
+            assertArrayEquals(source, requireNotNull(resolver.openInputStream(first.uri)).use { it.readBytes() })
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            deleteExactRow(primary, first.uri)
+        }
+    }
+
     private fun checkUnverifiedPendingRow(id: String, uri: android.net.Uri) {
         var primary: Throwable? = null
         try {

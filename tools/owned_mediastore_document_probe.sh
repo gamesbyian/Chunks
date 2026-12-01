@@ -72,8 +72,8 @@ cat "$out"
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (21 tests)' "$out" || true)" == 1 ]] || {
-  echo 'CHUNKS_OWNED_DOCS: exact twenty-one tests not confirmed' >&2
+[[ "$(grep -Fxc 'OK (22 tests)' "$out" || true)" == 1 ]] || {
+  echo 'CHUNKS_OWNED_DOCS: exact twenty-two tests not confirmed' >&2
   exit 1
 }
 if [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$out" || true)" != 1 ]] ||
@@ -88,6 +88,7 @@ for case_name in \
   durableExclusiveJournalConfirmsOnlyAnUnchangedExactPublishedRow \
   cancellationAfterJournaledRowPreservesAmbiguousPendingObjectForReview \
   sameLengthWrongStreamStaysPendingAndUnverified \
+  exactPublicationIntentDoesNotReplayACompletedCreate \
   independentlyVerifiedPendingRowIsNotConfusedWithPublishedAndTamperingIsRefused \
   userApprovedSingleMemberCreatesDistinctVerifiedDownloadAndKeepsBothSources \
   traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary \

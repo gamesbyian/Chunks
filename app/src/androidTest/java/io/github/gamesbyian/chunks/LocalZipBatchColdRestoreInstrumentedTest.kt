@@ -14,7 +14,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
+import io.github.gamesbyian.chunks.storage.PublicationAlreadyRecorded
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -47,6 +50,9 @@ class LocalZipBatchColdRestoreInstrumentedTest {
     private val runId get() = InstrumentationRegistry.getArguments().getString("chunksBatchRunId").orEmpty()
     private val fixture get() = File(context.filesDir, "chunks-batch-cold-restore-test-$runId")
     private val marker get() = File(fixture, "receipt.properties")
+    private val exactOperationId get() = runId + runId
+    private val exactName get() = "exactcold$runId.bin"
+    private val exactSource get() = ("exact cold publication " + runId).toByteArray()
 
     private fun phase(value: String) {
         assumeTrue("Only guarded batch-cold process harness may run",
@@ -146,6 +152,14 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         assertEquals("Current batch must add exactly one durable partial warning",
             priorStoppedBatches + 1, stoppedWarningCount())
 
+        val exactBytes = exactSource
+        val exact = exactBytes.inputStream().use {
+            OwnedMediaStoreDocumentPublication.publishVerified(context, exactName, "application/octet-stream",
+                it, exactBytes.size.toLong(), sha(exactBytes), exactOperationId = exactOperationId)
+        }
+        assertEquals(exactOperationId, exact.operationId)
+        assertArrayEquals(exactBytes, read(exact.uri))
+
         Properties().apply {
             setProperty("expectedStoppedWarnings", (priorStoppedBatches + 1).toString())
             setProperty("prefix", prefix)
@@ -154,6 +168,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             setProperty("published", row.uri.toString())
             setProperty("payloadSha", sha(expected))
             setProperty("sourceSha", sha(sourceBytes))
+            setProperty("exactPublished", exact.uri.toString())
         }.also { receipt ->
             FileOutputStream(marker).use { stream ->
                 receipt.store(stream, "Disposable ZIP batch cold-process receipt")
@@ -161,7 +176,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             }
         }
         android.util.Log.i("ChunksBatchCold",
-            "CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true")
+            "CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true")
         // Do not delete or clear the app. The harness force-stops this process.
     }
 
@@ -198,12 +213,28 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             secondBefore, exactOutputs(secondPrefix))
         assertEquals(receipt.getProperty("payloadSha"), sha(read(published)))
         assertEquals(receipt.getProperty("sourceSha"), sha(read(source)))
+        val exactPublished = Uri.parse(requireNotNull(receipt.getProperty("exactPublished")))
+        val exactPrefix = exactName.substringBeforeLast('.')
+        val exactBytes = exactSource
+        assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+            OwnedMediaStorePublicationJournal.assess(context, exactOperationId).verdict)
+        assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
+        try {
+            exactBytes.inputStream().use {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, exactName, "application/octet-stream",
+                    it, exactBytes.size.toLong(), sha(exactBytes), exactOperationId = exactOperationId)
+            }
+            fail("Cold publication replay created another row for this exact intent")
+        } catch (_: PublicationAlreadyRecorded) { }
+        assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
+        assertArrayEquals(exactBytes, read(exactPublished))
         android.util.Log.i("ChunksBatchCold",
-            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true")
+            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true")
         // Cleanup ONLY exact returned test-owned provider row IDs. Production
         // recovery has no mutation or cleanup path whatsoever.
         assertEquals(1, resolver.delete(published, null, null))
         assertEquals(1, resolver.delete(source, null, null))
+        assertEquals(1, resolver.delete(exactPublished, null, null))
         // Leave private receipt/journal on the ephemeral emulator for audit.
     }
 }
