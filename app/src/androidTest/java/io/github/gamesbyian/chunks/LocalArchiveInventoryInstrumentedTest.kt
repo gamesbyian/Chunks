@@ -179,8 +179,9 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertTrue(closingLend.none { it.valid() })
                 assertNull(staged.withReadOnlyVolumes { error("closed stage") })
             }
+            val automatic = InstrumentationRegistry.getArguments().getString("chunksArchiveAutomatic") == "true"
             if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
-                verifyOwnedArchivePublication(context, staging, engine, review, group)
+                verifyOwnedArchivePublication(context, staging, engine, review, group, automatic = automatic)
             }
             val altered = archives.getValue(names.first()).clone().apply {
                 this[100] = (this[100].toInt() xor 0x40).toByte()
@@ -213,9 +214,39 @@ class LocalArchiveInventoryInstrumentedTest {
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveAppWorker") == "true") {
                 Log.i("ChunksArchiveStages", "app_worker=published_with_independent_death")
             }
+            if (automatic) {
+                verifyWholeTorrentAutomaticExtraction(torrent, root, staging)
+                Log.i("ChunksArchiveStages", "automatic=both_modes_verified off_combinations_refused=true")
+            }
         } finally {
             engine.close()
             root.deleteRecursively()
+        }
+    }
+
+    private fun verifyWholeTorrentAutomaticExtraction(torrent: ByteArray, completeRoot: File, stage: File) {
+        val complete = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            complete.start()
+            val hash = (complete.addStoppedChecked(torrent, completeRoot) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(complete.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (System.nanoTime() < deadline) {
+                val status = complete.status(hash)
+                if (status?.stopped == true && !status.stopsAfterCheck &&
+                    status.state != LocalTransferState.CHECKING && status.progressPpm == 1_000_000) {
+                    val review = LocalArchiveInventory.review(complete, hash)
+                    if (review?.allFilesVerified == true && review.torrentProgressPpm == 1_000_000) {
+                        verifyOwnedArchivePublication(context, stage, complete, review, review.candidates.single(),
+                            automatic = true, wholeTorrent = true)
+                        return
+                    }
+                }
+                Thread.sleep(100)
+            }
+            error("Whole-torrent verification did not complete")
+        } finally {
+            complete.close()
         }
     }
 

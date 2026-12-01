@@ -52,7 +52,8 @@ internal fun verifyIsolatedArchiveDecode(
 
 internal fun verifyOwnedArchivePublication(
     context: Context, privateCache: File, engine: LocalTorrentEngine,
-    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate
+    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate,
+    automatic: Boolean = false, wholeTorrent: Boolean = false
 ) {
     var calls = 0
     var decoderFailure: Throwable? = null
@@ -67,33 +68,54 @@ internal fun verifyOwnedArchivePublication(
         }
             .onFailure { decoderFailure = it }.getOrNull()
     }
-    fun extract(approved: Boolean) =
-        LocalRarDownloadsExtraction.extract(context, engine, review, candidate, privateCache, worker) { approved }
-
-    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, extract(false))
-    assertEquals(0, calls)
-    val outcome = extract(true)
-    decoderFailure?.let { throw it }
-    val published = requireNotNull(outcome as? LocalRarDownloadsExtraction.Outcome.Published) {
-        "Owned archive transaction did not publish"
-    }.receipt
-    var primary: Throwable? = null
-    try {
-        assertEquals(1, calls)
-        assertEquals(FIXTURE_DIGEST, published.sha256)
-        assertArrayEquals(originalArchivePlaintext(),
-            requireNotNull(context.contentResolver.openInputStream(published.uri)).use { it.readBytes() })
-        assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(published.operationId), extract(true))
-        assertEquals("A duplicate must not call the decoder", 1, calls)
-    } catch (failure: Throwable) {
-        primary = failure
-        throw failure
-    } finally {
-        try {
-            assertEquals(1, context.contentResolver.delete(published.uri, null, null))
-        } catch (cleanup: Throwable) {
-            primary?.addSuppressed(cleanup) ?: throw cleanup
+    fun extract(approved: Boolean) = if (automatic)
+        LocalRarDownloadsExtraction.extractAutomatically(context, engine, review, candidate, privateCache, worker) {
+            approved
         }
+    else LocalRarDownloadsExtraction.extract(context, engine, review, candidate, privateCache, worker) { approved }
+
+    val settings = LocalArchiveAutomaticSettings(context)
+    val initial = settings.read()
+    try {
+        if (automatic) {
+            assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
+            val blocked = listOf(LocalArchiveAutomaticSettings.Values(false, false),
+                LocalArchiveAutomaticSettings.Values(false, true)) +
+                if (wholeTorrent) emptyList() else listOf(LocalArchiveAutomaticSettings.Values(true, false))
+            for (values in blocked) {
+                assertTrue(settings.save(values))
+                assertEquals(values, LocalArchiveAutomaticSettings(context).read())
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, extract(true))
+            }
+            assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(true, early = !wholeTorrent)))
+        }
+        assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, extract(false))
+        assertEquals(0, calls)
+        val outcome = extract(true)
+        decoderFailure?.let { throw it }
+        val published = requireNotNull(outcome as? LocalRarDownloadsExtraction.Outcome.Published) {
+            "Owned archive transaction did not publish"
+        }.receipt
+        var primary: Throwable? = null
+        try {
+            assertEquals(1, calls)
+            assertEquals(FIXTURE_DIGEST, published.sha256)
+            assertArrayEquals(originalArchivePlaintext(),
+                requireNotNull(context.contentResolver.openInputStream(published.uri)).use { it.readBytes() })
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(published.operationId), extract(true))
+            assertEquals("A duplicate must not call the decoder", 1, calls)
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                assertEquals(1, context.contentResolver.delete(published.uri, null, null))
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    } finally {
+        if (automatic) assertTrue(settings.save(initial))
     }
 }
 
