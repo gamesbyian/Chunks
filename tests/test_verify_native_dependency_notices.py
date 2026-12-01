@@ -52,6 +52,8 @@ class NativeDependencyNoticesTest(unittest.TestCase):
                 ({RAR_NOTICE: notice, next(iter(workers)): b"one ABI"}, False, None),
                 ({**full, RAR_NOTICE: b"wrong notice"}, False, None),
                 ({**full, next(iter(workers)): b""}, False, None),
+                ({"libchunks_rar_worker.so": b"misplaced"}, False, None),
+                ({**full, "lib/armeabi-v7a/libchunks_rar_worker.so": b"unexpected ABI"}, False, None),
                 ({**full, "lib/arm64-v8a/libchunks_unrar_fd_probe.so": b"test-only"}, True, None),
             )
             for index, (extras, require, expected) in enumerate(cases):
