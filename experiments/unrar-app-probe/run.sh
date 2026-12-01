@@ -76,6 +76,23 @@ for marker in CHUNKS_UNRAR_COMPRESSED4_OUTPUT CHUNKS_UNRAR_COMPRESSED4_LEGACY_OU
   grep -Fx "$marker: budget refused partial_bytes=95872 source_bytes=verified" "$tmp/result.txt"
   grep -Fx "$marker: readback_corrupt readback_refused after_worker_success=true manifest_reread=refused source_bytes=verified" "$tmp/result.txt"
 done
+# Generic Binder path must independently execute all existing staged cases,
+# including spare-budget positive, exact-budget repeat and readback corruption.
+for marker in CHUNKS_GENERIC_CHUNKS_UNRAR_OUTPUT CHUNKS_GENERIC_CHUNKS_UNRAR_COMPRESSED4_OUTPUT CHUNKS_GENERIC_CHUNKS_UNRAR_COMPRESSED4_LEGACY_OUTPUT; do
+  if [[ "$marker" == CHUNKS_GENERIC_CHUNKS_UNRAR_OUTPUT ]]; then
+    bytes=207050; rows=2; partial=205000; controls="corrupt named read_write"
+  else
+    bytes=115328; rows=9; partial=95872; controls="corrupt named read_write missing_last reversed mixed special"
+  fi
+  for label in positive repeat; do
+    grep -Fx "$marker: $label member_digests=verified bytes=$bytes manifest_rows=$rows manifest_reread=verified source_bytes=verified" "$tmp/result.txt"
+  done
+  for label in $controls; do
+    grep -Fx "$marker: $label refused source_bytes=verified" "$tmp/result.txt"
+  done
+  grep -Fx "$marker: budget refused partial_bytes=$partial source_bytes=verified" "$tmp/result.txt"
+  grep -Fx "$marker: readback_corrupt readback_refused after_worker_success=true manifest_reread=refused source_bytes=verified" "$tmp/result.txt"
+done
 grep -E 'CHUNKS_UNRAR_JNI: PASS app_uid=[1-9][0-9]{4,}' "$tmp/result.txt"
 grep -E '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$tmp/result.txt"
 if grep -E 'CHUNKS_UNRAR_JNI: FAIL|INSTRUMENTATION_FAILED|Process crashed' "$tmp/result.txt"; then exit 1; fi

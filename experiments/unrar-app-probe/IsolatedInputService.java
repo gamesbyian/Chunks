@@ -27,6 +27,7 @@ public final class IsolatedInputService extends Service {
     static final long STALL_RESIDENT_GROWTH_KIB = 32 * 1024;
     private static native byte[] decodeRoster(int kind, int budget, int[] fds, int ready, int release, int mode);
     private static native String decodeStage(int kind, int budget, int[] fds, int outputFd);
+    private static native String decodeGenericStage(boolean legacy, int budget, int[] fds, int outputFd);
     private final WorkerDeadline watchdog = new WorkerDeadline();
     static final int MAX_BYTES = 1024 * 1024;
     // Linux fcntl seal commands and all four basic seals, not Android API fields.
@@ -195,7 +196,7 @@ public final class IsolatedInputService extends Service {
     // The same isolated process, but a distinct path-free synthetic request.
     // Serialize native access because the experimental roster is process-local.
     private boolean decode(Parcel data, Parcel reply, boolean toStage) {
-        ParcelFileDescriptor[] pins = new ParcelFileDescriptor[3];
+        ParcelFileDescriptor[] pins = new ParcelFileDescriptor[32];
         ParcelFileDescriptor ready = null, release = null, stage = null;
         long attempt = 0;
         boolean admitted = false;
@@ -204,14 +205,24 @@ public final class IsolatedInputService extends Service {
             attempt = data.readLong();
             int mode = data.readInt();
             int kind = data.readInt(), budget = data.readInt(), count = data.readInt();
+            boolean generic = kind == 6 || kind == 7;
             int expectedBytes = kind == 0 ? 1048 : kind >= 4 ? 115328 : 207050;
-            if ((toStage && (kind < 3 || mode != 0)) || (!toStage && kind >= 4))
-                throw new IOException("stage fixture");
-            if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
-                kind < 0 || kind > 5 || count != (kind == 0 ? 2 : 3) ||
-                (budget != expectedBytes && budget != expectedBytes - 1))
-                throw new IOException("request");
-            admitted = watchdog.begin(attempt, mode == STALL_FOR_TIMEOUT ? STALL_TIMEOUT_MS : DECODE_TIMEOUT_MS);
+            if (generic) {
+                if (!toStage || mode != 0 || count < 2 || count > 32 ||
+                    budget <= 0 || budget > 16 * 1024 * 1024)
+                    throw new IOException("generic request");
+            } else {
+                if ((toStage && (kind < 3 || mode != 0)) || (!toStage && kind >= 4))
+                    throw new IOException("stage fixture");
+                if (mode < 0 || mode > STALL_FOR_KERNEL_CPU || (mode != 0 && (kind != 0 || budget != 1048)) ||
+                    kind < 0 || kind > 5 || count != (kind == 0 ? 2 : 3) ||
+                    (budget != expectedBytes && budget != expectedBytes - 1))
+                    throw new IOException("request");
+            }
+            // Synthetic kernel CPU test must distinguish kernel death from watchdog death.
+            // The hard CPU limit is unchanged; give the observation its own wall budget.
+            admitted = watchdog.begin(attempt, mode == STALL_FOR_TIMEOUT ? STALL_TIMEOUT_MS :
+                mode == STALL_FOR_KERNEL_CPU ? 30_000 : DECODE_TIMEOUT_MS);
             if (!admitted) {
                 reply.writeException(new IllegalStateException("isolated worker already active or stale request"));
                 return true;
@@ -225,9 +236,9 @@ public final class IsolatedInputService extends Service {
             for (int i = 0; i < count; ++i) {
                 int length = data.readInt();
                 if (length == 0) { fds[i] = -1; continue; }
-                if (length < 0 || length > MAX_BYTES) throw new IOException("length");
+                if (length < 0 || length > (generic ? 128 * MAX_BYTES : MAX_BYTES)) throw new IOException("length");
                 aggregate += length;
-                if (aggregate > 3L * MAX_BYTES) throw new IOException("aggregate");
+                if (aggregate > (generic ? 128L : 3L) * MAX_BYTES) throw new IOException("aggregate");
                 pins[i] = ParcelFileDescriptor.CREATOR.createFromParcel(data);
                 java.io.FileDescriptor fd = pins[i].getFileDescriptor();
                 android.system.StructStat stat = Os.fstat(fd);
@@ -278,10 +289,18 @@ public final class IsolatedInputService extends Service {
             String manifest = null;
             byte[] bytes = null;
             if (toStage) {
-                manifest = decodeStage(kind, budget, fds, stage.getFd());
+                if (generic) {
+                    java.io.FileDescriptor fd = stage.getFileDescriptor();
+                    android.system.StructStat stat = Os.fstat(fd);
+                    int flags = Os.fcntlInt(fd, OsConstants.F_GETFL, 0);
+                    if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0 || stat.st_size != 0 ||
+                        (flags & OsConstants.O_ACCMODE) != OsConstants.O_WRONLY ||
+                        (flags & OsConstants.O_APPEND) != 0) throw new IOException("generic sink");
+                    manifest = decodeGenericStage(kind == 7, budget, fds, stage.getFd());
+                } else manifest = decodeStage(kind, budget, fds, stage.getFd());
                 if (manifest != null) {
                     long size = Os.fstat(stage.getFileDescriptor()).st_size;
-                    if (manifest.isEmpty() || manifest.length() > 4096 || size != expectedBytes || size > budget)
+                    if (manifest.isEmpty() || manifest.length() > 4096 || (!generic && size != expectedBytes) || size < 0 || size > budget)
                         throw new IOException("stage output bound");
                     stageBytes = (int) size;
                 }

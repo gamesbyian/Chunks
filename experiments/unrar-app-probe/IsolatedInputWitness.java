@@ -120,6 +120,7 @@ final class IsolatedInputWitness {
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
             receipt.append("CHUNKS_UNRAR_ISOLATED: PASS\n");
             int pid = decodeCampaign(context, service, receipt);
+            decodeOutputCampaign(context, service, pid, receipt, true);
             byte[][] compressed = {fixture, WitnessInstrumentation.asset(context, 1)};
             for (int mode : new int[]{IsolatedInputService.STALL_FOR_TIMEOUT, IsolatedInputService.STALL_FOR_CANCEL, IsolatedInputService.STALL_FOR_CPU, IsolatedInputService.STALL_FOR_MEMORY,
                     IsolatedInputService.LIMIT_ADDRESS_SPACE, IsolatedInputService.STALL_FOR_KERNEL_CPU}) {
@@ -151,7 +152,7 @@ final class IsolatedInputWitness {
                 if (mode == IsolatedInputService.STALL_FOR_KERNEL_CPU)
                     receipt.append("CHUNKS_UNRAR_WORKER: kernel_sigxcpu=true binder_death_before_wall=true\n");
             }
-            decodeOutputCampaign(context, service, pid, receipt);
+            decodeOutputCampaign(context, service, pid, receipt, false);
             verifySentinel(sentinel, sentinelIdentity, sentinelBefore);
         } finally {
             if (reader != null) Os.close(reader);
@@ -270,7 +271,7 @@ final class IsolatedInputWitness {
     }
 
     private static void decodeOutputCampaign(Context context, IBinder service, int expectedPid,
-                                             StringBuilder receipt) throws Exception {
+                                             StringBuilder receipt, boolean generic) throws Exception {
         for (StageFixture fixture : StageFixture.values()) {
             byte[][] exact = new byte[3][];
             for (int i = 0; i < exact.length; ++i) {
@@ -306,8 +307,8 @@ final class IsolatedInputWitness {
                 default:
                     break;
                 }
-                String outcome = decodeOutputCase(context, service, expectedPid, fixture, control, inputs);
-                receipt.append(fixture.marker).append(": ").append(control.name().toLowerCase(java.util.Locale.ROOT))
+                String outcome = decodeOutputCase(context, service, expectedPid, fixture, control, inputs, generic);
+                receipt.append(generic ? "CHUNKS_GENERIC_" + fixture.marker : fixture.marker).append(": ").append(control.name().toLowerCase(java.util.Locale.ROOT))
                     .append(" ").append(outcome).append(" source_bytes=verified\n");
             }
         }
@@ -351,14 +352,15 @@ final class IsolatedInputWitness {
     }
 
     private static String decodeOutputCase(Context context, IBinder service, int expectedPid,
-                                           StageFixture fixture, StageCase control, byte[][] inputs) throws Exception {
+                                           StageFixture fixture, StageCase control, byte[][] inputs, boolean generic) throws Exception {
         FileDescriptor[] readers = new FileDescriptor[inputs.length];
         ParcelFileDescriptor[] pins = new ParcelFileDescriptor[inputs.length];
         File named = control == StageCase.NAMED ?
             Files.createTempFile(context.getCacheDir().toPath(), "output-canary-", ".bin").toFile() : null;
         FileDescriptor independent = null;
         int expectedSize = fixture.size;
-        int budget = control == StageCase.BUDGET ? expectedSize - 1 : expectedSize;
+        int budget = control == StageCase.BUDGET ? expectedSize - 1 :
+            generic && control == StageCase.POSITIVE ? expectedSize + 1024 : expectedSize;
         boolean invalidSink = control == StageCase.NAMED || control == StageCase.READ_WRITE;
         try {
             openDecodeInputs(context, inputs, readers, pins);
@@ -373,7 +375,9 @@ final class IsolatedInputWitness {
                 try (ParcelFileDescriptor output = ParcelFileDescriptor.dup(writable)) {
                     independent = Os.open("/proc/self/fd/" + output.getFd(),
                         OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
-                    staged = requestStagedOutput(service, expectedPid, fixture.kind, inputs, pins, budget, output, invalidSink);
+                    staged = requestStagedOutput(service, expectedPid,
+                        generic ? (fixture.kind == 5 ? 7 : 6) : fixture.kind,
+                        inputs, pins, budget, output, invalidSink);
                     if (control == StageCase.READBACK_CORRUPT) {
                         require(staged.bytes == expectedSize, "worker output required before corruption");
                         byte[] firstByte = new byte[1];
@@ -606,7 +610,7 @@ final class IsolatedInputWitness {
 
     private static void requireKernelCpuDeath(StructPollfd signal, byte[] marker,
                                               CountDownLatch death, FutureTask<Void> call) throws Exception {
-        long until = android.os.SystemClock.elapsedRealtime() + 4_000;
+        long until = android.os.SystemClock.elapsedRealtime() + 12_000;
         StringBuilder observed = new StringBuilder();
         // The parent owns a write end, so pipe EOF cannot substitute for Binder
         // death. Sample its latch while draining only fixed diagnostic bytes.
@@ -621,7 +625,7 @@ final class IsolatedInputWitness {
             }
         }
         require(death.getCount() == 0,
-            "kernel SIGXCPU observed, but no Binder death in 4000ms; CPU diagnostics=" + observed +
+            "kernel SIGXCPU observed, but no Binder death in 12000ms; CPU diagnostics=" + observed +
             " (10-13=quarters between soft and hard while limit advanced 14=hard CPU reached)" +
             " rpcDone=" + call.isDone());
     }
