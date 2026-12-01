@@ -50,7 +50,8 @@ internal object LocalArchiveAutomaticRunner {
                     val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
                     if (review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
                         !settings.read().allows(review)) continue
-                    fun authorized() = canRun() && settings.approved(review.infoHash, review.savePath)
+                    fun authorized() = canRun() && settings.read().allows(review) &&
+                        settings.approved(review.infoHash, review.savePath)
                     for (candidate in review.candidates) {
                         if (!authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||

@@ -61,7 +61,7 @@ internal object LocalRarDownloadsExtraction {
         val safeCache = runCatching { privateCache.canonicalFile.toPath().startsWith(privateRoot) }
             .getOrDefault(false)
         if (!safeCache) return Outcome.Refused
-        val captured = LocalArchiveInventory.captureExactDiskStage(engine, reviewed, candidate, privateCache)
+        val captured = LocalArchiveInventory.captureExactDiskStage(engine, reviewed, candidate, privateCache, ::stopped)
             ?: return Outcome.Refused
         return captured.use { staged ->
             if (stopped() || staged.sha256.size != candidate.volumes.size) return@use Outcome.Refused

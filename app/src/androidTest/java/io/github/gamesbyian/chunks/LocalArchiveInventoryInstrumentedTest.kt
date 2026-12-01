@@ -139,6 +139,14 @@ class LocalArchiveInventoryInstrumentedTest {
             corruptedStage?.close()
             assertTrue("The fault control reached the staging write", stagedCorruptionInjected)
             assertNull("Independent staged readback must refuse same-length corruption", corruptedStage)
+            var cancellationChecks = 0
+            val cancelledStage = LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging) {
+                ++cancellationChecks >= 5
+            }
+            cancelledStage?.close()
+            assertEquals("Reached cancellation in the bounded stage", 5, cancellationChecks)
+            assertNull("Revoked authority must withhold the staged volumes", cancelledStage)
+            assertTrue(requireNotNull(staging.list()).isEmpty())
             requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).use { staged ->
                 assertEquals(snapshot.sizeBytes, staged.sizeBytes)
                 assertEquals(names.map { name ->
