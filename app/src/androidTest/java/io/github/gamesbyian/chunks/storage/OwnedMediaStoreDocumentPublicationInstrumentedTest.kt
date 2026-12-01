@@ -65,13 +65,18 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
 
     @Test fun createsFreshPendingRowThenPublishesOnlyAfterIndependentByteReadback() {
         val contents = ByteArray(513_029) { ((it * 37 + 13) % 251).toByte() }
-        val created = OwnedMediaStoreDocumentPublication.publish(
-            context, "storage-evidence.chunksnap", "application/octet-stream", contents)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(contents)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val created = contents.inputStream().use {
+            OwnedMediaStoreDocumentPublication.publishVerified(context,
+                "storage-evidence.chunksnap", "application/octet-stream", it, contents.size.toLong(), digest)
+        }
         var primary: Throwable? = null
         try {
             assertTrue(created.publishedName.startsWith("storage-evidence-"))
             assertTrue(created.publishedName.endsWith(".chunksnap"))
             assertEquals(contents.size.toLong(), created.sizeBytes)
+            assertEquals(digest, created.sha256)
             val readback = requireNotNull(resolver.openInputStream(created.uri)).use {
                 it.readBytes()
             }
@@ -196,6 +201,37 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
             id, ExclusiveFsyncJournal.readCompleteLines(root.resolve("${id}.log"))))
         assertEquals(OwnedMediaStorePublicationJournal.Phase.ROW_RECEIVED, evidence.phase)
         val uri = android.net.Uri.parse(requireNotNull(evidence.rowUri))
+        checkUnverifiedPendingRow(id, uri)
+    }
+
+    @Test fun sameLengthWrongStreamStaysPendingAndUnverified() {
+        val root = OwnedMediaStorePublicationJournal.journalRoot(context)
+        val before = root.toFile().list().orEmpty().toSet()
+        val intended = ByteArray(4097) { (it * 13 + 4).toByte() }
+        val wrong = intended.clone().apply { this[4051] = (this[4051].toInt() xor 1).toByte() }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(intended)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        try {
+            wrong.inputStream().use {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, "wrong-bytes.bin",
+                    "application/octet-stream", it, intended.size.toLong(), digest)
+            }
+            throw AssertionError("A same-size changed source was published")
+        } catch (failure: IOException) {
+            assertEquals("Independent MediaStore readback did not match original bytes", failure.message)
+        }
+        val newFiles = root.toFile().list().orEmpty().toSet() - before
+        assertEquals(1, newFiles.size)
+        val id = newFiles.single().removeSuffix(".log")
+        val evidence = requireNotNull(OwnedMediaStorePublicationJournal.parse(
+            id, ExclusiveFsyncJournal.readCompleteLines(root.resolve("${id}.log"))))
+        assertEquals(OwnedMediaStorePublicationJournal.Phase.ROW_RECEIVED, evidence.phase)
+        val uri = android.net.Uri.parse(requireNotNull(evidence.rowUri))
+        checkUnverifiedPendingRow(id, uri)
+    }
+
+    private fun checkUnverifiedPendingRow(id: String, uri: android.net.Uri) {
+        var primary: Throwable? = null
         try {
             assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION,
                 OwnedMediaStorePublicationJournal.assess(context, id).verdict)
@@ -204,29 +240,40 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))
             }
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
-            // Test fixture only. API29's provider can report 0 deleted rows
-            // for an app-owned still-pending row even when its read/query
-            // succeeded. Do not confuse this test teardown counter with the
-            // *production* promise to leave ambiguous rows untouched.
-            val includingPending = if (Build.VERSION.SDK_INT == 29)
-                MediaStore.setIncludePending(uri) else uri
-            fun stillVisible(): Boolean = try {
-                resolver.query(includingPending, arrayOf(MediaStore.MediaColumns._ID),
-                    null, null, null)?.use { it.moveToFirst() } ?: false
-            } catch (_: Exception) { false }
-            resolver.delete(includingPending, null, null)
-            if (stillVisible()) {
-                // Only this exact newly created test URI, never a name/path
-                // or an operation discovered from any production journal.
-                resolver.update(includingPending, ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }, null, null)
-                resolver.delete(includingPending, null, null)
+            try {
+                deletePendingFixture(uri)
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
             }
-            assertFalse("Test-created row remained visible after test-only cleanup",
-                stillVisible())
         }
+    }
+
+    private fun deletePendingFixture(uri: android.net.Uri) {
+        // Test fixture only. API29's provider can report 0 deleted rows
+        // for an app-owned still-pending row even when its read/query
+        // succeeded. Do not confuse this test teardown counter with the
+        // *production* promise to leave ambiguous rows untouched.
+        val includingPending = if (Build.VERSION.SDK_INT == 29)
+            MediaStore.setIncludePending(uri) else uri
+        fun stillVisible(): Boolean = try {
+            resolver.query(includingPending, arrayOf(MediaStore.MediaColumns._ID),
+                null, null, null)?.use { it.moveToFirst() } ?: false
+        } catch (_: Exception) { false }
+        resolver.delete(includingPending, null, null)
+        if (stillVisible()) {
+            // Only this exact newly created test URI, never a name/path
+            // or an operation discovered from any production journal.
+            resolver.update(includingPending, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null)
+            resolver.delete(includingPending, null, null)
+        }
+        assertFalse("Test-created row remained visible after test-only cleanup",
+            stillVisible())
     }
 
 
