@@ -52,6 +52,7 @@ case "$1" in
           malformedOrCancelledRequestDoesNotCreateAProviderDocument \
           durableExclusiveJournalConfirmsOnlyAnUnchangedExactPublishedRow \
           cancellationAfterJournaledRowPreservesAmbiguousPendingObjectForReview \
+          cancellationAtDurableMutationBoundariesNeverSendsTheNextProviderRequest \
           sameLengthWrongStreamStaysPendingAndUnverified \
           exactPublicationIntentDoesNotReplayACompletedCreate \
           independentlyVerifiedPendingRowIsNotConfusedWithPublishedAndTamperingIsRefused \
@@ -79,8 +80,8 @@ case "$1" in
           [[ "${MOCK_DUPLICATE_FIFO:-0}" != 1 || "$name" != pinnedLibraryReadRefusesSwappedFifoPromptlyAndLeavesForeignBytesUntouched ]] || echo "INSTRUMENTATION_STATUS: test=$name"
           [[ "${MOCK_DUPLICATE_BATCH:-0}" != 1 || "$name" != seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary ]] || echo "INSTRUMENTATION_STATUS: test=$name"
         done
-        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (21 tests)'; else echo 'OK (22 tests)'; fi
-        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (22 tests)'
+        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (22 tests)'; else echo 'OK (23 tests)'; fi
+        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (23 tests)'
         [[ "${MOCK_SKIP:-0}" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
         [[ "${MOCK_TEST_FAILURE:-0}" != 1 ]] || echo 'FAILURES!!!'
         [[ "${MOCK_MISSING_FINAL:-0}" == 1 ]] || echo 'INSTRUMENTATION_CODE: -1'
