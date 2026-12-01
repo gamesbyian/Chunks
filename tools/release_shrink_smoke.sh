@@ -42,8 +42,11 @@ import xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 if root.tag != "hierarchy":
     raise ValueError("not a UI hierarchy")
-print(sum(1 for node in root.iter("node")
-          if node.get("package") == sys.argv[2] and node.get("text", "").strip()))
+nodes = list(root.iter("node"))
+print(sum(1 for node in nodes if node.get("package") == sys.argv[2] and node.get("text", "").strip()))
+if any(node.get("package") == "android" and node.get("resource-id") == "android:id/alertTitle"
+       and node.get("text") == "Pixel Launcher isn't responding" for node in nodes):
+    print("CHUNKS_RELEASE_SMOKE: foreground_blocker=pixel_launcher_anr", file=sys.stderr)
 PY
 )" || fail_smoke "invalid UI hierarchy"
 echo "CHUNKS_RELEASE_SMOKE: pid=${pid:-none} rendered_text_nodes=$texts"

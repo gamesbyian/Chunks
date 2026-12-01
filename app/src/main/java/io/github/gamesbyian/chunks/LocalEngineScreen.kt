@@ -2894,7 +2894,7 @@ internal fun LocalEngineScreen(
                     .clearAndSetSemantics { })
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-        LocalArchiveOptions()
+        if (optionsCategory == OptionsCategory.DOWNLOADS) LocalArchiveOptions()
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
