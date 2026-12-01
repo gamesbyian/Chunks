@@ -40,12 +40,17 @@ internal class TransmissionClient(
         return ClientSessionInfo(kind, version, dir, ClientCapability.entries.toSet() - ClientCapability.ADD_WITH_FILE_CHOICES)
     }
 
-    override suspend fun nativeBandwidth(): NativeBandwidth? {
+    override suspend fun nativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = false)
+
+    suspend fun authenticatedNativeBandwidth(): NativeBandwidth? = readNativeBandwidth(requireChallenge = true)
+
+    private suspend fun readNativeBandwidth(requireChallenge: Boolean): NativeBandwidth? {
         // Request just these client-wide fields. Keep units and values in one
         // session observation, excluding unrelated and secret-bearing settings.
         val fields = JSONArray(listOf("units", "speed-limit-down", "speed-limit-down-enabled",
             "speed-limit-up", "speed-limit-up-enabled", "alt-speed-enabled", "alt-speed-down", "alt-speed-up"))
-        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false,
+            requireChallenge = requireChallenge)
         val step = speedUnit(args) ?: return null
         fun rate(field: String): Long? =
             exactWireInteger(args.opt(field))?.takeIf { it in 0..Long.MAX_VALUE / step }?.times(step)
@@ -327,7 +332,8 @@ internal class TransmissionClient(
      * a mutator's transport failure or unparseable 2xx is uncertain.
      */
     private suspend fun call(
-        method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
+        method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false,
+        requireChallenge: Boolean = false, beforeWrite: () -> Unit = {}
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("method", method).put("arguments", args)
@@ -339,7 +345,8 @@ internal class TransmissionClient(
                 if (mutating) RemoteWriteOwnerFence.check()
                 beforeWrite()
                 val response = try {
-                    wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body, authorization, csrfSession, searchBounded))
+                    wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body,
+                        authorization.takeIf { !requireChallenge || answeredAuth }, csrfSession, searchBounded))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (limit: FileSearchLimitReached) {
@@ -370,6 +377,8 @@ internal class TransmissionClient(
                         answeredAuth = true
                     }
                     in 200..299 -> {
+                        if (requireChallenge && !answeredAuth)
+                            throw ClientRefusedException("Transmission did not authenticate this profile")
                         if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > TransmissionReadOnlyRpc.MAX_BODY)
                             throw FileSearchLimitReached()
                         val root = try {

@@ -75,6 +75,21 @@ class TransmissionReadOnlyRpcTest {
         assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
     }
 
+    @Test fun nativeSettingsRequireFreshAuthenticationForEachObservation() = runBlocking {
+        val caps = response(200, """{"result":"success","arguments":{"units":{"speed-bytes":1000},
+          "speed-limit-down":40,"speed-limit-down-enabled":true,"speed-limit-up":20,
+          "speed-limit-up-enabled":false,"alt-speed-enabled":false,"alt-speed-down":10,"alt-speed-up":5}}""")
+        val challenge = response(401, headers = mapOf("WWW-Authenticate" to listOf("Basic realm=\"Transmission\"")))
+        val script = Scripted(challenge, caps, caps)
+        val client = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        assertEquals(40_000L, client.authenticatedNativeBandwidth()?.download?.bytesPerSecond)
+        try {
+            client.authenticatedNativeBandwidth()
+            fail("A reply without an authentication challenge cannot confirm the requested profile")
+        } catch (_: ClientRefusedException) { }
+        assertEquals(listOf(false, true, false), script.seen.map { it.authorization != null })
+    }
+
     private fun fileRoster(identity: String, count: Int = 2) =
         legacyTorrents("""{$identity,"files":[${List(count) { i ->
             """{"name":"file-$i.bin","length":1,"bytesCompleted":0}"""

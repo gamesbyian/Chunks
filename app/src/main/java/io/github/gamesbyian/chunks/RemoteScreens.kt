@@ -393,6 +393,9 @@ internal fun ConnectionScreen(
                             Text(notice, style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (connectedSessionVerified && connectedSessionName != null && remoteForDefaultFolder != null) {
+                        RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder)
+                    }
                     OutlinedButton(onClick = { currentServerToolsOpen = !currentServerToolsOpen },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .semantics {
@@ -553,6 +556,7 @@ internal fun ConnectionScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("View transfers")
                     }
+                    if (readOnlyConnectedProfileId == profile.id) ProtocolBandwidthSettingsEntry(profile)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
