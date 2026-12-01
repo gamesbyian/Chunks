@@ -18,6 +18,10 @@ on:
         type: string
         required: false
         default: ""
+      verify_native_bandwidth:
+        description: "Also verify the two exact native bandwidth getters"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +46,11 @@ jobs:
         run: |
           echo '::error::Diagnostic Add variants use unguarded erase and cannot run against the protected host. Read-only diagnostics remain available.'
           exit 1
+      - name: Keep bandwidth observation read-only
+        if: ${{ inputs.verify_native_bandwidth && inputs.apply_mutation }}
+        run: |
+          echo 'Native bandwidth observation requires the read-only dispatch.'
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -64,6 +73,7 @@ jobs:
           CHUNKS_LIVE_MUTATION: ${{ inputs.apply_mutation && 'apply' || 'read-only' }}
           CHUNKS_LIVE_RECONCILE_HASH: ${{ inputs.reconcile_hash }}
           CHUNKS_LIVE_DIAGNOSE_ADD: ${{ inputs.diagnose_add }}
+          CHUNKS_PROTECTED_NATIVE_BANDWIDTH: ${{ inputs.verify_native_bandwidth }}
         run: |
           test -n "$CHUNKS_LIVE_RUTORRENT_URL"
           test -n "$CHUNKS_LIVE_RTORRENT_USER"
@@ -76,7 +86,7 @@ jobs:
           status=$?
           set -e
           python3 - "$status" <<'PY'
-          import pathlib, sys, xml.etree.ElementTree as ET
+          import os, pathlib, sys, xml.etree.ElementTree as ET
           base = pathlib.Path("app/build/test-results/testDebugUnitTest")
           ok = int(sys.argv[1]) == 0
           for name in ("SeedhostAdapterSmokeTest", "SeedhostLiveAcceptanceTest", "SeedhostAddDiagnosticsTest"):
@@ -95,5 +105,8 @@ jobs:
                       ok = False
           smoke = ET.parse(base / "TEST-io.github.gamesbyian.chunks.rpc.SeedhostAdapterSmokeTest.xml").getroot()
           ok = ok and smoke.get("skipped") == "0"
+          if os.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true":
+              marker = "CHUNKS_KOTLIN_SEEDHOST_READONLY: native_bandwidth=observed"
+              ok = ok and (smoke.findtext("system-out") or "").splitlines().count(marker) == 1
           sys.exit(0 if ok else 1)
           PY
