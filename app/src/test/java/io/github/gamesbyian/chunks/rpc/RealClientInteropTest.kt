@@ -123,6 +123,16 @@ class RealClientInteropTest {
         val payloadRoot = env("PAYLOAD_DIR").takeIf { it.isNotBlank() }?.let(::File)
             ?.takeIf { it.isDirectory }
         val disposableLoopback = payloadRoot != null && URI(env("URL")).host == "127.0.0.1"
+        if (disposableLoopback && kind == RemoteBackendKind.QBITTORRENT) {
+            val bandwidth = requireNotNull(client.effectiveBandwidth())
+            assertEquals(null, client.nativeBandwidth())
+            val expected = env("EFFECTIVE_BANDWIDTH")
+            if (expected.isNotEmpty()) {
+                assertEquals(expected, listOf(bandwidth.alternateMode, bandwidth.downloadBytesPerSecond,
+                    bandwidth.uploadBytesPerSecond).joinToString(","))
+            }
+            stage("effective_bandwidth=observed_from_corroborated_transfer_accessors")
+        }
         if (disposableLoopback && kind == RemoteBackendKind.TRANSMISSION) {
             val bandwidth = requireNotNull(client.nativeBandwidth())
             assertTrue(bandwidth.nativeStepBytes in setOf(1000L, 1024L))

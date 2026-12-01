@@ -31,7 +31,8 @@ internal class QBittorrentReadOnlyRpc(
         val url: URI, val method: String, val body: ByteArray?,
         val origin: String, val cookie: String?,
         val contentType: String = "application/x-www-form-urlencoded",
-        val searchBounded: Boolean = false
+        val searchBounded: Boolean = false,
+        val maxResponseBytes: Int? = null
     ) {
         override fun toString(): String = "qBittorrent request (<redacted>)"
     }
@@ -249,6 +250,11 @@ internal class QBittorrentReadOnlyRpc(
                     .filter { it.key?.equals("Set-Cookie", true) == true }
                     .associate { it.key!! to it.value.orEmpty() }
                 val bytes = if (status !in 200..299) ByteArray(0) else connection.inputStream.use { input ->
+                    request.maxResponseBytes?.let { limit ->
+                        val bounded = input.readAtMost(limit + 1)
+                        if (bounded.size > limit) throw IOException("qBittorrent response exceeded its expected size")
+                        return@use bounded
+                    }
                     if (request.searchBounded) {
                         val bounded = input.readAtMost(MAX_BODY + 1)
                         if (bounded.size > MAX_BODY) throw FileSearchLimitReached()
