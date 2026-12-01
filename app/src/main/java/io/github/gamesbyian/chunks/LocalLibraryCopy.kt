@@ -92,7 +92,7 @@ internal fun LocalLibraryCopyPanel(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
         ) {
             Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Save completed wanted flat .txt, .json, .bin, .torrent or .chunksnap files as NEW documents in Downloads/Chunks Exports (one file up to 8 MiB, or 2–8 files up to 16 MiB total). Originals keep seeding. Nested folders, larger files, other types, selected SAF destinations and Replace are not available.")
+            Text("Save completed wanted flat .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Copy one file up to 64 MiB, or 2–8 files up to 8 MiB each and 16 MiB total. Originals keep seeding.")
             androidx.compose.material3.Button(
                 onClick = {
                     busy = true
@@ -104,8 +104,10 @@ internal fun LocalLibraryCopyPanel(
                                 LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
                                 "The local transfer engine is unavailable; no copy was attempted.")
                             else try {
+                                val copyJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
                                 LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
-                                    expectedNativeReviewToken = transfer.nativeReviewToken)
+                                    expectedNativeReviewToken = transfer.nativeReviewToken,
+                                    cancelled = { copyJob?.isActive == false })
                             } catch (_: Exception) {
                                 LocalSingleLibraryMediaStoreCopy.Result(
                                     LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
