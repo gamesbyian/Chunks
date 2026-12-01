@@ -2,15 +2,16 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /**
@@ -22,7 +23,8 @@ import java.security.MessageDigest
  * the production exact-hash flush and recheck before independently reading.
  */
 internal object LocalSingleLibraryMediaStoreCopy {
-    const val MAX_BYTES = 8 * 1024 * 1024
+    const val MAX_BYTES = OwnedMediaStoreDocumentPublication.MAX_BYTES
+    const val MAX_BUFFERED_BYTES = 8 * 1024 * 1024
     internal val supportedName =
         Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
 
@@ -58,9 +60,14 @@ internal object LocalSingleLibraryMediaStoreCopy {
         val file = source.files.singleOrNull()
             ?: return blocked("Multi-file library copies remain unavailable in this adapter.")
         val relative = file.outputPath
-        if (!supportedName.matches(relative) ||
-            file.sizeBytes !in 1L..MAX_BYTES.toLong())
-            return blocked("Only one flat, completed .txt, .json, .bin, .torrent or .chunksnap file up to 8 MiB is supported.")
+        if (!supportedName.matches(relative) || file.sizeBytes !in 1L..MAX_BYTES.toLong())
+            return blocked("Only one flat, completed .txt, .json, .bin, .torrent or .chunksnap file up to 64 MiB is supported.")
+        val mime = when (relative.substringAfterLast('.')) {
+            "txt" -> "text/plain"
+            "json" -> "application/json"
+            "torrent" -> "application/x-bittorrent"
+            else -> "application/octet-stream"
+        }
         if (cancelled()) return blocked("Cancelled before reading completed bytes.")
 
         // A seeding/completed libtorrent snapshot may precede a durable on-disk
@@ -82,35 +89,32 @@ internal object LocalSingleLibraryMediaStoreCopy {
             checked.files.single().source != file.source)
             return blocked("The source inventory changed before the copy.")
 
-        val payload = try { readAndRecheck(source.sourceRoot, file.source, file.sizeBytes, cancelled) }
-            catch (_: Exception) { return blocked("The original file changed or could not be read safely. No destination was created.") }
-        if (cancelled()) return blocked("Cancelled before destination creation.")
-        val latest = runCatching { engine.status(infoHash) }.getOrNull()
-        val latestSource = latest?.takeIf {
-            it.infoHash == transfer.infoHash && it.nativeReviewToken == token &&
-                it.metadataKnown && it.error == null && it.progressPpm == 1_000_000 &&
-                it.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
-        }?.let { runCatching { LocalLibraryCopySource.of(engine, it) }.getOrNull() }
-        if (latestSource == null || latestSource.sourceRoot != source.sourceRoot ||
-            latestSource.files != source.files)
-            return blocked("The reviewed source changed before destination creation.")
-        val suffix = relative.substringAfterLast('.')
-        val mime = when (suffix) {
-            "txt" -> "text/plain"
-            "json" -> "application/json"
-            "torrent" -> "application/x-bittorrent"
-            else -> "application/octet-stream"
-        }
+        var publication: Result? = null
         return try {
-            val receipt = OwnedMediaStoreDocumentPublication.publish(
-                context, relative, mime, payload, cancelled)
-            Result(State.COPIED, "A distinct verified Downloads copy was created; the original file remains available for seeding.",
-                receipt.publishedName, receipt.uri)
+            LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled) { payload, sha256 ->
+                if (cancelled()) return@withVerifiedStream blocked("Cancelled before destination creation.")
+                val latest = runCatching { engine.status(infoHash) }.getOrNull()
+                val latestSource = latest?.takeIf {
+                    it.infoHash == transfer.infoHash && it.nativeReviewToken == token &&
+                        it.metadataKnown && it.error == null && it.progressPpm == 1_000_000 &&
+                        it.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
+                }?.let { runCatching { LocalLibraryCopySource.of(engine, it) }.getOrNull() }
+                if (latestSource == null || latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
+                    return@withVerifiedStream blocked("The reviewed source changed before destination creation.")
+                val outcome = try {
+                    val receipt = OwnedMediaStoreDocumentPublication.publishVerified(
+                        context, relative, mime, payload, file.sizeBytes, sha256, cancelled = cancelled)
+                    Result(State.COPIED, "A distinct verified Downloads copy was created; the original file remains available for seeding.",
+                        receipt.publishedName, receipt.uri)
+                } catch (_: Exception) {
+                    // A pending row may exist. Preserve its durable receipt for read-only reconciliation.
+                    Result(State.NEEDS_ATTENTION,
+                        "Copy publication is uncertain. Review Downloads/Chunks Exports and the saved operation record. The original was not removed.")
+                }
+                outcome.also { publication = it }
+            }
         } catch (_: Exception) {
-            // MediaStore may have inserted a pending row. The journal retains
-            // exact identity for read-only reconciliation; never delete or retry.
-            Result(State.NEEDS_ATTENTION,
-                "Copy publication is uncertain. Review Downloads/Chunks Exports and the saved operation record. The original was not removed.")
+            publication ?: blocked("The original file changed or could not be read safely. No destination was created.")
         }
     }
 
@@ -147,7 +151,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
         expectedLength: Long,
         cancelled: () -> Boolean
     ): ByteArray {
-        if (expectedLength !in 1..MAX_BYTES.toLong()) throw IOException("Unsafe source length")
+        if (expectedLength !in 1..MAX_BUFFERED_BYTES.toLong()) throw IOException("Unsafe source length")
         return LocalPinnedPayloadRead.read(sourceRoot, file, expectedLength,
             captureLimit = expectedLength.toInt(), cancelled = cancelled).captured
     }
@@ -162,7 +166,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
  */
 internal object LocalPinnedPayloadRead {
     const val MAX_BYTES = 64L * 1024 * 1024 * 1024
-    const val MAX_CAPTURE = LocalSingleLibraryMediaStoreCopy.MAX_BYTES
+    const val MAX_CAPTURE = LocalSingleLibraryMediaStoreCopy.MAX_BUFFERED_BYTES
 
     data class Result(val sha256: String, val captured: ByteArray,
         val legacy: Map<LocalChecksumComparison.Algorithm, String> = emptyMap())
@@ -175,7 +179,25 @@ internal object LocalPinnedPayloadRead {
         cancelled: () -> Boolean,
         includeLegacy: Boolean = false,
         onProgress: (Long) -> Unit = {}
-    ): Result {
+    ): Result = readPinned(sourceRoot, file, expectedLength, captureLimit, cancelled, includeLegacy, onProgress) { _, result ->
+        result
+    }
+
+    /** The unchanged read-only descriptor stays pinned through the third, publisher-verified pass. */
+    fun <T> withVerifiedStream(
+        sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,
+        consume: (InputStream, String) -> T
+    ): T = readPinned(sourceRoot, file, expectedLength, 0, cancelled, false, {}) { fd, result ->
+        ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd)).use { input ->
+            consume(input, result.sha256)
+        }
+    }
+
+    private fun <T> readPinned(
+        sourceRoot: File, file: File, expectedLength: Long, captureLimit: Int,
+        cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit,
+        consume: (java.io.FileDescriptor, Result) -> T
+    ): T {
         if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..MAX_CAPTURE)
             throw IOException("Unsafe source length or capture limit")
         val root = sourceRoot.toPath()
@@ -244,7 +266,7 @@ internal object LocalPinnedPayloadRead {
                 LocalChecksumComparison.Algorithm.MD5 to hex(requireNotNull(md5).digest()),
                 LocalChecksumComparison.Algorithm.CRC32 to requireNotNull(crc).value.toString(16).padStart(8, '0')
             ) else emptyMap()
-            return Result(hex(first), output.toByteArray(), legacy)
+            return consume(fd, Result(hex(first), output.toByteArray(), legacy))
         } finally {
             android.system.Os.close(fd)
         }
