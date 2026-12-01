@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app=app/build/outputs/apk/debug/app-debug.apk
-test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+variant="${CHUNKS_ARCHIVE_APK_VARIANT:-debug}"
+[[ "$variant" == debug || "$variant" == qaMinified ]]
+app="app/build/outputs/apk/$variant/app-$variant.apk"
+test="app/build/outputs/apk/androidTest/$variant/app-$variant-androidTest.apk"
 pkg=io.github.gamesbyian.chunks
 source_sha="$(git rev-parse HEAD)"
 test "$source_sha" = "${GITHUB_SHA:?}"
