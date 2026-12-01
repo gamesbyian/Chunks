@@ -26,6 +26,9 @@ internal interface TorrentClient {
     /** Authenticated version/default-folder/capability probe (read-only). */
     suspend fun session(): ClientSessionInfo
 
+    /** Fresh read of this authenticated client's global bandwidth configuration. */
+    suspend fun nativeBandwidth(): NativeBandwidth? = null
+
     /** Complete inventory or an exception; never a partial list. */
     suspend fun torrents(): List<ClientTorrent>
 
@@ -109,6 +112,17 @@ internal interface TorrentClient {
     suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
         throw ClientRefusedException("This client has no per-transfer upload cap")
     }
+}
+
+/** Configured rates are retained separately from their enable and mode flags. */
+internal data class NativeBandwidth(
+    val download: Limit,
+    val upload: Limit,
+    val alternate: Alternate?,
+    val nativeStepBytes: Long?
+) {
+    data class Limit(val enabled: Boolean, val bytesPerSecond: Long, val unlimitedWireValue: Long? = null)
+    data class Alternate(val enabled: Boolean, val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long)
 }
 
 /** Which engine an adapter drives; Local is the device's own libtorrent. */

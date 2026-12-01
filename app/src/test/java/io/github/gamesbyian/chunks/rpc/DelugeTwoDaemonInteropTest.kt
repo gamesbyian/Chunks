@@ -25,6 +25,7 @@ class DelugeTwoDaemonInteropTest {
 
         // Control: A answers while the slot is bound to A.
         val aBefore = a.torrents().map { it.hash }
+        observeBandwidth("A", a)
         println("CHUNKS_DELUGE2: bound_a_read=ok count=${aBefore.size}")
 
         // An actor OUTSIDE Chunks (its own Web UI session) takes the shared slot. Chunks' own B client
@@ -39,11 +40,14 @@ class DelugeTwoDaemonInteropTest {
             """{"method":"web.connect","params":["${env("HOST_B")}"],"id":2}""".toByteArray(), cookie))
         assertTrue("outside actor switched the slot to B", switched.body.contains("\"error\": null"))
         val bBefore = b.torrents().map { it.hash }
+        observeBandwidth("B", b)
         println("CHUNKS_DELUGE2: switched_to_b count=${bBefore.size}")
 
         // A must now refuse before returning anything from B.
         val readRefused = try { a.torrents(); false } catch (e: Exception) { true }
         assertTrue("A must not read through B's slot", readRefused)
+        val bandwidthRefused = try { a.nativeBandwidth(); false } catch (e: Exception) { true }
+        assertTrue("A must not read the other daemon's native settings", bandwidthRefused)
         println("CHUNKS_DELUGE2: stale_read=refused")
 
         val hash = ByteArray(20).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
@@ -62,5 +66,16 @@ class DelugeTwoDaemonInteropTest {
         assertFalse("write reached A despite refusal", a2.torrents().any { it.hash == hash })
         assertEquals("A inventory changed", aBefore.toSet(), a2.torrents().map { it.hash }.toSet())
         println("CHUNKS_DELUGE2: a_unchanged=true rebind=ok")
+    }
+
+    private suspend fun observeBandwidth(fixture: String, client: DelugeClient) {
+        val bandwidth = requireNotNull(client.nativeBandwidth())
+        val expected = env("BANDWIDTH_" + fixture)
+        if (expected.isNotEmpty()) {
+            assertEquals(expected, listOf(bandwidth.download.bytesPerSecond,
+                bandwidth.download.unlimitedWireValue, bandwidth.upload.bytesPerSecond,
+                bandwidth.upload.unlimitedWireValue).joinToString(","))
+        }
+        println("CHUNKS_DELUGE2: exact_daemon_bandwidth_observed=" + fixture)
     }
 }

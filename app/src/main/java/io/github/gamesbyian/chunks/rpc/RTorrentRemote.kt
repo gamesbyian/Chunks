@@ -198,6 +198,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return reported
     }
 
+    internal suspend fun nativeBandwidth(): NativeBandwidth? {
+        val reply = call("system.multicall", listOf(BANDWIDTH_GETTERS)) as? List<*> ?: return null
+        if (reply.size != BANDWIDTH_GETTERS.size) return null
+        fun limit(row: Any?): NativeBandwidth.Limit? {
+            val value = (row as? List<*>)?.singleOrNull() as? Long ?: return null
+            return value.takeIf { it >= 0 }?.let { NativeBandwidth.Limit(it > 0, it) }
+        }
+        return NativeBandwidth(limit(reply[0]) ?: return null, limit(reply[1]) ?: return null, null, 1024)
+    }
+
     suspend fun probe(): RemoteProbe {
         val serverVersion = version()
         val methods = try {
@@ -2572,6 +2582,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
 
     private companion object {
+        private val BANDWIDTH_GETTERS = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
         // A future setter, or a setter smuggled inside a multicall, must never
         // inherit the read-only HTTP 401 challenge/replay path.
@@ -2612,6 +2624,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
+                if (nested == BANDWIDTH_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&

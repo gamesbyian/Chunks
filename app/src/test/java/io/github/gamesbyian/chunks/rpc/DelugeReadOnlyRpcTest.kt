@@ -33,6 +33,36 @@ class DelugeReadOnlyRpcTest {
         result(7, """["$host","$state","2.1.1"]""")
     private fun update() = result(6, """{"torrents":{"$hash":{"name":"Linux","state":"Downloading","total_size":100,"total_done":30,"download_payload_rate":5,"upload_payload_rate":2,"save_path":"/home/seed"}}}""")
 
+    @Test fun nativeBandwidthReadsOnlyTheTwoExactDaemonKeysAndPreservesEncoding() = runBlocking {
+        var observed = """{"max_download_speed":73.5,"max_upload_speed":47.25}"""
+        val client = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon, DelugeReadOnlyRpc.Wire { request ->
+            val call = org.json.JSONObject(request.body.decodeToString())
+            val id = call.getInt("id")
+            when (val method = call.getString("method")) {
+                "auth.login" -> login()
+                "web.get_hosts" -> result(id, """[["$daemon","127.0.0.1",58846,"fixture"]]""")
+                "web.get_host_status" -> result(id, """["$daemon","Connected","2.1"]""")
+                "web.connected" -> result(id, "true")
+                "daemon.get_method_list" -> result(id, """["core.get_config_values"]""")
+                "core.get_config_values" -> {
+                    assertEquals("""[["max_download_speed","max_upload_speed"]]""",
+                        call.getJSONArray("params").toString())
+                    result(id, observed)
+                }
+                else -> error("Unexpected fixture method $method")
+            }
+        })
+        assertEquals(NativeBandwidth(NativeBandwidth.Limit(true, 75_264),
+            NativeBandwidth.Limit(true, 48_384), null, null), client.nativeBandwidth())
+        observed = """{"max_download_speed":-1.0,"max_upload_speed":0}"""
+        assertEquals(NativeBandwidth(NativeBandwidth.Limit(false, 0, -1),
+            NativeBandwidth.Limit(false, 0, 0), null, null), client.nativeBandwidth())
+        observed = """{"max_download_speed":0.1,"max_upload_speed":1}"""
+        assertNull(client.nativeBandwidth())
+        observed = """{"max_download_speed":1,"max_upload_speed":2,"unrelated":"fixture"}"""
+        assertNull(client.nativeBandwidth())
+    }
+
     private class Scripted(vararg responses: DelugeReadOnlyRpc.Response) : DelugeReadOnlyRpc.Wire {
         val calls = mutableListOf<DelugeReadOnlyRpc.Request>()
         private val pending = ArrayDeque(responses.toList())
