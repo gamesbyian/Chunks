@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -56,8 +57,10 @@ internal object OwnedMediaStoreDocumentPublication {
     )
 
     private fun shaHex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 
     private fun row(resolver: ContentResolver, uri: Uri): Row {
         val columns = arrayOf(
@@ -115,7 +118,8 @@ internal object OwnedMediaStoreDocumentPublication {
     private fun readIndependent(
         resolver: ContentResolver,
         uri: Uri,
-        expectedBytes: ByteArray
+        expectedSize: Long,
+        expectedSha256: String
     ) {
         val parcel = resolver.openFileDescriptor(uri, "r")
             ?: throw IOException("Published row cannot be independently reopened")
@@ -126,31 +130,24 @@ internal object OwnedMediaStoreDocumentPublication {
             // descriptor's physical length and content are the prepublication
             // receipt. Do NOT weaken owner/row-id/scope/name/pending checks.
             if (!OsConstants.S_ISREG(stat.st_mode) ||
-                stat.st_size != expectedBytes.size.toLong())
+                stat.st_size != expectedSize)
                 throw IOException("MediaStore reopened object type or physical length disagrees")
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(CHUNK)
-            var done = 0
-            while (done < expectedBytes.size) {
+            var done = 0L
+            while (done < expectedSize) {
                 val count = Os.pread(descriptor.fileDescriptor, buffer, 0,
-                    minOf(buffer.size, expectedBytes.size - done), done.toLong())
+                    minOf(buffer.size.toLong(), expectedSize - done).toInt(), done)
                 if (count <= 0) throw IOException("MediaStore readback ended unexpectedly")
                 digest.update(buffer, 0, count)
                 done += count
             }
-            val extra = Os.pread(descriptor.fileDescriptor, buffer, 0, 1, done.toLong())
-            if (extra != 0 ||
-                !digest.digest().contentEquals(
-                    MessageDigest.getInstance("SHA-256").digest(expectedBytes)))
+            val extra = Os.pread(descriptor.fileDescriptor, buffer, 0, 1, done)
+            if (extra != 0 || hex(digest.digest()) != expectedSha256)
                 throw IOException("Independent MediaStore readback did not match original bytes")
         }
     }
 
-    /**
-     * This proof is opt-in and NOT connected to Compose. A future UI must
-     * explain the exact user-visible Downloads/Chunks Exports location.
-     * No rollback delete is attempted on any failure or cancellation.
-     */
     fun publish(
         context: Context,
         requestedName: String,
@@ -158,9 +155,26 @@ internal object OwnedMediaStoreDocumentPublication {
         bytes: ByteArray,
         cancelled: () -> Boolean = { false }
     ): Receipt {
+        require(bytes.size <= MAX_BYTES) { "Oversized standalone export" }
+        return publishVerified(context, requestedName, mime, bytes.inputStream(), bytes.size.toLong(),
+            shaHex(bytes), cancelled = cancelled)
+    }
+
+    /**
+     * Publish exactly the upstream-verified size and digest to one new owned row.
+     * The caller keeps the input open and grants publication before invoking this operation.
+     * Refusals after insertion leave the exact journal and pending row for read-only recovery.
+     * An exact operation ID, when provided by a scoped owner, admits one journal and one
+     * possible create across retries and process restarts.
+     */
+    fun publishVerified(
+        context: Context, requestedName: String, mime: String, input: InputStream,
+        expectedSize: Long, expectedSha256: String, exactOperationId: String? = null,
+        cancelled: () -> Boolean = { false }
+    ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(safeName.matches(requestedName) &&
-            bytes.size <= MAX_BYTES &&
+            expectedSize in 0L..MAX_BYTES.toLong() &&
             mime in setOf("application/json", "application/octet-stream",
                 "application/x-bittorrent", "text/plain")) {
             "Unsafe or oversized standalone export"
@@ -179,9 +193,8 @@ internal object OwnedMediaStoreDocumentPublication {
             put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val digest = shaHex(bytes)
         val operation = OwnedMediaStorePublicationJournal.begin(context, unique, mime,
-            bytes.size.toLong(), digest)
+            expectedSize, expectedSha256, exactOperationId)
         return operation.use { journal ->
             val resolver = context.contentResolver
             // Never call insert without a durably fsynced, exclusive intent.
@@ -202,14 +215,22 @@ internal object OwnedMediaStoreDocumentPublication {
                 val stat = Os.fstat(out.fileDescriptor)
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size != 0L)
                     throw IOException("New MediaStore row is not an empty regular file")
-                var offset = 0
-                while (offset < bytes.size) {
+                val chunk = ByteArray(CHUNK)
+                var offset = 0L
+                while (offset < expectedSize) {
                     if (cancelled()) throw IOException("Export was cancelled; pending row preserved")
-                    val count = Os.pwrite(out.fileDescriptor, bytes, offset,
-                        minOf(CHUNK, bytes.size - offset), offset.toLong())
-                    if (count <= 0) throw IOException("MediaStore write stopped making progress")
-                    offset += count
+                    val remaining = minOf(CHUNK.toLong(), expectedSize - offset).toInt()
+                    val read = input.read(chunk, 0, remaining)
+                    if (read !in 1..remaining) throw IOException("Verified source ended or stopped making progress")
+                    var written = 0
+                    while (written < read) {
+                        val count = Os.pwrite(out.fileDescriptor, chunk, written, read - written, offset)
+                        if (count <= 0) throw IOException("MediaStore write stopped making progress")
+                        written += count
+                        offset += count
+                    }
                 }
+                if (input.read() != -1) throw IOException("Verified source exceeds its declared size")
                 Os.fsync(out.fileDescriptor)
             }
             // Pre-publish MediaStore's indexed SIZE can remain zero until the
@@ -218,7 +239,7 @@ internal object OwnedMediaStoreDocumentPublication {
             // Immediately require physical length and source-independent digest
             // through a freshly opened FD, before any unpend mutation.
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1)
-            readIndependent(resolver, returned, bytes)
+            readIndependent(resolver, returned, expectedSize, expectedSha256)
             journal.bytesSynced()
             if (cancelled()) throw IOException("Export cancelled; verified row left pending")
             journal.publicationRequested()
@@ -228,10 +249,10 @@ internal object OwnedMediaStoreDocumentPublication {
             if (resolver.update(returned, published, null, null) != 1)
                 throw IOException("MediaStore publication was not acknowledged exactly once")
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 0,
-                bytes.size.toLong())
-            readIndependent(resolver, returned, bytes)
+                expectedSize)
+            readIndependent(resolver, returned, expectedSize, expectedSha256)
             journal.publicationVerified()
-            return@use Receipt(journal.operationId, returned, unique, bytes.size.toLong(), digest)
+            return@use Receipt(journal.operationId, returned, unique, expectedSize, expectedSha256)
         }
     }
 }

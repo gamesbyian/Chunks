@@ -29,6 +29,8 @@ on:
 
 permissions:
   contents: read
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
 
 concurrency:
   group: chunks-owned-documents-${{ github.event.pull_request.number || github.run_id }}

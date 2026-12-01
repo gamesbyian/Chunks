@@ -74,8 +74,8 @@ case "$1" in
       phase="$(cat "$MOCK_DIR/phase" 2>/dev/null || true)"
       [[ "$MOCK_NO_MARKER" != "$phase" ]] || exit 0
       case "$phase" in
-        a) echo 'CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true' ;;
-        b) echo 'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true' ;;
+        a) echo 'CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true' ;;
+        b) echo 'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true' ;;
         *) exit 39 ;;
       esac
       exit 0

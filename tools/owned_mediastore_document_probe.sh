@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exact-head, disposable real Android API29/35 provider identity test.
 set -euo pipefail
+tool_dir="$(cd "$(dirname "$0")" && pwd -P)"
 # Bound every Android instrumentation phase independently; timeouts are failures.
 expected="${1:?expected Android API 29 or 35}"
 [[ "$expected" == 29 || "$expected" == 35 ]] || {
@@ -57,10 +58,28 @@ install_checked() {
     exit 1
   fi
 }
-install_checked app/build/outputs/apk/debug/app-debug.apk
+app=app/build/outputs/apk/debug/app-debug.apk
+pkg=io.github.gamesbyian.chunks
+source_sha="$(git -C "$tool_dir/.." rev-parse HEAD)"
+source_tree="$(git -C "$tool_dir/.." rev-parse HEAD^{tree})"
+[[ "${GITHUB_SHA:-$source_sha}" == "$source_sha" ]] || {
+  echo 'CHUNKS_OWNED_DOCS: checkout does not match requested source' >&2; exit 1;
+}
+printf 'CHUNKS_OWNED_DOCS_SOURCE: commit=%s tree=%s\n' "$source_sha" "$source_tree"
+install_checked "$app"
 install_checked app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+dump="$(adb shell dumpsys package "$pkg")"
+version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$dump" | tr -d '\r' | sed -n 1p)"
+[[ "$version" == "0.1.0-dev+${source_sha:0:12}" ]] || {
+  echo 'CHUNKS_OWNED_DOCS: unexpected installed version' >&2; exit 1;
+}
+printf 'CHUNKS_OWNED_DOCS_PACKAGE: app_id=%s version=%s\n' "$pkg" "$version"
+pm_path="$(adb shell pm path "$pkg")"
+device_path="$(sed -n 's/^package://p' <<<"$pm_path" | tr -d '\r')"
+proof_dir="$(mktemp -d)"
 out="$(mktemp)"
-trap 'rm -f "$out"' EXIT
+trap 'rm -f "$out" "$proof_dir/installed.apk"; rmdir "$proof_dir"' EXIT
+timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" "$app" "$device_path" "$proof_dir/installed.apk"
 set +e
 timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
   -e class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublicationInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleLibraryMediaStoreCopyInstrumentedTest,io.github.gamesbyian.chunks.LocalMultiZipMediaStoreExportInstrumentedTest \
@@ -72,8 +91,8 @@ cat "$out"
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (20 tests)' "$out" || true)" == 1 ]] || {
-  echo 'CHUNKS_OWNED_DOCS: exact nineteen tests not confirmed' >&2
+[[ "$(grep -Fxc 'OK (22 tests)' "$out" || true)" == 1 ]] || {
+  echo 'CHUNKS_OWNED_DOCS: exact twenty-two tests not confirmed' >&2
   exit 1
 }
 if [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$out" || true)" != 1 ]] ||
@@ -87,6 +106,8 @@ for case_name in \
   malformedOrCancelledRequestDoesNotCreateAProviderDocument \
   durableExclusiveJournalConfirmsOnlyAnUnchangedExactPublishedRow \
   cancellationAfterJournaledRowPreservesAmbiguousPendingObjectForReview \
+  sameLengthWrongStreamStaysPendingAndUnverified \
+  exactPublicationIntentDoesNotReplayACompletedCreate \
   independentlyVerifiedPendingRowIsNotConfusedWithPublishedAndTamperingIsRefused \
   userApprovedSingleMemberCreatesDistinctVerifiedDownloadAndKeepsBothSources \
   traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary \

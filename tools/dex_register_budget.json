@@ -1,7 +1,7 @@
 {
-  "note": "Methods allowed above 255 DEX registers. Individual exact-head hosted measurements on 2026-11-27: LocalEngineScreen 385 (#2170), ChunksApp 360 (#2172), CombinedTransfersScreen 282 (#2235, hosted 2026-11-30). Ceilings retain five registers of headroom; the assembled candidate must independently pass. Lower, never raise, as A2611-02 decomposes them.",
+  "note": "Methods allowed above 255 DEX registers. Latest exact observations: LocalEngineScreen 380 in local debug D8, ChunksApp 360 (#2172 hosted), CombinedTransfersScreen 282 (#2235 hosted). Ceilings retain five registers of headroom. The assembled candidate must independently pass. Lower ceilings as A2611-02 decomposes the methods.",
   "budgets": {
-    "io.github.gamesbyian.chunks.LocalEngineScreenKt.LocalEngineScreen": 390,
+    "io.github.gamesbyian.chunks.LocalEngineScreenKt.LocalEngineScreen": 385,
     "io.github.gamesbyian.chunks.MainActivityKt.ChunksApp": 365,
     "io.github.gamesbyian.chunks.CombinedTransfersScreenKt.CombinedTransfersScreen": 287
   }

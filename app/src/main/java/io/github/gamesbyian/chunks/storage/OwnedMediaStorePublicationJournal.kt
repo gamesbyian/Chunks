@@ -66,9 +66,13 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         /** Caller-provided context must use internal app files, never external Downloads. */
         fun journalRoot(context: Context): Path = context.filesDir.toPath().resolve(DIRECTORY)
 
-        fun begin(context: Context, name: String, mime: String, size: Long, sha256: String):
+        fun begin(
+            context: Context, name: String, mime: String, size: Long, sha256: String,
+            exactOperationId: String? = null
+        ):
             OwnedMediaStorePublicationJournal {
-            require(NAME.matches(name) && mime in MIME && validPayload(size, sha256)) {
+            require(NAME.matches(name) && mime in MIME && validPayload(size, sha256) &&
+                (exactOperationId == null || ID.matches(exactOperationId))) {
                 "Unsafe publication receipt"
             }
             val dir = journalRoot(context)
@@ -86,9 +90,12 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             FileChannel.open(context.filesDir.toPath(), StandardOpenOption.READ)
                 .use { it.force(true) }
             for (attempt in 1..16) {
-                val id = UUID.randomUUID().toString().replace("-", "")
+                val id = exactOperationId ?: UUID.randomUUID().toString().replace("-", "")
                 val out = try { ExclusiveFsyncJournal.create(dir, id) }
-                    catch (collision: FileAlreadyExistsException) { continue }
+                    catch (_: FileAlreadyExistsException) {
+                        if (exactOperationId != null) throw PublicationAlreadyRecorded()
+                        continue
+                    }
                 try {
                     out.append("$VERSION\tINTENT\t$id\t$name\t$mime\t$size\t$sha256")
                     return OwnedMediaStorePublicationJournal(id, out)
@@ -248,3 +255,6 @@ internal class OwnedMediaStorePublicationJournal private constructor(
     fun publicationVerified() = journal.append("$VERSION\tVERIFIED")
     override fun close() = journal.close()
 }
+
+/** A previous exact intent exists. Resolve it by readback before any new request. */
+internal class PublicationAlreadyRecorded : IOException("An exact owned publication already needs readback")

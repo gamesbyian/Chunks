@@ -344,17 +344,10 @@ internal fun LocalEngineScreen(
     val addInventoryReady = LocalUniversalAddAdapter.inventoryReadyForReview(
         hasConfirmedLocalInventory, inventoryStale)
     var transferPage by remember { mutableStateOf(0) }
-    val transferSearchHolder = searchState ?: remember { mutableStateOf("") }
-    var transferSearch by transferSearchHolder
+    val listSettings = rememberLocalTransferListSettings(context, searchState, initialSearch, onSearchConsumed)
     // View-only disclosure; no native engine work is started by these flags.
     var showLocalTools by rememberSaveable { mutableStateOf(false) }
     var showListOptions by rememberSaveable { mutableStateOf(false) }
-    val localFilterStore = remember(context) { LocalTransferFilterStore(context) }
-    var transferFilter by remember(localFilterStore) { mutableStateOf(localFilterStore.load()) }
-    fun chooseLocalFilter(choice: LocalQueueFilter) {
-        transferFilter = choice
-        localFilterStore.save(choice)
-    }
     // Exact hash of the latest acknowledged local Add, for "hidden by view" only.
     var lastAddedHash by remember { mutableStateOf<String?>(null) }
     // The search/filter in effect when that Add happened. Any later deliberate
@@ -365,37 +358,16 @@ internal fun LocalEngineScreen(
     var addedOutcome by remember { mutableStateOf<Pair<String?, String>?>(null) }
     fun rememberAdded(hash: String?, outcome: String?) {
         lastAddedHash = hash
-        lastAddedView = hash?.let { transferSearch + "\u0000" + transferFilter.name }
+        lastAddedView = hash?.let { listSettings.query + "\u0000" + listSettings.filter.name }
         addedOutcome = hash?.let { outcome to it }
         hash?.let(onAcknowledgedAdd)
     }
-    LaunchedEffect(initialSearch) {
-        if (!initialSearch.isNullOrBlank()) {
-            transferSearch = initialSearch
-            // A filter must not hide the transfer the user asked to open.
-            transferFilter = LocalQueueFilter.ALL
-            onSearchConsumed()
-        }
-    }
-    val sortStore = remember(context) { TransferListSortStore(context) }
-    val savedSort = remember(sortStore) {
-        sortStore.get(TransferListSortStore.LOCAL, LocalQueueOrder.entries.toTypedArray())
-    }
-    var transferOrder by remember { mutableStateOf(savedSort?.first ?: LocalQueueOrder.NAME) }
-    var transferDirection by remember {
-        mutableStateOf(savedSort?.second ?: transferOrder.naturalDirection)
-    }
-    fun chooseTransferSort(order: LocalQueueOrder, direction: UnifiedSortDirection) {
-        transferOrder = order
-        transferDirection = direction
-        sortStore.set(TransferListSortStore.LOCAL, order, direction)
-    }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
-    val displayedTransfers = remember(transfers, transferSearch, transferFilter,
-        transferOrder, transferDirection, aliasRevision, mediaTitles) {
-        LocalQueueCatalog.visible(transfers, transferSearch, transferFilter, transferOrder,
-            transferDirection,
+    val displayedTransfers = remember(transfers, listSettings.query, listSettings.filter,
+        listSettings.order, listSettings.direction, aliasRevision, mediaTitles) {
+        LocalQueueCatalog.visible(transfers, listSettings.query, listSettings.filter, listSettings.order,
+            listSettings.direction,
             displayName = { transfer -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 transfer.infoHash) ?: transfer.name },
             mediaTitle = { transfer -> localTransferKey(transfer.infoHash)
@@ -403,7 +375,7 @@ internal fun LocalEngineScreen(
     }
     // Changing the result set or its order always returns to page one. A new
     // engine observation does not change filter/search or silently select items.
-    LaunchedEffect(transferSearch, transferFilter, transferOrder, transferDirection) { transferPage = 0 }
+    LaunchedEffect(listSettings.query, listSettings.filter, listSettings.order, listSettings.direction) { transferPage = 0 }
     val transferSlice = remember(displayedTransfers, transferPage) {
         ManualCollectionPager.slice(displayedTransfers, transferPage, size = 20)
     }
@@ -918,8 +890,8 @@ internal fun LocalEngineScreen(
         // Add disclosure, or settings stack precedes the first transfer row.
         val firstRunVisible = onConnections != null && showLocalFirstRunWelcome(
             hasConfirmedLocalInventory, inventoryStale, transfers.isEmpty(),
-            !showFirstRunWelcome, transferSearch, addExpanded,
-            transferFilter == LocalQueueFilter.ALL,
+            !showFirstRunWelcome, listSettings.query, addExpanded,
+            listSettings.filter == LocalQueueFilter.ALL,
             restoreNotice == null,
             initialTorrentUri == null && initialMagnet.isNullOrBlank() && pending == null)
         if (pane == LocalPane.TRANSFERS) {
@@ -1759,8 +1731,8 @@ internal fun LocalEngineScreen(
                             onAction = {
                                 if (newHash != null) {
                                     // View only: search for the exact hash and show all states.
-                                    transferSearch = newHash
-                                    chooseLocalFilter(LocalQueueFilter.ALL)
+                                    listSettings.query = newHash
+                                    listSettings.chooseFilter(LocalQueueFilter.ALL)
                                     scope.launch { scrollTargets.transfersRequester.bringIntoView() }
                                 }
                             })
@@ -2368,8 +2340,8 @@ internal fun LocalEngineScreen(
         // Compact controls immediately precede the inventory. All batch tools
         // stay collapsed until explicitly requested.
         ClearableTransferSearchField(
-            value = transferSearch,
-            onValueChange = { transferSearch = it },
+            value = listSettings.query,
+            onValueChange = { listSettings.query = it },
             label = "Search transfers on this device"
         )
         OutlinedButton(onClick = { showBatchTools = !showBatchTools },
@@ -2383,8 +2355,8 @@ internal fun LocalEngineScreen(
                 .semantics { stateDescription = if (showListOptions) "Expanded" else "Collapsed" }
         ) {
             Text((if (showListOptions) "Hide" else "Choose") + " filters & sort · " +
-                transferFilter.label + " · " + transferOrder.label + " · " +
-                transferOrder.directionLabel(transferDirection))
+                listSettings.filter.label + " · " + listSettings.order.label + " · " +
+                listSettings.order.directionLabel(listSettings.direction))
         }
         if (showListOptions) {
         // Wrapping chips keeps the final filter/sort option reachable by
@@ -2396,8 +2368,8 @@ internal fun LocalEngineScreen(
         ) {
             LocalQueueFilter.entries.forEach { choice ->
                 FilterChip(
-                    selected = transferFilter == choice,
-                    onClick = { chooseLocalFilter(choice) },
+                    selected = listSettings.filter == choice,
+                    onClick = { listSettings.chooseFilter(choice) },
                     label = { Text(choice.label) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
@@ -2413,33 +2385,33 @@ internal fun LocalEngineScreen(
         ) {
             LocalQueueOrder.entries.forEach { choice ->
                 FilterChip(
-                    selected = transferOrder == choice,
+                    selected = listSettings.order == choice,
                     // A new key starts in its natural direction; reselecting keeps the current one.
-                    onClick = { if (transferOrder != choice)
-                        chooseTransferSort(choice, choice.naturalDirection) },
+                    onClick = { if (listSettings.order != choice)
+                        listSettings.chooseSort(choice, choice.naturalDirection) },
                     label = { Text(choice.label) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
         }
         TransferSortDirectionButton(
-            sortName = transferOrder.label,
-            directionLabel = transferOrder.directionLabel(transferDirection),
-            onReverse = { chooseTransferSort(transferOrder,
-                TransferSortOrdering.reversed(transferDirection)) }
+            sortName = listSettings.order.label,
+            directionLabel = listSettings.order.directionLabel(listSettings.direction),
+            onReverse = { listSettings.chooseSort(listSettings.order,
+                TransferSortOrdering.reversed(listSettings.direction)) }
         )
         }
         } // !firstRunVisible: end transfer search, batch, filter and sort tools
         val addedHidden = remember(lastAddedHash, lastAddedView, transfers, displayedTransfers,
-            transferSearch, transferFilter) {
-            lastAddedView == transferSearch + "\u0000" + transferFilter.name &&
+            listSettings.query, listSettings.filter) {
+            lastAddedView == listSettings.query + "\u0000" + listSettings.filter.name &&
                 LocalAddedVisibility.hiddenByView(lastAddedHash, transfers.map { it.infoHash },
                     displayedTransfers.map { it.infoHash })
         }
         if (addedHidden) {
             LocalAddedHiddenNotice(onShowAll = {
-                transferSearch = ""
-                chooseLocalFilter(LocalQueueFilter.ALL)
+                listSettings.query = ""
+                listSettings.chooseFilter(LocalQueueFilter.ALL)
             })
         }
         // An empty local says so once, instead of "Showing 0 of 0" above it.
@@ -2462,7 +2434,7 @@ internal fun LocalEngineScreen(
             Text("No transfers match this search or filter.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
-                onClick = { transferSearch = ""; chooseLocalFilter(LocalQueueFilter.ALL) },
+                onClick = { listSettings.query = ""; listSettings.chooseFilter(LocalQueueFilter.ALL) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Clear search and filter") }
         } else {
@@ -2516,7 +2488,7 @@ internal fun LocalEngineScreen(
                         SimilarTransfersHost(self, listOf(source),
                             environmentLabel = { "This local" },
                             environmentColor = { ChunksColors.Cyan },
-                            onOpen = { key -> transferSearch = key.infoHash })
+                            onOpen = { key -> listSettings.query = key.infoHash })
                     }
                 },
                 onRepairTrackers = if (transfer.stopped && transfer.metadataKnown &&
@@ -3519,6 +3491,69 @@ private class LocalOptionsNavigation(
         category.value = target
         scope.launch { scroll.scrollTo(0) }
     }
+}
+
+/** Search stays attached to the caller-provided state when Local is reached through Combined. */
+private class LocalTransferListSettings(
+    queryState: MutableState<String>,
+    filterState: MutableState<LocalQueueFilter>,
+    orderState: MutableState<LocalQueueOrder>,
+    directionState: MutableState<UnifiedSortDirection>,
+    private val filterStore: LocalTransferFilterStore,
+    private val sortStore: TransferListSortStore
+) {
+    var query by queryState
+    var filter by filterState
+        private set
+    var order by orderState
+        private set
+    var direction by directionState
+        private set
+
+    fun showRequestedSearch(search: String) {
+        query = search
+        // An incoming search may clear this instance's filter without saving a new preference.
+        filter = LocalQueueFilter.ALL
+    }
+
+    fun chooseFilter(choice: LocalQueueFilter) {
+        filter = choice
+        filterStore.save(choice)
+    }
+
+    fun chooseSort(choice: LocalQueueOrder, orderDirection: UnifiedSortDirection) {
+        order = choice
+        direction = orderDirection
+        sortStore.set(TransferListSortStore.LOCAL, choice, orderDirection)
+    }
+}
+
+@Composable
+private fun rememberLocalTransferListSettings(
+    context: Context,
+    externalSearch: MutableState<String>?,
+    initialSearch: String?,
+    onSearchConsumed: () -> Unit
+): LocalTransferListSettings {
+    val query = externalSearch ?: remember { mutableStateOf("") }
+    val filterStore = remember(context) { LocalTransferFilterStore(context) }
+    val filter = remember(filterStore) { mutableStateOf(filterStore.load()) }
+    val sortStore = remember(context) { TransferListSortStore(context) }
+    val savedSort = remember(sortStore) {
+        sortStore.get(TransferListSortStore.LOCAL, LocalQueueOrder.entries.toTypedArray())
+    }
+    val order = remember { mutableStateOf(savedSort?.first ?: LocalQueueOrder.NAME) }
+    val direction = remember { mutableStateOf(savedSort?.second ?: order.value.naturalDirection) }
+    val settings = remember(query, filter, order, direction, filterStore, sortStore) {
+        LocalTransferListSettings(query, filter, order, direction, filterStore, sortStore)
+    }
+    LaunchedEffect(initialSearch) {
+        if (!initialSearch.isNullOrBlank()) {
+            settings.showRequestedSearch(initialSearch)
+            onSearchConsumed()
+        }
+    }
+    return settings
 }
 
 @Composable
