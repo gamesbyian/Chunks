@@ -237,6 +237,8 @@ jobs:
             mkdir -p "$overlay/$abi"
             cp "$RUNNER_TEMP/unrar-apk/lib/$abi/libchunks_unrar_fd_probe.so" "$overlay/$abi/"
           done
+          export CHUNKS_SOURCE_SHA="$(git rev-parse HEAD)"
+          test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PchunksArchiveTestJni="$overlay"
           python3 - <<'PY' | tee -a unrar-android-receipt.txt
           from hashlib import sha256

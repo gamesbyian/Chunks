@@ -14,7 +14,10 @@ adb install -r "$app"
 adb install -r -t "$test"
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
-test "$version" = "0.1.0-dev+${source_sha:0:12}"
+if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
+  printf '%s\n' 'CHUNKS_ARCHIVE_STAGE_PACKAGE: unexpected-installed-version' >&2
+  exit 1
+fi
 printf 'CHUNKS_ARCHIVE_STAGE_PACKAGE: app_id=%s version=%s\n' "$pkg" "$version"
 pm_path="$(adb shell pm path "$pkg")"
 device_path="$(sed -n 's/^package://p' <<<"$pm_path" | tr -d '\r')"
