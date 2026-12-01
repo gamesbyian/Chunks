@@ -167,6 +167,7 @@ dependencies {
     // Android 10's system storage-permission dialog is outside the app's UI.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    add("qaMinifiedImplementation", "androidx.compose.ui:ui-test-manifest")
 }
 tasks.withType<Test>().configureEach {
     // libtorrent4j's native library installs its own signal handlers. The JVM relies on
