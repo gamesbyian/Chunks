@@ -30,6 +30,7 @@ timeout 180s adb shell am instrument -w -r \
   -e chunksArchivePublish true \
   -e chunksArchiveAppWorker true \
   -e chunksArchiveAutomatic true \
+  -e chunksArchiveControls true \
   "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee unrar-app-stages.raw
 statuses=("${PIPESTATUS[@]}")
 set -e
@@ -43,3 +44,4 @@ grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preser
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"
 grep -F 'automatic=both_modes_verified off_combinations_refused=true' <<<"$markers"
+grep -F 'automatic_options=defaults_and_persistence_verified' <<<"$markers"

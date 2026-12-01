@@ -62,6 +62,9 @@ internal interface LocalDetailsPort {
         RarVolumeStructure.UNCONFIRMED
     fun reviewExactArchiveBytes(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: java.io.File): Long? = null
+    fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome =
+        LocalRarDownloadsExtraction.Outcome.Refused
     fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean): LocalPayloadAccess.Prepared? = null
     fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
@@ -104,6 +107,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =
         LocalPayloadAccess.prepare(context, engine, review, file, cancelled)
+    override fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome {
+        if (!LocalRarAndroidWorker.packaged(context)) return LocalRarDownloadsExtraction.Outcome.Refused
+        val current = { !Thread.currentThread().isInterrupted }
+        return LocalRarDownloadsExtraction.extract(context, engine, review, candidate, context.cacheDir,
+            LocalRarAndroidWorker(context) { !current() }, current)
+    }
     override fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =
         LocalFileInspection.inspect(engine, review, file, cancelled, includeLegacy, onProgress)

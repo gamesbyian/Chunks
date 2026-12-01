@@ -80,6 +80,13 @@ internal class LocalRarAndroidWorker(
 ) : LocalRarDownloadsExtraction.Worker {
     private data class Reply(val manifest: String?)
 
+    companion object {
+        /** Only a build with the app-worker overlay can offer extraction controls. */
+        fun packaged(context: Context): Boolean = try {
+            context.assets.open("unrar-worker-LICENSE.txt").use { it.read() >= 0 }
+        } catch (_: java.io.IOException) { false }
+    }
+
     override fun decodeAndRetire(
         legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
         output: ParcelFileDescriptor, outputBudget: Long
