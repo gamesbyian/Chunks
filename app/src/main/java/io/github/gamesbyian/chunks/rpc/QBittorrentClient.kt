@@ -45,6 +45,25 @@ internal class QBittorrentClient(
         )
     }
 
+    override suspend fun effectiveBandwidth(): EffectiveBandwidth? = optionalRead {
+        // These accessors are separate requests. Refuse an observed change across two reads.
+        val first = readEffectiveBandwidth() ?: return@optionalRead null
+        first.takeIf { it == readEffectiveBandwidth() }
+    }
+
+    private suspend fun readEffectiveBandwidth(): EffectiveBandwidth? {
+        val mode = readBandwidthScalar("speedLimitsMode")?.takeIf { it == 0L || it == 1L } ?: return null
+        val download = readBandwidthScalar("downloadLimit") ?: return null
+        val upload = readBandwidthScalar("uploadLimit") ?: return null
+        return EffectiveBandwidth(mode == 1L, download, upload)
+    }
+
+    private suspend fun readBandwidthScalar(path: String): Long? {
+        val value = request("GET", "transfer/$path", maxResponseBytes = 32).trim(' ', '\r', '\n', '\t')
+        if (value.isEmpty() || value.any { it !in '0'..'9' }) return null
+        return value.toLongOrNull()
+    }
+
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         // WebAPI >= 2.8.14 exports the job's exact .torrent (binary).
@@ -361,7 +380,8 @@ internal class QBittorrentClient(
     private suspend fun request(
         method: String, path: String, body: ByteArray? = null,
         contentType: String = "application/x-www-form-urlencoded", mutating: Boolean = false,
-        searchBounded: Boolean = false, classifyFileIndexEnd: Boolean = false, beforeWrite: () -> Unit = {}
+        searchBounded: Boolean = false, classifyFileIndexEnd: Boolean = false,
+        maxResponseBytes: Int? = null, beforeWrite: () -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         var relogged = false
         while (true) {
@@ -370,7 +390,8 @@ internal class QBittorrentClient(
             beforeWrite()
             val response = try {
                 wire.exchange(QBittorrentReadOnlyRpc.Request(
-                    URI(webRoot.toString() + "api/v2/" + path), method, body, origin, session, contentType, searchBounded))
+                    URI(webRoot.toString() + "api/v2/" + path), method, body, origin, session, contentType,
+                    searchBounded, maxResponseBytes))
             } catch (e: CancellationException) {
                 throw e
             } catch (limit: FileSearchLimitReached) {
@@ -383,6 +404,9 @@ internal class QBittorrentClient(
             }
             when (response.status) {
                 200, 204 -> {
+                    if (maxResponseBytes != null &&
+                        (response.raw?.size ?: response.body.toByteArray(Charsets.UTF_8).size) > maxResponseBytes)
+                        throw IOException("qBittorrent response exceeded its expected size")
                     if (searchBounded && (response.raw?.size ?: response.body.toByteArray(Charsets.UTF_8).size) > QBittorrentReadOnlyRpc.MAX_BODY)
                         throw FileSearchLimitReached()
                     return@withContext response.body
