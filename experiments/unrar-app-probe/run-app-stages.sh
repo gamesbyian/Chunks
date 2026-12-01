@@ -3,15 +3,28 @@ set -euo pipefail
 
 app=app/build/outputs/apk/debug/app-debug.apk
 test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-sha256sum "$app" "$test"
+pkg=io.github.gamesbyian.chunks
+source_sha="$(git rev-parse HEAD)"
+test "$source_sha" = "${GITHUB_SHA:?}"
+test "$(adb shell getprop ro.kernel.qemu | tr -d '[:space:]')" = 1
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+printf 'CHUNKS_ARCHIVE_STAGE_SOURCE: commit=%s tree=%s\n' "$source_sha" "$(git rev-parse HEAD^{tree})"
 adb install -r "$app"
 adb install -r -t "$test"
+package_dump="$(adb shell dumpsys package "$pkg")"
+version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
+test "$version" = "0.1.0-dev+${source_sha:0:12}"
+printf 'CHUNKS_ARCHIVE_STAGE_PACKAGE: app_id=%s version=%s\n' "$pkg" "$version"
+pm_path="$(adb shell pm path "$pkg")"
+device_path="$(sed -n 's/^package://p' <<<"$pm_path" | tr -d '\r')"
+timeout 45s bash tools/verify_installed_apk_bytes.sh "$app" "$device_path" "$scratch/installed.apk"
 adb logcat -c
 set +e
 timeout 180s adb shell am instrument -w -r \
   -e class 'io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt' \
   -e chunksArchiveDecode true \
-  io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee unrar-app-stages.raw
+  "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee unrar-app-stages.raw
 statuses=("${PIPESTATUS[@]}")
 set -e
 for result in "${statuses[@]}"; do
