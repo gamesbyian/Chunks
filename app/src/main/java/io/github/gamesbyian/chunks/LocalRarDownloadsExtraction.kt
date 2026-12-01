@@ -1,0 +1,131 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
+import io.github.gamesbyian.chunks.storage.PublicationAlreadyRecorded
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
+
+/** Local-only transaction for one supported flat member in Downloads/Chunks Exports.
+ * The caller supplies fresh approval for that exact output target. The worker
+ * owns descriptor retirement and must return null when it cannot prove retirement.
+ */
+internal object LocalRarDownloadsExtraction {
+    fun interface Worker {
+        fun decodeAndRetire(
+            legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+            output: ParcelFileDescriptor, outputBudget: Long
+        ): String?
+    }
+
+    sealed interface Outcome {
+        data class Published(val receipt: OwnedMediaStoreDocumentPublication.Receipt) : Outcome
+        data class PreviouslyPublished(val operationId: String) : Outcome
+        data class NeedsAttention(val operationId: String) : Outcome
+        data object Refused : Outcome
+    }
+
+    fun extractAutomatically(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File,
+        worker: Worker, approvalIsCurrent: () -> Boolean
+    ): Outcome {
+        val settings = LocalArchiveAutomaticSettings(context)
+        return execute(context, engine, reviewed, candidate, privateCache, worker,
+            { current -> settings.read().allows(current) }, approvalIsCurrent)
+    }
+
+    fun extract(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File,
+        worker: Worker, approvalIsCurrent: () -> Boolean
+    ): Outcome = execute(context, engine, reviewed, candidate, privateCache, worker, { true }, approvalIsCurrent)
+
+    private fun execute(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
+        reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean
+    ): Outcome {
+        fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
+        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in 2..32 ||
+            stopped()) return Outcome.Refused
+        val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
+            ?: return Outcome.Refused
+        val safeCache = runCatching { privateCache.canonicalFile.toPath().startsWith(privateRoot) }
+            .getOrDefault(false)
+        if (!safeCache) return Outcome.Refused
+        val captured = LocalArchiveInventory.captureExactDiskStage(engine, reviewed, candidate, privateCache, ::stopped)
+            ?: return Outcome.Refused
+        return captured.use { staged ->
+            if (stopped() || staged.sha256.size != candidate.volumes.size) return@use Outcome.Refused
+            val key = operationId(context, reviewed, candidate, staged.sha256)
+            val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
+            var outcome: Outcome = Outcome.Refused
+            staged.withReadOnlyVolumes { volumes ->
+                LocalArchiveOutputStage.withVerifiedOutput(privateCache, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
+                    ::stopped, decodeAndRetire = { output, budget ->
+                        worker.decodeAndRetire(candidate.form == RarVolumeCandidates.Form.LEGACY_OR_SINGLE,
+                            volumes, output, budget)
+                    }) { manifest, bytes ->
+                    val member = manifest.members.singleOrNull() ?: return@withVerifiedOutput null
+                    val mime = OwnedMediaStoreDocumentPublication.flatMemberMime(member.path)
+                        ?: return@withVerifiedOutput null
+                    val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
+                        ?: return@withVerifiedOutput null
+                    if (now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
+                        candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
+                        return@withVerifiedOutput null
+
+                    // Keep the genuine publication outcome even if closing an already
+                    // verified private descriptor fails after the external transaction.
+                    outcome = try {
+                        Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(context, member.path,
+                            mime, bytes, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped))
+                    } catch (_: PublicationAlreadyRecorded) {
+                        previous(context, key)
+                    } catch (_: Exception) {
+                        Outcome.NeedsAttention(key)
+                    }
+                    true
+                }
+            }
+            outcome
+        }
+    }
+
+    private fun previous(context: Context, key: String): Outcome =
+        if (OwnedMediaStorePublicationJournal.assess(context, key).verdict ==
+            OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED) Outcome.PreviouslyPublished(key)
+        else Outcome.NeedsAttention(key)
+
+    /** Native review tokens guard the current handle. The durable key survives handle recreation. */
+    private fun operationId(
+        context: Context, review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate,
+        hashes: List<String>
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun record(value: String) {
+            val data = value.toByteArray(Charsets.UTF_8)
+            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(data.size).array())
+            digest.update(data)
+        }
+        record("local-rar-downloads-v1")
+        record(context.packageName)
+        record(review.infoHash)
+        record(review.savePath)
+        candidate.volumes.zip(hashes).forEach { (volume, hash) ->
+            record(volume.file.index.toString())
+            record(volume.file.path)
+            record(hash)
+        }
+        return digest.digest().take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+}

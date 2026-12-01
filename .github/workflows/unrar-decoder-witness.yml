@@ -13,8 +13,14 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalArchiveInventoryInstrumentedTest.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/external/IsolatedArchiveDecoderTestService.java"
       - "app/src/androidTest/assets/rar-volume-review/**"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalRarAndroidWorker.kt"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+    inputs:
+      minified_worker:
+        description: Exercise the app-owned worker in the debug-signed R8 QA build
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -121,9 +127,14 @@ jobs:
     needs: decode
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(github.event_name == 'pull_request' && '["debug","qaMinified"]' || (inputs.minified_worker && '["qaMinified"]' || '["debug"]')) }}
     env:
       NDK_VERSION: "27.3.13750724"
       UNRAR_COMMIT: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
+      CHUNKS_ARCHIVE_APK_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -212,6 +223,16 @@ jobs:
               -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$output"
             "$bin/llvm-readelf" -h -d "$output" | tee -a unrar-android-receipt.txt
             sha256sum "$output" | tee -a unrar-android-receipt.txt
+            worker="$RUNNER_TEMP/chunks-rar-worker/lib/$abi/libchunks_rar_worker.so"
+            mkdir -p "$(dirname "$worker")"
+            "$cxx" -std=c++11 -D_UNIX -DCHUNKS_UNRAR_JNI -DCHUNKS_APP_RAR_WORKER \
+              -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -shared -I "$source" \
+              tools/rar_unrar_fd_witness.cpp "$source/libunrar.a" -pthread -static-libstdc++ \
+              -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$worker"
+            "$bin/llvm-readelf" -h -d "$worker" | tee -a unrar-android-receipt.txt
+            test "$("$bin/llvm-nm" -D --defined-only "$worker" | awk '/Java_/ { print $NF }')" = \
+              Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage
+            sha256sum "$worker" | tee -a unrar-android-receipt.txt
           done
       - name: Assemble disposable JNI probe APK (not Chunks)
         run: |
@@ -225,7 +246,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
-      - name: Assemble Chunks and explicit test-only decoder overlay
+      - name: Assemble Chunks with its isolated worker and separate probe overlay
         run: |
           set -euo pipefail
           printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
@@ -237,17 +258,34 @@ jobs:
             mkdir -p "$overlay/$abi"
             cp "$RUNNER_TEMP/unrar-apk/lib/$abi/libchunks_unrar_fd_probe.so" "$overlay/$abi/"
           done
+          worker="$RUNNER_TEMP/chunks-rar-worker"
+          mkdir -p "$worker/assets"
+          cp upstream-unrar/license.txt "$worker/assets/unrar-worker-LICENSE.txt"
           export CHUNKS_SOURCE_SHA="$(git rev-parse HEAD)"
           test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PchunksArchiveTestJni="$overlay"
+          variant="$CHUNKS_ARCHIVE_APK_VARIANT"
+          task_variant="${variant^}"
+          gradle --no-daemon ":app:assemble$task_variant" ":app:assemble${task_variant}AndroidTest" \
+            -Pchunks.testBuildType="$variant" -PchunksArchiveTestJni="$overlay" -PchunksArchiveWorkerOverlay="$worker"
           python3 - <<'PY' | tee -a unrar-android-receipt.txt
           from hashlib import sha256
+          from os import environ
+          from pathlib import Path
           from zipfile import ZipFile
           name = "libchunks_unrar_fd_probe.so"
-          with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+          variant = environ["CHUNKS_ARCHIVE_APK_VARIANT"]
+          print(f"CHUNKS_ARCHIVE_APK_VARIANT: {variant}")
+          with ZipFile(f"app/build/outputs/apk/{variant}/app-{variant}.apk") as apk:
               if any(path.endswith("/" + name) for path in apk.namelist()):
                   raise SystemExit("decoder crossed the test APK boundary")
-          with ZipFile("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk") as apk:
+              notice = apk.read("assets/unrar-worker-LICENSE.txt")
+              if notice != Path("upstream-unrar/license.txt").read_bytes():
+                  raise SystemExit("app worker notice differs from pinned source")
+              print(f"CHUNKS_ARCHIVE_WORKER_NOTICE: sha256={sha256(notice).hexdigest()}")
+              for abi in ("x86_64", "arm64-v8a"):
+                  binary = apk.read(f"lib/{abi}/libchunks_rar_worker.so")
+                  print(f"CHUNKS_ARCHIVE_WORKER_APK: abi={abi} sha256={sha256(binary).hexdigest()}")
+          with ZipFile(f"app/build/outputs/apk/androidTest/{variant}/app-{variant}-androidTest.apk") as apk:
               for abi in ("x86_64", "arm64-v8a"):
                   binary = apk.read(f"lib/{abi}/{name}")
                   print(f"CHUNKS_ARCHIVE_TEST_APK: abi={abi} sha256={sha256(binary).hexdigest()}")
@@ -272,10 +310,12 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unrar-android-probe-${{ github.run_attempt }}
+          name: unrar-android-probe-${{ matrix.variant }}-${{ github.run_attempt }}
           path: |
             unrar-android-receipt.txt
             unrar-app-stages.raw
             unrar-app-stages.xml
+            unrar-app-cold.raw
+            unrar-app-cold.xml
           retention-days: 14
           if-no-files-found: warn

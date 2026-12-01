@@ -37,6 +37,16 @@ internal object OwnedMediaStoreDocumentPublication {
     private val safeName = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
     private const val CHUNK = 32 * 1024
 
+    fun flatMemberMime(name: String): String? {
+        if (!safeName.matches(name)) return null
+        return when (name.substringAfterLast('.')) {
+            "txt" -> "text/plain"
+            "json" -> "application/json"
+            "torrent" -> "application/x-bittorrent"
+            else -> "application/octet-stream"
+        }
+    }
+
     data class Receipt(
         /** Exact durable operation journal, for recovery without guessing filenames. */
         val operationId: String,

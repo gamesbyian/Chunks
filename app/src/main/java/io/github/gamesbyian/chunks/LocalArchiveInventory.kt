@@ -62,32 +62,37 @@ internal object LocalArchiveInventory {
         }
 
     fun captureExactDiskStage(engine: LocalTorrentEngine, reviewed: Review,
-                              candidate: RarVolumeCandidates.Candidate, privateCache: File): LocalArchiveDiskStage? =
-        capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.DISK, LocalArchiveDiskStage::close) { plan, source ->
-            LocalArchiveDiskStage.stage(privateCache, plan, source, ::interrupted)
+                              candidate: RarVolumeCandidates.Candidate, privateCache: File,
+                              cancelled: () -> Boolean = ::interrupted): LocalArchiveDiskStage? =
+        capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.DISK,
+            LocalArchiveDiskStage::close, cancelled) { plan, source ->
+            LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
         }
 
     private fun <T : Any> capture(
         engine: LocalTorrentEngine, reviewed: Review, candidate: RarVolumeCandidates.Candidate,
         budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,
+        cancelled: () -> Boolean = ::interrupted,
         read: (LocalArchivePiecePlan, (LocalTransferFile) -> MediaByteSource?) -> T?
     ): T? {
-        if (candidate !in reviewed.candidates || !canCapture(candidate, budget) || interrupted()) return null
+        if (candidate !in reviewed.candidates || !canCapture(candidate, budget) || cancelled()) return null
         val selected = candidate.volumes.map { it.file }
         return try {
             if (!engine.flushVerifiedFilesForRead(reviewed.infoHash, reviewed.nativeToken,
                     reviewed.savePath, selected)) return null
             fun plan() = engine.readArchivePiecePlan(reviewed.infoHash, reviewed.nativeToken,
                 reviewed.savePath, selected, budget)
+            if (cancelled()) return null
             val before = plan() ?: return null
             val files = before.pieces.flatMap { it.slices }.map { it.file }.distinct()
             val reader = LocalCompletedMediaFiles(reviewed.savePath, files)
             val captured = read(before, reader::openPieceBoundary) ?: return null
             var current = false
             try {
+                if (cancelled()) return null
                 val after = review(engine, reviewed.infoHash) ?: return null
                 current = after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
-                    candidate in after.candidates && !interrupted() && before == plan() && !interrupted()
+                    candidate in after.candidates && !cancelled() && before == plan() && !cancelled()
                 if (current) captured else null
             } finally {
                 if (!current) discard(captured)

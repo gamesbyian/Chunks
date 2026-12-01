@@ -36,3 +36,54 @@
 -keep class io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride { *; }
 -keep interface io.github.gamesbyian.chunks.TorrentLinkTransport { *; }
 -keep interface io.github.gamesbyian.chunks.TorrentLinkHop { *; }
+
+# The separately compiled multipart archive instrumentation calls these app
+# boundaries directly. Keep their QA signatures while shrinking their internal
+# implementations and exercising the same isolated worker JNI entrypoint.
+-keep class io.github.gamesbyian.chunks.ChunksThemeKt { public *** ChunksTheme(...); }
+-keep class io.github.gamesbyian.chunks.EngineLocalDetailsPort { public <init>(...); }
+-keep interface io.github.gamesbyian.chunks.LocalDetailsPort { public *; }
+-keep class io.github.gamesbyian.chunks.LocalDetailsOperationsKt { public *** LocalDetailsOperations(...); }
+-keep class io.github.gamesbyian.chunks.LocalDetailsRuns { public *; }
+-keep class io.github.gamesbyian.chunks.LocalMutationFence { public *; }
+-keep class io.github.gamesbyian.chunks.LocalScreenObservationRevision { public *; }
+-keep class io.github.gamesbyian.chunks.LocalEngineHolder { public *; }
+-keep class io.github.gamesbyian.chunks.LocalFileInspection { public *** review(...); public static *** INSTANCE; }
+-keep class io.github.gamesbyian.chunks.LocalFileInspection$Review
+-keep class io.github.gamesbyian.chunks.LocalCompletedMediaFiles { public <init>(...); public *** openPieceBoundary$app(...); }
+-keep interface io.github.gamesbyian.chunks.media.inspection.MediaByteSource { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveInventory { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveInventory$Review { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveByteSnapshot { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$Companion { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$ReadOnlyVolume { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Manifest { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Member { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveOutputStage { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveControlsKt { public *** LocalArchiveOptions(...); }
+-keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticRunner { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Values { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarAndroidWorker { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Outcome** { public *; }
+-keep interface io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Worker { public *; }
+-keep class io.github.gamesbyian.chunks.model.RarVolumeCandidates$Candidate { public *; }
+-keep class io.github.gamesbyian.chunks.model.RarVolumeCandidates$Volume { public *; }
+-keep enum io.github.gamesbyian.chunks.model.RarVolumeStructure { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan$CaptureBudget { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan$Piece { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan$Slice { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalTransferFile { public *; }
+-keep enum io.github.gamesbyian.chunks.engine.LocalTransferState { public *; }
+-keep class io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap { public *; }
+-keep class io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader { public *** preview(...); public static *** INSTANCE; }
+-keep class io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal { public static *** Companion; }
+-keep class io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal$Companion { public *; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication$Receipt { public *; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal { public static *** Companion; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Companion { public *; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Evidence { public *; }
+-keep enum io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Phase { public *; }

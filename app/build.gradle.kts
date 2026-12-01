@@ -103,6 +103,14 @@ android {
     }
     // Test helpers shared by Robolectric JVM tests and installed instrumentation
     // (e.g. LazyComposeActions), so the same interaction contract is tested once on the JVM.
+    providers.gradleProperty("chunksArchiveWorkerOverlay").orNull?.let { overlay ->
+        for (variant in listOf("debug", "qaMinified")) {
+            sourceSets.getByName(variant) {
+                jniLibs.srcDir(file(overlay).resolve("lib"))
+                assets.srcDir(file(overlay).resolve("assets"))
+            }
+        }
+    }
     sourceSets.getByName("test") { kotlin.srcDir("src/sharedTest/java") }
     sourceSets.getByName("androidTest") {
         kotlin.srcDir("src/sharedTest/java")
@@ -154,6 +162,7 @@ dependencies {
     // Android 10's system storage-permission dialog is outside the app's UI.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    add("qaMinifiedImplementation", "androidx.compose.ui:ui-test-manifest")
 }
 tasks.withType<Test>().configureEach {
     // libtorrent4j's native library installs its own signal handlers. The JVM relies on

@@ -29,8 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
-/** Read-only inventory on demand. Neither this surface nor its model has
- * extraction, download priority, deletion or settings authority. */
+/** Exact Local archive review and explicitly approved output actions. */
 @Composable
 internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?) {
     val app = LocalContext.current.applicationContext
@@ -152,6 +151,11 @@ internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDet
                         "At last review: $it archive bytes matched torrent piece hashes. Decoded integrity is unknown."
                     } ?: "Exact source bytes could not be confirmed within this review’s limits.",
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (candidate.volumes.size >= 2 && candidate.form != RarVolumeCandidates.Form.MIXED) {
+                        androidx.compose.runtime.key(shown.nativeToken, candidate) {
+                            LocalArchiveTransferActions(shown, candidate, engine)
+                        }
+                    }
                 }
                 val lastPage = (candidate.volumes.size - 1) / 8
                 Text("Volumes " + (page * 8 + 1) + "–" +

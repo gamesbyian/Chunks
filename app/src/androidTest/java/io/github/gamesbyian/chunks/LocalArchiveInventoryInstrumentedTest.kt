@@ -15,7 +15,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,8 +36,12 @@ import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
+import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Properties
 import java.util.Random
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -45,6 +57,11 @@ class LocalArchiveInventoryInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
+        val recovery = archiveRecoveryFixture()
+        if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
+            verifyColdAutomaticArchive(requireNotNull(recovery))
+            return
+        }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
         val seed = File(root, "Archive fixture").apply { assertTrue(mkdir()) }
         val names = listOf("Verified.part1.rar", "Verified.part2.rar")
@@ -127,6 +144,14 @@ class LocalArchiveInventoryInstrumentedTest {
             corruptedStage?.close()
             assertTrue("The fault control reached the staging write", stagedCorruptionInjected)
             assertNull("Independent staged readback must refuse same-length corruption", corruptedStage)
+            var cancellationChecks = 0
+            val cancelledStage = LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging) {
+                ++cancellationChecks >= 5
+            }
+            cancelledStage?.close()
+            assertEquals("Reached cancellation in the bounded stage", 5, cancellationChecks)
+            assertNull("Revoked authority must withhold the staged volumes", cancelledStage)
+            assertTrue(requireNotNull(staging.list()).isEmpty())
             requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).use { staged ->
                 assertEquals(snapshot.sizeBytes, staged.sizeBytes)
                 assertEquals(names.map { name ->
@@ -179,6 +204,10 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertTrue(closingLend.none { it.valid() })
                 assertNull(staged.withReadOnlyVolumes { error("closed stage") })
             }
+            val automatic = InstrumentationRegistry.getArguments().getString("chunksArchiveAutomatic") == "true"
+            if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
+                verifyOwnedArchivePublication(context, staging, engine, review, group, automatic = automatic)
+            }
             val altered = archives.getValue(names.first()).clone().apply {
                 this[100] = (this[100].toInt() xor 0x40).toByte()
             }
@@ -204,9 +233,261 @@ class LocalArchiveInventoryInstrumentedTest {
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveDecode") == "true") {
                 Log.i("ChunksArchiveStages", "decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true")
             }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
+                Log.i("ChunksArchiveStages", "published=1048 deduplicated=true torrent_incomplete=true source_preserved=true")
+            }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchiveAppWorker") == "true") {
+                Log.i("ChunksArchiveStages", "app_worker=published_with_independent_death")
+            }
+            if (automatic) {
+                verifyWholeTorrentAutomaticExtraction(torrent, root, staging)
+                Log.i("ChunksArchiveStages", "automatic=both_modes_verified off_combinations_refused=true")
+            }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
+                verifyAutomaticOptionsRenderAndPersist(review)
+                if (recovery != null) assertTrue(recovery.mkdir())
+                val scheduledRoot = File(recovery ?: root, "scheduled").apply { assertTrue(mkdir()) }
+                assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
+                verifyAutomaticObservationPublishes(torrent, scheduledRoot, recovery)
+                Log.i("ChunksArchiveStages", "automatic_options=defaults_and_persistence_verified")
+            }
         } finally {
             engine.close()
             root.deleteRecursively()
+        }
+    }
+
+    private fun archiveRecoveryFixture(): File? {
+        val id = InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryId") ?: return null
+        require(id.matches(Regex("[0-9a-f]{16}")))
+        return File(context.cacheDir, "archive-cold-$id")
+    }
+
+    private fun verifyAutomaticObservationPublishes(torrent: ByteArray, root: File, recovery: File?) {
+        val settings = LocalArchiveAutomaticSettings(context)
+        val initial = settings.read()
+        val engine = LocalEngineHolder.get(context)
+        val added = (engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped).status
+        val journals = OwnedMediaStorePublicationJournal.journalRoot(context)
+        fun journalNames() = journals.toFile().list().orEmpty().toSet()
+        val before = journalNames()
+        val sourceFiles = root.walkTopDown().filter { it.isFile }.associateWith { it.readBytes() }
+        var output: android.net.Uri? = null
+        var operationId: String? = null
+        var keepForRecovery = false
+        var primary: Throwable? = null
+        try {
+            assertTrue(engine.beginStoppedVerification(added.infoHash))
+            val deadline = System.nanoTime() + 40_000_000_000L
+            var observed: io.github.gamesbyian.chunks.engine.LocalTransferStatus? = null
+            while (System.nanoTime() < deadline && observed == null) {
+                observed = engine.status(added.infoHash)?.takeIf {
+                    it.stopped && !it.stopsAfterCheck && it.state != LocalTransferState.CHECKING &&
+                        it.progressPpm in 1 until 1_000_000
+                }?.takeIf {
+                    LocalArchiveInventory.review(engine, it.infoHash)?.candidates?.singleOrNull()?.allListedComplete == true
+                }
+                if (observed == null) Thread.sleep(100)
+            }
+            val exact = requireNotNull(observed)
+            assertTrue(settings.setApproved(exact.infoHash, exact.savePath, true))
+            assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = true)))
+            while (System.nanoTime() < deadline && output == null) {
+                LocalArchiveAutomaticRunner.observe(context, engine, listOf(exact)) { true }
+                val addedJournals = journalNames() - before
+                assertTrue(addedJournals.size <= 1)
+                val name = addedJournals.singleOrNull()
+                if (name != null) {
+                    val id = name.removeSuffix(".log")
+                    val record = OwnedMediaStorePublicationJournal.parse(id,
+                        ExclusiveFsyncJournal.readCompleteLines(journals.resolve(name)))
+                    if (record?.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED) {
+                        operationId = id
+                        output = android.net.Uri.parse(requireNotNull(record.rowUri))
+                    }
+                }
+                if (output == null) Thread.sleep(100)
+            }
+            val uri = requireNotNull(output) { "The production Local inventory observer did not publish" }
+            val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+            assertEquals(1048, bytes.size)
+            assertEquals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696",
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
+            assertTrue(requireNotNull(engine.status(added.infoHash)).progressPpm in 1 until 1_000_000)
+            sourceFiles.forEach { (file, expected) -> assertArrayEquals(expected, file.readBytes()) }
+            if (recovery != null) {
+                FileOutputStream(File(recovery, "source.torrent")).use { file ->
+                    file.write(torrent)
+                    file.fd.sync()
+                }
+                val receipt = Properties().apply {
+                    setProperty("operation", requireNotNull(operationId))
+                    setProperty("process", Process.myPid().toString())
+                    setProperty("nativeToken", exact.nativeReviewToken)
+                }
+                FileOutputStream(File(recovery, "fixture.properties")).use { file ->
+                    receipt.store(file, "Disposable archive process recovery")
+                    file.fd.sync()
+                }
+                keepForRecovery = true
+                Log.i("ChunksArchiveStages", "archive_cold_phase=retained_exact_fixture")
+            }
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                if (!keepForRecovery) {
+                    assertTrue(settings.save(initial))
+                    assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                    output?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+                }
+                val exact = requireNotNull(engine.status(added.infoHash))
+                assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    }
+
+    private fun verifyColdAutomaticArchive(fixture: File) {
+        val receipt = Properties().apply { File(fixture, "fixture.properties").inputStream().use { load(it) } }
+        val key = requireNotNull(receipt.getProperty("operation"))
+        require(key.matches(Regex("[0-9a-f]{32}")))
+        assertNotEquals(receipt.getProperty("process"), Process.myPid().toString())
+        val settings = LocalArchiveAutomaticSettings(context)
+        assertEquals(LocalArchiveAutomaticSettings.Values(true, true), settings.read())
+        val source = File(fixture, "scheduled")
+        val engine = LocalEngineHolder.get(context)
+        val added = (engine.addStoppedChecked(File(fixture, "source.torrent").readBytes(), source)
+            as LocalAddResult.AddedStopped).status
+        val journalRoot = OwnedMediaStorePublicationJournal.journalRoot(context)
+        val before = journalRoot.toFile().list().orEmpty().toSet()
+        val record = requireNotNull(OwnedMediaStorePublicationJournal.parse(key,
+            ExclusiveFsyncJournal.readCompleteLines(journalRoot.resolve("$key.log"))))
+        val output = android.net.Uri.parse(requireNotNull(record.rowUri))
+        var primary: Throwable? = null
+        try {
+            assertNotEquals(receipt.getProperty("nativeToken"), added.nativeReviewToken)
+            assertTrue(settings.approved(added.infoHash, added.savePath))
+            assertTrue(engine.beginStoppedVerification(added.infoHash))
+            val deadline = System.nanoTime() + 30_000_000_000L
+            var review: LocalArchiveInventory.Review? = null
+            while (System.nanoTime() < deadline && review == null) {
+                val status = engine.status(added.infoHash)
+                if (status?.stopped == true && !status.stopsAfterCheck &&
+                    status.state != LocalTransferState.CHECKING &&
+                    status.progressPpm in 1 until 1_000_000) {
+                    review = LocalArchiveInventory.review(engine, added.infoHash)?.takeIf {
+                        !it.allFilesVerified && it.candidates.singleOrNull()?.allListedComplete == true
+                    }
+                }
+                if (review == null) Thread.sleep(100)
+            }
+            val current = requireNotNull(review) { "Cold source did not regain verified archive bytes" }
+            val result = LocalRarDownloadsExtraction.extractAutomatically(context, engine, current,
+                current.candidates.single(), context.cacheDir,
+                LocalRarDownloadsExtraction.Worker { _, _, _, _ -> throw AssertionError("Cold receipt replayed decode") }
+            ) { settings.approved(current.infoHash, current.savePath) }
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(key), result)
+            assertEquals(before, journalRoot.toFile().list().orEmpty().toSet())
+            val bytes = requireNotNull(context.contentResolver.openInputStream(output)).use { it.readBytes() }
+            assertEquals(1048, bytes.size)
+            assertEquals(record.expectedSha256,
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
+            Log.i("ChunksArchiveStages", "archive_cold_phase=exact_receipt_reused_no_decode")
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
+                assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                assertEquals(1, context.contentResolver.delete(output, null, null))
+                val exact = requireNotNull(engine.status(added.infoHash))
+                assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
+                assertTrue(fixture.deleteRecursively())
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    }
+
+    private fun verifyAutomaticOptionsRenderAndPersist(review: LocalArchiveInventory.Review) {
+        val settings = LocalArchiveAutomaticSettings(context)
+        val initial = settings.read()
+        assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
+        try {
+            compose.setContent { LocalArchiveOptions() }
+            val masterLabel = "Auto-extract archives"
+            val earlyLabel = "Extract completed archives before torrent finishes"
+            fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
+                val enabledState = if (enabled) isEnabled() else isNotEnabled()
+                val match = hasText(label) and enabledState and
+                    SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
+                return compose.onAllNodes(match).fetchSemanticsNodes().size == 1
+            }
+            compose.waitUntil(10_000) {
+                settled(masterLabel, ToggleableState.Off, true) && settled(earlyLabel, ToggleableState.Off, false)
+            }
+            val master = compose.onNodeWithText(masterLabel)
+            val early = compose.onNodeWithText(earlyLabel)
+            master.assertIsOff()
+            early.assertIsOff().assertIsNotEnabled()
+            master.performClick()
+            compose.waitUntil(10_000) {
+                settings.read().enabled && settled(masterLabel, ToggleableState.On, true) &&
+                    settled(earlyLabel, ToggleableState.Off, true)
+            }
+            master.assertIsOn()
+            early.performClick()
+            compose.waitUntil(10_000) {
+                settings.read().early && settled(masterLabel, ToggleableState.On, true) &&
+                    settled(earlyLabel, ToggleableState.On, true)
+            }
+            early.assertIsOn()
+            master.performClick()
+            compose.waitUntil(10_000) {
+                !settings.read().enabled && settled(masterLabel, ToggleableState.Off, true) &&
+                    settled(earlyLabel, ToggleableState.Off, false)
+            }
+            master.assertIsOff()
+            early.assertIsOff().assertIsNotEnabled()
+            assertEquals(LocalArchiveAutomaticSettings.Values(false, true), LocalArchiveAutomaticSettings(context).read())
+            assertFalse(settings.approved(review.infoHash, review.savePath))
+            assertTrue(settings.setApproved(review.infoHash, review.savePath, true))
+            assertTrue(LocalArchiveAutomaticSettings(context).approved(review.infoHash, review.savePath))
+            assertFalse(settings.approved(review.infoHash, review.savePath + "/other"))
+            assertFalse(settings.approved("remote:" + review.infoHash, review.savePath))
+        } finally {
+            assertTrue(settings.setApproved(review.infoHash, review.savePath, false))
+            assertTrue(settings.save(initial))
+        }
+    }
+
+    private fun verifyWholeTorrentAutomaticExtraction(torrent: ByteArray, completeRoot: File, stage: File) {
+        val complete = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            complete.start()
+            val hash = (complete.addStoppedChecked(torrent, completeRoot) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(complete.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (System.nanoTime() < deadline) {
+                val status = complete.status(hash)
+                if (status?.stopped == true && !status.stopsAfterCheck &&
+                    status.state != LocalTransferState.CHECKING && status.progressPpm == 1_000_000) {
+                    val review = LocalArchiveInventory.review(complete, hash)
+                    if (review?.allFilesVerified == true && review.torrentProgressPpm == 1_000_000) {
+                        verifyOwnedArchivePublication(context, stage, complete, review, review.candidates.single(),
+                            automatic = true, wholeTorrent = true)
+                        return
+                    }
+                }
+                Thread.sleep(100)
+            }
+            error("Whole-torrent verification did not complete")
+        } finally {
+            complete.close()
         }
     }
 
