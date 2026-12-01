@@ -9,6 +9,9 @@ on:
       - "tools/rar_unrar_corpus.py"
       - "tests/test_rar_unrar_witness.py"
       - "experiments/unrar-app-probe/**"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/IsolatedArchiveDecodeWitness.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalArchiveInventoryInstrumentedTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/external/IsolatedArchiveDecoderTestService.java"
       - "app/src/androidTest/assets/rar-volume-review/**"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
@@ -117,7 +120,7 @@ jobs:
   android-probe:
     needs: decode
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       NDK_VERSION: "27.3.13750724"
       UNRAR_COMMIT: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
@@ -215,6 +218,40 @@ jobs:
           set -euo pipefail
           bash experiments/unrar-app-probe/build.sh "$RUNNER_TEMP/unrar-apk" | tee -a unrar-android-receipt.txt
           sha256sum "$RUNNER_TEMP/unrar-apk/probe.apk" | tee -a unrar-android-receipt.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Assemble Chunks and explicit test-only decoder overlay
+        run: |
+          set -euo pipefail
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+          overlay="$RUNNER_TEMP/chunks-archive-test-jni"
+          for abi in x86_64 arm64-v8a; do
+            mkdir -p "$overlay/$abi"
+            cp "$RUNNER_TEMP/unrar-apk/lib/$abi/libchunks_unrar_fd_probe.so" "$overlay/$abi/"
+          done
+          export CHUNKS_SOURCE_SHA="$(git rev-parse HEAD)"
+          test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PchunksArchiveTestJni="$overlay"
+          python3 - <<'PY' | tee -a unrar-android-receipt.txt
+          from hashlib import sha256
+          from zipfile import ZipFile
+          name = "libchunks_unrar_fd_probe.so"
+          with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              if any(path.endswith("/" + name) for path in apk.namelist()):
+                  raise SystemExit("decoder crossed the test APK boundary")
+          with ZipFile("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk") as apk:
+              for abi in ("x86_64", "arm64-v8a"):
+                  binary = apk.read(f"lib/{abi}/{name}")
+                  print(f"CHUNKS_ARCHIVE_TEST_APK: abi={abi} sha256={sha256(binary).hexdigest()}")
+          PY
       - name: Enable KVM for disposable emulator
         run: |
           test -c /dev/kvm
@@ -228,11 +265,17 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 600
           disable-animations: true
-          script: bash -o pipefail -c 'timeout 150s python3 tools/rar_unrar_witness.py app/src/androidTest/assets/rar-volume-review "$RUNNER_TEMP/unrar-x86_64-linux-android" --android 2>&1 | tee -a unrar-android-receipt.txt && bash experiments/unrar-app-probe/run.sh "$RUNNER_TEMP/unrar-apk/probe.apk" 2>&1 | tee -a unrar-android-receipt.txt'
+          script: >-
+            bash -o pipefail -c 'timeout 150s python3 tools/rar_unrar_witness.py app/src/androidTest/assets/rar-volume-review "$RUNNER_TEMP/unrar-x86_64-linux-android" --android 2>&1 | tee -a unrar-android-receipt.txt &&
+            bash experiments/unrar-app-probe/run.sh "$RUNNER_TEMP/unrar-apk/probe.apk" 2>&1 | tee -a unrar-android-receipt.txt &&
+            bash experiments/unrar-app-probe/run-app-stages.sh 2>&1 | tee -a unrar-android-receipt.txt'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unrar-android-probe-${{ github.run_attempt }}
-          path: unrar-android-receipt.txt
+          path: |
+            unrar-android-receipt.txt
+            unrar-app-stages.raw
+            unrar-app-stages.xml
           retention-days: 14
           if-no-files-found: warn

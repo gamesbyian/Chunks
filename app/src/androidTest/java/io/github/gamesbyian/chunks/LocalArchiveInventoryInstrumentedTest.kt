@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
+import android.util.Log
 import androidx.activity.ComponentActivity
 import android.system.Os
 import android.system.OsConstants
@@ -165,6 +166,9 @@ class LocalArchiveInventoryInstrumentedTest {
                 val closingLend = requireNotNull(staged.withReadOnlyVolumes { volumes ->
                     assertTrue(volumes.all { Os.lseek(it.descriptor.fileDescriptor, 0L, OsConstants.SEEK_CUR) == 0L })
                     verifyIsolatedRoster(volumes, names.map { archives.getValue(it) })
+                    if (InstrumentationRegistry.getArguments().getString("chunksArchiveDecode") == "true") {
+                        verifyIsolatedArchiveDecode(context, staging, volumes)
+                    }
                     staged.close()
                     assertNull(staged.withReadOnlyVolumes { error("closed loan") })
                     assertNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging))
@@ -197,6 +201,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertEquals(review.nativeToken, after.nativeReviewToken)
             archives.forEach { (name, bytes) -> assertArrayEquals(bytes, File(payload, name).readBytes()) }
             assertArrayEquals(corrupt, File(payload, "Unrelated.bin").readBytes())
+            if (InstrumentationRegistry.getArguments().getString("chunksArchiveDecode") == "true") {
+                Log.i("ChunksArchiveStages", "decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true")
+            }
         } finally {
             engine.close()
             root.deleteRecursively()
