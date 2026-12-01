@@ -32,12 +32,28 @@ internal object LocalRarDownloadsExtraction {
         data object Refused : Outcome
     }
 
-    fun extract(
+    fun extractAutomatically(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: File,
         worker: Worker, approvalIsCurrent: () -> Boolean
     ): Outcome {
-        fun stopped() = Thread.currentThread().isInterrupted || !approvalIsCurrent()
+        val settings = LocalArchiveAutomaticSettings(context)
+        return execute(context, engine, reviewed, candidate, privateCache, worker,
+            { current -> settings.read().allows(current) }, approvalIsCurrent)
+    }
+
+    fun extract(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File,
+        worker: Worker, approvalIsCurrent: () -> Boolean
+    ): Outcome = execute(context, engine, reviewed, candidate, privateCache, worker, { true }, approvalIsCurrent)
+
+    private fun execute(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
+        reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean
+    ): Outcome {
+        fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in 2..32 ||
             stopped()) return Outcome.Refused
         val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
@@ -65,7 +81,8 @@ internal object LocalRarDownloadsExtraction {
                     val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
                         ?: return@withVerifiedOutput null
                     if (now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
-                        candidate !in now.candidates || stopped()) return@withVerifiedOutput null
+                        candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
+                        return@withVerifiedOutput null
 
                     // Keep the genuine publication outcome even if closing an already
                     // verified private descriptor fails after the external transaction.
