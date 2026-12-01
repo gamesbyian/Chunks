@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confirm the pinned BitTorrent JNI notices are present in an APK."""
+"""Confirm pinned native notices and consistent optional archive-worker packaging."""
 import argparse
 import hashlib
 import sys
@@ -13,29 +13,51 @@ NOTICES = {
     "OpenSSL-Apache-2.0.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
 }
 
+RAR_NOTICE = "assets/unrar-worker-LICENSE.txt"
+RAR_NOTICE_SHA256 = "6ecc1687808b7d66b24f874755abfed7464d9751ed0001cd4e8e5d9bf397ff8a"
+RAR_WORKERS = frozenset(f"lib/{abi}/libchunks_rar_worker.so" for abi in ("x86_64", "arm64-v8a"))
+RAR_PROBES = frozenset(("libchunks_unrar_probe.so", "libchunks_unrar_fd_probe.so"))
 
-def verify(apk):
+
+def verify_notice(archive, path, expected):
+    matches = [item for item in archive.infolist() if item.filename == path]
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one {path}")
+    item = matches[0]
+    if not 0 < item.file_size <= 65536 or hashlib.sha256(archive.read(item)).hexdigest() != expected:
+        raise ValueError(f"unexpected bytes for {path}")
+
+
+def verify(apk, require_rar_worker=False):
     with ZipFile(apk) as archive:
         for notice, expected in NOTICES.items():
-            path = "assets/licenses/" + notice
-            matches = [item for item in archive.infolist() if item.filename == path]
-            if len(matches) != 1:
-                raise ValueError(f"expected exactly one {notice}")
-            item = matches[0]
-            if not 0 < item.file_size <= 65536 or hashlib.sha256(archive.read(item)).hexdigest() != expected:
-                raise ValueError(f"unexpected bytes for {notice}")
+            verify_notice(archive, "assets/licenses/" + notice, expected)
+        if any(path.rsplit("/", 1)[-1] in RAR_PROBES for path in archive.namelist()):
+            raise ValueError("test-only UnRAR decoder found in app APK")
+        workers = [item for item in archive.infolist() if item.filename.endswith("/libchunks_rar_worker.so")]
+        if require_rar_worker or workers or RAR_NOTICE in archive.namelist():
+            if len(workers) != len(RAR_WORKERS) or {item.filename for item in workers} != RAR_WORKERS:
+                raise ValueError("expected exactly one archive worker for each supported Android ABI")
+            if any(item.file_size == 0 for item in workers):
+                raise ValueError("archive worker binary is empty")
+            verify_notice(archive, RAR_NOTICE, RAR_NOTICE_SHA256)
+            return True
+        return False
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
+    parser.add_argument("--require-rar-worker", action="store_true")
     args = parser.parse_args()
     try:
-        verify(args.apk)
+        has_rar_worker = verify(args.apk, require_rar_worker=args.require_rar_worker)
     except (OSError, BadZipFile, ValueError, RuntimeError) as error:
         print(f"CHUNKS_NATIVE_NOTICES: {error}", file=sys.stderr)
         return 1
     print(f"CHUNKS_NATIVE_NOTICES: verified={len(NOTICES)} bundle=BitTorrent-JNI")
+    if has_rar_worker:
+        print("CHUNKS_NATIVE_NOTICES: verified=1 bundle=UnRAR abi_count=2")
     return 0
 
 
