@@ -64,9 +64,12 @@ internal object CombinedReadOnlyProtocolAdmission {
     private val ID = Regex("[0-9a-f]{64}")
 
     fun privacyScope(profile: CombinedReadOnlyProtocolProfile): String? =
-        profile.takeIf { it.backend != RemoteBackendKind.RTORRENT &&
-            ID.matches(it.id) && it.verifiedAtMillis > 0 }
-            ?.let { "chunks-readonly-remote-client-v1:" + it.backend.name + ":" + it.id }
+        privacyScope(profile.backend, profile.id, profile.verifiedAtMillis)
+
+    fun privacyScope(backend: RemoteBackendKind, id: String, verifiedAtMillis: Long): String? =
+        if (backend != RemoteBackendKind.RTORRENT && ID.matches(id) && verifiedAtMillis > 0)
+            "chunks-readonly-remote-client-v1:" + backend.name + ":" + id
+        else null
 
     fun accept(
         profile: CombinedReadOnlyProtocolProfile,

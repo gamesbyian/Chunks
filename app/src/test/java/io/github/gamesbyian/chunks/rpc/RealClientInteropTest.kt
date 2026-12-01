@@ -134,7 +134,7 @@ class RealClientInteropTest {
             stage("effective_bandwidth=observed_from_corroborated_transfer_accessors")
         }
         if (disposableLoopback && kind == RemoteBackendKind.TRANSMISSION) {
-            val bandwidth = requireNotNull(client.nativeBandwidth())
+            val bandwidth = requireNotNull((client as TransmissionClient).authenticatedNativeBandwidth())
             assertTrue(bandwidth.nativeStepBytes in setOf(1000L, 1024L))
             val expected = env("NATIVE_BANDWIDTH")
             val alternate = requireNotNull(bandwidth.alternate)

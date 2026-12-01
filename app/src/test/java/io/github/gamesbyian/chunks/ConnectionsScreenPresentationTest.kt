@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -12,6 +13,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.input.ImeAction
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,7 +41,8 @@ class ConnectionsScreenPresentationTest {
         onDisconnect: () -> Unit = {},
         onAdd: () -> Unit = {},
         name: String = "",
-        loading: Boolean = false
+        loading: Boolean = false,
+        remote: RTorrentRemote? = null
     ) {
         rule.setContent {
             ChunksTheme {
@@ -45,6 +52,7 @@ class ConnectionsScreenPresentationTest {
                     rememberLogin = true, savedLoginPresent = profiles.isNotEmpty(),
                     savedProfiles = profiles, credentialNotice = null,
                     connectedSessionName = connected,
+                    remoteForDefaultFolder = remote,
                     onViewConnectedTransfers = onViewCurrent,
                     onDisconnectCurrent = onDisconnect,
                     onAddConnection = onAdd,
@@ -99,6 +107,57 @@ class ConnectionsScreenPresentationTest {
         rule.onNodeWithText("View transfers").performClick()
         assertEquals(1, views)
         assertEquals(0, disconnects)
+    }
+
+    @Test fun connectedClientSettingsReadBandwidthOnlyAfterOpening() {
+        val reads = AtomicInteger()
+        val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        fixture.createContext("/RPC2") { exchange ->
+            exchange.use {
+                val request = exchange.requestBody.bufferedReader().use { it.readText() }
+                if (exchange.requestHeaders.getFirst("Authorization").isNullOrEmpty()) {
+                    exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"fixture\"")
+                    exchange.sendResponseHeaders(401, -1)
+                    return@createContext
+                }
+                val reply = when {
+                    "<methodName>system.client_version</methodName>" in request -> "<string>0.9.8</string>"
+                    "<methodName>system.multicall</methodName>" in request &&
+                        "throttle.global_down.max_rate" in request && "throttle.global_up.max_rate" in request -> {
+                        reads.incrementAndGet()
+                        "<array><data>" + listOf(72_704, 0).joinToString("") { limit ->
+                            "<value><array><data><value><i8>$limit</i8></value></data></array></value>"
+                        } + "</data></array>"
+                    }
+                    else -> {
+                        exchange.sendResponseHeaders(405, -1)
+                        return@createContext
+                    }
+                }
+                val xml = "<methodResponse><params><param><value>$reply</value></param></params></methodResponse>"
+                    .toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, xml.size.toLong())
+                exchange.responseBody.use { it.write(xml) }
+            }
+        }
+        fixture.start()
+        try {
+            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${fixture.address.port}/RPC2",
+                "fixture", "fixture-only"))
+            assertEquals("0.9.8", runBlocking { remote.version() })
+            render(connected = "Studio", remote = remote)
+            rule.onNodeWithText("Manage").performClick()
+            assertEquals(0, reads.get())
+            rule.onNodeWithText("Client settings").performScrollTo().performClick()
+            rule.waitUntil(15_000) {
+                rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText("Upload limit off").assertExists()
+            assertEquals(1, reads.get())
+        } finally {
+            fixture.stop(0)
+        }
     }
 
     @Test fun newConnectionRemainsReachableDuringAnActiveSession() {
