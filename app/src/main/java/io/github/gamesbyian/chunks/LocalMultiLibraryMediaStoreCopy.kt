@@ -32,7 +32,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
             source.files.map { it.outputPath }.distinct().size == source.files.size &&
             source.files.all {
                 LocalSingleLibraryMediaStoreCopy.supportedName.matches(it.outputPath) &&
-                    it.sizeBytes in 1L..LocalSingleLibraryMediaStoreCopy.MAX_BYTES.toLong()
+                    it.sizeBytes in 1L..LocalSingleLibraryMediaStoreCopy.MAX_BUFFERED_BYTES.toLong()
             }
 
     fun copyNew(

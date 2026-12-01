@@ -6,6 +6,8 @@
 
 This document distinguishes what a user knowingly asked Chunks to do from what its implementation might do accidentally. It supplements [OWNED-PUBLICATION-PROTOCOL](OWNED-PUBLICATION-PROTOCOL.md): that document's no-replace new-object protocol still governs **Create new / Keep both** and unattended publication. Explicit **Replace selected existing object** is a distinct, authorized operation, not an ownership claim inferred from a pathname. The existing production ZIP/library mutators stay disabled until their real hazards are fixed.
 
+The streamed single-file candidate in [#2285](https://github.com/gamesbyian/Chunks/pull/2285) uses the owned publisher’s 64 MiB ceiling. The real [API29 and API35 witness](https://github.com/gamesbyian/Chunks/actions/runs/46732225318) copies a 9 MiB + 123-byte seeding file through the Details action and independently verifies its returned bytes, the original and an existing same-name file. The batch limits stay 8 MiB per file and 16 MiB in total.
+
 ## Ordinary, discoverable UX
 
 - **Choose destination once.** Display its actual environment, provider, location and what will happen; no mandatory ownership ceremony. Defaults should be sensible, with Change and recent destinations available.
