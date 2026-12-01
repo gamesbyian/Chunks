@@ -125,4 +125,28 @@ class RemoteRpcReadOnlyRetryFenceTest {
             assertEquals(listOf("system.multicall", "system.multicall"), gateway.methods.toList())
         }
     }
+
+    @Test fun exactGlobalBandwidthGettersCanRetryAnAuthenticationChallenge() = runBlocking {
+        val reply = "<methodResponse><params><param><value><array><data>" +
+            "<value><array><data><value><i8>72704</i8></value></data></array></value>" +
+            "<value><array><data><value><i8>0</i8></value></data></array></value>" +
+            "</data></array></value></param></params></methodResponse>"
+        Gateway { name, count, e ->
+            check(name == "system.multicall")
+            if (count == 1) respond(e, 401) else respond(e, 200, reply)
+        }.use { gateway ->
+            val remote = RTorrentRemote(RemoteCredentials(gateway.endpoint, "alice", "secret"))
+            assertEquals(NativeBandwidth(NativeBandwidth.Limit(true, 72704),
+                NativeBandwidth.Limit(false, 0), null, 1024), remote.nativeBandwidth())
+            assertEquals(listOf("system.multicall", "system.multicall"), gateway.methods.toList())
+        }
+    }
+
+    @Test fun embeddedGlobalThrottleEditsNeverInheritReadOnlyRetry() {
+        val download = mapOf("methodName" to "throttle.global_down.max_rate", "params" to emptyList<Any>())
+        val setter = mapOf("methodName" to "throttle.global_up.max_rate.set", "params" to listOf("", 1024))
+        val alteredGetter = mapOf("methodName" to "throttle.global_up.max_rate", "params" to listOf(1024))
+        testOneDispatch("system.multicall", listOf(listOf(download, setter)))
+        testOneDispatch("system.multicall", listOf(listOf(download, alteredGetter)))
+    }
 }
