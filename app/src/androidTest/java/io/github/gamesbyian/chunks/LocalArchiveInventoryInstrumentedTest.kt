@@ -179,6 +179,9 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertTrue(closingLend.none { it.valid() })
                 assertNull(staged.withReadOnlyVolumes { error("closed stage") })
             }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
+                verifyOwnedArchivePublication(context, staging, engine, review, group)
+            }
             val altered = archives.getValue(names.first()).clone().apply {
                 this[100] = (this[100].toInt() xor 0x40).toByte()
             }
@@ -203,6 +206,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertArrayEquals(corrupt, File(payload, "Unrelated.bin").readBytes())
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveDecode") == "true") {
                 Log.i("ChunksArchiveStages", "decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true")
+            }
+            if (InstrumentationRegistry.getArguments().getString("chunksArchivePublish") == "true") {
+                Log.i("ChunksArchiveStages", "published=1048 deduplicated=true torrent_incomplete=true source_preserved=true")
             }
         } finally {
             engine.close()

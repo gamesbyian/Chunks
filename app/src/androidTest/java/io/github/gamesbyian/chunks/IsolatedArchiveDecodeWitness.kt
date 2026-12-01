@@ -9,7 +9,9 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.external.IsolatedArchiveDecoderTestService
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
@@ -20,27 +22,74 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
+private const val FIXTURE_DIGEST = "05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"
+
+private fun originalArchivePlaintext(): ByteArray {
+    val block = (0 until 32).flatMap {
+        MessageDigest.getInstance("SHA-256").digest(it.toString().toByteArray(Charsets.US_ASCII)).asIterable()
+    }.toByteArray()
+    return block + block.copyOf(24)
+}
+
 /** Joins the app's real verified input and independently read-back output with the test-only decoder. */
 internal fun verifyIsolatedArchiveDecode(
     context: Context, privateCache: File, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>
 ) {
-    val block = (0 until 32).flatMap {
-        MessageDigest.getInstance("SHA-256").digest(it.toString().toByteArray(Charsets.US_ASCII)).asIterable()
-    }.toByteArray()
-    val expected = block + block.copyOf(24)
-    val digest = "05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696"
+    val expected = originalArchivePlaintext()
     var decoderResult: Result<String>? = null
     val verified = LocalArchiveOutputStage.withVerifiedOutput(privateCache, expected.size.toLong(), { false },
         decodeAndRetire = { output, budget ->
             runCatching { decodeInIsolatedTestProcess(context, volumes, output, budget.toInt()) }
                 .also { decoderResult = it }.getOrNull()
         }) { manifest, bytes ->
-        assertEquals(listOf(LocalArchiveOutputManifest.Member("known.bin", 1048, digest)), manifest.members)
+        assertEquals(listOf(LocalArchiveOutputManifest.Member("known.bin", 1048, FIXTURE_DIGEST)), manifest.members)
         assertArrayEquals(expected, bytes.readBytes())
         true
     }
     decoderResult?.getOrThrow()
     assertEquals("App output boundary did not verify isolated decoder bytes", true, verified)
+}
+
+internal fun verifyOwnedArchivePublication(
+    context: Context, privateCache: File, engine: LocalTorrentEngine,
+    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate
+) {
+    var calls = 0
+    var decoderFailure: Throwable? = null
+    val worker = LocalRarDownloadsExtraction.Worker { legacy, input, output, budget ->
+        check(!legacy)
+        calls++
+        runCatching { decodeInIsolatedTestProcess(context, input, output, budget.toInt()) }
+            .onFailure { decoderFailure = it }.getOrNull()
+    }
+    fun extract(approved: Boolean) =
+        LocalRarDownloadsExtraction.extract(context, engine, review, candidate, privateCache, worker) { approved }
+
+    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, extract(false))
+    assertEquals(0, calls)
+    val outcome = extract(true)
+    decoderFailure?.let { throw it }
+    val published = requireNotNull(outcome as? LocalRarDownloadsExtraction.Outcome.Published) {
+        "Owned archive transaction did not publish"
+    }.receipt
+    var primary: Throwable? = null
+    try {
+        assertEquals(1, calls)
+        assertEquals(FIXTURE_DIGEST, published.sha256)
+        assertArrayEquals(originalArchivePlaintext(),
+            requireNotNull(context.contentResolver.openInputStream(published.uri)).use { it.readBytes() })
+        assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(published.operationId), extract(true))
+        assertEquals("A duplicate must not call the decoder", 1, calls)
+    } catch (failure: Throwable) {
+        primary = failure
+        throw failure
+    } finally {
+        try {
+            assertEquals(1, context.contentResolver.delete(published.uri, null, null))
+        } catch (cleanup: Throwable) {
+            primary?.addSuppressed(cleanup) ?: throw cleanup
+        }
+    }
 }
 
 private fun decodeInIsolatedTestProcess(
