@@ -58,7 +58,7 @@ class DiscoveryGateTest {
         assertTrue(g.stillAllowed(requireNotNull(g.begin())))
     }
 
-    @Test fun aFailedSaveKeepsTheOldStateButStillStopsInFlightWork() {
+    @Test fun aFailedDisableSaveClosesTheRunningGateAndFailedEnableDoesNotReopenIt() {
         var allowWrites = true
         val store = object : DiscoveryGate.Store {
             override fun read() = DiscoveryGate.Settings(enabled = true)
@@ -69,7 +69,66 @@ class DiscoveryGateTest {
         allowWrites = false
         assertFalse(g.setEnabled(false))
         assertFalse("work in flight still stops", g.stillAllowed(ticket))
-        assertTrue(g.enabled)
+        assertFalse(g.enabled)
+        assertNull(g.begin())
+        assertFalse(g.setEnabled(true))
+        assertNull(g.begin())
+        allowWrites = true
+        assertTrue(g.setEnabled(true))
+        assertFalse(g.stillAllowed(ticket))
+        assertTrue(g.stillAllowed(requireNotNull(g.begin())))
+    }
+
+    @Test fun anotherGateCannotUseATicketIssuedByThisGate() {
+        val first = gate().apply { setEnabled(true) }
+        val second = gate()
+        assertTrue(second.enabled)
+        val ticket = requireNotNull(first.begin())
+        assertTrue(first.stillAllowed(ticket))
+        assertFalse(second.stillAllowed(ticket))
+    }
+
+    @Test fun aFailedSaveOfAnAutomaticConsentRevocationStillStopsThatAction() {
+        val store = object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true, automaticIntake = true, autoStartAfterIntake = true)
+            override fun write(settings: DiscoveryGate.Settings) = false
+        }
+        val g = DiscoveryGate(store)
+        val search = requireNotNull(g.begin())
+        assertTrue(g.autoStartAllowed)
+        assertFalse(g.setAutoStart(false))
+        assertTrue(g.automaticIntakeAllowed)
+        assertFalse(g.autoStartAllowed)
+        assertFalse(g.setAutomaticIntake(false))
+        assertFalse(g.automaticIntakeAllowed)
+        assertTrue(g.stillAllowed(search))
+    }
+
+    @Test fun dispatchIsRevokedDuringTheDisableWrite() {
+        val saving = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val store = object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings): Boolean {
+                saving.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                return true
+            }
+        }
+        val g = DiscoveryGate(store)
+        val ticket = requireNotNull(g.begin())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val disabled = executor.submit<Boolean> { g.setEnabled(false) }
+            assertTrue(saving.await(10, TimeUnit.SECONDS))
+            assertFalse(g.stillAllowed(ticket))
+            assertNull(g.begin())
+            finish.countDown()
+            assertTrue(disabled.get(10, TimeUnit.SECONDS))
+        } finally {
+            finish.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test fun noDispatchSlipsThroughAfterDisableUnderConcurrency() {

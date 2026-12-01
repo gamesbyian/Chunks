@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.content.Context
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The single master switch for Chunks-managed torrent discovery
@@ -17,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 class DiscoveryGate(private val store: Store) {
     interface Store {
         fun read(): Settings
-        /** Returns false when the change could not be saved; the gate then keeps the old state. */
+        /** Returns false when the change could not be confirmed on disk. */
         fun write(settings: Settings): Boolean
     }
 
@@ -29,48 +28,54 @@ class DiscoveryGate(private val store: Store) {
     )
 
     /** Proof that Discovery was on when work began; invalid as soon as it is turned off. */
-    class Ticket internal constructor(internal val generation: Long)
+    class Ticket internal constructor(internal val authority: Any)
 
-    private val generation = AtomicLong(0)
-    @Volatile private var current: Settings = store.read()
+    private data class State(val settings: Settings, val authority: Any = Any())
+    @Volatile private var current = State(store.read())
 
-    val settings: Settings get() = current
-    val enabled: Boolean get() = current.enabled
+    val settings: Settings get() = current.settings
+    val enabled: Boolean get() = settings.enabled
 
     /** Automatic intake needs Discovery AND its own consent; auto-start additionally needs intake. */
-    val automaticIntakeAllowed get() = current.enabled && current.automaticIntake
-    val autoStartAllowed get() = automaticIntakeAllowed && current.autoStartAfterIntake
+    val automaticIntakeAllowed get() = settings.let { it.enabled && it.automaticIntake }
+    val autoStartAllowed get() = settings.let { it.enabled && it.automaticIntake && it.autoStartAfterIntake }
 
     /** Null while Discovery is off: the caller must not start discovery work. */
-    @Synchronized
-    fun begin(): Ticket? = if (current.enabled) Ticket(generation.get()) else null
+    fun begin(): Ticket? = current.let { if (it.settings.enabled) Ticket(it.authority) else null }
 
     /** Re-check right before each network request or Add submission. */
-    fun stillAllowed(ticket: Ticket): Boolean = current.enabled && ticket.generation == generation.get()
+    fun stillAllowed(ticket: Ticket): Boolean =
+        current.let { it.settings.enabled && ticket.authority === it.authority }
 
     /**
-     * Turning off invalidates every outstanding ticket before anything else, then
-     * saves. Sub-settings are kept. Enabling never turns on intake or auto-start.
+     * Turn off live dispatch before attempting persistence. A failed write must
+     * still leave the running gate off. Enabling requires a confirmed save.
      */
     @Synchronized
     fun setEnabled(on: Boolean): Boolean {
-        if (!on) generation.incrementAndGet()
-        val next = current.copy(enabled = on)
-        if (!store.write(next)) return false
-        current = next
-        return true
+        val next = settings.copy(enabled = on)
+        if (on) return update(next)
+        current = State(next)
+        return store.write(next)
     }
 
     @Synchronized
-    fun setAutomaticIntake(on: Boolean): Boolean = update(current.copy(automaticIntake = on,
-        autoStartAfterIntake = current.autoStartAfterIntake && on))
+    fun setAutomaticIntake(on: Boolean): Boolean = saveConsent(settings.copy(automaticIntake = on,
+        autoStartAfterIntake = settings.autoStartAfterIntake && on), revoking = !on)
 
     @Synchronized
-    fun setAutoStart(on: Boolean): Boolean = update(current.copy(autoStartAfterIntake = on && current.automaticIntake))
+    fun setAutoStart(on: Boolean): Boolean = saveConsent(
+        settings.copy(autoStartAfterIntake = on && settings.automaticIntake), revoking = !on)
+
+    private fun saveConsent(next: Settings, revoking: Boolean): Boolean {
+        if (!revoking) return update(next)
+        current = current.copy(settings = next)
+        return store.write(next)
+    }
 
     private fun update(next: Settings): Boolean {
         if (!store.write(next)) return false
-        current = next
+        current = current.copy(settings = next)
         return true
     }
 
