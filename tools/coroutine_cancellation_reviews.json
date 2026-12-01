@@ -162,14 +162,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt",
   "kind": "broad-catch",
-  "fingerprint": "741e4ca11f34c935bf2a249e",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalSingleLibraryMediaStoreCopy.copyNew is a plain blocking fun; engineProvider() is called outside the try."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt",
-  "kind": "broad-catch",
   "fingerprint": "ff0ac8a4f466ebbb2250c098",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",

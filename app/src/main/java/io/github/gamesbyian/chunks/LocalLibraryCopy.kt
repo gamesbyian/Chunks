@@ -108,6 +108,8 @@ internal fun LocalLibraryCopyPanel(
                                 LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
                                     expectedNativeReviewToken = transfer.nativeReviewToken,
                                     cancelled = { copyJob?.isActive == false })
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
                             } catch (_: Exception) {
                                 LocalSingleLibraryMediaStoreCopy.Result(
                                     LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
