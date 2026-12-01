@@ -127,13 +127,25 @@ class RealClientInteropTest {
             val bandwidth = requireNotNull(client.nativeBandwidth())
             assertTrue(bandwidth.nativeStepBytes in setOf(1000L, 1024L))
             val expected = env("NATIVE_BANDWIDTH")
+            val alternate = requireNotNull(bandwidth.alternate)
             if (expected.isNotEmpty()) {
                 assertEquals(expected, listOf(bandwidth.download.enabled, bandwidth.download.bytesPerSecond,
-                    bandwidth.upload.enabled, bandwidth.upload.bytesPerSecond, bandwidth.alternate.enabled,
-                    bandwidth.alternate.downloadBytesPerSecond, bandwidth.alternate.uploadBytesPerSecond
+                    bandwidth.upload.enabled, bandwidth.upload.bytesPerSecond, alternate.enabled,
+                    alternate.downloadBytesPerSecond, alternate.uploadBytesPerSecond
                 ).joinToString(","))
             }
             stage("native_bandwidth=observed_from_session")
+        }
+        if (disposableLoopback && kind == RemoteBackendKind.RTORRENT) {
+            val bandwidth = requireNotNull(client.nativeBandwidth())
+            assertEquals(1024L, bandwidth.nativeStepBytes)
+            assertEquals(null, bandwidth.alternate)
+            val expected = env("NATIVE_BANDWIDTH")
+            if (expected.isNotEmpty()) {
+                assertEquals(expected, listOf(bandwidth.download.bytesPerSecond, bandwidth.upload.bytesPerSecond)
+                    .joinToString(","))
+            }
+            stage("native_bandwidth=observed_from_global_throttles")
         }
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }

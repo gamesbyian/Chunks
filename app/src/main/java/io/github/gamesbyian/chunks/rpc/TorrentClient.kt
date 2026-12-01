@@ -118,7 +118,7 @@ internal interface TorrentClient {
 internal data class NativeBandwidth(
     val download: Limit,
     val upload: Limit,
-    val alternate: Alternate,
+    val alternate: Alternate?,
     val nativeStepBytes: Long
 ) {
     data class Limit(val enabled: Boolean, val bytesPerSecond: Long)
