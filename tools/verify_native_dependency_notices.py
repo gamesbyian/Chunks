@@ -34,7 +34,8 @@ def verify(apk, require_rar_worker=False):
             verify_notice(archive, "assets/licenses/" + notice, expected)
         if any(path.rsplit("/", 1)[-1] in RAR_PROBES for path in archive.namelist()):
             raise ValueError("test-only UnRAR decoder found in app APK")
-        workers = [item for item in archive.infolist() if item.filename.endswith("/libchunks_rar_worker.so")]
+        workers = [item for item in archive.infolist()
+                   if item.filename.rsplit("/", 1)[-1] == "libchunks_rar_worker.so"]
         if require_rar_worker or workers or RAR_NOTICE in archive.namelist():
             if len(workers) != len(RAR_WORKERS) or {item.filename for item in workers} != RAR_WORKERS:
                 raise ValueError("expected exactly one archive worker for each supported Android ABI")
