@@ -15,7 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -416,19 +421,36 @@ class LocalArchiveInventoryInstrumentedTest {
             compose.setContent { LocalArchiveOptions() }
             val masterLabel = "Auto-extract archives"
             val earlyLabel = "Extract completed archives before torrent finishes"
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(masterLabel)).fetchSemanticsNodes().isNotEmpty() }
+            fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
+                val enabledState = if (enabled) isEnabled() else isNotEnabled()
+                val match = hasText(label) and enabledState and
+                    SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
+                return compose.onAllNodes(match).fetchSemanticsNodes().size == 1
+            }
+            compose.waitUntil(10_000) {
+                settled(masterLabel, ToggleableState.Off, true) && settled(earlyLabel, ToggleableState.Off, false)
+            }
             val master = compose.onNodeWithText(masterLabel)
             val early = compose.onNodeWithText(earlyLabel)
             master.assertIsOff()
             early.assertIsOff().assertIsNotEnabled()
             master.performClick()
-            compose.waitUntil(10_000) { settings.read().enabled }
+            compose.waitUntil(10_000) {
+                settings.read().enabled && settled(masterLabel, ToggleableState.On, true) &&
+                    settled(earlyLabel, ToggleableState.Off, true)
+            }
             master.assertIsOn()
             early.performClick()
-            compose.waitUntil(10_000) { settings.read().early }
+            compose.waitUntil(10_000) {
+                settings.read().early && settled(masterLabel, ToggleableState.On, true) &&
+                    settled(earlyLabel, ToggleableState.On, true)
+            }
             early.assertIsOn()
             master.performClick()
-            compose.waitUntil(10_000) { !settings.read().enabled }
+            compose.waitUntil(10_000) {
+                !settings.read().enabled && settled(masterLabel, ToggleableState.Off, true) &&
+                    settled(earlyLabel, ToggleableState.Off, false)
+            }
             master.assertIsOff()
             early.assertIsOff().assertIsNotEnabled()
             assertEquals(LocalArchiveAutomaticSettings.Values(false, true), LocalArchiveAutomaticSettings(context).read())

@@ -318,7 +318,8 @@ class ChunksMainActivityAtlasTest {
             rule.waitUntil(60_000) {
                 rule.onAllNodesWithText("View transfers").fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS).performScrollTo().performClick()
+            LazyComposeActions.activateOnce(rule,
+                androidx.compose.ui.test.hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS))
             // Wait for the populated rows themselves, not a summary line whose lazy
             // position depends on how much sits above the list.
             rule.waitUntil(30_000) {
