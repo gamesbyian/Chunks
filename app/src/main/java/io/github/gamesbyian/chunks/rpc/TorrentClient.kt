@@ -29,6 +29,9 @@ internal interface TorrentClient {
     /** Fresh read of this authenticated client's global bandwidth configuration. */
     suspend fun nativeBandwidth(): NativeBandwidth? = null
 
+    /** Fresh effective limits when the client cannot expose configured values separately. */
+    suspend fun effectiveBandwidth(): EffectiveBandwidth? = null
+
     /** Complete inventory or an exception; never a partial list. */
     suspend fun torrents(): List<ClientTorrent>
 
@@ -124,6 +127,13 @@ internal data class NativeBandwidth(
     data class Limit(val enabled: Boolean, val bytesPerSecond: Long, val unlimitedWireValue: Long? = null)
     data class Alternate(val enabled: Boolean, val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long)
 }
+
+/** Observed active mode and caps. A zero cap is the native unlimited value. */
+internal data class EffectiveBandwidth(
+    val alternateMode: Boolean,
+    val downloadBytesPerSecond: Long,
+    val uploadBytesPerSecond: Long
+)
 
 /** Which engine an adapter drives; Local is the device's own libtorrent. */
 internal enum class TorrentClientKind {

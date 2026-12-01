@@ -38,6 +38,35 @@ class QBittorrentReadOnlyRpcTest {
     private fun client(script: Scripted, url: String = root) =
         QBittorrentReadOnlyRpc(RemoteCredentials(url, "alice", "top-secret+password"), script)
 
+    @Test fun effectiveBandwidthUsesOnlyBoundedAuthenticatedAccessors() = runBlocking {
+        val script = Scripted(loginOk(), ok("1"), ok("8192\n"), ok("0"), ok("1"), ok("8192"), ok("0"))
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        assertEquals(EffectiveBandwidth(true, 8192, 0), adapter.effectiveBandwidth())
+        assertNull(adapter.nativeBandwidth())
+        val expected = listOf("speedLimitsMode", "downloadLimit", "uploadLimit")
+        val reads = script.calls.drop(1)
+        assertEquals(expected + expected, reads.map { it.url.path.substringAfterLast('/') })
+        assertTrue(reads.all {
+            it.url.toString().startsWith(root + "api/v2/transfer/") && it.url.rawQuery == null &&
+                it.method == "GET" && it.body == null && it.cookie == "SID=$sid" && it.maxResponseBytes == 32
+        })
+    }
+
+    @Test fun effectiveBandwidthRefusesChangingMalformedAndOversizedObservations() = runBlocking {
+        val replies = listOf(
+            listOf("0", "8192", "0", "1", "1024", "0"),
+            listOf("0", "8192", "0", "0", "8192", "1024"),
+            listOf("2"), listOf("1", "-1"), listOf("0", "9223372036854775808"),
+            listOf("0", " ".repeat(32) + "0"), listOf("1", "8192", "2.5")
+        )
+        for (bodies in replies) {
+            val script = Scripted(loginOk(), *bodies.map(::ok).toTypedArray())
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            assertNull(adapter.effectiveBandwidth())
+            assertEquals(bodies.size + 1, script.calls.size)
+        }
+    }
+
     @Test fun searchClassifiesWireAndRosterLimitsWithoutChangingOrdinaryFiles() = runBlocking {
         val rows = """[{"index":0,"name":"a.bin","size":1,"progress":0,"priority":1},{"index":1,"name":"b.bin","size":2,"progress":0,"priority":1}]"""
         val script = Scripted(loginOk(), ok(rows), ok(rows), ok(rows),
