@@ -52,6 +52,9 @@ internal class DelugeClient(
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
+    override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
+    override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) =
+        routed { core.setNativeNetwork(reviewed, field, target) }
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) =
         routed { core.setNativeSeedingLimit(reviewed, field, target) }
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) =
@@ -370,6 +373,56 @@ internal class DelugeClientCore(
         return NativeSeedingLimits(
             NativeSeedingLimits.Ratio(result.opt("stop_seed_at_ratio") as? Boolean ?: return null, ratio),
             null, null, if (removes) SeedLimitAction.REMOVE_JOB else SeedLimitAction.STOP)
+    }
+
+    /** Network settings from one exact daemon config read (-1 peers = unlimited; `utpex` is PeX). */
+    override suspend fun nativeNetwork(): NativeNetwork? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val keys = listOf("listen_ports", "enc_in_policy", "dht", "utpex", "lsd", "upnp",
+            "max_connections_global", "max_connections_per_torrent")
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
+        if (result.length() != keys.size) return null
+        fun flag(key: String) = result.opt(key) as? Boolean
+        fun peers(key: String): NativeNetwork.Limit? = exactWireInteger(result.opt(key))
+            ?.takeIf { it == -1L || it in 1..Int.MAX_VALUE.toLong() }?.let { NativeNetwork.Limit(it > 0, it) }
+        val ports = result.optJSONArray("listen_ports")
+        val port = ports?.takeIf { it.length() == 2 }?.let { exactWireInteger(it.opt(0)) }
+            ?.takeIf { it == exactWireInteger(ports.opt(1)) && it in 0..65_535 }
+        return NativeNetwork(port,
+            when (exactWireInteger(result.opt("enc_in_policy"))) {
+                0L -> NativeNetwork.Encryption.REQUIRED
+                1L -> NativeNetwork.Encryption.PREFERRED
+                2L -> NativeNetwork.Encryption.DISABLED
+                else -> NativeNetwork.Encryption.UNKNOWN
+            },
+            flag("dht") ?: return null, flag("utpex") ?: return null, flag("lsd") ?: return null,
+            flag("upnp") ?: return null,
+            peers("max_connections_global") ?: return null, peers("max_connections_per_torrent") ?: return null,
+            unlimitedPeersExpressible = true)
+    }
+
+    /** One `core.set_config` of exactly one network key. */
+    override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        val key = when (field) {
+            NetworkField.DHT -> "dht"
+            NetworkField.PEX -> "utpex"
+            NetworkField.LSD -> "lsd"
+            NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.PEERS_GLOBAL -> "max_connections_global"
+            NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
+        }
+        val config = JSONObject()
+        when (target) {
+            is NetworkTarget.Switch -> config.put(key, target.on)
+            NetworkTarget.Unlimited -> config.put(key, -1)
+            is NetworkTarget.Count -> config.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                ?: throw ClientRefusedException("Invalid Deluge peer limit"))
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its network settings")
+        call("core.set_config", JSONArray().put(config), mutating = true)
     }
 
     /** One `core.set_config` of only the changed stop-at-ratio keys. */

@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /** Client-wide network and peer settings, or null when they cannot be confirmed. */
+    suspend fun nativeNetwork(): NativeNetwork? = null
+
+    /** ONE client-wide write of one network [field]; called only by [ClientNetworkEditor]. */
+    suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        throw ClientRefusedException("This client cannot change its network settings")
+    }
+
     /** Client-wide seeding limits and the client's own action, or null when none or unconfirmed. */
     suspend fun nativeSeedingLimits(): NativeSeedingLimits? = null
 

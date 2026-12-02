@@ -168,6 +168,47 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to json.toString())
     }
 
+    /** Network settings from the same exact, allowlisted preferences read (-1 peers = unlimited). */
+    override suspend fun nativeNetwork(): NativeNetwork? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun flag(key: String) = preferences.opt(key) as? Boolean
+        fun peers(key: String): NativeNetwork.Limit? = exactWireInteger(preferences.opt(key))
+            ?.takeIf { it == -1L || it in 1..Int.MAX_VALUE.toLong() }?.let { NativeNetwork.Limit(it > 0, it) }
+        NativeNetwork(
+            exactWireInteger(preferences.opt("listen_port"))?.takeIf { it in 0..65_535 },
+            when (exactWireInteger(preferences.opt("encryption"))) {
+                0L -> NativeNetwork.Encryption.PREFERRED
+                1L -> NativeNetwork.Encryption.REQUIRED
+                2L -> NativeNetwork.Encryption.DISABLED
+                else -> NativeNetwork.Encryption.UNKNOWN
+            },
+            flag("dht") ?: return@optionalRead null, flag("pex") ?: return@optionalRead null,
+            flag("lsd") ?: return@optionalRead null, flag("upnp") ?: return@optionalRead null,
+            peers("max_connec") ?: return@optionalRead null, peers("max_connec_per_torrent") ?: return@optionalRead null,
+            unlimitedPeersExpressible = true)
+    }
+
+    /** One `app/setPreferences` write of exactly one network key. */
+    override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        val key = when (field) {
+            NetworkField.DHT -> "dht"
+            NetworkField.PEX -> "pex"
+            NetworkField.LSD -> "lsd"
+            NetworkField.PORT_FORWARDING -> "upnp"
+            NetworkField.PEERS_GLOBAL -> "max_connec"
+            NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
+        }
+        val json = JSONObject()
+        when (target) {
+            is NetworkTarget.Switch -> json.put(key, target.on)
+            NetworkTarget.Unlimited -> json.put(key, -1)
+            is NetworkTarget.Count -> json.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                ?: throw ClientRefusedException("Invalid qBittorrent peer limit"))
+        }
+        form("app/setPreferences", "json" to json.toString())
+    }
+
     /** One `app/setPreferences` write of exactly one active-limit key (-1 = unlimited). */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
         val key = when (field) {

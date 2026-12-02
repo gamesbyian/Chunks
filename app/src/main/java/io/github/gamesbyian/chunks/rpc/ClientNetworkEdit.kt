@@ -1,0 +1,99 @@
+package io.github.gamesbyian.chunks.rpc
+
+/**
+ * Client-wide network and peer settings. Each value is null where the client has none. Listen
+ * port and encryption are shown only: changing either can make the client unreachable or refuse
+ * peers, so they need their own reviewed qualification first.
+ */
+internal data class NativeNetwork(
+    val listenPort: Long?,
+    val encryption: Encryption?,
+    val dht: Boolean?,
+    val pex: Boolean?,
+    val lsd: Boolean?,
+    val portForwarding: Boolean?,
+    val peersGlobal: Limit?,
+    val peersPerTorrent: Limit?,
+    /** Whether the client encodes unlimited peers (-1 on qBittorrent and Deluge; Transmission cannot). */
+    val unlimitedPeersExpressible: Boolean
+) {
+    /** A limit that is not limited is unlimited; [count] keeps the native value. */
+    data class Limit(val limited: Boolean, val count: Long)
+    enum class Encryption { PREFERRED, REQUIRED, ALLOWED, DISABLED, UNKNOWN }
+}
+
+internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT }
+
+internal sealed interface NetworkTarget {
+    data class Switch(val on: Boolean) : NetworkTarget
+    data object Unlimited : NetworkTarget
+    data class Count(val count: Long) : NetworkTarget
+}
+
+/** Client-wide network edits through the shared [ClientSettingEdit] workflow. */
+internal class ClientNetworkEditor(
+    private val client: TorrentClient,
+    readbackAttempts: Int = 6,
+    readbackDelayMillis: Long = 500
+) {
+    private val edit = ClientSettingEdit(object : ClientSettingFamily<NativeNetwork, NetworkField, NetworkTarget> {
+        override suspend fun read() = client.nativeNetwork()
+        override suspend fun write(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) =
+            client.setNativeNetwork(reviewed, field, target)
+        override fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) =
+            Companion.representable(reviewed, field, target)
+        override fun satisfies(observed: NativeNetwork, field: NetworkField, target: NetworkTarget) =
+            Companion.satisfies(observed, field, target)
+        override fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField) =
+            Companion.unchangedExcept(reviewed, observed, field)
+    }, readbackAttempts, readbackDelayMillis)
+
+    suspend fun apply(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): SettingEditOutcome<NativeNetwork> =
+        edit.apply(reviewed, field, target)
+
+    companion object {
+        const val MAX_PEERS = 65_535L
+
+        fun switchOf(network: NativeNetwork, field: NetworkField): Boolean? = when (field) {
+            NetworkField.DHT -> network.dht
+            NetworkField.PEX -> network.pex
+            NetworkField.LSD -> network.lsd
+            NetworkField.PORT_FORWARDING -> network.portForwarding
+            else -> null
+        }
+
+        fun limitOf(network: NativeNetwork, field: NetworkField): NativeNetwork.Limit? = when (field) {
+            NetworkField.PEERS_GLOBAL -> network.peersGlobal
+            NetworkField.PEERS_PER_TORRENT -> network.peersPerTorrent
+            else -> null
+        }
+
+        fun present(network: NativeNetwork, field: NetworkField) =
+            switchOf(network, field) != null || limitOf(network, field) != null
+
+        fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): String? {
+            if (!present(reviewed, field)) return "This client has no such network setting"
+            val isSwitch = switchOf(reviewed, field) != null
+            return when (target) {
+                is NetworkTarget.Switch -> if (isSwitch) null else "Choose a number for a peer limit"
+                NetworkTarget.Unlimited -> if (isSwitch) "Choose on or off"
+                    else if (reviewed.unlimitedPeersExpressible) null else "This client needs a peer limit"
+                is NetworkTarget.Count -> if (isSwitch) "Choose on or off"
+                    else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS peers" else null
+            }
+        }
+
+        fun satisfies(observed: NativeNetwork, field: NetworkField, target: NetworkTarget): Boolean = when (target) {
+            is NetworkTarget.Switch -> switchOf(observed, field) == target.on
+            NetworkTarget.Unlimited -> limitOf(observed, field)?.limited == false
+            is NetworkTarget.Count -> limitOf(observed, field)?.let { it.limited && it.count == target.count } == true
+        }
+
+        fun unchangedExcept(reviewed: NativeNetwork, observed: NativeNetwork, field: NetworkField): Boolean =
+            observed.listenPort == reviewed.listenPort && observed.encryption == reviewed.encryption &&
+                NetworkField.entries.filter { it != field }.all {
+                    switchOf(observed, it) == switchOf(reviewed, it) && limitOf(observed, it) == limitOf(reviewed, it)
+                } &&
+                (present(observed, field) == present(reviewed, field))
+    }
+}
