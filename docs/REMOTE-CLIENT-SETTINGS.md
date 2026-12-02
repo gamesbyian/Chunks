@@ -75,7 +75,18 @@ rTorrent 0.9.8 exposes getters only for `protocol.pex`, `throttle.max_peers.norm
 | qBittorrent 4.6.3 | `start_paused_enabled`, `preallocate_all`, `incomplete_files_ext`; folders `save_path`, `temp_path(_enabled)`, read through the existing allowlisted exact reader. |
 | Deluge 2.1 | `add_paused`, `pre_allocate_storage`; folders `download_location`, `move_completed(_path)`. There is no partial-file suffix. |
 
-rTorrent reports nothing for this family here. Real-daemon interop flipped every switch both ways, refused a stale review and restored the original exactly. Scheduler, persistence across restart and other settings families remain open. Transmission requires a fresh authentication challenge for each settings read. Settings edits and the other navigation placements require their own qualification.
+rTorrent reports nothing for this family here. Real-daemon interop flipped every switch both ways, refused a stale review and restored the original exactly.
+
+**Persistence across a real daemon restart (2026-12-02).** `ClientSettingsPersistenceInteropTest` (a manual rig, run beside `tools/interop/restart_daemons_on_signal.sh`) makes one verified change per family through the production editors and restarts each disposable daemon with its original command line. It then reads each family back with a fresh client and restores the original exactly.
+
+| Client | Bandwidth | Queue | Seeding ratio | Peers per transfer | Download switch |
+| --- | --- | --- | --- | --- | --- |
+| Transmission 4.0.5 | persisted | persisted | persisted | persisted | persisted |
+| qBittorrent 4.6.3 | persisted | persisted | persisted | persisted | persisted |
+| Deluge 2.1 | persisted | persisted | persisted | persisted | persisted |
+| rTorrent 0.9.8 | **live only** | n/a | n/a | **live only** | n/a |
+
+rTorrent's runtime throttles and peer limit revert to `rtorrent.rc` on restart. Its Client settings screen and every rTorrent review therefore state that "rTorrent forgets this change when it restarts unless its configuration file sets the same value." After a Deluge daemon restart the Web UI drops its daemon connection, and exact routing correctly refuses the old client until a fresh one connects the slot. Provider-managed restarts, other versions and qBittorrent 5.x persistence remain unmeasured. Scheduler, persistence across restart and other settings families remain open. Transmission requires a fresh authentication challenge for each settings read. Settings edits and the other navigation placements require their own qualification.
 
 ## Typed binding and safety
 

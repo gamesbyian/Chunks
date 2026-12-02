@@ -61,11 +61,11 @@ class NativeBandwidthEditTest {
     private val initial = NativeBandwidth(NativeBandwidth.Limit(true, 72_704, 0), NativeBandwidth.Limit(false, 0, 0),
         NativeBandwidth.Alternate(false, 19_456, 0, zeroIsUnlimited = true), 1024)
 
-    private fun render(daemon: Daemon) {
+    private fun render(daemon: Daemon, restartNote: String? = null) {
         val editor = ClientBandwidthEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
         rule.setContent {
             ChunksTheme {
-                NativeBandwidthSettings("Studio", "qBittorrent", null, editor) {
+                NativeBandwidthSettings("Studio", "qBittorrent", null, editor, restartNote) {
                     BandwidthReading.Configured(daemon.nativeBandwidth())
                 }
             }
@@ -114,6 +114,18 @@ class NativeBandwidthEditTest {
         rule.onNodeWithText("Apply change").performClick()
         waitForText("No change sent: the client's limits changed since you reviewed them. Check the current values.")
         waitForText("Download limit · 1.0 KiB/s")
+        assertTrue(daemon.writes.isEmpty())
+    }
+
+    @Test fun aLiveOnlyClientSaysSoOnTheScreenAndInTheReview() {
+        val daemon = Daemon(initial)
+        render(daemon, RTORRENT_LIVE_ONLY_NOTE)
+        rule.onNodeWithText(RTORRENT_LIVE_ONLY_NOTE).assertExists()
+        rule.onNodeWithText("Change upload limit").performClick()
+        rule.onNodeWithText("New upload limit (KiB/s)").performTextInput("64")
+        rule.onNodeWithText("Review limit").performClick()
+        rule.onNodeWithText("Set the upload limit on Studio to 64.0 KiB/s? This changes the client itself and " +
+            "applies to every transfer on it, not only those added with Chunks. $RTORRENT_LIVE_ONLY_NOTE").assertExists()
         assertTrue(daemon.writes.isEmpty())
     }
 }

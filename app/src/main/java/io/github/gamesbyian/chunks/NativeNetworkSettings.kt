@@ -36,7 +36,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** The client's network and peer settings; switches and peer limits change one reviewed field at a time. */
 @Composable
-internal fun NativeNetworkSettings(label: String, kind: String, editor: ClientNetworkEditor, load: suspend () -> NativeNetwork?) {
+internal fun NativeNetworkSettings(
+    label: String, kind: String, editor: ClientNetworkEditor, restartNote: String? = null,
+    load: suspend () -> NativeNetwork?
+) {
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var network by remember { mutableStateOf<NativeNetwork?>(null) }
@@ -67,6 +70,7 @@ internal fun NativeNetworkSettings(label: String, kind: String, editor: ClientNe
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = network
         current?.let { networkLines(it).forEach { line -> Text(line) } }
+        if (current != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {
@@ -78,7 +82,7 @@ internal fun NativeNetworkSettings(label: String, kind: String, editor: ClientNe
                     }
                 }
             } else {
-                NetworkEditReview(label, current, field, onCancel = { editing = null }) { target ->
+                NetworkEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -103,7 +107,7 @@ internal fun NativeNetworkSettings(label: String, kind: String, editor: ClientNe
 
 @Composable
 private fun NetworkEditReview(
-    label: String, reviewed: NativeNetwork, field: NetworkField,
+    label: String, reviewed: NativeNetwork, field: NetworkField, restartNote: String?,
     onCancel: () -> Unit, onApply: (NetworkTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
@@ -142,7 +146,7 @@ private fun NetworkEditReview(
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
             " The client will find and announce to more peers; clients still keep this off for private torrents." else ""
         Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
-            "transfer on it, not only those added with Chunks.$discovery")
+            "transfer on it, not only those added with Chunks.$discovery" + restartNote?.let { " $it" }.orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
