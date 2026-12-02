@@ -50,4 +50,16 @@ class ClientSeedingLimitEditorTest {
         assertTrue(ClientSeedingLimitEditor.unchangedExcept(reviewed,
             reviewed.copy(ratio = NativeSeedingLimits.Ratio(true, BigDecimal("2"))), SeedingLimitField.RATIO))
     }
+
+    @Test fun simulateProjectsOnlyTheEditedFieldForPreview() {
+        val reviewed = limits(SeedLimitAction.STOP)
+        val ratio = ClientSeedingLimitEditor.simulate(reviewed, SeedingLimitField.RATIO, SeedingLimitTarget.Ratio(BigDecimal("1.5")))
+        assertEquals(NativeSeedingLimits.Ratio(true, BigDecimal("1.5")), ratio.ratio)
+        assertEquals(reviewed.copy(ratio = ratio.ratio), ratio)
+        val idleOff = ClientSeedingLimitEditor.simulate(reviewed, SeedingLimitField.IDLE_TIME, SeedingLimitTarget.Off)
+        assertEquals(NativeSeedingLimits.Minutes(false, 30), idleOff.idleMinutes)
+        assertEquals(reviewed.copy(idleMinutes = idleOff.idleMinutes), idleOff)
+        val time = ClientSeedingLimitEditor.simulate(reviewed, SeedingLimitField.SEEDING_TIME, SeedingLimitTarget.Minutes(90))
+        assertEquals(NativeSeedingLimits.Minutes(true, 90), time.seedingMinutes)
+    }
 }

@@ -60,6 +60,32 @@ internal class ClientSeedingLimitEditor(
         val MAX_RATIO: BigDecimal = BigDecimal("1000")
         const val MAX_MINUTES = 525_600L // one year
 
+        /**
+         * MF31 "Try a change": the observation this edit would produce if the client applied exactly
+         * [target]. A pure projection for preview only; never evidence that anything was applied.
+         */
+        fun simulate(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget): NativeSeedingLimits =
+            when (field) {
+                SeedingLimitField.RATIO -> reviewed.ratio?.let { current ->
+                    reviewed.copy(ratio = when (target) {
+                        SeedingLimitTarget.Off -> current.copy(enabled = false)
+                        is SeedingLimitTarget.Ratio -> NativeSeedingLimits.Ratio(true, target.value)
+                        is SeedingLimitTarget.Minutes -> current
+                    })
+                } ?: reviewed
+                SeedingLimitField.SEEDING_TIME, SeedingLimitField.IDLE_TIME -> {
+                    val current = if (field == SeedingLimitField.SEEDING_TIME) reviewed.seedingMinutes else reviewed.idleMinutes
+                    val next = current?.let {
+                        when (target) {
+                            SeedingLimitTarget.Off -> it.copy(enabled = false)
+                            is SeedingLimitTarget.Minutes -> NativeSeedingLimits.Minutes(true, target.minutes)
+                            is SeedingLimitTarget.Ratio -> it
+                        }
+                    }
+                    if (field == SeedingLimitField.SEEDING_TIME) reviewed.copy(seedingMinutes = next) else reviewed.copy(idleMinutes = next)
+                }
+            }
+
         fun present(limits: NativeSeedingLimits, field: SeedingLimitField): Boolean = when (field) {
             SeedingLimitField.RATIO -> limits.ratio != null
             SeedingLimitField.SEEDING_TIME -> limits.seedingMinutes != null
