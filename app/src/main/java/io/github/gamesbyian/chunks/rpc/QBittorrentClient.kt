@@ -168,6 +168,16 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to json.toString())
     }
 
+    /**
+     * qBittorrent 5 renamed the paused-start preference `start_paused_enabled` (4.x) to
+     * `add_stopped_enabled`. Use the one key the daemon actually reports; refuse when it reports both
+     * or neither, so a write never targets a key this version ignores.
+     */
+    private fun addStoppedKey(preferences: JSONObject): String? {
+        val present = listOf("add_stopped_enabled", "start_paused_enabled").filter { preferences.opt(it) is Boolean }
+        return present.singleOrNull()
+    }
+
     /** Download defaults from the same exact, allowlisted preferences read. */
     override suspend fun nativeDownloads(): NativeDownloads? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
@@ -177,7 +187,7 @@ internal class QBittorrentClient(
         NativeDownloads(
             path("save_path"),
             path("temp_path")?.let { temp -> flag("temp_path_enabled")?.let { NativeDownloads.Directory(it, temp) } },
-            flag("start_paused_enabled") ?: return@optionalRead null,
+            flag(addStoppedKey(preferences) ?: return@optionalRead null) ?: return@optionalRead null,
             flag("preallocate_all") ?: return@optionalRead null,
             flag("incomplete_files_ext") ?: return@optionalRead null)
     }
@@ -185,7 +195,11 @@ internal class QBittorrentClient(
     /** One `app/setPreferences` write of exactly one download-default switch. */
     override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
         val key = when (field) {
-            DownloadsField.ADD_PAUSED -> "start_paused_enabled"
+            // A failed lookup happens before any write, so it is a refusal, never an unknown outcome.
+            DownloadsField.ADD_PAUSED -> optionalRead {
+                addStoppedKey(ExactRpcJson.objectBody(
+                    request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES)))
+            } ?: throw ClientRefusedException("qBittorrent did not report one paused-start preference")
             DownloadsField.PREALLOCATE -> "preallocate_all"
             DownloadsField.PARTIAL_SUFFIX -> "incomplete_files_ext"
         }
