@@ -18,6 +18,17 @@ class OptionsSettingIndexTest {
         assertTrue(LocalOptionsShortcut.CONNECTIONS in LocalOptionsShortcut.search("remote client connection"))
     }
 
+    @Test fun nativeRemoteClientSettingsAreFoundBesideTheDeviceEquivalents() {
+        // Each scope keeps its own entry: device speed limits stay in Options, a remote client's in Connections.
+        val bandwidth = LocalOptionsShortcut.search("bandwidth")
+        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in bandwidth)
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in bandwidth)
+        assertEquals(listOf(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS), LocalOptionsShortcut.search("queue"))
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("qbittorrent"))
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("preallocate"))
+        assertEquals(OptionsCategory.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS.category)
+    }
+
     @Test fun emptySearchShowsNoShortcuts() {
         assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("   "))
     }

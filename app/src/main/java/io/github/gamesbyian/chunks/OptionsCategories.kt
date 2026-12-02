@@ -91,7 +91,7 @@ internal fun OptionsSettingsGroup(visible: Boolean, content: @Composable ColumnS
 }
 
 internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) {
-    LocalOptionsShortcut.CONNECTIONS -> OptionsCategory.CONNECTIONS
+    LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> OptionsCategory.CONNECTIONS
     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.SEEDING_RULES -> OptionsCategory.SEEDING
     LocalOptionsShortcut.MEDIA -> OptionsCategory.ARTWORK
     LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PRIVACY -> OptionsCategory.PRIVACY
