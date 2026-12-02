@@ -1,11 +1,15 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,11 +17,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -26,6 +32,10 @@ import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.ProtocolTransferPrivacyGate
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyGate
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
+import io.github.gamesbyian.chunks.rpc.BandwidthField
+import io.github.gamesbyian.chunks.rpc.BandwidthTarget
+import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
@@ -33,7 +43,14 @@ import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** One read of a client's limits: configured values, or (qBittorrent fallback) the active mode's effective ones. */
+internal sealed interface BandwidthReading {
+    data class Configured(val value: NativeBandwidth) : BandwidthReading
+    data class Effective(val value: EffectiveBandwidth) : BandwidthReading
+}
 
 @Composable
 internal fun RTorrentBandwidthSettingsEntry(
@@ -47,8 +64,8 @@ internal fun RTorrentBandwidthSettingsEntry(
     var opened by remember(privacyScope, remote) { mutableStateOf(false) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
-        NativeBandwidthSettings(label, "rTorrent", identity) {
-            remote.nativeBandwidth()?.let(::configuredBandwidthLines)
+        NativeBandwidthSettings(label, "rTorrent", identity, editor = null) {
+            remote.nativeBandwidth()?.let(BandwidthReading::Configured)
         }
     }
 }
@@ -66,16 +83,19 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
     var opened by remember(profile) { mutableStateOf(false) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) ProtocolTransferPrivacyGate(privacyScope, kind, onBack = { opened = false }, controlsInContent = true) {
-        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id)) {
+        val client = remember(profile) {
+            RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
+        }
+        val editor = remember(client) { ClientBandwidthEditor(client) }
+        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
             if (profile.backend == RemoteBackendKind.TRANSMISSION) {
-                TransmissionClient(profile.credentials).authenticatedNativeBandwidth()?.let(::configuredBandwidthLines)
+                TransmissionClient(profile.credentials).authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
             } else {
-                val client = RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
                 // qBittorrent's configured rates are corroborated against its effective ones. A
                 // client that refuses that read can still report the active mode's effective rates.
-                client.nativeBandwidth()?.let(::configuredBandwidthLines)
+                client.nativeBandwidth()?.let(BandwidthReading::Configured)
                     ?: if (profile.backend == RemoteBackendKind.QBITTORRENT)
-                        client.effectiveBandwidth()?.let(::effectiveBandwidthLines) else null
+                        client.effectiveBandwidth()?.let(BandwidthReading::Effective) else null
             }
         }
     }
@@ -89,38 +109,151 @@ private fun BandwidthSettingsToggle(opened: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun NativeBandwidthSettings(
-    label: String, kind: String, identity: EnvironmentId?, load: suspend () -> List<String>?
+internal fun NativeBandwidthSettings(
+    label: String, kind: String, identity: EnvironmentId?, editor: ClientBandwidthEditor?,
+    load: suspend () -> BandwidthReading?
 ) {
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
-    var values by remember { mutableStateOf<List<String>?>(null) }
+    var reading by remember { mutableStateOf<BandwidthReading?>(null) }
+    var editing by remember { mutableStateOf<BandwidthField?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(refresh) {
         loading = true
-        values = null
+        reading = null
         try {
-            values = withTimeoutOrNull(45_000) { load() }
+            reading = withTimeoutOrNull(45_000) { load() }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             // The response may contain private endpoint or account information.
-            values = null
+            reading = null
         } finally {
             loading = false
         }
     }
+    val configured = (reading as? BandwidthReading.Configured)?.value
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         EnvironmentBadge(label, server = true, environment = identity)
         Text("$kind · Speed & bandwidth", style = MaterialTheme.typography.titleMedium)
         Text(when {
+            applying -> "Changing this client's limit…"
             loading -> "Reading this client's bandwidth limits…"
-            values != null -> "Read-only limits confirmed by this client."
+            reading != null -> if (editor != null && configured != null) "Limits confirmed by this client."
+                else "Read-only limits confirmed by this client."
             else -> "Could not confirm bandwidth limits for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        values.orEmpty().forEach { Text(it) }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading,
+        when (val current = reading) {
+            is BandwidthReading.Configured -> configuredBandwidthLines(current.value).forEach { Text(it) }
+            is BandwidthReading.Effective -> effectiveBandwidthLines(current.value).forEach { Text(it) }
+            null -> Unit
+        }
+        result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        val field = editing
+        if (editor != null && configured != null && !loading && !applying) {
+            if (field == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    editableFields(configured).forEach { candidate ->
+                        OutlinedButton(onClick = { result = null; editing = candidate },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${fieldName(candidate)}") }
+                    }
+                }
+            } else {
+                BandwidthEditReview(label, configured, field, onCancel = { editing = null }) { target ->
+                    applying = true
+                    scope.launch {
+                        val outcome = try {
+                            editor.apply(configured, field, target)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            BandwidthEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                        }
+                        result = editOutcomeText(fieldName(field), outcome)
+                        editing = null
+                        applying = false
+                        // Every outcome is followed by a fresh read; nothing is ever re-sent.
+                        refresh++
+                    }
+                }
+            }
+        }
+        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh bandwidth limits") }
     }
+}
+
+/**
+ * One field's change, reviewed before it is sent: a whole number of the client's own speed step,
+ * or Unlimited where the client can express it. Applying affects every transfer on the client.
+ */
+@Composable
+private fun BandwidthEditReview(
+    label: String, reviewed: NativeBandwidth, field: BandwidthField,
+    onCancel: () -> Unit, onApply: (BandwidthTarget) -> Unit
+) {
+    val step = reviewed.nativeStepBytes ?: 1024L
+    val stepName = if (step == 1024L) "KiB/s" else if (step == 1000L) "kB/s" else "× ${Units.bytes(step)}/s"
+    var draft by remember(field) { mutableStateOf("") }
+    var target by remember(field) { mutableStateOf<BandwidthTarget?>(null) }
+    val unlimitedAllowed = ClientBandwidthEditor.representable(reviewed, field, BandwidthTarget.Unlimited) == null
+    val chosen = target
+    if (chosen == null) {
+        val steps = draft.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(10) },
+            label = { Text("New ${fieldName(field)} ($stepName)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth())
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { target = BandwidthTarget.Limit(requireNotNull(steps) * step) }, enabled = steps != null,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+            if (unlimitedAllowed) OutlinedButton(onClick = { target = BandwidthTarget.Unlimited },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    } else {
+        val value = when (chosen) {
+            BandwidthTarget.Unlimited -> "unlimited"
+            is BandwidthTarget.Limit -> rate(chosen.bytesPerSecond)
+        }
+        Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
+            "every transfer on it, not only those added with Chunks.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+}
+
+private fun editableFields(value: NativeBandwidth): List<BandwidthField> = buildList {
+    add(BandwidthField.DOWNLOAD)
+    add(BandwidthField.UPLOAD)
+    if (value.alternate != null) {
+        add(BandwidthField.ALTERNATE_DOWNLOAD)
+        add(BandwidthField.ALTERNATE_UPLOAD)
+    }
+}
+
+private fun fieldName(field: BandwidthField): String = when (field) {
+    BandwidthField.DOWNLOAD -> "download limit"
+    BandwidthField.UPLOAD -> "upload limit"
+    BandwidthField.ALTERNATE_DOWNLOAD -> "alternative download limit"
+    BandwidthField.ALTERNATE_UPLOAD -> "alternative upload limit"
+}
+
+private fun editOutcomeText(name: String, outcome: BandwidthEditOutcome): String = when (outcome) {
+    is BandwidthEditOutcome.Verified -> "Changed: the client now reports the new $name."
+    is BandwidthEditOutcome.Unchanged -> "No change sent: the client already reports that $name."
+    is BandwidthEditOutcome.ChangedSinceReview ->
+        "No change sent: the client's limits changed since you reviewed them. Check the current values."
+    is BandwidthEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+    is BandwidthEditOutcome.Pending ->
+        "The client accepted the request but does not yet report exactly the new $name. Check before trying again."
+    is BandwidthEditOutcome.Uncertain ->
+        "Not confirmed: the client may have changed the $name. Check the current values before trying again."
 }
 
 private fun rate(bytes: Long): String = "${Units.bytes(bytes)}/s"

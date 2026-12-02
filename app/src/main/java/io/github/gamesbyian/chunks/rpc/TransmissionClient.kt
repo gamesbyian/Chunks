@@ -66,6 +66,37 @@ internal class TransmissionClient(
         )
     }
 
+    /**
+     * One `session-set` of only the changed keys of one field. Unlimited turns the normal limit
+     * off and keeps its saved value; enabling sends the flag only when it was off.
+     */
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        val step = reviewed.nativeStepBytes ?: throw ClientRefusedException("Transmission speed unit unknown")
+        fun units(bytes: Long): Long = bytes.takeIf { it > 0 && it % step == 0L }?.div(step)
+            ?: throw ClientRefusedException("Transmission stores limits in whole speed units")
+        val args = JSONObject()
+        when (field) {
+            BandwidthField.DOWNLOAD, BandwidthField.UPLOAD -> {
+                val prefix = if (field == BandwidthField.DOWNLOAD) "speed-limit-down" else "speed-limit-up"
+                val current = if (field == BandwidthField.DOWNLOAD) reviewed.download else reviewed.upload
+                when (target) {
+                    BandwidthTarget.Unlimited -> args.put("$prefix-enabled", false)
+                    is BandwidthTarget.Limit -> {
+                        args.put(prefix, units(target.bytesPerSecond))
+                        if (!current.enabled) args.put("$prefix-enabled", true)
+                    }
+                }
+            }
+            BandwidthField.ALTERNATE_DOWNLOAD, BandwidthField.ALTERNATE_UPLOAD -> {
+                val limit = target as? BandwidthTarget.Limit
+                    ?: throw ClientRefusedException("Transmission alternative limits cannot be unlimited")
+                args.put(if (field == BandwidthField.ALTERNATE_DOWNLOAD) "alt-speed-down" else "alt-speed-up",
+                    units(limit.bytesPerSecond))
+            }
+        }
+        call("session-set", args, mutating = true)
+    }
+
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))

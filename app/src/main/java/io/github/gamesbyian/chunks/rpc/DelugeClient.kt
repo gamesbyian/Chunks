@@ -46,6 +46,8 @@ internal class DelugeClient(
 
     override suspend fun session() = routed { core.session() }
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
+        routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
@@ -343,6 +345,25 @@ internal class DelugeClientCore(
         return try {
             NativeBandwidth.Limit(true, decimal.multiply(BigDecimal.valueOf(1024L)).longValueExact())
         } catch (_: ArithmeticException) { null }
+    }
+
+    /** One `core.set_config` of exactly one global rate key, in KiB/s (-1 = unlimited). */
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        val key = when (field) {
+            BandwidthField.DOWNLOAD -> DELUGE_GLOBAL_RATE_KEYS[0]
+            BandwidthField.UPLOAD -> DELUGE_GLOBAL_RATE_KEYS[1]
+            else -> throw ClientRefusedException("Deluge has no alternative limits")
+        }
+        val kib = when (target) {
+            BandwidthTarget.Unlimited -> -1.0
+            is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
+                ?.let { (it / 1024L).toDouble() }
+                ?: throw ClientRefusedException("Deluge limits are set in whole KiB/s here")
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its global limits")
+        call("core.set_config", JSONArray().put(JSONObject().put(key, kib)), mutating = true)
     }
 
     override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {

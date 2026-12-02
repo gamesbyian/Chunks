@@ -32,6 +32,15 @@ internal interface TorrentClient {
     /** Fresh effective limits when the client cannot expose configured values separately. */
     suspend fun effectiveBandwidth(): EffectiveBandwidth? = null
 
+    /**
+     * ONE client-wide write of [field] to [target], sending only that field's native keys.
+     * Called only by [ClientBandwidthEditor] after a fresh read equal to [reviewed]; never
+     * replayed. Refuse definitely (nothing sent) with [ClientRefusedException].
+     */
+    suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        throw ClientRefusedException("This client cannot change its bandwidth limits")
+    }
+
     /** Complete inventory or an exception; never a partial list. */
     suspend fun torrents(): List<ClientTorrent>
 

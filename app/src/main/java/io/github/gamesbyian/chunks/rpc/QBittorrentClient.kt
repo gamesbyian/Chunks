@@ -82,6 +82,22 @@ internal class QBittorrentClient(
         )
     }
 
+    /** One `app/setPreferences` write of exactly one allowlisted rate key, in bytes/s (0 = unlimited). */
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        val key = when (field) {
+            BandwidthField.DOWNLOAD -> "dl_limit"
+            BandwidthField.UPLOAD -> "up_limit"
+            BandwidthField.ALTERNATE_DOWNLOAD -> "alt_dl_limit"
+            BandwidthField.ALTERNATE_UPLOAD -> "alt_up_limit"
+        }
+        val bytes = when (target) {
+            BandwidthTarget.Unlimited -> 0L
+            is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
+                ?: throw ClientRefusedException("qBittorrent stores limits in whole KiB/s")
+        }
+        form("app/setPreferences", "json" to JSONObject().put(key, bytes).toString())
+    }
+
     private class ConfiguredRates(
         val download: Long, val upload: Long, val alternateDownload: Long, val alternateUpload: Long
     )
