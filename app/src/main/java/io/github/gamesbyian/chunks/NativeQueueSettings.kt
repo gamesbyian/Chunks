@@ -75,7 +75,7 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
         if (current != null && !loading && !applying) {
             if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QueueField.entries.filter { ClientQueueEditor.limitOf(current, it) != null }.forEach { candidate ->
+                    QueueField.entries.filter { ClientQueueEditor.present(current, it) }.forEach { candidate ->
                         OutlinedButton(onClick = { result = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${queueFieldName(candidate)}") }
                     }
@@ -113,7 +113,15 @@ private fun QueueEditReview(
     var draft by remember(field) { mutableStateOf("") }
     var target by remember(field) { mutableStateOf<QueueTarget?>(null) }
     val chosen = target
-    if (chosen == null) {
+    val switch = if (field == QueueField.QUEUEING) reviewed.queueing else null
+    if (chosen == null && switch != null) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { target = QueueTarget.Switch(!switch) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (switch) "Review turning queueing off" else "Review turning queueing on")
+            }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    } else if (chosen == null) {
         val count = draft.toLongOrNull()
         val valid = count != null &&
             ClientQueueEditor.representable(reviewed, field, QueueTarget.Slots(count)) == null
@@ -132,6 +140,8 @@ private fun QueueEditReview(
         val value = when (chosen) {
             QueueTarget.Unlimited -> "unlimited"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
+            is QueueTarget.Switch -> if (chosen.on) "on (the active limits above apply)"
+                else "off (every transfer may be active at once)"
         }
         Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
@@ -159,6 +169,7 @@ private fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.DOWNLOADS -> "active download limit"
     QueueField.SEEDS -> "active seed limit"
     QueueField.TOTAL -> "overall active limit"
+    QueueField.QUEUEING -> "queueing"
 }
 
 private fun queueOutcomeText(name: String, outcome: SettingEditOutcome<NativeQueue>): String = when (outcome) {

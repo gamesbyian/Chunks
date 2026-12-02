@@ -15,14 +15,20 @@ class ClientQueueEditorTest {
         override suspend fun nativeQueue() = value
         override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
             writes += field to target
+            if (target is QueueTarget.Switch) {
+                value = value.copy(queueing = target.on).let { sideEffect?.invoke(it) ?: it }
+                return
+            }
             val limit = when (target) {
                 QueueTarget.Unlimited -> NativeQueue.Limit(false, -1)
                 is QueueTarget.Slots -> NativeQueue.Limit(true, target.count)
+                is QueueTarget.Switch -> error("handled above")
             }
             value = when (field) {
                 QueueField.DOWNLOADS -> value.copy(downloads = limit)
                 QueueField.SEEDS -> value.copy(seeds = limit)
                 QueueField.TOTAL -> value.copy(total = limit)
+                QueueField.QUEUEING -> error("handled above")
             }.let { sideEffect?.invoke(it) ?: it }
         }
         override suspend fun session() = error("unused")
@@ -46,6 +52,16 @@ class ClientQueueEditorTest {
         assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS,
             QueueTarget.Slots(ClientQueueEditor.MAX_SLOTS + 1)))
         assertNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS, QueueTarget.Unlimited))
+    }
+
+    @Test fun theMasterSwitchTakesOnlyOnOrOffAndOnlyWhereTheClientHasOne() {
+        assertNull(ClientQueueEditor.representable(qbittorrent, QueueField.QUEUEING, QueueTarget.Switch(false)))
+        assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.QUEUEING, QueueTarget.Slots(3)))
+        assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.DOWNLOADS, QueueTarget.Switch(true)))
+        assertNotNull(ClientQueueEditor.representable(transmission, QueueField.QUEUEING, QueueTarget.Switch(true)))
+        assertTrue(ClientQueueEditor.satisfies(qbittorrent, QueueField.QUEUEING, QueueTarget.Switch(true)))
+        assertFalse(ClientQueueEditor.unchangedExcept(qbittorrent, qbittorrent.copy(queueing = false), QueueField.DOWNLOADS))
+        assertTrue(ClientQueueEditor.unchangedExcept(qbittorrent, qbittorrent.copy(queueing = false), QueueField.QUEUEING))
     }
 
     @Test fun unlimitedIsSatisfiedByAnOffQueueAndKeepsTheSavedSize() {

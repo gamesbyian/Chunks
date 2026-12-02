@@ -243,6 +243,7 @@ internal class TransmissionClient(
             QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
             QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
+            QueueField.QUEUEING -> throw ClientRefusedException("Transmission has no single queueing switch")
         }
         val args = JSONObject()
         when (target) {
@@ -252,6 +253,7 @@ internal class TransmissionClient(
                     ?: throw ClientRefusedException("Transmission queues need at least one slot"))
                 if (!current.limited) args.put("$prefix-enabled", true)
             }
+            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         call("session-set", args, mutating = true)
     }

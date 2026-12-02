@@ -1,12 +1,14 @@
 package io.github.gamesbyian.chunks.rpc
 
 /** One client-wide queue limit a person can change. */
-internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL }
+internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING }
 
 /** The requested state of ONE queue limit. */
 internal sealed interface QueueTarget {
     data object Unlimited : QueueTarget
     data class Slots(val count: Long) : QueueTarget
+    /** Only for [QueueField.QUEUEING], the master switch of clients that have one (qBittorrent). */
+    data class Switch(val on: Boolean) : QueueTarget
 }
 
 /** Client-wide queue edits through the shared [ClientSettingEdit] workflow. */
@@ -38,9 +40,19 @@ internal class ClientQueueEditor(
             QueueField.DOWNLOADS -> queue.downloads
             QueueField.SEEDS -> queue.seeds
             QueueField.TOTAL -> queue.total
+            QueueField.QUEUEING -> null
         }
 
+        fun present(queue: NativeQueue, field: QueueField): Boolean =
+            if (field == QueueField.QUEUEING) queue.queueing != null else limitOf(queue, field) != null
+
         fun representable(reviewed: NativeQueue, field: QueueField, target: QueueTarget): String? {
+            if (field == QueueField.QUEUEING) return when {
+                reviewed.queueing == null -> "This client has no queueing switch"
+                target !is QueueTarget.Switch -> "Choose on or off"
+                else -> null
+            }
+            if (target is QueueTarget.Switch) return "Choose a number of transfers"
             if (limitOf(reviewed, field) == null) return "This client has no overall active-transfer limit"
             val count = (target as? QueueTarget.Slots)?.count ?: return null
             // A client with a per-queue switch (Transmission) turns a queue off instead of using 0.
@@ -50,15 +62,18 @@ internal class ClientQueueEditor(
         }
 
         fun satisfies(observed: NativeQueue, field: QueueField, target: QueueTarget): Boolean {
+            if (field == QueueField.QUEUEING) return (target as? QueueTarget.Switch)?.on?.let { it == observed.queueing } == true
             val limit = limitOf(observed, field) ?: return false
             return when (target) {
                 QueueTarget.Unlimited -> !limit.limited
                 is QueueTarget.Slots -> limit.limited && limit.slots == target.count
+                is QueueTarget.Switch -> false
             }
         }
 
         fun unchangedExcept(reviewed: NativeQueue, observed: NativeQueue, field: QueueField): Boolean =
-            observed.queueing == reviewed.queueing &&
+            (field == QueueField.QUEUEING || observed.queueing == reviewed.queueing) &&
+                ((observed.queueing == null) == (reviewed.queueing == null)) &&
                 (field == QueueField.DOWNLOADS || observed.downloads == reviewed.downloads) &&
                 (field == QueueField.SEEDS || observed.seeds == reviewed.seeds) &&
                 ((observed.total == null) == (reviewed.total == null)) &&

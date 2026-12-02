@@ -492,11 +492,17 @@ internal class DelugeClientCore(
 
     /** One `core.set_config` of exactly one active-limit key (-1 = unlimited). */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
-        val key = DELUGE_QUEUE_KEYS[field.ordinal]
+        val key = when (field) {
+            QueueField.DOWNLOADS -> DELUGE_QUEUE_KEYS[0]
+            QueueField.SEEDS -> DELUGE_QUEUE_KEYS[1]
+            QueueField.TOTAL -> DELUGE_QUEUE_KEYS[2]
+            QueueField.QUEUEING -> throw ClientRefusedException("Deluge has no queueing switch")
+        }
         val value = when (target) {
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid Deluge active limit")
+            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())

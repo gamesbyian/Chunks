@@ -161,6 +161,10 @@ class RealClientInteropTest {
             editor.apply(original, QueueField.SEEDS, QueueTarget.Unlimited))
         current = set(current, QueueField.SEEDS, QueueTarget.Unlimited)
         if (original.total != null) current = set(current, QueueField.TOTAL, QueueTarget.Slots(original.total.slots.coerceAtLeast(0) + 4))
+        original.queueing?.let { on ->
+            current = set(current, QueueField.QUEUEING, QueueTarget.Switch(!on))
+            current = set(current, QueueField.QUEUEING, QueueTarget.Switch(on))
+        }
         // Restore each field: the saved value first, then its original limited state.
         for (field in QueueField.entries) {
             val before = ClientQueueEditor.limitOf(original, field) ?: continue
