@@ -175,6 +175,13 @@ PY_UI
   fi
   if timeout 10s adb logcat -d -s ChunksIntake:I 2>/dev/null |
       grep -Fq 'outcome=document'; then intake_delivered=true; fi
+  # #2302: the app's ChunksIntake handoff stages, in order. Only fixed lowercase
+  # stage tokens are printed; any other logcat text is discarded.
+  local intake_stages
+  intake_stages="$(timeout 10s adb logcat -d -s ChunksIntake:I 2>/dev/null |
+    grep -oE 'stage=[a-z_]{1,48}' | sed 's/^stage=//' | head -12 | paste -sd, - || true)"
+  printf 'CHUNKS_DOCUMENT_INTAKE_STAGES: %s\n' "${intake_stages:-none}" |
+    tee "$out/document-intake-stages.txt"
   # Keep Android's raw task/window dumps in the ephemeral scratch only.
   # A digest of the actual foreground *category* distinguishes launcher/IME
   # occlusion from Chunks being resumed but not rendering its review.

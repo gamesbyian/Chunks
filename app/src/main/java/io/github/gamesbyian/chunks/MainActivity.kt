@@ -259,6 +259,14 @@ class MainActivity : ComponentActivity() {
 
 internal data class VerifiedConnectionNotice(val label: String, val saved: Boolean?)
 
+/**
+ * #2302/#1786 handoff trace: fixed stage tokens only, never a URI, name, magnet or content. Separates
+ * "never claimed", "claimed but held behind an occupied draft" and "read but not adopted".
+ */
+internal fun intakeTrace(stage: String) {
+    runCatching { android.util.Log.i("ChunksIntake", "stage=$stage") }
+}
+
 internal data class SnapshotServerInventory(
     val account: RTorrentRemote,
     val revision: Long,
@@ -895,12 +903,14 @@ internal fun ChunksApp(
                 pendingSharedDocument = null
                 if (incomingTorrent != null) {
                     pendingSharedMagnet = null
-                    if (addSourceOccupied()) pendingSharedDocument = incomingTorrent
-                    else readSharedDocument(incomingTorrent)
+                    if (addSourceOccupied()) { pendingSharedDocument = incomingTorrent; intakeTrace("claimed_document_held_occupied") }
+                    else { readSharedDocument(incomingTorrent); intakeTrace("claimed_document_read_started") }
                 } else if (sharedMagnet != null) {
                     if (addSourceOccupied(incomingText = sharedMagnet)) {
                         pendingSharedMagnet = sharedMagnet
+                        intakeTrace("claimed_magnet_held_occupied")
                     } else {
+                        intakeTrace("claimed_magnet_adopted")
                         pendingSharedMagnet = null
                         magnet = sharedMagnet
                         retainedAddOwner.handoff.drop()
@@ -939,16 +949,20 @@ internal fun ChunksApp(
                     forAuthenticatedRemote = addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
                         server != null && RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) != null
                 )
+                intakeTrace("document_read_adopted")
             } else if (incomingDocumentRead == document) {
                 sharedTorrentError = "The draft changed while reading the shared document. Your newer source was kept."
-            }
+                intakeTrace("document_read_draft_changed")
+            } else intakeTrace("document_read_superseded")
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             // Rotation cancels the old composition's coroutine. The new
             // Activity still owns this RAM-only URI and must get a chance
             // to validate it; cancellation cannot consume that handoff.
             cancelledByLifecycle = true
+            intakeTrace("document_read_cancelled")
             throw cancel
         } catch (_: Exception) {
+            intakeTrace("document_read_failed")
             if (incomingDocumentRead == document) sharedTorrentError =
                 "The shared .torrent could not be verified (v1 metainfo, maximum 2 MiB). The previous draft was kept."
         } finally {
