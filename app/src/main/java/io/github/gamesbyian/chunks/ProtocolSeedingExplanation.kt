@@ -99,7 +99,8 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
         return@buildList
     }
     val explanation = EffectiveSeedingExplanation.explain(
-        SeedingResolution(policy, assignment.source ?: SeedingResolution.Source.DEFAULT, assignment.ruleId, assignment.reasons),
+        SeedingResolution(policy, assignment.source ?: SeedingResolution.Source.DEFAULT, assignment.ruleId, assignment.reasons,
+            assignment.conflicts),
         clientLabel, facts.limits, facts.bandwidth)
     explanation.lines.forEach { add(false to it.text) }
     explanation.findings.forEach { finding ->

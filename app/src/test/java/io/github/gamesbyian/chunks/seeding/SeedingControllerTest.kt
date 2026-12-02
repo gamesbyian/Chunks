@@ -362,4 +362,17 @@ class SeedingControllerTest {
         assertEquals(listOf("cap healthy=24576", "cap unreadable=24576"), engine.log)
         assertNull(store.map["unreadable"]?.note)
     }
+
+    @Test fun aSavedOrderTieIsFrozenWithTheAssignmentSoDetailsCanExplainIt() {
+        val engine = FakeEngine(); val store = MemStore()
+        engine.facts["new"] = Facts("new", 2_000, listOf("https://tracker.example/a"), false)
+        store.epochMs = 1_000
+        val later = SeedingRule("r2", "Also example", false, setOf("tracker.example"), policy = SeedingPolicy(),
+            environments = setOf("local"))
+        SeedingController(engine, store).tick("local", listOf(rule, later), SeedingPolicy(), nowMs = 3_000)
+        val saved = store.map.getValue("new")
+        assertEquals("r", saved.ruleId)
+        assertEquals(capped, saved.policy)
+        assertEquals(listOf("Also example"), saved.conflicts)
+    }
 }

@@ -96,6 +96,8 @@ class PreferencesAssignmentStore(
                 source = if (o.isNull("source")) null else SeedingResolution.Source.valueOf(o.getString("source")),
                 ruleId = if (o.isNull("ruleId")) null else o.getString("ruleId"),
                 reasons = o.optJSONArray("reasons")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+                // Absent in assignments saved before ties were recorded: none known, never invented.
+                conflicts = o.optJSONArray("conflicts")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 stoppedByRule = if (o.isNull("stopped")) null else o.getString("stopped"),
                 note = if (o.isNull("note")) null else o.getString("note"),
                 stopAttemptedReason = if (o.isNull("stopAttempt")) null else o.getString("stopAttempt"))
@@ -117,6 +119,7 @@ class PreferencesAssignmentStore(
             .put("source", assignment.source?.name ?: JSONObject.NULL)
             .put("ruleId", assignment.ruleId ?: JSONObject.NULL)
             .put("reasons", JSONArray(assignment.reasons))
+            .put("conflicts", JSONArray(assignment.conflicts))
             .put("stopped", assignment.stoppedByRule ?: JSONObject.NULL)
             .put("note", assignment.note ?: JSONObject.NULL)
             .put("stopAttempt", assignment.stopAttemptedReason ?: JSONObject.NULL)

@@ -22,7 +22,7 @@ internal object EffectiveSeedingExplanation {
     enum class Source { CHUNKS_OVERRIDE, CHUNKS_RULE, CHUNKS_DEFAULT, CHUNKS_PENDING, CLIENT_LIMIT, NONE }
 
     /** Stable conflict types from the MF31 contract that this slice can establish. */
-    enum class Conflict { INCOMPATIBLE_STOP_CONDITIONS, GLOBAL_CAP_INTERACTION, UNSAFE_SEEDING_REDUCTION, MISSING_METADATA }
+    enum class Conflict { PRIORITY_TIE, INCOMPATIBLE_STOP_CONDITIONS, GLOBAL_CAP_INTERACTION, UNSAFE_SEEDING_REDUCTION, MISSING_METADATA }
 
     data class Line(val field: Field, val source: Source, val text: String)
     data class Finding(val conflict: Conflict, val text: String)
@@ -46,6 +46,13 @@ internal object EffectiveSeedingExplanation {
         val findings = mutableListOf<Finding>()
         if (resolution.source == SeedingResolution.Source.PENDING)
             findings += Finding(Conflict.MISSING_METADATA, "Chunks applies its default until this transfer's details are known.")
+        // Rules have no numeric priority: every match ties, and saved order decides. Only matches whose
+        // limits differ are recorded, so the winner's values are what Chunks applies.
+        if (resolution.source == SeedingResolution.Source.RULE && resolution.conflicts.isNotEmpty())
+            findings += Finding(Conflict.PRIORITY_TIE, (if (resolution.conflicts.size == 1)
+                "Rule ${resolution.conflicts.single()} also matched with different limits." else
+                "Rules ${resolution.conflicts.joinToString()} also matched with different limits.") +
+                " The rule earlier in your saved order applies; reorder your rules to change which one wins.")
 
         // Ratio: whichever enabled stop is reached first.
         val chunksRatio = policy.ratioGoal
