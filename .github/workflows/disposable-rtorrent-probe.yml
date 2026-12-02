@@ -17,6 +17,9 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RTorrentDisposableNativeStartedAddTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RTorrentDisposableServerTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentClientAdapter.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RTorrentDisposableClientSettingsTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/ClientSettingsEditJourneys.kt"
       # Cross-implementation peer-wire proof (rTorrent <-> local libtorrent4j engine).
       - "app/src/test/java/io/github/gamesbyian/chunks/interop/**"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RTorrentDisposableBatchLifecycleTest.kt"
@@ -170,6 +173,15 @@ jobs:
           report=app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableAuthenticatedTest.xml
           grep -q 'tests="3" skipped="0" failures="0" errors="0"' "$report"
           echo "CHUNKS_AUTH_REAL: disposable nginx Basic challenge accepted on real rTorrent, exact-job mutation/reconciliation and rejected wrong credentials" >> "$GITHUB_STEP_SUMMARY"
+      - name: Authenticated client-wide settings edits with exact restore
+        env:
+          CHUNKS_DISPOSABLE_AUTH_URL: http://127.0.0.1:18080/AUTHRPC
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest \
+            --tests 'io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest'
+          report=app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest.xml
+          grep -q 'tests="2" skipped="0" failures="0" errors="0"' "$report"
+          echo "CHUNKS_RTORRENT_SETTINGS_REAL: legacy engine throttles, peer limits and network switches verified and restored" >> "$GITHUB_STEP_SUMMARY"
       - name: SHA-256 Digest real engine authenticated Add and session-only Remove
         env:
           CHUNKS_DISPOSABLE_RT_URL: http://127.0.0.1:18080/RPC2
@@ -504,6 +516,12 @@ jobs:
           preserve_results
           grep -q 'tests="1" skipped="0" failures="0" errors="0"' \
             app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableDigestAuthenticatedTest.xml || status=1
+          CHUNKS_DISPOSABLE_AUTH_URL=http://127.0.0.1:18080/AUTHRPC \
+            gradle --no-daemon :app:testDebugUnitTest \
+              --tests 'io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest' || status=1
+          preserve_results
+          grep -q 'tests="2" skipped="0" failures="0" errors="0"' \
+            app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest.xml || status=1
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
           for path in sorted((pathlib.Path(os.environ["RUNNER_TEMP"]) / "chunks-modern-results").glob("TEST-*Disposable*.xml")):

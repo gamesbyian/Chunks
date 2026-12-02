@@ -99,42 +99,7 @@ class RealClientInteropTest {
         stage("$label=verified")
     }
 
-    /**
-     * Disposable loopback daemons only: change one client-wide field, verify it with every other
-     * field as reviewed, then restore the original observation exactly.
-     */
-    private suspend fun bandwidthEditJourney(client: TorrentClient) {
-        val editor = ClientBandwidthEditor(client)
-        val original = requireNotNull(client.nativeBandwidth())
-        val step = original.nativeStepBytes ?: 1024L
-        val requested = (original.upload.bytesPerSecond / step + 37) * step
-        val changed = editor.apply(original, BandwidthField.UPLOAD, BandwidthTarget.Limit(requested))
-        assertTrue("upload edit: $changed", changed is BandwidthEditOutcome.Verified)
-        var current = (changed as BandwidthEditOutcome.Verified).observed
-        assertEquals(NativeBandwidth.Limit(true, requested), current.upload.copy(unlimitedWireValue = null))
-        val stale = editor.apply(original, BandwidthField.DOWNLOAD, BandwidthTarget.Limit(step))
-        assertEquals(BandwidthEditOutcome.ChangedSinceReview(current), stale)
-        original.alternate?.let { alternate ->
-            val alt = (alternate.downloadBytesPerSecond / step + 11) * step
-            val edited = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD, BandwidthTarget.Limit(alt))
-            assertTrue("alternate edit: $edited", edited is BandwidthEditOutcome.Verified)
-            current = (edited as BandwidthEditOutcome.Verified).observed
-            val back = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD,
-                BandwidthTarget.Limit(alternate.downloadBytesPerSecond))
-            current = (back as? BandwidthEditOutcome.Verified)?.observed ?: error("alternate restore: $back")
-        }
-        // Restore the saved value first, then the original enabled state.
-        if (original.upload.bytesPerSecond > 0) {
-            val saved = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Limit(original.upload.bytesPerSecond))
-            current = (saved as? BandwidthEditOutcome.Verified)?.observed ?: error("upload restore: $saved")
-        }
-        if (!original.upload.enabled) {
-            val off = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Unlimited)
-            current = (off as? BandwidthEditOutcome.Verified)?.observed ?: error("unlimited restore: $off")
-        }
-        assertEquals(original, requireNotNull(client.nativeBandwidth()))
-        stage("bandwidth_edit=verified_one_field_writes_and_exact_restore")
-    }
+
 
     /**
      * Disposable loopback daemons only: change each client-wide queue limit once, check a stale
@@ -218,33 +183,7 @@ class RealClientInteropTest {
         stage("seeding_limit_edit=verified_one_field_writes_and_exact_restore")
     }
 
-    /** Disposable loopback daemons only: flip each network switch and peer limit once, then restore exactly. */
-    private suspend fun networkEditJourney(client: TorrentClient) {
-        val reviewed: NativeNetwork = requireNotNull(client.nativeNetwork())
-        val original = reviewed
-        val editor = ClientNetworkEditor(client)
-        suspend fun set(current: NativeNetwork, field: NetworkField, target: NetworkTarget): NativeNetwork =
-            when (val outcome = editor.apply(current, field, target)) {
-                is SettingEditOutcome.Verified -> outcome.observed
-                else -> error("$field $target: $outcome")
-            }
-        var current = reviewed
-        for (field in NetworkField.entries) {
-            ClientNetworkEditor.switchOf(current, field)?.let { on ->
-                current = set(current, field, NetworkTarget.Switch(!on))
-                current = set(current, field, NetworkTarget.Switch(on))
-            }
-            ClientNetworkEditor.limitOf(current, field)?.let { limit ->
-                current = set(current, field, NetworkTarget.Count(limit.count.coerceAtLeast(1) + 11))
-                if (current.unlimitedPeersExpressible && limit.limited) current = set(current, field, NetworkTarget.Unlimited)
-                current = set(current, field, if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
-            }
-        }
-        val stale = editor.apply(reviewed.copy(pex = !requireNotNull(reviewed.pex)), NetworkField.PEX, NetworkTarget.Switch(true))
-        assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
-        assertEquals(reviewed, requireNotNull(client.nativeNetwork()))
-        stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
-    }
+
 
     /** Disposable loopback daemons only: flip each download-default switch both ways and restore exactly. */
     private suspend fun downloadsEditJourney(client: TorrentClient) {
@@ -372,10 +311,10 @@ class RealClientInteropTest {
             }
             stage("native_bandwidth=observed_from_global_throttles")
         }
-        if (disposableLoopback) bandwidthEditJourney(client)
+        if (disposableLoopback) bandwidthEditJourney(client, ::stage)
         if (disposableLoopback) queueEditJourney(client)
         if (disposableLoopback) seedingLimitEditJourney(client)
-        if (disposableLoopback) networkEditJourney(client)
+        if (disposableLoopback) networkEditJourney(client, ::stage)
         if (disposableLoopback) downloadsEditJourney(client)
         if (disposableLoopback) scheduleEditJourney(client)
         val directory: String = if (payloadRoot != null) {
