@@ -271,15 +271,22 @@ internal class QBittorrentClient(
 
     /** One `app/setPreferences` write of exactly one active-limit key (-1 = unlimited). */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        if (field == QueueField.QUEUEING) {
+            val on = (target as? QueueTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off")
+            form("app/setPreferences", "json" to JSONObject().put("queueing_enabled", on).toString())
+            return
+        }
         val key = when (field) {
             QueueField.DOWNLOADS -> "max_active_downloads"
             QueueField.SEEDS -> "max_active_uploads"
             QueueField.TOTAL -> "max_active_torrents"
+            QueueField.QUEUEING -> error("handled above")
         }
         val value = when (target) {
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
+            is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }

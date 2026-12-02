@@ -42,7 +42,7 @@ The read-only bandwidth view in **Connections → Manage → Client settings** u
 | Client | Native keys | Semantics |
 | --- | --- | --- |
 | Transmission 4.0.5 | `download-queue-enabled/size`, `seed-queue-enabled/size` | Each queue has its own switch and keeps its size while off. There is no overall limit, and 0 is not offered. |
-| qBittorrent 4.6.3 | `queueing_enabled`, `max_active_downloads/uploads/torrents` in `app/preferences` | The master switch is shown but not edited here; -1 means unlimited. Read through the same allowlisted, exact preferences reader. |
+| qBittorrent 4.6.3 | `queueing_enabled`, `max_active_downloads/uploads/torrents` in `app/preferences` | The master switch is edited on its own, with reviewed on/off and one `queueing_enabled` key; -1 means unlimited. Read through the same allowlisted, exact preferences reader. |
 | Deluge 2.1 | `max_active_downloading/seeding/limit` via `core.get_config_values` / `core.set_config` | -1 means unlimited, read through the selected daemon. |
 
 rTorrent has no queue and reports none. Real-daemon interop changed each limit, refused a stale review and restored the original exactly. JVM tests cover representability, the side-effect Pending case and the screen review/Apply flow. The installed tier is not claimed (#2302).
