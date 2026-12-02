@@ -31,6 +31,7 @@ import io.github.gamesbyian.chunks.rpc.SeedLimitAction
 import io.github.gamesbyian.chunks.rpc.SeedingLimitField
 import io.github.gamesbyian.chunks.rpc.SeedingLimitTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -42,7 +43,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @Composable
 internal fun NativeSeedingLimitSettings(
-    label: String, kind: String, editor: ClientSeedingLimitEditor, load: suspend () -> NativeSeedingLimits?
+    label: String, kind: String, editor: ClientSeedingLimitEditor,
+    /** MF31: how the confirmed client limits combine with Chunks Smart Seeding here; null when not offered. */
+    explain: (suspend (NativeSeedingLimits) -> EffectiveSeedingExplanation.Explanation?)? = null,
+    load: suspend () -> NativeSeedingLimits?
 ) {
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -50,10 +54,12 @@ internal fun NativeSeedingLimitSettings(
     var editing by remember { mutableStateOf<SeedingLimitField?>(null) }
     var applying by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var explanation by remember { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(refresh) {
         loading = true
         limits = null
+        explanation = null
         try {
             limits = withTimeoutOrNull(45_000) { load() }
         } catch (cancel: CancellationException) {
@@ -62,6 +68,14 @@ internal fun NativeSeedingLimitSettings(
             limits = null // The reply may contain private account information.
         } finally {
             loading = false
+        }
+        val confirmed = limits ?: return@LaunchedEffect
+        explanation = try {
+            explain?.let { withTimeoutOrNull(45_000) { it(confirmed) } }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null // An explanation is optional; the confirmed limits above stay shown.
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -76,6 +90,17 @@ internal fun NativeSeedingLimitSettings(
         current?.let { seedingLimitLines(it).forEach { line -> Text(line) } }
         if (current != null) Text("Chunks Smart Seeding rules are separate. When both apply, whichever limit is " +
             "reached first acts.", style = MaterialTheme.typography.bodySmall)
+        explanation?.let { combined ->
+            Text("With the Chunks default for this client", style = MaterialTheme.typography.titleSmall)
+            combined.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall) }
+            combined.findings.forEach { finding ->
+                Text((if (finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION) "Warning: " else "Note: ") +
+                    finding.text, style = MaterialTheme.typography.bodySmall,
+                    color = if (finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION)
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            }
+            Text("Seeding rules matched by tracker can differ per transfer.", style = MaterialTheme.typography.bodySmall)
+        }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {

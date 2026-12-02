@@ -119,7 +119,28 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
             }
         }
         NativeQueueSettings(profile.label, kind, queueEditor) { client.nativeQueue() }
-        NativeSeedingLimitSettings(profile.label, kind, seedingEditor) { client.nativeSeedingLimits() }
+        val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        NativeSeedingLimitSettings(profile.label, kind, seedingEditor, explain = { limits ->
+            // Saved rules are read off the main thread; the client's bandwidth is a fresh separate read.
+            val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).load()
+            }
+            if (snapshot.unreadable) null else {
+                val environment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profile.id)
+                val policy = snapshot.defaults[environment] ?: io.github.gamesbyian.chunks.seeding.SeedingPolicy()
+                io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
+                    io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
+                        io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null,
+                        listOf("Chunks default for this client")),
+                    kind, limits, try {
+                        client.nativeBandwidth()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null // Without the client's caps, the explanation shows Chunks' side only.
+                    })
+            }
+        }) { client.nativeSeedingLimits() }
         NativeNetworkSettings(profile.label, kind, networkEditor) { client.nativeNetwork() }
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }

@@ -1,6 +1,10 @@
 # Effective policy and rule conflicts (MF31)
 
-> **Authority:** planned binding feature contract. This document extends rather than replaces [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md), [INTAKE-QUEUE-AND-POLICIES](INTAKE-QUEUE-AND-POLICIES.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md) and the [Task outcomes contract](TASK-OUTCOMES-AND-CONTINUITY.md). **No implementation is claimed.**
+> **Authority:** planned binding feature contract. This document extends rather than replaces [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md), [INTAKE-QUEUE-AND-POLICIES](INTAKE-QUEUE-AND-POLICIES.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md) and the [Task outcomes contract](TASK-OUTCOMES-AND-CONTINUITY.md). Implementation is partial; see Implementation status.
+
+## Implementation status (2026-12-02)
+
+First slice implemented: `EffectiveSeedingExplanation` (pure, deterministic, no network or mutation) composes Chunks' resolved Smart Seeding policy with a remote client's **observed** native seeding limits and bandwidth. For each field (ratio stop, seeding-time stop, idle stop, upload cap) it names the governing source (manual override, rule, default, pending, or the client's own limit). Stop conditions compose as whichever is reached first. A per-transfer cap and a client-wide cap are separate ceilings, and the active alternative cap counts. It reports `incompatible_stop_conditions` (the client stops before the Chunks goal or minimum), `global_cap_interaction` (a lower client-wide cap, reported rather than treated as an error), `unsafe_seeding_reduction` (the client removes transfers, or removes them with their files, at its own limit) and `missing_metadata`. Client settings → Seeding limits shows it for the client's Chunks **default**, and states that tracker-matched rules can differ per transfer. Per-transfer Details placement, Try-a-change simulation, rule-to-rule tie conflicts in the UI and acceptance items 3–10 remain open.
 
 ## Purpose and authority
 

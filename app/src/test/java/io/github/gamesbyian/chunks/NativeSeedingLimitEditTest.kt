@@ -90,4 +90,27 @@ class NativeSeedingLimitEditTest {
         rule.onNodeWithText("Review off").assertExists()
         assertTrue(daemon.writes.isEmpty())
     }
+
+    @Test fun theCombinedExplanationWarnsWhenTheClientRemovesTransfersAtItsOwnLimit() {
+        val daemon = Daemon(limits(SeedLimitAction.REMOVE_JOB_AND_DATA).copy(
+            ratio = NativeSeedingLimits.Ratio(true, BigDecimal("1"))))
+        rule.setContent {
+            ChunksTheme {
+                NativeSeedingLimitSettings("Studio", "qBittorrent", ClientSeedingLimitEditor(daemon, 2, 0), explain = { observed ->
+                    io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
+                        io.github.gamesbyian.chunks.seeding.SeedingResolution(
+                            io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = BigDecimal("2")),
+                            io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null, emptyList()),
+                        "qBittorrent", observed, null)
+                }) { daemon.nativeSeedingLimits() }
+            }
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("With the Chunks default for this client")).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("qBittorrent removes it with its files at ratio 1.00").assertExists()
+        rule.onNodeWithText("Note: qBittorrent stops at ratio 1.00, before the Chunks goal of 2.00.").assertExists()
+        rule.onNodeWithText("Warning: At its own limit, qBittorrent removes the transfer and deletes its files.").assertExists()
+        assertTrue(daemon.writes.isEmpty())
+    }
 }
