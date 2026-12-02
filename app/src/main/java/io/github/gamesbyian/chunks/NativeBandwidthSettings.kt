@@ -73,10 +73,12 @@ internal fun RTorrentBandwidthSettingsEntry(
         val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
         val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            NativeBandwidthSettings(label, "rTorrent", identity, editor) {
+            NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                 remote.nativeBandwidth()?.let(BandwidthReading::Configured)
             }
-            NativeNetworkSettings(label, "rTorrent", networkEditor) { remote.nativeNetwork() }
+            NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+                remote.nativeNetwork()
+            }
         }
     }
 }
@@ -132,6 +134,7 @@ private fun BandwidthSettingsToggle(opened: Boolean, onToggle: () -> Unit) {
 @Composable
 internal fun NativeBandwidthSettings(
     label: String, kind: String, identity: EnvironmentId?, editor: ClientBandwidthEditor?,
+    restartNote: String? = null,
     load: suspend () -> BandwidthReading?
 ) {
     var refresh by remember { mutableIntStateOf(0) }
@@ -171,6 +174,7 @@ internal fun NativeBandwidthSettings(
             is BandwidthReading.Effective -> effectiveBandwidthLines(current.value).forEach { Text(it) }
             null -> Unit
         }
+        if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (editor != null && configured != null && !loading && !applying) {
@@ -182,7 +186,7 @@ internal fun NativeBandwidthSettings(
                     }
                 }
             } else {
-                BandwidthEditReview(label, configured, field, onCancel = { editing = null }) { target ->
+                BandwidthEditReview(label, configured, field, restartNote, onCancel = { editing = null }) { target ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -212,7 +216,7 @@ internal fun NativeBandwidthSettings(
  */
 @Composable
 private fun BandwidthEditReview(
-    label: String, reviewed: NativeBandwidth, field: BandwidthField,
+    label: String, reviewed: NativeBandwidth, field: BandwidthField, restartNote: String?,
     onCancel: () -> Unit, onApply: (BandwidthTarget) -> Unit
 ) {
     val step = reviewed.nativeStepBytes ?: 1024L
@@ -240,7 +244,7 @@ private fun BandwidthEditReview(
             is BandwidthTarget.Limit -> rate(chosen.bytesPerSecond)
         }
         Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
-            "every transfer on it, not only those added with Chunks.")
+            "every transfer on it, not only those added with Chunks." + restartNote?.let { " $it" }.orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
@@ -278,6 +282,14 @@ private fun editOutcomeText(name: String, outcome: BandwidthEditOutcome): String
 }
 
 private fun rate(bytes: Long): String = "${Units.bytes(bytes)}/s"
+
+/**
+ * Measured on rTorrent 0.9.8 (ClientSettingsPersistenceInteropTest): global throttles and the
+ * per-transfer peer limit revert to rtorrent.rc on restart. Transmission, qBittorrent and Deluge
+ * persisted every family across a real daemon restart.
+ */
+internal const val RTORRENT_LIVE_ONLY_NOTE =
+    "rTorrent forgets this change when it restarts unless its configuration file sets the same value."
 
 private fun configuredBandwidthLines(value: NativeBandwidth): List<String> = buildList {
     fun limit(label: String, limit: NativeBandwidth.Limit): String = when {
