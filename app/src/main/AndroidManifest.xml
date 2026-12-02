@@ -21,7 +21,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/ChunksAndroidTheme">
         <service
             android:name=".LocalRarWorkerService"
             android:exported="false"
