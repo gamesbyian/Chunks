@@ -22,6 +22,21 @@ internal class RTorrentClientAdapter(
     override val kind = TorrentClientKind.RTORRENT
     override val provesNoSharedPayloadBeforeDelete = true // RTorrentRemote refuses SHARED_FILES before ruTorrent erasedata
     override suspend fun nativeBandwidth() = remote.nativeBandwidth()
+    override suspend fun nativeNetwork() = remote.nativeNetwork()
+
+    /** One peer-exchange or per-transfer peer-limit write; a fault is a processed refusal. */
+    override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        val (pex, peers) = when {
+            field == NetworkField.PEX && target is NetworkTarget.Switch -> target.on to null
+            field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count -> null to target.count
+            else -> throw ClientRefusedException("rTorrent cannot change that network setting here")
+        }
+        try {
+            remote.setNetworkValue(pex, peers)
+        } catch (fault: RpcFault) {
+            throw ClientRefusedException("rTorrent refused the network change")
+        }
+    }
 
     /** One global throttle write. A fault reply is a processed rejection; any other failure stays unknown. */
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {

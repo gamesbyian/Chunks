@@ -68,9 +68,14 @@ internal fun RTorrentBandwidthSettingsEntry(
     var opened by remember(privacyScope, remote) { mutableStateOf(false) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
-        val editor = remember(remote) { ClientBandwidthEditor(RTorrentClientAdapter(remote)) }
-        NativeBandwidthSettings(label, "rTorrent", identity, editor) {
-            remote.nativeBandwidth()?.let(BandwidthReading::Configured)
+        val adapter = remember(remote) { RTorrentClientAdapter(remote) }
+        val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
+        val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            NativeBandwidthSettings(label, "rTorrent", identity, editor) {
+                remote.nativeBandwidth()?.let(BandwidthReading::Configured)
+            }
+            NativeNetworkSettings(label, "rTorrent", networkEditor) { remote.nativeNetwork() }
         }
     }
 }

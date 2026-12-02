@@ -216,12 +216,8 @@ class RealClientInteropTest {
 
     /** Disposable loopback daemons only: flip each network switch and peer limit once, then restore exactly. */
     private suspend fun networkEditJourney(client: TorrentClient) {
-        val original = client.nativeNetwork()
-        if (kind == RemoteBackendKind.RTORRENT) {
-            assertEquals(null, original)
-            return
-        }
-        val reviewed: NativeNetwork = requireNotNull(original)
+        val reviewed: NativeNetwork = requireNotNull(client.nativeNetwork())
+        val original = reviewed
         val editor = ClientNetworkEditor(client)
         suspend fun set(current: NativeNetwork, field: NetworkField, target: NetworkTarget): NativeNetwork =
             when (val outcome = editor.apply(current, field, target)) {
@@ -240,7 +236,7 @@ class RealClientInteropTest {
                 current = set(current, field, if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
             }
         }
-        val stale = editor.apply(reviewed.copy(dht = !requireNotNull(reviewed.dht)), NetworkField.PEX, NetworkTarget.Switch(true))
+        val stale = editor.apply(reviewed.copy(pex = !requireNotNull(reviewed.pex)), NetworkField.PEX, NetworkTarget.Switch(true))
         assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
         assertEquals(reviewed, requireNotNull(client.nativeNetwork()))
         stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
