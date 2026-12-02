@@ -78,7 +78,7 @@ class LocalRarWorkerService : Service() {
 internal class LocalRarAndroidWorker(
     private val context: Context, private val cancelled: () -> Boolean
 ) : LocalRarDownloadsExtraction.Worker {
-    private data class Reply(val manifest: String?)
+    data class Reply internal constructor(val accepted: Boolean, val manifest: String? = null)
 
     companion object {
         /** Only a build with the app-worker overlay can offer extraction controls. */
@@ -90,7 +90,13 @@ internal class LocalRarAndroidWorker(
     override fun decodeAndRetire(
         legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
         output: ParcelFileDescriptor, outputBudget: Long
-    ): String? {
+    ): String? = decodeAttempt(legacyNumbering, input, output, outputBudget)?.manifest
+
+    /** A null reply means there was no trustworthy observation. A retired worker can explicitly refuse. */
+    fun decodeAttempt(
+        legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+        output: ParcelFileDescriptor, outputBudget: Long
+    ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
             input.size !in 2..32 || outputBudget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
         val ready = ArrayBlockingQueue<IBinder>(1)
@@ -112,18 +118,18 @@ internal class LocalRarAndroidWorker(
             val endpoint = await(deadline) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)
-            val manifest = try {
+            val reply = try {
                 val request = thread.submit<Reply> {
-                    Reply(send(endpoint, legacyNumbering, input, output, outputBudget.toInt()))
+                    send(endpoint, legacyNumbering, input, output, outputBudget.toInt())
                 }
                 await(deadline) { wait ->
                     try { request.get(wait, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }
-                }?.manifest
+                }
             } finally {
                 retire(endpoint)
             }
             if (!death.await(5, TimeUnit.SECONDS) || cancelled()) return null
-            return manifest
+            return reply?.takeIf { it.accepted }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return null
@@ -147,7 +153,7 @@ internal class LocalRarAndroidWorker(
     private fun send(
         endpoint: IBinder, legacy: Boolean, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>,
         output: ParcelFileDescriptor, budget: Int
-    ): String? {
+    ): Reply {
         val input = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
@@ -157,12 +163,13 @@ internal class LocalRarAndroidWorker(
             input.writeInt(volumes.size)
             volumes.forEach { it.descriptor.writeToParcel(input, 0) }
             output.writeToParcel(input, 0)
-            if (!endpoint.transact(LocalRarWorkerService.DECODE, input, reply, 0)) return null
+            if (!endpoint.transact(LocalRarWorkerService.DECODE, input, reply, 0)) return Reply(false)
             reply.readException()
             val uid = reply.readInt()
             val pid = reply.readInt()
-            if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return null
-            return reply.readString()?.takeIf { reply.dataAvail() == 0 }
+            if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return Reply(false)
+            val manifest = reply.readString()
+            return if (reply.dataAvail() == 0) Reply(true, manifest) else Reply(false)
         } finally {
             reply.recycle()
             input.recycle()

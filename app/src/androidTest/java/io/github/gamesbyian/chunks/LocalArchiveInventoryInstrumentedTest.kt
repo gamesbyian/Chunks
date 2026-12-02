@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
@@ -45,6 +46,7 @@ import java.util.Properties
 import java.util.Random
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -346,8 +348,19 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING,
                     OwnedMediaStorePublicationJournal.assess(context, record.operationId).verdict)
             }
-            while (System.nanoTime() < deadline && output == null) {
-                LocalArchiveAutomaticRunner.observe(context, engine, listOf(exact)) { true }
+            val binds = AtomicInteger()
+            val automaticContext = if (interruptPublication) context else object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+
+                override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+                    if (service.component?.className == LocalRarWorkerService::class.java.name &&
+                        binds.incrementAndGet() == 1) return false
+                    return super.bindService(service, connection, flags)
+                }
+            }
+            val publicationDeadline = System.nanoTime() + 55_000_000_000L
+            while (System.nanoTime() < publicationDeadline && output == null) {
+                LocalArchiveAutomaticRunner.observe(automaticContext, engine, listOf(exact)) { true }
                 val record = recordedPublication()
                 if (record?.phase == phase) {
                     operationId = record.operationId
@@ -356,6 +369,10 @@ class LocalArchiveInventoryInstrumentedTest {
                 if (output == null) Thread.sleep(100)
             }
             val uri = requireNotNull(output) { "Local archive publication never recorded the expected receipt phase" }
+            if (!interruptPublication) {
+                assertEquals("One refused binding followed by a fresh isolated worker", 2, binds.get())
+                Log.i("ChunksArchiveStages", "archive_worker_refused_binding_then_fresh_decode=true")
+            }
             val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
             assertEquals(1048, bytes.size)
             assertEquals("05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696",
