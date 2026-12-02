@@ -116,6 +116,39 @@ class QBittorrentReadOnlyRpcTest {
         }
     }
 
+    private fun downloadPrefs(pausedKeys: String) = ok("""{"save_path":"/srv/qb","temp_path_enabled":false,
+        "temp_path":"/srv/qb/temp",$pausedKeys"preallocate_all":false,"incomplete_files_ext":true}""")
+
+    @Test fun pausedStartUsesTheOneKeyThisVersionReportsAndRefusesAmbiguity() = runBlocking {
+        for ((keys, expected) in listOf(""""start_paused_enabled":true,""" to true, """"add_stopped_enabled":false,""" to false)) {
+            val script = Scripted(loginOk(), downloadPrefs(keys))
+            assertEquals(expected, QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+                .nativeDownloads()?.addPaused)
+        }
+        for (keys in listOf("", """"start_paused_enabled":true,"add_stopped_enabled":true,""")) {
+            val script = Scripted(loginOk(), downloadPrefs(keys))
+            assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script).nativeDownloads())
+        }
+    }
+
+    @Test fun aPausedStartWriteTargetsOnlyTheReportedKey() = runBlocking {
+        val script = Scripted(loginOk(), downloadPrefs(""""add_stopped_enabled":false,"""), ok(""))
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        adapter.setNativeDownloads(NativeDownloads("/srv/qb", null, false, false, true), DownloadsField.ADD_PAUSED, true)
+        val write = script.calls.last()
+        assertEquals("POST", write.method)
+        assertEquals("json=" + java.net.URLEncoder.encode("""{"add_stopped_enabled":true}""", "UTF-8"),
+            String(requireNotNull(write.body)))
+        val ambiguous = Scripted(loginOk(), downloadPrefs(""))
+        val refused = try {
+            QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), ambiguous)
+                .setNativeDownloads(NativeDownloads("/srv/qb", null, false, false, true), DownloadsField.ADD_PAUSED, true)
+            false
+        } catch (_: ClientRefusedException) { true }
+        assertTrue(refused)
+        assertTrue(ambiguous.calls.none { it.method == "POST" && !it.url.path.endsWith("/auth/login") })
+    }
+
     @Test fun searchClassifiesWireAndRosterLimitsWithoutChangingOrdinaryFiles() = runBlocking {
         val rows = """[{"index":0,"name":"a.bin","size":1,"progress":0,"priority":1},{"index":1,"name":"b.bin","size":2,"progress":0,"priority":1}]"""
         val script = Scripted(loginOk(), ok(rows), ok(rows), ok(rows),

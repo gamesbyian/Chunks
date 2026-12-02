@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /** Client-wide download defaults, or null when they cannot be confirmed. */
+    suspend fun nativeDownloads(): NativeDownloads? = null
+
+    /** ONE client-wide write of one download-default switch; called only by [ClientDownloadsEditor]. */
+    suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
+        throw ClientRefusedException("This client cannot change its download defaults")
+    }
+
     /** Client-wide network and peer settings, or null when they cannot be confirmed. */
     suspend fun nativeNetwork(): NativeNetwork? = null
 

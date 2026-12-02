@@ -242,6 +242,30 @@ class RealClientInteropTest {
         stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
     }
 
+    /** Disposable loopback daemons only: flip each download-default switch both ways and restore exactly. */
+    private suspend fun downloadsEditJourney(client: TorrentClient) {
+        val original = client.nativeDownloads()
+        if (kind == RemoteBackendKind.RTORRENT) {
+            assertEquals(null, original)
+            return
+        }
+        val reviewed: NativeDownloads = requireNotNull(original)
+        val editor = ClientDownloadsEditor(client)
+        var current = reviewed
+        for (field in DownloadsField.entries) {
+            val on = ClientDownloadsEditor.valueOf(current, field) ?: continue
+            for (target in listOf(!on, on)) {
+                val outcome = editor.apply(current, field, target)
+                current = (outcome as? SettingEditOutcome.Verified)?.observed ?: error("$field $target: $outcome")
+            }
+        }
+        val stale = editor.apply(reviewed.copy(addPaused = !requireNotNull(reviewed.addPaused)),
+            DownloadsField.ADD_PAUSED, true)
+        assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(reviewed, requireNotNull(client.nativeDownloads()))
+        stage("downloads_edit=verified_switches_with_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -318,6 +342,7 @@ class RealClientInteropTest {
         if (disposableLoopback) queueEditJourney(client)
         if (disposableLoopback) seedingLimitEditJourney(client)
         if (disposableLoopback) networkEditJourney(client)
+        if (disposableLoopback) downloadsEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }
