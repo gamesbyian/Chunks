@@ -50,6 +50,11 @@ internal fun optionsWordsMatch(title: String, words: String, rawQuery: String): 
 internal enum class LocalOptionsShortcut(val title: String, val where: String, private val words: String) {
     CONNECTIONS("Clients & connections", "Manage device and remote client connections · opens Connections",
         "clients client connections connection server remote local account accounts login endpoint profile profiles password authentication"),
+    REMOTE_CLIENT_SETTINGS("Remote client settings",
+        "Bandwidth, queue, seeding limits, network and download defaults of a verified remote client · opens Connections, then Manage",
+        "remote client server settings setting native bandwidth speed limit limits queue queueing active slots " +
+            "seeding seed ratio time idle network dht pex lsd peer peers connections port forwarding upnp preallocate " +
+            "reserve disk paused partial suffix transmission qbittorrent deluge rtorrent"),
     SERVER_PLACES("Remote folders & destinations", "Folders on the authenticated remote client · opens Remote places",
         "remote client connection server place places folder folders directory directories destination path save"),
     SERVER_ORGANIZE("Remote collections", "Organize transfers on the authenticated remote client · opens Organize",

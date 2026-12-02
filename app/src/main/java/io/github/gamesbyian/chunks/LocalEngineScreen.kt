@@ -2824,7 +2824,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent != null
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
                     LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
-                    LocalOptionsShortcut.CONNECTIONS -> onConnections != null
+                    LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize != null
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames != null
@@ -2837,7 +2837,7 @@ internal fun LocalEngineScreen(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
             LocalOptionsShortcutResults(results) { shortcut ->
-                val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS,
+                val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS,
                     LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
                     LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
                     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SERVER_PLACES,
@@ -2849,7 +2849,7 @@ internal fun LocalEngineScreen(
                 when (shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
-                    LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
+                    LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections?.invoke()
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
