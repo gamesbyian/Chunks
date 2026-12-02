@@ -113,4 +113,28 @@ class NativeSeedingLimitEditTest {
         rule.onNodeWithText("Warning: At its own limit, qBittorrent removes the transfer and deletes its files.").assertExists()
         assertTrue(daemon.writes.isEmpty())
     }
+
+    @Test fun tryAChangeShowsTheCombinedResultBeforeApplyWithoutSendingAnything() {
+        val daemon = Daemon(limits(SeedLimitAction.STOP))
+        rule.setContent {
+            ChunksTheme {
+                NativeSeedingLimitSettings("Studio", "qBittorrent", ClientSeedingLimitEditor(daemon, 2, 0), explain = { observed ->
+                    io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
+                        io.github.gamesbyian.chunks.seeding.SeedingResolution(
+                            io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = BigDecimal("2")),
+                            io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null, emptyList()),
+                        "qBittorrent", observed, null)
+                }) { daemon.nativeSeedingLimits() }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Ratio limit off")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change ratio limit").performClick()
+        rule.onNodeWithText("New ratio limit (for example 1.5)").performTextInput("1.5")
+        rule.onNodeWithText("Review limit").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("If applied, with the Chunks default for this client")).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Note: qBittorrent stops at ratio 1.50, before the Chunks goal of 2.00.").assertExists()
+        assertTrue(daemon.writes.isEmpty())
+    }
 }

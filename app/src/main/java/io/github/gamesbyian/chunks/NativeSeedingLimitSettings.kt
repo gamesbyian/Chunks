@@ -112,7 +112,7 @@ internal fun NativeSeedingLimitSettings(
                     }
                 }
             } else {
-                SeedingLimitReview(label, current, field, onCancel = { editing = null }) { target ->
+                SeedingLimitReview(label, current, field, explain, onCancel = { editing = null }) { target ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -139,6 +139,7 @@ internal fun NativeSeedingLimitSettings(
 @Composable
 private fun SeedingLimitReview(
     label: String, reviewed: NativeSeedingLimits, field: SeedingLimitField,
+    explain: (suspend (NativeSeedingLimits) -> EffectiveSeedingExplanation.Explanation?)?,
     onCancel: () -> Unit, onApply: (SeedingLimitTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
@@ -183,6 +184,26 @@ private fun SeedingLimitReview(
             " The client ${actionVerb(reviewed.action)} any transfer that has already reached it."
         Text("Set the ${seedingFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.$consequence")
+        // Try a change: the combined explanation as it would read after this edit; nothing is sent.
+        var preview by remember(chosen) { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }
+        LaunchedEffect(chosen) {
+            preview = try {
+                explain?.invoke(ClientSeedingLimitEditor.simulate(reviewed, field, chosen))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+        preview?.let { after ->
+            Text("If applied, with the Chunks default for this client", style = MaterialTheme.typography.titleSmall)
+            after.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall) }
+            after.findings.forEach { finding ->
+                val unsafe = finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION
+                Text((if (unsafe) "Warning: " else "Note: ") + finding.text, style = MaterialTheme.typography.bodySmall,
+                    color = if (unsafe) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
