@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -196,7 +197,8 @@ private fun SeedingLimitReview(
             }
         }
         preview?.let { after ->
-            Text("If applied, with the Chunks default for this client", style = MaterialTheme.typography.titleSmall)
+            Text("If applied, with the Chunks default for this client", style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() })
             after.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall) }
             after.findings.forEach { finding ->
                 val unsafe = finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION
