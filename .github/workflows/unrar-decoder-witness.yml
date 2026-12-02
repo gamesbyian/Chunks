@@ -16,6 +16,8 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/external/IsolatedArchiveDecoderTestService.java"
       - "app/src/androidTest/assets/rar-volume-review/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/LocalRarAndroidWorker.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveAutomaticRunner.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveAutomaticSettings.kt"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:

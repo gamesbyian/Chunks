@@ -33,30 +33,28 @@ internal object LocalArchiveAutomaticRunner {
     ) {
         val app = context.applicationContext
         val settings = LocalArchiveAutomaticSettings(app)
-        val preferences = settings.read()
-        if (!preferences.enabled || !observationCurrent() || !LocalRarAndroidWorker.packaged(app) ||
+        if (!settings.read().enabled || !observationCurrent() || !LocalRarAndroidWorker.packaged(app) ||
             !active.compareAndSet(false, true)) return
         executor.execute {
             try {
                 fun canRun() = observationCurrent() && LocalEngineHolder.current() === engine &&
-                    settings.read().enabled && TransferPrivacyPolicyStore(app)
+                    TransferPrivacyPolicyStore(app)
                         .mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
                 if (!canRun()) return@execute
                 for (observed in inventory) {
                     if (!canRun()) break
-                    if (!observed.metadataKnown || observed.error != null ||
-                        (!preferences.early && observed.progressPpm != 1_000_000) ||
-                        !settings.approved(observed.infoHash, observed.savePath)) continue
+                    if (!observed.metadataKnown || observed.error != null) continue
+                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath) ?: continue
+                    if (!approval.values.early && observed.progressPpm != 1_000_000) continue
                     val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
                     if (review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
-                        !settings.read().allows(review)) continue
-                    fun authorized() = canRun() && settings.read().allows(review) &&
-                        settings.approved(review.infoHash, review.savePath)
+                        !approval.values.allows(review)) continue
+                    fun authorized() = settings.stillApproved(approval) && canRun()
                     for (candidate in review.candidates) {
                         if (!authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||
                             !LocalArchiveInventory.canStageExactBytes(candidate)) continue
-                        val attempt = Attempt(review.nativeToken, candidate, settings.read())
+                        val attempt = Attempt(review.nativeToken, candidate, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val worker = LocalRarAndroidWorker(app) { !authorized() }
                         var decoded = false
