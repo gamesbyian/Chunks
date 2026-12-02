@@ -45,7 +45,17 @@ The read-only bandwidth view in **Connections → Manage → Client settings** u
 | qBittorrent 4.6.3 | `queueing_enabled`, `max_active_downloads/uploads/torrents` in `app/preferences` | The master switch is shown but not edited here; -1 means unlimited. Read through the same allowlisted, exact preferences reader. |
 | Deluge 2.1 | `max_active_downloading/seeding/limit` via `core.get_config_values` / `core.set_config` | -1 means unlimited, read through the selected daemon. |
 
-rTorrent has no queue and reports none. Real-daemon interop changed each limit, refused a stale review and restored the original exactly. JVM tests cover representability, the side-effect Pending case and the screen review/Apply flow. The installed tier is not claimed (#2302). Scheduler, persistence across restart and other settings families remain open. Transmission requires a fresh authentication challenge for each settings read. Settings edits and the other navigation placements require their own qualification.
+rTorrent has no queue and reports none. Real-daemon interop changed each limit, refused a stale review and restored the original exactly. JVM tests cover representability, the side-effect Pending case and the screen review/Apply flow. The installed tier is not claimed (#2302).
+
+**Seeding limits (Transmission, qBittorrent, Deluge; 2026-12-02).** These are the third family on `ClientSettingEdit`. Each client's own action at a limit is shown and never changed here. A limit can always be turned off. It can be set or tightened only when that action does not remove transfers: stop and super-seed are allowed, while remove job, remove job and files, and unknown actions are refused, so that Chunks never makes a client delete or drop seeding transfers sooner.
+
+| Client | Native keys | Semantics |
+| --- | --- | --- |
+| Transmission 4.0.5 | `seedRatioLimit(ed)`, `idle-seeding-limit(-enabled)` | The client stops the transfer at a limit. Each limit keeps its saved value while off. |
+| qBittorrent 4.6.3 | `max_ratio(_enabled)`, `max_seeding_time(_enabled)`, `max_inactive_seeding_time(_enabled)`, `max_ratio_act` | The upstream setter reads the value from the **same** request when `*_enabled` is true, and an absent value becomes 0, which would act on every seeding transfer. Enabling therefore always sends the pair; turning off sends only the switch and stores -1. Action values: 0 stop, 1 remove, 2 super-seed, 3 remove with files. |
+| Deluge 2.1 | `stop_seed_at_ratio`, `stop_seed_ratio`, `remove_seed_at_ratio` | Only the stop-at-ratio limit is shown. `share_ratio_limit` and the seed-time keys rotate the queue rather than stop seeding. |
+
+Ratios are compared as exact decimals and offered with at most two decimals. rTorrent has no native seeding limits. Real-daemon interop set each limit, refused a stale review and restored the original exactly. JVM tests cover the removal-action guard, ranges, decimal readback, an action change, and the screen offering only Off when the client removes transfers with files. Chunks Smart Seeding rules remain separate, and the screen says so. Scheduler, persistence across restart and other settings families remain open. Transmission requires a fresh authentication challenge for each settings read. Settings edits and the other navigation placements require their own qualification.
 
 ## Typed binding and safety
 

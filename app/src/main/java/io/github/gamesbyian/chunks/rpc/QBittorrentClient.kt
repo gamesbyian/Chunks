@@ -114,6 +114,60 @@ internal class QBittorrentClient(
             limit("max_active_torrents") ?: return@optionalRead null)
     }
 
+    /**
+     * Ratio, seeding-time and inactive-seeding-time limits (-1 = off) and the client's own action,
+     * from the same exact, allowlisted preferences read. Action 0 stops, 1 removes the job,
+     * 2 super-seeds and 3 removes the job with its files; any other value is unknown.
+     */
+    override suspend fun nativeSeedingLimits(): NativeSeedingLimits? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun minutes(key: String): NativeSeedingLimits.Minutes? = exactWireInteger(preferences.opt(key))
+            ?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.let { NativeSeedingLimits.Minutes(it >= 0, it) }
+        val ratio = exactWireDecimal(preferences.opt("max_ratio"))
+            ?.takeIf { it >= java.math.BigDecimal.ONE.negate() } ?: return@optionalRead null
+        val action = when (exactWireInteger(preferences.opt("max_ratio_act"))) {
+            0L -> SeedLimitAction.STOP
+            1L -> SeedLimitAction.REMOVE_JOB
+            2L -> SeedLimitAction.SUPER_SEED
+            3L -> SeedLimitAction.REMOVE_JOB_AND_DATA
+            else -> SeedLimitAction.UNKNOWN
+        }
+        NativeSeedingLimits(
+            NativeSeedingLimits.Ratio(ratio.signum() >= 0, ratio),
+            minutes("max_seeding_time") ?: return@optionalRead null,
+            minutes("max_inactive_seeding_time") ?: return@optionalRead null,
+            action)
+    }
+
+    /**
+     * One `app/setPreferences` write. qBittorrent 4.6.3 reads a limit's value from the SAME request
+     * when its `*_enabled` key is true (an absent value becomes 0, which would act on every seeding
+     * transfer at once), so enabling always sends the pair; turning off sends only the switch.
+     */
+    override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        val (enabledKey, valueKey) = when (field) {
+            SeedingLimitField.RATIO -> "max_ratio_enabled" to "max_ratio"
+            SeedingLimitField.SEEDING_TIME -> "max_seeding_time_enabled" to "max_seeding_time"
+            SeedingLimitField.IDLE_TIME -> "max_inactive_seeding_time_enabled" to "max_inactive_seeding_time"
+        }
+        val json = JSONObject()
+        when (target) {
+            SeedingLimitTarget.Off -> json.put(enabledKey, false)
+            is SeedingLimitTarget.Ratio -> {
+                if (field != SeedingLimitField.RATIO || target.value.signum() <= 0)
+                    throw ClientRefusedException("Choose a positive ratio")
+                json.put(enabledKey, true).put(valueKey, target.value.toDouble())
+            }
+            is SeedingLimitTarget.Minutes -> {
+                if (field == SeedingLimitField.RATIO || target.minutes !in 1..Int.MAX_VALUE.toLong())
+                    throw ClientRefusedException("Choose a positive number of minutes")
+                json.put(enabledKey, true).put(valueKey, target.minutes)
+            }
+        }
+        form("app/setPreferences", "json" to json.toString())
+    }
+
     /** One `app/setPreferences` write of exactly one active-limit key (-1 = unlimited). */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
         val key = when (field) {

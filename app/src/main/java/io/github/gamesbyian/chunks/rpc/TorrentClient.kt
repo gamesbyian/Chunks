@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /** Client-wide seeding limits and the client's own action, or null when none or unconfirmed. */
+    suspend fun nativeSeedingLimits(): NativeSeedingLimits? = null
+
+    /** ONE client-wide write of one seeding-limit [field]; called only by [ClientSeedingLimitEditor]. */
+    suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        throw ClientRefusedException("This client cannot change its seeding limits")
+    }
+
     /** Client-wide active-transfer queue limits, or null when this client has none or they cannot be confirmed. */
     suspend fun nativeQueue(): NativeQueue? = null
 
