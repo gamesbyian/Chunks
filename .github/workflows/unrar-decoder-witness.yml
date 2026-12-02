@@ -9,6 +9,7 @@ on:
       - "tools/rar_unrar_corpus.py"
       - "tools/patch_unrar_fd_source.py"
       - "tools/build_rar_worker_overlay.sh"
+      - "tools/verify_archive_qa_linkage.py"
       - "tests/test_rar_unrar_witness.py"
       - "tools/verify_native_dependency_notices.py"
       - "experiments/unrar-app-probe/**"
@@ -273,6 +274,16 @@ jobs:
                   binary = apk.read(f"lib/{abi}/{name}")
                   print(f"CHUNKS_ARCHIVE_TEST_APK: abi={abi} sha256={sha256(binary).hexdigest()}")
           PY
+      - name: Verify archive test linkage before booking the installed witness
+        if: matrix.variant == 'qaMinified'
+        run: |
+          set -euo pipefail
+          classes=app/build/intermediates/built_in_kotlinc
+          python3 tools/verify_archive_qa_linkage.py \
+            --javap "$JAVA_HOME/bin/javap" --dexdump "$ANDROID_HOME/build-tools/36.0.0/dexdump" \
+            --app-classes "$classes/qaMinified/compileQaMinifiedKotlin/classes" \
+            --test-classes "$classes/qaMinifiedAndroidTest/compileQaMinifiedAndroidTestKotlin/classes" \
+            --apk app/build/outputs/apk/qaMinified/app-qaMinified.apk | tee -a unrar-android-receipt.txt
       - name: Verify unsigned regular release R8 worker bundle and JNI entrypoint
         if: inputs.release_worker_bundle
         run: |
