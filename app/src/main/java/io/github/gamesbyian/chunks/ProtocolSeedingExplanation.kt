@@ -33,7 +33,9 @@ internal data class ProtocolSeedingFacts(
     val assignment: SeedingController.Assignment?,
     val enforced: Boolean,
     val limits: NativeSeedingLimits?,
-    val bandwidth: NativeBandwidth?
+    val bandwidth: NativeBandwidth?,
+    /** False where the client has no native seeding limits at all (rTorrent), so none is "missing". */
+    val limitsSupported: Boolean = true
 )
 
 /**
@@ -106,14 +108,21 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
     }
     assignment.reasons.forEach { add(false to "Why: $it") }
     assignment.stoppedByRule?.let { add(false to "Stopped by its Chunks rule ($it).") }
-    if (facts.limits == null) add(false to "$clientLabel's own limits could not be read, so only Chunks' side is shown.")
+    if (!facts.limitsSupported) add(false to "$clientLabel has no seeding limits of its own; only Chunks rules stop seeding here.")
+    else if (facts.limits == null) add(false to "$clientLabel's own limits could not be read, so only Chunks' side is shown.")
 }
 
 /** Reads for one exact remote profile and transfer, off the main thread. */
 internal suspend fun loadProtocolSeedingFacts(
     context: android.content.Context, profileId: String, hash: String, client: io.github.gamesbyian.chunks.rpc.TorrentClient
+): ProtocolSeedingFacts = loadSeedingFacts(context,
+    io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId), hash, client)
+
+/** Reads for one exact Smart Seeding [environment] (protocol profile or authenticated rTorrent account). */
+internal suspend fun loadSeedingFacts(
+    context: android.content.Context, environment: String, hash: String, client: io.github.gamesbyian.chunks.rpc.TorrentClient,
+    limitsSupported: Boolean = true
 ): ProtocolSeedingFacts {
-    val environment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(profileId)
     val (assignment, enforced) = withContext(Dispatchers.IO) {
         io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context, environment).get(hash.lowercase()) to
             io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch(context).enabled(environment)
@@ -125,6 +134,7 @@ internal suspend fun loadProtocolSeedingFacts(
     } catch (_: Exception) {
         null // Each client read is optional; the explanation says what is missing.
     }
-    return ProtocolSeedingFacts(assignment, enforced, optional { client.nativeSeedingLimits() },
-        optional { client.nativeBandwidth() })
+    return ProtocolSeedingFacts(assignment, enforced,
+        if (limitsSupported) optional { client.nativeSeedingLimits() } else null,
+        optional { client.nativeBandwidth() }, limitsSupported)
 }
