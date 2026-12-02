@@ -108,9 +108,20 @@ internal class TransmissionClient(
             exactWireInteger(args.opt("alt-speed-time-day"))?.let(NativeSchedule::transmissionDays) ?: return null)
     }
 
-    /** One `session-set` of exactly `alt-speed-time-enabled`. */
-    override suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
-        call("session-set", JSONObject().put("alt-speed-time-enabled", on), mutating = true)
+    /** One `session-set` of exactly one schedule key. */
+    override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
+        val args = when (field) {
+            ScheduleField.ENABLED -> JSONObject().put("alt-speed-time-enabled",
+                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off"))
+            ScheduleField.START, ScheduleField.END -> {
+                val minute = (target as? ScheduleTarget.Minute)?.minute?.takeIf { it in 0..1439 }
+                    ?: throw ClientRefusedException("Choose a time of day")
+                JSONObject().put(if (field == ScheduleField.START) "alt-speed-time-begin" else "alt-speed-time-end", minute)
+            }
+            ScheduleField.DAYS -> JSONObject().put("alt-speed-time-day", ClientScheduleEditor.transmissionMask(
+                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days")))
+        }
+        call("session-set", args, mutating = true)
     }
 
     /** Download defaults from one projected `session-get` (Transmission has no preallocation switch here). */

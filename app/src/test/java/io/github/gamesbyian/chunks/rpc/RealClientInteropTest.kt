@@ -280,14 +280,24 @@ class RealClientInteropTest {
         val reviewed: NativeSchedule = requireNotNull(original)
         val editor = ClientScheduleEditor(client)
         var current = reviewed
-        for (target in listOf(!reviewed.enabled, reviewed.enabled)) {
-            val outcome = editor.apply(current, target)
-            current = (outcome as? SettingEditOutcome.Verified)?.observed ?: error("schedule $target: $outcome")
+        suspend fun set(field: ScheduleField, target: ScheduleTarget) {
+            val outcome = editor.apply(current, field, target)
+            current = (outcome as? SettingEditOutcome.Verified)?.observed ?: error("schedule $field $target: $outcome")
         }
+        set(ScheduleField.ENABLED, ScheduleTarget.Switch(!reviewed.enabled))
+        set(ScheduleField.ENABLED, ScheduleTarget.Switch(reviewed.enabled))
+        set(ScheduleField.START, ScheduleTarget.Minute((reviewed.fromMinute + 30) % 1440))
+        set(ScheduleField.END, ScheduleTarget.Minute((reviewed.toMinute + 45) % 1440))
+        val otherDays = if (kind == RemoteBackendKind.QBITTORRENT) NativeSchedule.Days.Weekends
+            else NativeSchedule.Days.Specific(listOf(1, 3))
+        set(ScheduleField.DAYS, ScheduleTarget.Days(otherDays))
+        set(ScheduleField.START, ScheduleTarget.Minute(reviewed.fromMinute))
+        set(ScheduleField.END, ScheduleTarget.Minute(reviewed.toMinute))
+        set(ScheduleField.DAYS, ScheduleTarget.Days(reviewed.days))
         val stale = editor.apply(reviewed.copy(fromMinute = (reviewed.fromMinute + 1) % 1440), true)
         assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
         assertEquals(reviewed, requireNotNull(client.nativeSchedule()))
-        stage("schedule_edit=verified_switch_with_exact_restore")
+        stage("schedule_edit=verified_switch_window_and_days_with_exact_restore")
     }
 
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)

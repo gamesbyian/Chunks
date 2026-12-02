@@ -38,21 +38,92 @@ internal data class NativeSchedule(val enabled: Boolean, val fromMinute: Int, va
     }
 }
 
-/** The schedule switch through the shared [ClientSettingEdit] workflow. */
+internal enum class ScheduleField { ENABLED, START, END, DAYS }
+
+internal sealed interface ScheduleTarget {
+    data class Switch(val on: Boolean) : ScheduleTarget
+    /** Minutes after midnight, in the client's own time zone. */
+    data class Minute(val minute: Int) : ScheduleTarget
+    data class Days(val days: NativeSchedule.Days) : ScheduleTarget
+}
+
+/** The schedule switch, window and days through the shared [ClientSettingEdit] workflow. */
 internal class ClientScheduleEditor(
     private val client: TorrentClient,
     readbackAttempts: Int = 6,
     readbackDelayMillis: Long = 500
 ) {
-    private val edit = ClientSettingEdit(object : ClientSettingFamily<NativeSchedule, Unit, Boolean> {
+    private val edit = ClientSettingEdit(object : ClientSettingFamily<NativeSchedule, ScheduleField, ScheduleTarget> {
         override suspend fun read() = client.nativeSchedule()
-        override suspend fun write(reviewed: NativeSchedule, field: Unit, target: Boolean) =
-            client.setNativeScheduleEnabled(reviewed, target)
-        override fun representable(reviewed: NativeSchedule, field: Unit, target: Boolean): String? = null
-        override fun satisfies(observed: NativeSchedule, field: Unit, target: Boolean) = observed.enabled == target
-        override fun unchangedExcept(reviewed: NativeSchedule, observed: NativeSchedule, field: Unit) =
-            observed.copy(enabled = reviewed.enabled) == reviewed
+        override suspend fun write(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) =
+            client.setNativeSchedule(reviewed, field, target)
+        override fun representable(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) =
+            Companion.representable(client.kind, field, target)
+        override fun satisfies(observed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) =
+            Companion.satisfies(observed, field, target)
+        override fun unchangedExcept(reviewed: NativeSchedule, observed: NativeSchedule, field: ScheduleField) =
+            when (field) {
+                ScheduleField.ENABLED -> observed.copy(enabled = reviewed.enabled)
+                ScheduleField.START -> observed.copy(fromMinute = reviewed.fromMinute)
+                ScheduleField.END -> observed.copy(toMinute = reviewed.toMinute)
+                ScheduleField.DAYS -> observed.copy(days = reviewed.days)
+            } == reviewed
     }, readbackAttempts, readbackDelayMillis)
 
-    suspend fun apply(reviewed: NativeSchedule, on: Boolean): SettingEditOutcome<NativeSchedule> = edit.apply(reviewed, Unit, on)
+    suspend fun apply(reviewed: NativeSchedule, on: Boolean): SettingEditOutcome<NativeSchedule> =
+        edit.apply(reviewed, ScheduleField.ENABLED, ScheduleTarget.Switch(on))
+
+    suspend fun apply(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget): SettingEditOutcome<NativeSchedule> =
+        edit.apply(reviewed, field, target)
+
+    companion object {
+        fun representable(kind: TorrentClientKind, field: ScheduleField, target: ScheduleTarget): String? = when (field) {
+            ScheduleField.ENABLED -> if (target is ScheduleTarget.Switch) null else "Choose on or off"
+            ScheduleField.START, ScheduleField.END ->
+                if ((target as? ScheduleTarget.Minute)?.minute in 0..1439) null else "Choose a time between 00:00 and 23:59"
+            ScheduleField.DAYS -> when (val days = (target as? ScheduleTarget.Days)?.days) {
+                null -> "Choose days"
+                is NativeSchedule.Days.Specific -> when {
+                    days.isoDays.isEmpty() || days.isoDays.any { it !in 1..7 } || days.isoDays != days.isoDays.distinct().sorted() ->
+                        "Choose at least one day"
+                    kind == TorrentClientKind.QBITTORRENT && days.isoDays.size != 1 ->
+                        "qBittorrent schedules every day, weekdays, weekends or one day"
+                    else -> null
+                }
+                else -> null
+            }
+        }
+
+        fun satisfies(observed: NativeSchedule, field: ScheduleField, target: ScheduleTarget): Boolean = when (field) {
+            ScheduleField.ENABLED -> (target as? ScheduleTarget.Switch)?.on == observed.enabled
+            ScheduleField.START -> (target as? ScheduleTarget.Minute)?.minute == observed.fromMinute
+            ScheduleField.END -> (target as? ScheduleTarget.Minute)?.minute == observed.toMinute
+            ScheduleField.DAYS -> (target as? ScheduleTarget.Days)?.days?.let { normalized(it) == normalized(observed.days) } == true
+        }
+
+        /** Specific day sets that spell a named group compare equal to it. */
+        fun normalized(days: NativeSchedule.Days): NativeSchedule.Days = when (days) {
+            is NativeSchedule.Days.Specific -> when (days.isoDays) {
+                (1..7).toList() -> NativeSchedule.Days.EveryDay
+                (1..5).toList() -> NativeSchedule.Days.Weekdays
+                listOf(6, 7) -> NativeSchedule.Days.Weekends
+                else -> days
+            }
+            else -> days
+        }
+
+        fun transmissionMask(days: NativeSchedule.Days): Long = when (val d = normalized(days)) {
+            NativeSchedule.Days.EveryDay -> 127
+            NativeSchedule.Days.Weekdays -> 62
+            NativeSchedule.Days.Weekends -> 65
+            is NativeSchedule.Days.Specific -> d.isoDays.fold(0L) { mask, iso -> mask or (1L shl (iso % 7)) }
+        }
+
+        fun qbittorrentDays(days: NativeSchedule.Days): Long? = when (val d = normalized(days)) {
+            NativeSchedule.Days.EveryDay -> 0
+            NativeSchedule.Days.Weekdays -> 1
+            NativeSchedule.Days.Weekends -> 2
+            is NativeSchedule.Days.Specific -> d.isoDays.singleOrNull()?.let { it + 2L }
+        }
+    }
 }
