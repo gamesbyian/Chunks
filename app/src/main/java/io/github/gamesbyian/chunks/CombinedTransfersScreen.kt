@@ -1408,6 +1408,15 @@ internal fun CombinedTransfersScreen(
                             }
                         )
                     }
+                    // rTorrent has no native seeding limits; its global throttles still cap uploads.
+                    val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.environmentOf(boundRemote)
+                    if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+                        ProtocolSeedingExplanation(focusedKey.infoHash,
+                            labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent") {
+                            loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
+                                io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
+                        }
+                    }
                 }
             }) else protocolOperations,
             onOpenOwningList = openFor(focusedKey),

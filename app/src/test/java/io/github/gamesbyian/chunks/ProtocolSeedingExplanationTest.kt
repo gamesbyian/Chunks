@@ -56,6 +56,19 @@ class ProtocolSeedingExplanationTest {
         assertTrue(lines.last().second.contains("could not be read"))
     }
 
+    @Test fun rTorrentHasNoOwnSeedingLimitsButItsGlobalCapStillShows() {
+        val cappedPolicy = managed.copy(policy = SeedingPolicy(ratioGoal = BigDecimal("2"),
+            uploadLimit = io.github.gamesbyian.chunks.seeding.RateLimit(102_400, io.github.gamesbyian.chunks.seeding.RateLimit.Unit.KIB)))
+        val bandwidth = io.github.gamesbyian.chunks.rpc.NativeBandwidth(io.github.gamesbyian.chunks.rpc.NativeBandwidth.Limit(false, 0),
+            io.github.gamesbyian.chunks.rpc.NativeBandwidth.Limit(true, 51_200), null, 1024)
+        val lines = protocolSeedingLines("rTorrent", ProtocolSeedingFacts(cappedPolicy, true, null, bandwidth, limitsSupported = false))
+        assertTrue(lines.contains(false to "Stops at ratio 2.00 (Chunks)"))
+        assertTrue(lines.any { !it.first && it.second.contains("rTorrent caps 50.0 KiB/s for all transfers together") })
+        assertTrue(lines.any { it.second.startsWith("Note: rTorrent's client-wide cap") })
+        assertEquals(false to "rTorrent has no seeding limits of its own; only Chunks rules stop seeding here.", lines.last())
+        assertTrue(lines.none { it.second.contains("could not be read") })
+    }
+
     @Test fun nothingIsReadUntilAskedAndTheExplanationAppearsAfterOneRead() {
         val reads = AtomicInteger()
         rule.setContent {
