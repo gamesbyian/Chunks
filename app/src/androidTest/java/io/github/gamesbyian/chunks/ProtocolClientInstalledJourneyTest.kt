@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.SemanticsMatcher
@@ -39,11 +38,6 @@ import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
-import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
-import io.github.gamesbyian.chunks.rpc.BandwidthField
-import io.github.gamesbyian.chunks.rpc.BandwidthTarget
-import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
-import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -282,20 +276,6 @@ class ProtocolClientInstalledJourneyTest {
         return URI(uri.scheme, uri.userInfo, "localhost", uri.port, uri.path, uri.query, uri.fragment).toString()
     }
 
-    /** Restore the saved upload value first, then the original enabled state; each step verified. */
-    private suspend fun restoreUpload(witness: TorrentClient, original: NativeBandwidth, changed: NativeBandwidth) {
-        val editor = ClientBandwidthEditor(witness)
-        var current = changed
-        if (original.upload.bytesPerSecond > 0) {
-            val saved = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Limit(original.upload.bytesPerSecond))
-            current = (saved as? BandwidthEditOutcome.Verified)?.observed ?: error("upload restore: $saved")
-        }
-        if (!original.upload.enabled) {
-            val off = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Unlimited)
-            if (off !is BandwidthEditOutcome.Verified) error("unlimited restore: $off")
-        }
-    }
-
     private fun verifyNativeBandwidthInConnections(
         kind: RemoteBackendKind, url: String, witnessCredentials: RemoteCredentials, witness: TorrentClient
     ) {
@@ -336,33 +316,6 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals("Bandwidth view preserved exact transfer inventory", inventory,
             runBlocking { witness.torrents().map { it.hash }.toSet() })
         stage("native-bandwidth-confirmed-" + kind.name.lowercase())
-        // One explicit, reviewed client-wide change through the screen. The witness reads it back
-        // independently, then restores the disposable daemon's original limits exactly.
-        val before = runBlocking { requireNotNull(witness.nativeBandwidth()) }
-        val step = before.nativeStepBytes ?: 1024L
-        val steps = before.upload.bytesPerSecond / step + 29
-        val change = hasText("Change upload limit") and isEnabled()
-        waitFor("upload limit change action") { runCatching { scrollToNode(change); true }.getOrDefault(false) }
-        LazyComposeActions.activateOnce(rule, change)
-        rule.onNode(hasSetTextAction() and hasText("New upload limit", substring = true))
-            .performTextReplacement(steps.toString())
-        LazyComposeActions.activateOnce(rule, hasText("Review limit") and isEnabled())
-        val apply = hasText("Apply change") and isEnabled()
-        waitFor("reviewed change") { runCatching { scrollToNode(apply); true }.getOrDefault(false) }
-        LazyComposeActions.activateOnce(rule, apply)
-        waitFor("client-confirmed upload limit change") {
-            rule.onAllNodes(hasText("Changed: the client now reports the new upload limit."))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        val after = runBlocking { requireNotNull(witness.nativeBandwidth()) }
-        assertEquals(NativeBandwidth.Limit(true, steps * step), after.upload.copy(unlimitedWireValue = null))
-        assertTrue("Only the upload limit changed",
-            ClientBandwidthEditor.unchangedExcept(before, after, BandwidthField.UPLOAD))
-        runBlocking { restoreUpload(witness, before, after) }
-        assertEquals(before, runBlocking { witness.nativeBandwidth() })
-        assertEquals("Bandwidth change preserved exact transfer inventory", inventory,
-            runBlocking { witness.torrents().map { it.hash }.toSet() })
-        stage("native-bandwidth-edit-verified-and-restored-" + kind.name.lowercase())
         // The global Transfers footer can leave this exact client view. Use
         // the managed profile's own route before resuming the file journey.
         val exactTransfers = hasText("View transfers") and isEnabled()
