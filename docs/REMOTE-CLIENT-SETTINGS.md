@@ -90,6 +90,8 @@ rTorrent reports nothing for this family here. Real-daemon interop flipped every
 
 rTorrent's runtime throttles and peer limit revert to `rtorrent.rc` on restart. Its Client settings screen and every rTorrent review therefore state that "rTorrent forgets this change when it restarts unless its configuration file sets the same value." After a Deluge daemon restart the Web UI drops its daemon connection, and exact routing correctly refuses the old client until a fresh one connects the slot. Provider-managed restarts, other versions and qBittorrent 5.x persistence remain unmeasured. Scheduler state and the remaining settings families are still open.
 
+**Accessibility (JVM tier, 2026-12-02).** `NativeClientSettingsAccessibilityTest` renders all six sections together at the narrowest supported phone width (320dp) with 200% type. Every action has a spoken label, a laid-out touch target of at least 48dp in both directions, and stays inside the screen, both in the overview and with a review open. Each section's status line is a polite live region. Shrinking one real button to 40dp fails the test. Physical TalkBack traversal on a device is separate and not claimed.
+
 **Placement.** Options search now finds these native settings through a Remote client settings entry, listed beside the device's own Speed limits and DHT entries. It matches bandwidth, queue, seeding, network and download words and client names, and opens Connections, then Manage. A direct deep link to one profile's settings and reciprocal per-setting placements remain open.
 
 ## Typed binding and safety
