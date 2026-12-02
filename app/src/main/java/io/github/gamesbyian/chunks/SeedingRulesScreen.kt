@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
@@ -124,7 +125,7 @@ internal fun SeedingRulesScreen(environments: List<SeedingEnvironment>, onBack: 
         val rule = editing
         val defaultFor = editingDefault
         when {
-            rule != null -> SeedingRuleEditor(rule, environments, onCancel = { editing = null }) { saved ->
+            rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules, onCancel = { editing = null }) { saved ->
                 val others = snapshot.rules.filter { it.id != saved.id }
                 val index = snapshot.rules.indexOfFirst { it.id == saved.id }
                 val rules = if (index < 0) others + saved else others.toMutableList().apply { add(index, saved) }
@@ -307,7 +308,7 @@ internal fun appliesTo(rule: SeedingRule, labels: Map<String, String>): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeedingRuleEditor(
-    initial: SeedingRule, environments: List<SeedingEnvironment>,
+    initial: SeedingRule, environments: List<SeedingEnvironment>, savedRules: List<SeedingRule>,
     onCancel: () -> Unit, onSave: (SeedingRule) -> Unit
 ) {
     var trackers by remember { mutableStateOf(initial.trackerDomains.sorted().joinToString(", ")) }
@@ -352,6 +353,10 @@ private fun SeedingRuleEditor(
     val ready = current != null && domainError == null && domains.isNotEmpty() && selected.isNotEmpty() && name.isNotBlank()
     if (domains.isEmpty()) Text("Add at least one tracker domain.", style = MaterialTheme.typography.bodySmall)
     if (selected.isEmpty()) Text("Choose at least one client.", style = MaterialTheme.typography.bodySmall)
+    if (current != null && domainError == null && domains.isNotEmpty())
+        RuleOverlapPreview(initial.copy(trackerDomains = domains, privateOnly = privateOnly, policy = current,
+            environments = selected, includeFutureEnvironments = future,
+            knownEnvironments = initial.knownEnvironments + environments.map { it.id }), savedRules, environments)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionTile("Save rule", ChunksColors.Green, {
             if (current != null) onSave(initial.copy(name = name.trim(), nameIsCustom = nameIsCustom, trackerDomains = domains,
@@ -360,6 +365,33 @@ private fun SeedingRuleEditor(
         }, Modifier.weight(1f), enabled = ready, stacked = false)
         OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Cancel") }
     }
+}
+
+/**
+ * MF31 "Try a change": what saved order would do with this draft where it overlaps other rules.
+ * Pure over the rules in memory; nothing is saved or sent, and existing transfers never change.
+ */
+@Composable
+private fun RuleOverlapPreview(draft: SeedingRule, savedRules: List<SeedingRule>, environments: List<SeedingEnvironment>) {
+    val overlaps = io.github.gamesbyian.chunks.seeding.SeedingRuleOverlap.preview(draft, savedRules, environments.map { it.id })
+    val labels = environments.associate { it.id to it.label }
+    Text("If saved", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+    if (overlaps.isEmpty()) {
+        Text("No other rule matches these trackers on these clients with different limits.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    overlaps.forEach { o ->
+        val where = (o.environments.map { labels.getValue(it) } + if (o.futureClients) listOf("remote clients added later")
+            else emptyList()).joinToString(", ")
+        val trackers = o.domains.joinToString(", ")
+        Text(if (o.otherWins)
+            "\u201c${o.otherName}\u201d is earlier in your saved order and also matches $trackers on $where with different " +
+                "limits, so it applies there instead of this rule."
+        else "This rule is earlier in your saved order than \u201c${o.otherName}\u201d, which also matches $trackers on " +
+            "$where with different limits, so this rule applies there.", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Saving changes only transfers added afterwards; existing transfers keep the limits they were given.",
+        style = MaterialTheme.typography.bodySmall)
 }
 
 /**
