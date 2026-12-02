@@ -309,6 +309,26 @@ class LocalArchiveInventoryInstrumentedTest {
             val exact = requireNotNull(observed)
             assertTrue(settings.setApproved(exact.infoHash, exact.savePath, true))
             assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = true)))
+            if (!interruptPublication) {
+                val approval = requireNotNull(settings.automaticApproval(exact.infoHash, exact.savePath))
+                val review = requireNotNull(LocalArchiveInventory.review(engine, exact.infoHash))
+                val worker = LocalRarAndroidWorker(context) { !settings.stillApproved(approval) }
+                var toggledAfterDecode = false
+                val revoked = LocalRarDownloadsExtraction.extractAutomatically(context, engine, review,
+                    review.candidates.single(), context.cacheDir,
+                    LocalRarDownloadsExtraction.Worker { legacy, inputs, stage, budget ->
+                        val manifest = requireNotNull(worker.decodeAndRetire(legacy, inputs, stage, budget))
+                        assertTrue(settings.save(approval.values.copy(enabled = false)))
+                        assertTrue(settings.save(approval.values))
+                        toggledAfterDecode = true
+                        manifest
+                    }) { settings.stillApproved(approval) }
+                output = (revoked as? LocalRarDownloadsExtraction.Outcome.Published)?.receipt?.uri
+                assertTrue("The isolated decoder retired and both preference writes succeeded", toggledAfterDecode)
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, revoked)
+                assertEquals("Revoked decoder has no publication intent", before, journalNames())
+                Log.i("ChunksArchiveStages", "archive_reenabled_does_not_revive_decoder=true")
+            }
             val phase = if (interruptPublication) OwnedMediaStorePublicationJournal.Phase.BYTES_SYNCED
                 else OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED
             if (interruptPublication) {
