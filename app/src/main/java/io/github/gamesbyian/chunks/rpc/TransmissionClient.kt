@@ -97,6 +97,22 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** The alternative-speed schedule from one projected `session-get`. */
+    override suspend fun nativeSchedule(): NativeSchedule? {
+        val fields = JSONArray(listOf("alt-speed-time-enabled", "alt-speed-time-begin", "alt-speed-time-end", "alt-speed-time-day"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        fun minute(key: String) = exactWireInteger(args.opt(key))?.takeIf { it in 0..1439 }?.toInt()
+        return NativeSchedule(
+            args.opt("alt-speed-time-enabled") as? Boolean ?: return null,
+            minute("alt-speed-time-begin") ?: return null, minute("alt-speed-time-end") ?: return null,
+            exactWireInteger(args.opt("alt-speed-time-day"))?.let(NativeSchedule::transmissionDays) ?: return null)
+    }
+
+    /** One `session-set` of exactly `alt-speed-time-enabled`. */
+    override suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
+        call("session-set", JSONObject().put("alt-speed-time-enabled", on), mutating = true)
+    }
+
     /** Download defaults from one projected `session-get` (Transmission has no preallocation switch here). */
     override suspend fun nativeDownloads(): NativeDownloads? {
         val fields = JSONArray(listOf("download-dir", "incomplete-dir", "incomplete-dir-enabled",

@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /** The alternative-speed schedule, or null when this client has none here or it cannot be confirmed. */
+    suspend fun nativeSchedule(): NativeSchedule? = null
+
+    /** ONE write of the schedule switch; called only by [ClientScheduleEditor]. */
+    suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
+        throw ClientRefusedException("This client cannot change its speed schedule here")
+    }
+
     /** Client-wide download defaults, or null when they cannot be confirmed. */
     suspend fun nativeDownloads(): NativeDownloads? = null
 

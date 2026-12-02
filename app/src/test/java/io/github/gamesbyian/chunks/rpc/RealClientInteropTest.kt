@@ -266,6 +266,26 @@ class RealClientInteropTest {
         stage("downloads_edit=verified_switches_with_exact_restore")
     }
 
+    /** Disposable loopback daemons only: flip the speed-schedule switch both ways and restore exactly. */
+    private suspend fun scheduleEditJourney(client: TorrentClient) {
+        val original = client.nativeSchedule()
+        if (kind == RemoteBackendKind.RTORRENT || kind == RemoteBackendKind.DELUGE) {
+            assertEquals(null, original)
+            return
+        }
+        val reviewed: NativeSchedule = requireNotNull(original)
+        val editor = ClientScheduleEditor(client)
+        var current = reviewed
+        for (target in listOf(!reviewed.enabled, reviewed.enabled)) {
+            val outcome = editor.apply(current, target)
+            current = (outcome as? SettingEditOutcome.Verified)?.observed ?: error("schedule $target: $outcome")
+        }
+        val stale = editor.apply(reviewed.copy(fromMinute = (reviewed.fromMinute + 1) % 1440), true)
+        assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(reviewed, requireNotNull(client.nativeSchedule()))
+        stage("schedule_edit=verified_switch_with_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -343,6 +363,7 @@ class RealClientInteropTest {
         if (disposableLoopback) seedingLimitEditJourney(client)
         if (disposableLoopback) networkEditJourney(client)
         if (disposableLoopback) downloadsEditJourney(client)
+        if (disposableLoopback) scheduleEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }

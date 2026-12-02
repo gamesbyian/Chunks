@@ -178,6 +178,28 @@ internal class QBittorrentClient(
         return present.singleOrNull()
     }
 
+    /** The bandwidth scheduler from the same exact, allowlisted preferences read. */
+    override suspend fun nativeSchedule(): NativeSchedule? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun integer(key: String) = exactWireInteger(preferences.opt(key))
+        fun minute(hourKey: String, minuteKey: String): Int? {
+            val hour = integer(hourKey)?.takeIf { it in 0..23 } ?: return null
+            val minute = integer(minuteKey)?.takeIf { it in 0..59 } ?: return null
+            return (hour * 60 + minute).toInt()
+        }
+        NativeSchedule(
+            preferences.opt("scheduler_enabled") as? Boolean ?: return@optionalRead null,
+            minute("schedule_from_hour", "schedule_from_min") ?: return@optionalRead null,
+            minute("schedule_to_hour", "schedule_to_min") ?: return@optionalRead null,
+            integer("scheduler_days")?.let(NativeSchedule::qbittorrentDays) ?: return@optionalRead null)
+    }
+
+    /** One `app/setPreferences` write of exactly `scheduler_enabled`. */
+    override suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
+        form("app/setPreferences", "json" to JSONObject().put("scheduler_enabled", on).toString())
+    }
+
     /** Download defaults from the same exact, allowlisted preferences read. */
     override suspend fun nativeDownloads(): NativeDownloads? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
