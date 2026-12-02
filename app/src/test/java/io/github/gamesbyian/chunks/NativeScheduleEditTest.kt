@@ -4,10 +4,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
 import io.github.gamesbyian.chunks.rpc.NativeSchedule
+import io.github.gamesbyian.chunks.rpc.ScheduleField
+import io.github.gamesbyian.chunks.rpc.ScheduleTarget
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import org.junit.Assert.assertEquals
@@ -28,7 +31,8 @@ class NativeScheduleEditTest {
         override val kind = TorrentClientKind.TRANSMISSION
         val writes = mutableListOf<Boolean>()
         override suspend fun nativeSchedule() = value
-        override suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
+        override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
+            val on = (target as ScheduleTarget.Switch).on
             writes += on
             value = value?.copy(enabled = on)
         }
@@ -50,7 +54,7 @@ class NativeScheduleEditTest {
             ChunksTheme { NativeScheduleSettings("Studio", "Transmission", ClientScheduleEditor(daemon, 2, 0)) { daemon.nativeSchedule() } }
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · off")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Alternative limits from 09:00 to 17:00 on weekdays (read-only here, in the client's time zone)").assertExists()
+        rule.onNodeWithText("Alternative limits from 09:00 to 17:00 on weekdays (in the client's time zone)").assertExists()
         rule.onNodeWithText("Turn speed schedule on").performClick()
         assertTrue(daemon.writes.isEmpty())
         rule.onNodeWithText("Turn the speed schedule on for Studio? The client will switch every transfer to its " +
@@ -58,6 +62,34 @@ class NativeScheduleEditTest {
         rule.onNodeWithText("Apply change").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · on")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(true), daemon.writes)
+    }
+
+    @Test fun aStartTimeChangeIsReviewedInTheClientTimeZoneAndSentOnce() {
+        val writes = mutableListOf<Pair<ScheduleField, ScheduleTarget>>()
+        val daemon = object : TorrentClient by Daemon(null) {
+            var value = NativeSchedule(true, 540, 1020, NativeSchedule.Days.EveryDay)
+            override suspend fun nativeSchedule() = value
+            override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
+                writes += field to target
+                value = value.copy(fromMinute = (target as ScheduleTarget.Minute).minute)
+            }
+        }
+        rule.setContent {
+            ChunksTheme { NativeScheduleSettings("Studio", "qBittorrent", ClientScheduleEditor(daemon, 2, 0)) { daemon.nativeSchedule() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · on")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change start time").performClick()
+        rule.onNodeWithText("New start time (HH:MM, client time zone)").performTextInput("07:30")
+        rule.onNodeWithText("Review time").performClick()
+        rule.onNodeWithText("Set the schedule start on Studio to 07:30 (client time zone)? The schedule is on, so this " +
+            "changes when every transfer switches limits.").assertExists()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Apply change").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Alternative limits from 07:30 to 17:00 every day (in the client's time zone)"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(ScheduleField.START to ScheduleTarget.Minute(450)), writes)
     }
 
     @Test fun aClientWithoutAScheduleShowsNothing() {

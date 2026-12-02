@@ -195,9 +195,26 @@ internal class QBittorrentClient(
             integer("scheduler_days")?.let(NativeSchedule::qbittorrentDays) ?: return@optionalRead null)
     }
 
-    /** One `app/setPreferences` write of exactly `scheduler_enabled`. */
-    override suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
-        form("app/setPreferences", "json" to JSONObject().put("scheduler_enabled", on).toString())
+    /**
+     * One `app/setPreferences` write. qBittorrent 4.6.3 ignored `schedule_from_hour` sent alone
+     * and applied it only with `schedule_from_min`, so a time is always sent as its hour/minute pair.
+     */
+    override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
+        val json = JSONObject()
+        when (field) {
+            ScheduleField.ENABLED -> json.put("scheduler_enabled",
+                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off"))
+            ScheduleField.START, ScheduleField.END -> {
+                val minute = (target as? ScheduleTarget.Minute)?.minute?.takeIf { it in 0..1439 }
+                    ?: throw ClientRefusedException("Choose a time of day")
+                val prefix = if (field == ScheduleField.START) "schedule_from" else "schedule_to"
+                json.put("${prefix}_hour", minute / 60).put("${prefix}_min", minute % 60)
+            }
+            ScheduleField.DAYS -> json.put("scheduler_days", ClientScheduleEditor.qbittorrentDays(
+                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days"))
+                ?: throw ClientRefusedException("qBittorrent schedules every day, weekdays, weekends or one day"))
+        }
+        form("app/setPreferences", "json" to json.toString())
     }
 
     /** Download defaults from the same exact, allowlisted preferences read. */

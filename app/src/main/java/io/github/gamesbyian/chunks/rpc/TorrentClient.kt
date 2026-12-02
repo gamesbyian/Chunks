@@ -44,8 +44,8 @@ internal interface TorrentClient {
     /** The alternative-speed schedule, or null when this client has none here or it cannot be confirmed. */
     suspend fun nativeSchedule(): NativeSchedule? = null
 
-    /** ONE write of the schedule switch; called only by [ClientScheduleEditor]. */
-    suspend fun setNativeScheduleEnabled(reviewed: NativeSchedule, on: Boolean) {
+    /** ONE write of one schedule field; called only by [ClientScheduleEditor]. */
+    suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
         throw ClientRefusedException("This client cannot change its speed schedule here")
     }
 

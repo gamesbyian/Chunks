@@ -3,10 +3,13 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,9 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
 import io.github.gamesbyian.chunks.rpc.NativeSchedule
+import io.github.gamesbyian.chunks.rpc.ScheduleField
+import io.github.gamesbyian.chunks.rpc.ScheduleTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -34,7 +40,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var schedule by remember { mutableStateOf<NativeSchedule?>(null) }
-    var reviewing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ScheduleField?>(null) }
     var applying by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -64,44 +70,49 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
         val current = schedule
         current?.let { scheduleLines(it).forEach { line -> Text(line) } }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        val field = editing
         if (current != null && !loading && !applying) {
-            if (!reviewing) {
-                OutlinedButton(onClick = { result = null; reviewing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (current.enabled) "Turn speed schedule off" else "Turn speed schedule on")
+            if (field == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.ENABLED }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (current.enabled) "Turn speed schedule off" else "Turn speed schedule on")
+                    }
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.START }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Change start time")
+                    }
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.END }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Change end time")
+                    }
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.DAYS }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Change days")
+                    }
                 }
             } else {
-                Text(if (current.enabled) "Turn the speed schedule off on $label? The client keeps whichever limits " +
-                    "are active until you change them."
-                    else "Turn the speed schedule on for $label? The client will switch every transfer to its " +
-                    "alternative limits ${windowText(current)}, and back to its normal limits outside it.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        applying = true
-                        scope.launch {
-                            val outcome = try {
-                                editor.apply(current, !current.enabled)
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-                            }
-                            result = when (outcome) {
-                                is SettingEditOutcome.Verified -> "Changed: the client now reports the new speed schedule setting."
-                                is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that setting."
-                                is SettingEditOutcome.ChangedSinceReview ->
-                                    "No change sent: the client's schedule changed since you reviewed it. Check the current values."
-                                is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
-                                is SettingEditOutcome.Pending ->
-                                    "The client accepted the request but does not yet report the new setting. Check before trying again."
-                                is SettingEditOutcome.Uncertain ->
-                                    "Not confirmed: the client may have changed its schedule. Check the current values before trying again."
-                            }
-                            reviewing = false
-                            applying = false
-                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                ScheduleEditReview(label, current, field, onCancel = { editing = null }) { target ->
+                    applying = true
+                    scope.launch {
+                        val outcome = try {
+                            editor.apply(current, field, target)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
                         }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
-                    OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                        result = when (outcome) {
+                            is SettingEditOutcome.Verified -> "Changed: the client now reports the new speed schedule setting."
+                            is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that setting."
+                            is SettingEditOutcome.ChangedSinceReview ->
+                                "No change sent: the client's schedule changed since you reviewed it. Check the current values."
+                            is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+                            is SettingEditOutcome.Pending ->
+                                "The client accepted the request but does not yet report the new setting. Check before trying again."
+                            is SettingEditOutcome.Uncertain ->
+                                "Not confirmed: the client may have changed its schedule. Check the current values before trying again."
+                        }
+                        editing = null
+                        applying = false
+                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                    }
                 }
             }
         }
@@ -110,12 +121,85 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
     }
 }
 
+@Composable
+private fun ScheduleEditReview(
+    label: String, reviewed: NativeSchedule, field: ScheduleField,
+    onCancel: () -> Unit, onApply: (ScheduleTarget) -> Unit
+) {
+    var draft by remember(field) { mutableStateOf("") }
+    // The switch has a single possible change, so its review opens directly (no composition-time write).
+    var target by remember(field) {
+        mutableStateOf<ScheduleTarget?>(if (field == ScheduleField.ENABLED) ScheduleTarget.Switch(!reviewed.enabled) else null)
+    }
+    val chosen = target
+    if (chosen == null) {
+        when (field) {
+            ScheduleField.ENABLED -> Unit
+            ScheduleField.START, ScheduleField.END -> {
+                val minute = parseTime(draft)
+                OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter { it.isDigit() || it == ':' }.take(5) },
+                    label = { Text("New ${if (field == ScheduleField.START) "start" else "end"} time (HH:MM, client time zone)") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { target = ScheduleTarget.Minute(requireNotNull(minute)) }, enabled = minute != null,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Review time") }
+                    OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                }
+            }
+            ScheduleField.DAYS -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Offered identically on every client: each grouping and single day is expressible natively.
+                val choices = listOf(NativeSchedule.Days.EveryDay, NativeSchedule.Days.Weekdays, NativeSchedule.Days.Weekends) +
+                    (1..7).map { NativeSchedule.Days.Specific(listOf(it)) }
+                choices.forEach { days ->
+                    OutlinedButton(onClick = { target = ScheduleTarget.Days(days) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(daysText(days).replaceFirstChar { it.uppercase() })
+                    }
+                }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        }
+    } else {
+        val question = when (chosen) {
+            is ScheduleTarget.Switch -> if (chosen.on) "Turn the speed schedule on for $label? The client will switch every " +
+                "transfer to its alternative limits ${windowText(reviewed)}, and back to its normal limits outside it."
+                else "Turn the speed schedule off on $label? The client keeps whichever limits are active until you change them."
+            is ScheduleTarget.Minute -> "Set the schedule ${if (field == ScheduleField.START) "start" else "end"} on $label to " +
+                "${time(chosen.minute)} (client time zone)?" + if (reviewed.enabled) " The schedule is on, so this changes when " +
+                "every transfer switches limits." else ""
+            is ScheduleTarget.Days -> "Set the schedule days on $label to ${daysText(chosen.days)}?" +
+                if (reviewed.enabled) " The schedule is on, so this changes when every transfer switches limits." else ""
+        }
+        Text(question)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+}
+
+/** "HH:MM" with 00:00–23:59 only; anything else is not a time. */
+internal fun parseTime(text: String): Int? {
+    val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(text.trim()) ?: return null
+    return match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
+}
+
+private fun time(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
+
+private fun daysText(days: NativeSchedule.Days): String = when (days) {
+    NativeSchedule.Days.EveryDay -> "every day"
+    NativeSchedule.Days.Weekdays -> "weekdays"
+    NativeSchedule.Days.Weekends -> "weekends"
+    is NativeSchedule.Days.Specific -> days.isoDays.joinToString(", ") {
+        listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[it - 1]
+    }
+}
+
 internal fun scheduleLines(schedule: NativeSchedule): List<String> = listOf(
     "Speed schedule · ${if (schedule.enabled) "on" else "off"}",
-    "Alternative limits ${windowText(schedule)} (read-only here, in the client's time zone)")
+    "Alternative limits ${windowText(schedule)} (in the client's time zone)")
 
 private fun windowText(schedule: NativeSchedule): String {
-    fun time(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
     val days = when (val d = schedule.days) {
         NativeSchedule.Days.EveryDay -> "every day"
         NativeSchedule.Days.Weekdays -> "on weekdays"
