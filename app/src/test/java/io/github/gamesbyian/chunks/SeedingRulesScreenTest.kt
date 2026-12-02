@@ -193,4 +193,25 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("Delete rule").performClick()
         assertTrue(SeedingRuleStore(context).load().rules.isEmpty())
     }
+
+    @Test fun tryingARuleShowsWhichSavedRuleWinsWhereTheyOverlapBeforeSaving() {
+        val store = SeedingRuleStore(context)
+        val club = io.github.gamesbyian.chunks.seeding.SeedingRule("club", "Club", true, setOf("iptorrents.com"),
+            policy = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("2")),
+            environments = setOf(SeedingEnvironment.LOCAL_ID), knownEnvironments = setOf(SeedingEnvironment.LOCAL_ID, box.id))
+        assertTrue(store.save(SeedingRuleStore.Snapshot(listOf(club), emptyMap())))
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments) {} } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("tracker.iptorrents.com")
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        rule.onNodeWithText("\u201cClub\u201d is earlier in your saved order and also matches tracker.iptorrents.com on " +
+            "${SeedingEnvironment.local().label} with different limits, so it applies there instead of this rule.")
+            .performScrollTo().assertExists()
+        rule.onNodeWithText("existing transfers keep the limits they were given", substring = true).assertExists()
+        // A preview, not a save.
+        assertEquals(listOf(club), SeedingRuleStore(context).load().rules)
+        field("Tracker domains").performTextReplacement("other.example")
+        rule.onNodeWithText("No other rule matches these trackers on these clients with different limits.")
+            .performScrollTo().assertExists()
+    }
 }
