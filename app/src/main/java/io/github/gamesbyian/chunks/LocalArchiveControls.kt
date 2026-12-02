@@ -34,7 +34,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalArchiveOptions() {
+internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     var values by remember { mutableStateOf<LocalArchiveAutomaticSettings.Values?>(null) }
@@ -61,7 +61,8 @@ internal fun LocalArchiveOptions() {
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Archive extraction on this device", style = MaterialTheme.typography.titleMedium)
+        Text("Archive extraction on this device", modifier = headingModifier,
+            style = MaterialTheme.typography.titleMedium)
         val selected = values ?: return@Column
         val editable = available == true && !saving
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
