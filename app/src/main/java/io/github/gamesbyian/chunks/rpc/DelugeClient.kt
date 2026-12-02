@@ -53,6 +53,9 @@ internal class DelugeClient(
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
+    override suspend fun nativeDownloads() = routed { core.nativeDownloads() }
+    override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) =
+        routed { core.setNativeDownloads(reviewed, field, on) }
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) =
         routed { core.setNativeNetwork(reviewed, field, target) }
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) =
@@ -373,6 +376,36 @@ internal class DelugeClientCore(
         return NativeSeedingLimits(
             NativeSeedingLimits.Ratio(result.opt("stop_seed_at_ratio") as? Boolean ?: return null, ratio),
             null, null, if (removes) SeedLimitAction.REMOVE_JOB else SeedLimitAction.STOP)
+    }
+
+    /** Download defaults from one exact daemon config read; Deluge has no partial-file suffix. */
+    override suspend fun nativeDownloads(): NativeDownloads? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val keys = listOf("download_location", "move_completed", "move_completed_path", "add_paused", "pre_allocate_storage")
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
+        if (result.length() != keys.size) return null
+        fun flag(key: String) = result.opt(key) as? Boolean
+        fun path(key: String) = (result.opt(key) as? String)?.takeIf { it.startsWith("/") && it.length <= 4096 }
+        return NativeDownloads(
+            path("download_location"),
+            path("move_completed_path")?.let { dir -> flag("move_completed")?.let { NativeDownloads.Directory(it, dir) } },
+            flag("add_paused") ?: return null,
+            flag("pre_allocate_storage") ?: return null,
+            null)
+    }
+
+    /** One `core.set_config` of exactly one download-default switch. */
+    override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
+        val key = when (field) {
+            DownloadsField.ADD_PAUSED -> "add_paused"
+            DownloadsField.PREALLOCATE -> "pre_allocate_storage"
+            DownloadsField.PARTIAL_SUFFIX -> throw ClientRefusedException("Deluge has no partial-file suffix")
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its download defaults")
+        call("core.set_config", JSONArray().put(JSONObject().put(key, on)), mutating = true)
     }
 
     /** Network settings from one exact daemon config read (-1 peers = unlimited; `utpex` is PeX). */

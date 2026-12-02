@@ -97,6 +97,31 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** Download defaults from one projected `session-get` (Transmission has no preallocation switch here). */
+    override suspend fun nativeDownloads(): NativeDownloads? {
+        val fields = JSONArray(listOf("download-dir", "incomplete-dir", "incomplete-dir-enabled",
+            "start-added-torrents", "rename-partial-files"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        fun flag(key: String) = args.opt(key) as? Boolean
+        fun path(key: String) = (args.opt(key) as? String)?.takeIf { it.startsWith("/") && it.length <= 4096 }
+        return NativeDownloads(
+            path("download-dir"),
+            path("incomplete-dir")?.let { dir -> flag("incomplete-dir-enabled")?.let { NativeDownloads.Directory(it, dir) } },
+            flag("start-added-torrents")?.not() ?: return null,
+            null,
+            flag("rename-partial-files") ?: return null)
+    }
+
+    /** One `session-set` of exactly one download-default key. */
+    override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
+        val args = when (field) {
+            DownloadsField.ADD_PAUSED -> JSONObject().put("start-added-torrents", !on)
+            DownloadsField.PARTIAL_SUFFIX -> JSONObject().put("rename-partial-files", on)
+            DownloadsField.PREALLOCATE -> throw ClientRefusedException("Transmission preallocation is not offered here")
+        }
+        call("session-set", args, mutating = true)
+    }
+
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
     override suspend fun nativeNetwork(): NativeNetwork? {
         val fields = JSONArray(listOf("peer-port", "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",

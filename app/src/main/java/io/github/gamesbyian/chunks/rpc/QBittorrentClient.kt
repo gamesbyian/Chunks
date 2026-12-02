@@ -168,6 +168,30 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to json.toString())
     }
 
+    /** Download defaults from the same exact, allowlisted preferences read. */
+    override suspend fun nativeDownloads(): NativeDownloads? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun flag(key: String) = preferences.opt(key) as? Boolean
+        fun path(key: String) = (preferences.opt(key) as? String)?.takeIf { it.startsWith("/") && it.length <= 4096 }
+        NativeDownloads(
+            path("save_path"),
+            path("temp_path")?.let { temp -> flag("temp_path_enabled")?.let { NativeDownloads.Directory(it, temp) } },
+            flag("start_paused_enabled") ?: return@optionalRead null,
+            flag("preallocate_all") ?: return@optionalRead null,
+            flag("incomplete_files_ext") ?: return@optionalRead null)
+    }
+
+    /** One `app/setPreferences` write of exactly one download-default switch. */
+    override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
+        val key = when (field) {
+            DownloadsField.ADD_PAUSED -> "start_paused_enabled"
+            DownloadsField.PREALLOCATE -> "preallocate_all"
+            DownloadsField.PARTIAL_SUFFIX -> "incomplete_files_ext"
+        }
+        form("app/setPreferences", "json" to JSONObject().put(key, on).toString())
+    }
+
     /** Network settings from the same exact, allowlisted preferences read (-1 peers = unlimited). */
     override suspend fun nativeNetwork(): NativeNetwork? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
