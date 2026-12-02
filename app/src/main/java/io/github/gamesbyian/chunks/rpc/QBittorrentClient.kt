@@ -98,6 +98,37 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to JSONObject().put(key, bytes).toString())
     }
 
+    /**
+     * The master queue switch and three active limits from the same exact, allowlisted
+     * `app/preferences` read as the configured rates (-1 = unlimited). Nothing else is retained.
+     */
+    override suspend fun nativeQueue(): NativeQueue? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun limit(key: String): NativeQueue.Limit? = exactWireInteger(preferences.opt(key))
+            ?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.let { NativeQueue.Limit(it >= 0, it) }
+        NativeQueue(
+            preferences.opt("queueing_enabled") as? Boolean ?: return@optionalRead null,
+            limit("max_active_downloads") ?: return@optionalRead null,
+            limit("max_active_uploads") ?: return@optionalRead null,
+            limit("max_active_torrents") ?: return@optionalRead null)
+    }
+
+    /** One `app/setPreferences` write of exactly one active-limit key (-1 = unlimited). */
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        val key = when (field) {
+            QueueField.DOWNLOADS -> "max_active_downloads"
+            QueueField.SEEDS -> "max_active_uploads"
+            QueueField.TOTAL -> "max_active_torrents"
+        }
+        val value = when (target) {
+            QueueTarget.Unlimited -> -1L
+            is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
+                ?: throw ClientRefusedException("Invalid qBittorrent active limit")
+        }
+        form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
+    }
+
     private class ConfiguredRates(
         val download: Long, val upload: Long, val alternateDownload: Long, val alternateUpload: Long
     )

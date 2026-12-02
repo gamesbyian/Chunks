@@ -1,10 +1,5 @@
 package io.github.gamesbyian.chunks.rpc
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-
 /** One client-wide rate a person can change; the unit of a reviewed bandwidth edit. */
 internal enum class BandwidthField { DOWNLOAD, UPLOAD, ALTERNATE_DOWNLOAD, ALTERNATE_UPLOAD }
 
@@ -33,53 +28,37 @@ internal sealed interface BandwidthEditOutcome {
 }
 
 /**
- * The single client-wide bandwidth edit workflow shared by every remote client. A fresh bounded
- * read must equal the reviewed observation (compare-before-write), exactly one write of one field
- * is sent under the caller's write fence, and an independent read must show that field in the
- * requested state with every other field as reviewed. No replay after an unknown outcome.
+ * Client-wide bandwidth edits for every remote client, through the shared [ClientSettingEdit]
+ * workflow (compare-before-write, one write of one field, verified readback, no replay).
  */
 internal class ClientBandwidthEditor(
     private val client: TorrentClient,
     private val readbackAttempts: Int = 6,
     private val readbackDelayMillis: Long = 500
 ) {
-    suspend fun apply(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget): BandwidthEditOutcome {
-        representable(reviewed, field, target)?.let { return BandwidthEditOutcome.Refused(it) }
-        val fresh = read() ?: return BandwidthEditOutcome.ChangedSinceReview(null)
-        if (fresh != reviewed) return BandwidthEditOutcome.ChangedSinceReview(fresh)
-        if (satisfies(fresh, field, target)) return BandwidthEditOutcome.Unchanged(fresh)
-        try {
-            val context = currentCoroutineContext()
-            context.ensureActive()
-            RemoteWriteOwnerFence.check()
-            context[ClientOperationWriteBoundary]?.beforeWrite()
+    private val family = object : ClientSettingFamily<NativeBandwidth, BandwidthField, BandwidthTarget> {
+        override suspend fun read() = client.nativeBandwidth()
+        override suspend fun write(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
             client.setNativeBandwidth(reviewed, field, target)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (refused: ClientRefusedException) {
-            return BandwidthEditOutcome.Refused(refused.message ?: "Refused by the client")
-        } catch (_: Exception) {
-            return BandwidthEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-        }
-        var last: NativeBandwidth? = null
-        repeat(readbackAttempts) { attempt ->
-            if (attempt > 0) delay(readbackDelayMillis)
-            val observed = read() ?: return@repeat
-            last = observed
-            if (satisfies(observed, field, target) && unchangedExcept(reviewed, observed, field))
-                return BandwidthEditOutcome.Verified(observed)
-        }
-        return if (last == null) BandwidthEditOutcome.Uncertain("Could not read the client after the change")
-        else BandwidthEditOutcome.Pending(last, "The client does not yet show exactly the requested limit")
+        override fun representable(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
+            Companion.representable(reviewed, field, target)
+        override fun satisfies(observed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
+            Companion.satisfies(observed, field, target)
+        override fun unchangedExcept(reviewed: NativeBandwidth, observed: NativeBandwidth, field: BandwidthField) =
+            Companion.unchangedExcept(reviewed, observed, field)
     }
+    private val edit = ClientSettingEdit(family, readbackAttempts, readbackDelayMillis)
 
-    private suspend fun read(): NativeBandwidth? = try {
-        client.nativeBandwidth()
-    } catch (cancel: CancellationException) {
-        throw cancel
-    } catch (_: Exception) {
-        null
-    }
+    suspend fun apply(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget): BandwidthEditOutcome =
+        when (val outcome = edit.apply(reviewed, field, target)) {
+            is SettingEditOutcome.Verified -> BandwidthEditOutcome.Verified(outcome.observed)
+            is SettingEditOutcome.Unchanged -> BandwidthEditOutcome.Unchanged(outcome.observed)
+            is SettingEditOutcome.ChangedSinceReview -> BandwidthEditOutcome.ChangedSinceReview(outcome.observed)
+            is SettingEditOutcome.Refused -> BandwidthEditOutcome.Refused(outcome.reason)
+            is SettingEditOutcome.Pending ->
+                BandwidthEditOutcome.Pending(outcome.observed, "The client does not yet show exactly the requested limit")
+            is SettingEditOutcome.Uncertain -> BandwidthEditOutcome.Uncertain(outcome.reason)
+        }
 
     companion object {
         /** Null when the request can be expressed exactly by this observed client, else why not. */

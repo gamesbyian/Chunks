@@ -1,0 +1,74 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.QueueTarget
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Client settings queue section: one reviewed client-wide change, never sent without Apply. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class NativeQueueEditTest {
+    @get:Rule val rule = createComposeRule()
+
+    private class Daemon(var value: NativeQueue) : TorrentClient {
+        override val kind = TorrentClientKind.DELUGE
+        val writes = mutableListOf<Pair<QueueField, QueueTarget>>()
+        override suspend fun nativeQueue() = value
+        override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+            writes += field to target
+            value = value.copy(seeds = NativeQueue.Limit(true, (target as QueueTarget.Slots).count))
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private fun waitForText(text: String) = rule.waitUntil(10_000) {
+        rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun reviewedSeedLimitChangeIsSentOnceAndShownFromAFreshRead() {
+        val daemon = Daemon(NativeQueue(null, NativeQueue.Limit(true, 3), NativeQueue.Limit(false, -1), NativeQueue.Limit(true, 8)))
+        rule.setContent {
+            ChunksTheme {
+                NativeQueueSettings("Studio", "Deluge", ClientQueueEditor(daemon, 2, 0)) { daemon.nativeQueue() }
+            }
+        }
+        waitForText("Active seeds · unlimited")
+        rule.onNodeWithText("All active transfers · 8").assertExists()
+        rule.onNodeWithText("Change active seed limit").performClick()
+        rule.onNodeWithText("New active seed limit (transfers)").performTextInput("4")
+        rule.onNodeWithText("Review limit").performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Set the active seed limit on Studio to 4 transfers? This changes the client itself " +
+            "and applies to every transfer on it, not only those added with Chunks.").assertExists()
+        rule.onNodeWithText("Apply change").performClick()
+        waitForText("Changed: the client now reports the new active seed limit.")
+        waitForText("Active seeds · 4")
+        assertEquals(listOf(QueueField.SEEDS to QueueTarget.Slots(4)), daemon.writes)
+    }
+}

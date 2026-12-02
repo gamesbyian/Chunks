@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /** Client-wide active-transfer queue limits, or null when this client has none or they cannot be confirmed. */
+    suspend fun nativeQueue(): NativeQueue? = null
+
+    /** ONE client-wide write of one queue [field]; called only by [ClientQueueEditor]. Never replayed. */
+    suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        throw ClientRefusedException("This client cannot change its queue limits")
+    }
+
     /** Complete inventory or an exception; never a partial list. */
     suspend fun torrents(): List<ClientTorrent>
 
@@ -139,6 +147,20 @@ internal data class NativeBandwidth(
         val enabled: Boolean, val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long,
         val zeroIsUnlimited: Boolean = false
     )
+}
+
+/**
+ * Client-wide active-transfer queue. [queueing] is qBittorrent's master switch (null where the
+ * client has none). A [Limit] that is not limited is unlimited; [Limit.slots] keeps the native
+ * value, so Transmission's saved size survives turning its queue off.
+ */
+internal data class NativeQueue(
+    val queueing: Boolean?,
+    val downloads: Limit,
+    val seeds: Limit,
+    val total: Limit?
+) {
+    data class Limit(val limited: Boolean, val slots: Long)
 }
 
 /** Observed active mode and caps. A zero cap is the native unlimited value. */

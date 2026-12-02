@@ -97,6 +97,38 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** Download and seed queues: each has its own switch and keeps its size while off. */
+    override suspend fun nativeQueue(): NativeQueue? {
+        val fields = JSONArray(listOf("download-queue-enabled", "download-queue-size",
+            "seed-queue-enabled", "seed-queue-size"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        fun limit(prefix: String): NativeQueue.Limit? {
+            val enabled = args.opt("$prefix-enabled") as? Boolean ?: return null
+            val size = exactWireInteger(args.opt("$prefix-size"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+            return NativeQueue.Limit(enabled, size)
+        }
+        return NativeQueue(null, limit("download-queue") ?: return null, limit("seed-queue") ?: return null, null)
+    }
+
+    /** One `session-set` of only the changed keys of one queue; turning it off keeps the saved size. */
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        val (prefix, current) = when (field) {
+            QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
+            QueueField.SEEDS -> "seed-queue" to reviewed.seeds
+            QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
+        }
+        val args = JSONObject()
+        when (target) {
+            QueueTarget.Unlimited -> args.put("$prefix-enabled", false)
+            is QueueTarget.Slots -> {
+                args.put("$prefix-size", target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                    ?: throw ClientRefusedException("Transmission queues need at least one slot"))
+                if (!current.limited) args.put("$prefix-enabled", true)
+            }
+        }
+        call("session-set", args, mutating = true)
+    }
+
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))

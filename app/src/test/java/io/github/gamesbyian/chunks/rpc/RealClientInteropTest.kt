@@ -136,6 +136,42 @@ class RealClientInteropTest {
         stage("bandwidth_edit=verified_one_field_writes_and_exact_restore")
     }
 
+    /**
+     * Disposable loopback daemons only: change each client-wide queue limit once, check a stale
+     * review is refused, then restore the original observation exactly. rTorrent has no queue.
+     */
+    private suspend fun queueEditJourney(client: TorrentClient) {
+        val original = client.nativeQueue()
+        if (kind == RemoteBackendKind.RTORRENT) {
+            assertEquals(null, original)
+            return
+        }
+        requireNotNull(original)
+        val editor = ClientQueueEditor(client)
+        suspend fun set(current: NativeQueue, field: QueueField, target: QueueTarget): NativeQueue {
+            val outcome = editor.apply(current, field, target)
+            return when (outcome) {
+                is SettingEditOutcome.Verified -> outcome.observed
+                is SettingEditOutcome.Unchanged -> outcome.observed // already so: nothing was sent
+                else -> error("$field $target: $outcome")
+            }
+        }
+        var current = set(original, QueueField.DOWNLOADS, QueueTarget.Slots(original.downloads.slots.coerceAtLeast(1) + 2))
+        assertEquals(SettingEditOutcome.ChangedSinceReview(current),
+            editor.apply(original, QueueField.SEEDS, QueueTarget.Unlimited))
+        current = set(current, QueueField.SEEDS, QueueTarget.Unlimited)
+        if (original.total != null) current = set(current, QueueField.TOTAL, QueueTarget.Slots(original.total.slots.coerceAtLeast(0) + 4))
+        // Restore each field: the saved value first, then its original limited state.
+        for (field in QueueField.entries) {
+            val before = ClientQueueEditor.limitOf(original, field) ?: continue
+            if (before.slots >= 1 || (before.slots == 0L && before.limited))
+                current = set(current, field, QueueTarget.Slots(before.slots))
+            if (!before.limited) current = set(current, field, QueueTarget.Unlimited)
+        }
+        assertEquals(original, requireNotNull(client.nativeQueue()))
+        stage("queue_edit=verified_one_field_writes_and_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -209,6 +245,7 @@ class RealClientInteropTest {
             stage("native_bandwidth=observed_from_global_throttles")
         }
         if (disposableLoopback) bandwidthEditJourney(client)
+        if (disposableLoopback) queueEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }
