@@ -208,7 +208,7 @@ class RealClientInteropTest {
             }
             stage("native_bandwidth=observed_from_global_throttles")
         }
-        if (disposableLoopback && kind != RemoteBackendKind.RTORRENT) bandwidthEditJourney(client)
+        if (disposableLoopback) bandwidthEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }

@@ -38,6 +38,7 @@ import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
+import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
@@ -64,7 +65,8 @@ internal fun RTorrentBandwidthSettingsEntry(
     var opened by remember(privacyScope, remote) { mutableStateOf(false) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
-        NativeBandwidthSettings(label, "rTorrent", identity, editor = null) {
+        val editor = remember(remote) { ClientBandwidthEditor(RTorrentClientAdapter(remote)) }
+        NativeBandwidthSettings(label, "rTorrent", identity, editor) {
             remote.nativeBandwidth()?.let(BandwidthReading::Configured)
         }
     }

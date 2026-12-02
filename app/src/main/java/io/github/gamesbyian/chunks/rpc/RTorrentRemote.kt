@@ -198,6 +198,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return reported
     }
 
+    /**
+     * ONE write of one global throttle in whole KiB/s (0 = unlimited) through the modern explicit
+     * KiB setter; the byte setter floors to KiB, so callers pass only whole KiB. Not read-only, so
+     * it takes the write authentication preflight and the write-owner fence, and is never replayed.
+     */
+    internal suspend fun setGlobalRateKiB(download: Boolean, kib: Long) {
+        require(kib in 0..Int.MAX_VALUE.toLong())
+        call(if (download) "throttle.global_down.max_rate.set_kb" else "throttle.global_up.max_rate.set_kb",
+            listOf("", kib))
+    }
+
     internal suspend fun nativeBandwidth(): NativeBandwidth? {
         val reply = call("system.multicall", listOf(BANDWIDTH_GETTERS)) as? List<*> ?: return null
         if (reply.size != BANDWIDTH_GETTERS.size) return null
