@@ -39,6 +39,7 @@ import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.ClientDownloadsEditor
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
@@ -104,6 +105,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
         val networkEditor = remember(client) { ClientNetworkEditor(client) }
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
+        val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
             if (profile.backend == RemoteBackendKind.TRANSMISSION) {
@@ -119,6 +121,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         NativeQueueSettings(profile.label, kind, queueEditor) { client.nativeQueue() }
         NativeSeedingLimitSettings(profile.label, kind, seedingEditor) { client.nativeSeedingLimits() }
         NativeNetworkSettings(profile.label, kind, networkEditor) { client.nativeNetwork() }
+        NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
         }
     }
