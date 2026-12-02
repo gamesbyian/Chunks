@@ -94,4 +94,18 @@ class EffectiveSeedingExplanationTest {
         assertTrue(e.lines.none { it.source == Source.CLIENT_LIMIT })
         assertTrue(e.findings.isEmpty())
     }
+
+    @Test fun aSavedOrderTieNamesTheOtherRulesAndKeepsTheWinnersValues() {
+        val tie = SeedingResolution(SeedingPolicy(ratioGoal = BigDecimal("2")), SeedingResolution.Source.RULE, "r1",
+            listOf("Tracker host matches Club"), conflicts = listOf("Club archive", "Club slow"))
+        val e = EffectiveSeedingExplanation.explain(tie, "qBittorrent", null, null)
+        assertEquals("Stops at ratio 2.00 (Chunks)", field(e, Field.RATIO_STOP).text)
+        val finding = e.findings.single()
+        assertEquals(Conflict.PRIORITY_TIE, finding.conflict)
+        assertEquals("Rules Club archive, Club slow also matched with different limits. The rule earlier in your saved " +
+            "order applies; reorder your rules to change which one wins.", finding.text)
+        // An override is never a tie, even if stale names were passed.
+        assertTrue(EffectiveSeedingExplanation.explain(tie.copy(source = SeedingResolution.Source.OVERRIDE), "qBittorrent",
+            null, null).findings.isEmpty())
+    }
 }

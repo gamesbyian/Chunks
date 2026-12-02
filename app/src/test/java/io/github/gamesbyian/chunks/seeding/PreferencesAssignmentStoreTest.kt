@@ -108,4 +108,19 @@ class PreferencesAssignmentStoreTest {
         assertNull(PreferencesAssignmentStore(context).get("broken")?.policy)
         assertEquals(3, prefs.getInt(key, 0))
     }
+
+    @Test fun recordedTiesRoundTripAndOlderAssignmentsReadAsNoneKnown() {
+        val store = PreferencesAssignmentStore(context)
+        val hash = "b".repeat(40)
+        assertTrue(store.put(hash, Assignment(SeedingPolicy(), SeedingResolution.Source.RULE, "r1",
+            listOf("Tracker host matches Club"), conflicts = listOf("Club archive"))))
+        assertEquals(listOf("Club archive"), PreferencesAssignmentStore(context).get(hash)?.conflicts)
+        // A record written before ties were saved has no "conflicts" key.
+        assertTrue(prefs.edit().putString("a:" + "c".repeat(40), "{\"policy\":null,\"source\":null,\"ruleId\":null," +
+            "\"reasons\":[],\"stopped\":null,\"note\":null,\"stopAttempt\":null}").commit())
+        val old = PreferencesAssignmentStore(context).get("c".repeat(40))
+        assertNotNull(old)
+        assertNull("an older record stays readable, not quarantined as unreadable", old!!.note)
+        assertEquals(emptyList<String>(), old.conflicts)
+    }
 }

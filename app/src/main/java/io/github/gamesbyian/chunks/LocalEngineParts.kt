@@ -1049,6 +1049,9 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
         }
         if (why) {
             assignment.reasons.forEach { Text("• " + it, style = MaterialTheme.typography.bodySmall) }
+            if (assignment.conflicts.isNotEmpty())
+                Text("Also matched with different limits: " + assignment.conflicts.joinToString() +
+                    ". The rule earlier in your saved order applies.", style = MaterialTheme.typography.bodySmall)
             Text("Chosen when this transfer was added. Later rule edits do not change it.",
                 style = MaterialTheme.typography.bodySmall)
             LocalDeviceCapExplanation(hash, policy, assignment.source)

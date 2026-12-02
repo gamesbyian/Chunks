@@ -50,6 +50,8 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         val source: SeedingResolution.Source?,
         val ruleId: String?,
         val reasons: List<String> = emptyList(),
+        /** Names of later matching rules with different limits that this one beat by saved order. */
+        val conflicts: List<String> = emptyList(),
         val stoppedByRule: String? = null,
         val note: String? = null,
         /** Persisted BEFORE any automatic Pause call. Non-null means the
@@ -85,7 +87,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     val r = SeedingRuleEngine.resolve(
                         TransferFacts(environment, described.trackerUrls, described.isPrivate), rules, default)
                     if (r.source == SeedingResolution.Source.PENDING) continue
-                    Assignment(r.policy, r.source, r.ruleId, r.reasons)
+                    Assignment(r.policy, r.source, r.ruleId, r.reasons, r.conflicts)
                 }
                 if (!store.put(facts.infoHash, assignment)) continue
             }
