@@ -992,6 +992,38 @@ internal fun localSeedingPreview(context: Context, preview: io.github.gamesbyian
 }
 
 /**
+ * MF31 for this device: how the transfer's frozen policy meets the device-wide speed limits the
+ * engine actually applies. Read once, off the main thread, only while "Why this rule?" is open.
+ */
+@Composable
+private fun LocalDeviceCapExplanation(
+    hash: String, policy: io.github.gamesbyian.chunks.seeding.SeedingPolicy,
+    source: io.github.gamesbyian.chunks.seeding.SeedingResolution.Source?
+) {
+    var lines by remember(hash, policy) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(hash, policy) {
+        val applied = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LocalEngineHolder.current()?.rateLimits() }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null // The engine may be stopped; the rule above is still shown.
+        } ?: return@LaunchedEffect
+        val bandwidth = io.github.gamesbyian.chunks.rpc.NativeBandwidth(
+            io.github.gamesbyian.chunks.rpc.NativeBandwidth.Limit(applied.downloadBytesPerSecond > 0, applied.downloadBytesPerSecond.toLong()),
+            io.github.gamesbyian.chunks.rpc.NativeBandwidth.Limit(applied.uploadBytesPerSecond > 0, applied.uploadBytesPerSecond.toLong()),
+            null, null)
+        val explanation = io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
+            io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
+                source ?: io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null, emptyList()),
+            "This device", null, bandwidth)
+        lines = explanation.lines.filter { it.field == io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.Field.UPLOAD_CAP }
+            .map { it.text } + explanation.findings.map { "Note: " + it.text }
+    }
+    lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+/**
  * Read-only: the policy snapshot Smart Seeding froze for this device transfer,
  * and why. Nothing here changes the transfer.
  */
@@ -1019,6 +1051,7 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
             assignment.reasons.forEach { Text("• " + it, style = MaterialTheme.typography.bodySmall) }
             Text("Chosen when this transfer was added. Later rule edits do not change it.",
                 style = MaterialTheme.typography.bodySmall)
+            LocalDeviceCapExplanation(hash, policy, assignment.source)
         }
     }
 }
