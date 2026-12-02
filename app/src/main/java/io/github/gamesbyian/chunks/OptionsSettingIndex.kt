@@ -51,7 +51,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     CONNECTIONS("Clients & connections", "Manage device and remote client connections · opens Connections",
         "clients client connections connection server remote local account accounts login endpoint profile profiles password authentication"),
     REMOTE_CLIENT_SETTINGS("Remote client settings",
-        "Bandwidth, queue, seeding limits, network and download defaults of a verified remote client · opens Connections, then Manage",
+        "Bandwidth, queue, seeding limits, network and download defaults of a verified remote client · opens the connected client's settings, or Connections",
         "remote client server settings setting native bandwidth speed limit limits queue queueing active slots " +
             "seeding seed ratio time idle network dht pex lsd peer peers connections port forwarding upnp preallocate " +
             "reserve disk paused partial suffix transmission qbittorrent deluge rtorrent"),

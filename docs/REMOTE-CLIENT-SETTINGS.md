@@ -92,7 +92,7 @@ rTorrent's runtime throttles and peer limit revert to `rtorrent.rc` on restart. 
 
 **Accessibility (JVM tier, 2026-12-02).** `NativeClientSettingsAccessibilityTest` renders all six sections together at the narrowest supported phone width (320dp) with 200% type. Every action has a spoken label, a laid-out touch target of at least 48dp in both directions, and stays inside the screen, both in the overview and with a review open. Each section's status line is a polite live region. Shrinking one real button to 40dp fails the test. Physical TalkBack traversal on a device is separate and not claimed.
 
-**Placement.** Options search now finds these native settings through a Remote client settings entry, listed beside the device's own Speed limits and DHT entries. It matches bandwidth, queue, seeding, network and download words and client names, and opens Connections, then Manage. A direct deep link to one profile's settings and reciprocal per-setting placements remain open.
+**Placement.** Options search now finds these native settings through a Remote client settings entry, listed beside the device's own Speed limits and DHT entries. It matches bandwidth, queue, seeding, network and download words and client names, and opens the settings of the exact remote client that is connected and verified at that moment: Connections, that profile's Manage, with Client settings already open. This is navigation only. The section still reads its values only after it opens, and a request without a connected client shows the Connections roster unchanged. It names no other profile, so a different profile is never substituted. Choosing a saved, not-yet-connected profile directly from search and reciprocal per-setting placements remain open.
 
 ## Typed binding and safety
 

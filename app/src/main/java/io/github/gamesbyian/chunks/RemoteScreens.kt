@@ -183,7 +183,10 @@ internal fun ConnectionScreen(
     readOnlyConnectedProfileId: String? = null,
     onViewReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
     onRenameReadOnlyProfile: suspend (RememberedRemoteProtocolProfiles.Profile, String) -> Boolean = { _, _ -> false },
-    onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {}
+    onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
+    /** One-shot request from Options search: open the connected client's settings directly. */
+    openClientSettings: Boolean = false,
+    onClientSettingsOpened: () -> Unit = {}
 ) {
     // Submitting the form closes the keyboard, as forms conventionally do,
     // so the next screen's persistent footer is not waiting on an IME hide.
@@ -251,6 +254,21 @@ internal fun ConnectionScreen(
         }
     }
     LaunchedEffect(showNewConnectionForm, managedProfileId) { connectionList.scrollToItem(0) }
+    // Only a verified connected client has readable settings; otherwise the roster is shown as before.
+    // Navigation only: no read or write is sent until the settings section itself loads.
+    var settingsOpenFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(openClientSettings) {
+        if (!openClientSettings) return@LaunchedEffect
+        val target = readOnlyConnectedProfileId
+            ?: activeCardId.takeIf { connectedSessionName != null && connectedSessionVerified }
+        if (target != null) {
+            showNewConnectionForm = false
+            pendingForget = null
+            managedProfileId = target
+            settingsOpenFor = target
+        }
+        onClientSettingsOpened()
+    }
     // Reuse the exact existing verified Connect operation. No saved password or
     // endpoint is broadcast to an unverified profile, and no torrent mutation
     // occurs merely because the app opened. Consume before invoking the action
@@ -394,7 +412,8 @@ internal fun ConnectionScreen(
                         }
                     }
                     if (connectedSessionVerified && connectedSessionName != null && remoteForDefaultFolder != null) {
-                        RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder)
+                        RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder,
+                            initiallyOpen = settingsOpenFor == activeCardId)
                     }
                     OutlinedButton(onClick = { currentServerToolsOpen = !currentServerToolsOpen },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -556,7 +575,8 @@ internal fun ConnectionScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("View transfers")
                     }
-                    if (readOnlyConnectedProfileId == profile.id) ProtocolBandwidthSettingsEntry(profile)
+                    if (readOnlyConnectedProfileId == profile.id)
+                        ProtocolBandwidthSettingsEntry(profile, initiallyOpen = settingsOpenFor == profile.id)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
