@@ -99,6 +99,43 @@ class RealClientInteropTest {
         stage("$label=verified")
     }
 
+    /**
+     * Disposable loopback daemons only: change one client-wide field, verify it with every other
+     * field as reviewed, then restore the original observation exactly.
+     */
+    private suspend fun bandwidthEditJourney(client: TorrentClient) {
+        val editor = ClientBandwidthEditor(client)
+        val original = requireNotNull(client.nativeBandwidth())
+        val step = original.nativeStepBytes ?: 1024L
+        val requested = (original.upload.bytesPerSecond / step + 37) * step
+        val changed = editor.apply(original, BandwidthField.UPLOAD, BandwidthTarget.Limit(requested))
+        assertTrue("upload edit: $changed", changed is BandwidthEditOutcome.Verified)
+        var current = (changed as BandwidthEditOutcome.Verified).observed
+        assertEquals(NativeBandwidth.Limit(true, requested), current.upload.copy(unlimitedWireValue = null))
+        val stale = editor.apply(original, BandwidthField.DOWNLOAD, BandwidthTarget.Limit(step))
+        assertEquals(BandwidthEditOutcome.ChangedSinceReview(current), stale)
+        original.alternate?.let { alternate ->
+            val alt = (alternate.downloadBytesPerSecond / step + 11) * step
+            val edited = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD, BandwidthTarget.Limit(alt))
+            assertTrue("alternate edit: $edited", edited is BandwidthEditOutcome.Verified)
+            current = (edited as BandwidthEditOutcome.Verified).observed
+            val back = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD,
+                BandwidthTarget.Limit(alternate.downloadBytesPerSecond))
+            current = (back as? BandwidthEditOutcome.Verified)?.observed ?: error("alternate restore: $back")
+        }
+        // Restore the saved value first, then the original enabled state.
+        if (original.upload.bytesPerSecond > 0) {
+            val saved = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Limit(original.upload.bytesPerSecond))
+            current = (saved as? BandwidthEditOutcome.Verified)?.observed ?: error("upload restore: $saved")
+        }
+        if (!original.upload.enabled) {
+            val off = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Unlimited)
+            current = (off as? BandwidthEditOutcome.Verified)?.observed ?: error("unlimited restore: $off")
+        }
+        assertEquals(original, requireNotNull(client.nativeBandwidth()))
+        stage("bandwidth_edit=verified_one_field_writes_and_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -125,13 +162,27 @@ class RealClientInteropTest {
         val disposableLoopback = payloadRoot != null && URI(env("URL")).host == "127.0.0.1"
         if (disposableLoopback && kind == RemoteBackendKind.QBITTORRENT) {
             val bandwidth = requireNotNull(client.effectiveBandwidth())
-            assertEquals(null, client.nativeBandwidth())
             val expected = env("EFFECTIVE_BANDWIDTH")
             if (expected.isNotEmpty()) {
                 assertEquals(expected, listOf(bandwidth.alternateMode, bandwidth.downloadBytesPerSecond,
                     bandwidth.uploadBytesPerSecond).joinToString(","))
             }
             stage("effective_bandwidth=observed_from_corroborated_transfer_accessors")
+            // Configured rates come from app/preferences and must agree with the active mode.
+            val configured = requireNotNull(client.nativeBandwidth())
+            val alternate = requireNotNull(configured.alternate)
+            assertEquals(bandwidth.alternateMode, alternate.enabled)
+            assertEquals(1024L, configured.nativeStepBytes)
+            assertEquals(listOf(bandwidth.downloadBytesPerSecond, bandwidth.uploadBytesPerSecond),
+                if (bandwidth.alternateMode) listOf(alternate.downloadBytesPerSecond, alternate.uploadBytesPerSecond)
+                else listOf(configured.download.bytesPerSecond, configured.upload.bytesPerSecond))
+            val expectedConfigured = env("NATIVE_BANDWIDTH")
+            if (expectedConfigured.isNotEmpty()) {
+                assertEquals(expectedConfigured, listOf(configured.download.bytesPerSecond,
+                    configured.upload.bytesPerSecond, alternate.enabled, alternate.downloadBytesPerSecond,
+                    alternate.uploadBytesPerSecond).joinToString(","))
+            }
+            stage("native_bandwidth=observed_from_preferences_corroborated_by_active_mode")
         }
         if (disposableLoopback && kind == RemoteBackendKind.TRANSMISSION) {
             val bandwidth = requireNotNull((client as TransmissionClient).authenticatedNativeBandwidth())
@@ -157,6 +208,7 @@ class RealClientInteropTest {
             }
             stage("native_bandwidth=observed_from_global_throttles")
         }
+        if (disposableLoopback) bandwidthEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }

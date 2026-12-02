@@ -58,6 +58,60 @@ internal class QBittorrentClient(
         return EffectiveBandwidth(mode == 1L, download, upload)
     }
 
+    /**
+     * Configured normal and alternate rates exist only in `app/preferences`. That reply cannot be
+     * narrowed (a field argument still returns every preference) and it also carries stored
+     * proxy, mail and DynDNS passwords. Parse it with the exact unique-key reader, keep only the
+     * four allowlisted integer rates and never retain, log or quote the reply. The effective
+     * accessors bracket it and must agree with the active mode's configured pair, so the units
+     * (bytes/s, stored as whole KiB) and the mode are observed, not assumed. 0 is unlimited.
+     */
+    override suspend fun nativeBandwidth(): NativeBandwidth? = optionalRead {
+        val before = effectiveBandwidth() ?: return@optionalRead null
+        val configured = readConfiguredRates() ?: return@optionalRead null
+        if (effectiveBandwidth() != before) return@optionalRead null
+        val active = if (before.alternateMode) configured.alternateDownload to configured.alternateUpload
+            else configured.download to configured.upload
+        if (active != (before.downloadBytesPerSecond to before.uploadBytesPerSecond)) return@optionalRead null
+        NativeBandwidth(
+            NativeBandwidth.Limit(configured.download > 0, configured.download, unlimitedWireValue = 0),
+            NativeBandwidth.Limit(configured.upload > 0, configured.upload, unlimitedWireValue = 0),
+            NativeBandwidth.Alternate(before.alternateMode, configured.alternateDownload,
+                configured.alternateUpload, zeroIsUnlimited = true),
+            nativeStepBytes = 1024
+        )
+    }
+
+    /** One `app/setPreferences` write of exactly one allowlisted rate key, in bytes/s (0 = unlimited). */
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        val key = when (field) {
+            BandwidthField.DOWNLOAD -> "dl_limit"
+            BandwidthField.UPLOAD -> "up_limit"
+            BandwidthField.ALTERNATE_DOWNLOAD -> "alt_dl_limit"
+            BandwidthField.ALTERNATE_UPLOAD -> "alt_up_limit"
+        }
+        val bytes = when (target) {
+            BandwidthTarget.Unlimited -> 0L
+            is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
+                ?: throw ClientRefusedException("qBittorrent stores limits in whole KiB/s")
+        }
+        form("app/setPreferences", "json" to JSONObject().put(key, bytes).toString())
+    }
+
+    private class ConfiguredRates(
+        val download: Long, val upload: Long, val alternateDownload: Long, val alternateUpload: Long
+    )
+
+    private suspend fun readConfiguredRates(): ConfiguredRates? {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        fun rate(key: String): Long? = exactWireInteger(preferences.opt(key))
+            ?.takeIf { it in 0..Int.MAX_VALUE.toLong() && it % 1024 == 0L }
+        return ConfiguredRates(
+            rate("dl_limit") ?: return null, rate("up_limit") ?: return null,
+            rate("alt_dl_limit") ?: return null, rate("alt_up_limit") ?: return null)
+    }
+
     private suspend fun readBandwidthScalar(path: String): Long? {
         val value = request("GET", "transfer/$path", maxResponseBytes = 32).trim(' ', '\r', '\n', '\t')
         if (value.isEmpty() || value.any { it !in '0'..'9' }) return null
@@ -481,6 +535,9 @@ internal class QBittorrentClient(
     }
 
     internal companion object {
+        /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
+        const val PREFERENCES_MAX_BYTES = 262_144
+
         fun stateOf(state: String): ClientRunState = when (state) {
             "pausedDL", "pausedUP", "stoppedDL", "stoppedUP" -> ClientRunState.STOPPED
             "downloading", "stalledDL", "forcedDL", "allocating" -> ClientRunState.DOWNLOADING

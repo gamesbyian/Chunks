@@ -42,7 +42,6 @@ class QBittorrentReadOnlyRpcTest {
         val script = Scripted(loginOk(), ok("1"), ok("8192\n"), ok("0"), ok("1"), ok("8192"), ok("0"))
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
         assertEquals(EffectiveBandwidth(true, 8192, 0), adapter.effectiveBandwidth())
-        assertNull(adapter.nativeBandwidth())
         val expected = listOf("speedLimitsMode", "downloadLimit", "uploadLimit")
         val reads = script.calls.drop(1)
         assertEquals(expected + expected, reads.map { it.url.path.substringAfterLast('/') })
@@ -64,6 +63,56 @@ class QBittorrentReadOnlyRpcTest {
             val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
             assertNull(adapter.effectiveBandwidth())
             assertEquals(bodies.size + 1, script.calls.size)
+        }
+    }
+
+    private val secretPreferences = """{"proxy_password":"proxy-secret","mail_notification_password":"mail-secret",
+        "dyndns_password":"dyndns-secret","scheduler_enabled":false,"dl_limit":72704,"up_limit":44032,
+        "alt_dl_limit":19456,"alt_up_limit":0}"""
+
+    private fun effective(mode: String, download: String, upload: String) =
+        List(2) { listOf(ok(mode), ok(download), ok(upload)) }.flatten()
+
+    @Test fun configuredBandwidthKeepsOnlyRatesCorroboratedByTheActiveMode() = runBlocking {
+        for ((mode, download, upload) in listOf(Triple("0", "72704", "44032"), Triple("1", "19456", "0"))) {
+            val script = Scripted(loginOk(), *effective(mode, download, upload).toTypedArray(),
+                ok(secretPreferences), *effective(mode, download, upload).toTypedArray())
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            val configured = requireNotNull(adapter.nativeBandwidth())
+            assertEquals(NativeBandwidth(NativeBandwidth.Limit(true, 72704, 0), NativeBandwidth.Limit(true, 44032, 0),
+                NativeBandwidth.Alternate(mode == "1", 19456, 0, zeroIsUnlimited = true), 1024), configured)
+            // The parsed reply's other members, including stored passwords, are not retained.
+            assertFalse(configured.toString().contains("secret"))
+            val preferences = script.calls.single { it.url.path.endsWith("/app/preferences") }
+            assertEquals(QBittorrentClient.PREFERENCES_MAX_BYTES, preferences.maxResponseBytes)
+            assertTrue(preferences.method == "GET" && preferences.body == null && preferences.url.rawQuery == null)
+            assertEquals(14, script.calls.size)
+            assertTrue(script.calls.none { it.method != "GET" && !it.url.path.endsWith("/auth/login") })
+        }
+    }
+
+    @Test fun configuredBandwidthRefusesUncorroboratedAmbiguousAndMalformedPreferences() = runBlocking {
+        val normal = effective("0", "72704", "44032")
+        fun prefs(dl: String = "72704", up: String = "44032", altDl: String = "19456", altUp: String = "0") =
+            ok("""{"dl_limit":$dl,"up_limit":$up,"alt_dl_limit":$altDl,"alt_up_limit":$altUp}""")
+        val cases = listOf(
+            normal + prefs(dl = "73728") + normal,                      // active mode disagrees
+            normal + prefs() + effective("1", "19456", "0"),            // mode changed across the read
+            normal + prefs(dl = "72703") + normal,                      // not whole KiB
+            normal + prefs(altUp = "-1") + normal,                      // undocumented encoding
+            normal + prefs(altDl = "19456.0") + normal,                 // not an exact integer
+            normal + prefs(up = "\"44032\"") + normal,                 // wrong type
+            normal + ok("""{"dl_limit":72704,"dl_limit":72704,"up_limit":44032,"alt_dl_limit":19456,"alt_up_limit":0}""") + normal,
+            normal + ok("""{"dl_limit":72704,"up_limit":44032,"alt_dl_limit":19456}""") + normal,
+            normal + ok("""{"dl_limit":72704,"proxy_password":"proxy-secret"""") + normal,
+            normal + ok("[]") + normal,
+            normal + ok(" ".repeat(QBittorrentClient.PREFERENCES_MAX_BYTES + 1)) + normal,
+        )
+        for (replies in cases) {
+            val script = Scripted(loginOk(), *replies.toTypedArray())
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            assertNull(adapter.nativeBandwidth())
+            assertTrue(script.calls.none { it.method != "GET" && !it.url.path.endsWith("/auth/login") })
         }
     }
 

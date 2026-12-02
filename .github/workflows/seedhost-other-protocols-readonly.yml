@@ -113,8 +113,7 @@ jobs:
                   print(line[:180])
           requested = os.getenv("CHUNKS_PROTECTED_NATIVE_BANDWIDTH") == "true"
           backend = os.environ["CHUNKS_PROTOCOL_LIVE_BACKEND"]
-          scope = "effective" if backend == "QBITTORRENT" else "configured"
-          marker = f"CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend={backend} scope={scope}"
+          marker = f"CHUNKS_PROTOCOL_LIVE: native_bandwidth=observed backend={backend} scope=configured"
           sys.exit(0 if int(sys.argv[1]) == 0 and executed == 1 and failed == 0 and
                    (not requested or lines.count(marker) == 1) else 1)
           PY

@@ -23,6 +23,25 @@ internal class RTorrentClientAdapter(
     override val provesNoSharedPayloadBeforeDelete = true // RTorrentRemote refuses SHARED_FILES before ruTorrent erasedata
     override suspend fun nativeBandwidth() = remote.nativeBandwidth()
 
+    /** One global throttle write. A fault reply is a processed rejection; any other failure stays unknown. */
+    override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
+        val download = when (field) {
+            BandwidthField.DOWNLOAD -> true
+            BandwidthField.UPLOAD -> false
+            else -> throw ClientRefusedException("rTorrent has no alternative limits")
+        }
+        val kib = when (target) {
+            BandwidthTarget.Unlimited -> 0L
+            is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }?.div(1024L)
+                ?: throw ClientRefusedException("rTorrent limits are set in whole KiB/s")
+        }
+        try {
+            remote.setGlobalRateKiB(download, kib)
+        } catch (fault: RpcFault) {
+            throw ClientRefusedException("rTorrent refused the limit change")
+        }
+    }
+
     override suspend fun session(): ClientSessionInfo {
         val version = remote.version()
         val default = optionalRead { remote.defaultDirectory() }?.takeIf { it.startsWith("/") }
