@@ -429,6 +429,8 @@ internal fun ChunksApp(
     var section by rememberSaveable(saver = SectionRestoreSaver) {
         mutableStateOf(Section.COMBINED)
     }
+    // One-shot navigation request from Options search; carries no profile, credential or write authority.
+    var clientSettingsRequested by remember { mutableStateOf(false) }
     // Restored canonical Transfers cannot itself run an authenticated Connect.
     // Delegate exactly one eligible cold-start attempt to existing Connections,
     // preserving its identity/credential epoch, cancel and read-only contracts.
@@ -1472,6 +1474,7 @@ internal fun ChunksApp(
                 },
                 showFirstRunWelcome = savedProfiles.isEmpty() && server == null,
                 onConnections = { section = Section.SERVER },
+                onRemoteClientSettings = { clientSettingsRequested = true; section = Section.SERVER },
                 onOpenAdd = { selectLocalAddTarget() },
                 onShowLocalSnapshotReview = {
                     // Select Local for the recovery review WITHOUT routing
@@ -1982,6 +1985,8 @@ internal fun ChunksApp(
         } else if (server == null || section == Section.SERVER) {
             ConnectionScreen(
                 loginRequested = savedAddReconnect.awaitingAuthentication,
+                openClientSettings = clientSettingsRequested,
+                onClientSettingsOpened = { clientSettingsRequested = false },
                 connectedSessionName = server?.let {
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots

@@ -60,14 +60,14 @@ internal sealed interface BandwidthReading {
 
 @Composable
 internal fun RTorrentBandwidthSettingsEntry(
-    label: String, profileId: String?, remote: RTorrentRemote
+    label: String, profileId: String?, remote: RTorrentRemote, initiallyOpen: Boolean = false
 ) {
     val accountScope = remote.addAccountScope()
     val identity = EnvironmentSnapshots.serverIdOfAliasScope(accountScope) ?: return
     if ((profileId != null && profileId != identity.value) ||
         remote.readAuthenticationEvidence() != RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED) return
     val privacyScope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(accountScope) ?: return
-    var opened by remember(privacyScope, remote) { mutableStateOf(false) }
+    var opened by remember(privacyScope, remote) { mutableStateOf(initiallyOpen) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
         val adapter = remember(remote) { RTorrentClientAdapter(remote) }
@@ -85,7 +85,7 @@ internal fun RTorrentBandwidthSettingsEntry(
 }
 
 @Composable
-internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile) {
+internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile, initiallyOpen: Boolean = false) {
     val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(
         profile.backend, profile.id, profile.lastVerifiedAtMillis) ?: return
     val kind = when (profile.backend) {
@@ -94,7 +94,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         RemoteBackendKind.DELUGE -> "Deluge"
         RemoteBackendKind.RTORRENT -> return
     }
-    var opened by remember(profile) { mutableStateOf(false) }
+    var opened by remember(profile) { mutableStateOf(initiallyOpen) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) ProtocolTransferPrivacyGate(privacyScope, kind, onBack = { opened = false }, controlsInContent = true) {
         val client = remember(profile) {

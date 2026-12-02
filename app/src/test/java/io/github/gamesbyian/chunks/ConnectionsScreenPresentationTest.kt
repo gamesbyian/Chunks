@@ -42,7 +42,9 @@ class ConnectionsScreenPresentationTest {
         onAdd: () -> Unit = {},
         name: String = "",
         loading: Boolean = false,
-        remote: RTorrentRemote? = null
+        remote: RTorrentRemote? = null,
+        openClientSettings: Boolean = false,
+        onClientSettingsOpened: () -> Unit = {}
     ) {
         rule.setContent {
             ChunksTheme {
@@ -67,7 +69,9 @@ class ConnectionsScreenPresentationTest {
                     onInspectSnapshot = {},
                     onLocalEngine = {},
                     onEndpoint = {}, onUsername = {},
-                    onPassword = {}, onConnect = {}
+                    onPassword = {}, onConnect = {},
+                    openClientSettings = openClientSettings,
+                    onClientSettingsOpened = onClientSettingsOpened
                 )
             }
         }
@@ -192,5 +196,79 @@ class ConnectionsScreenPresentationTest {
         render(profiles = profiles)
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_ADD).performClick()
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_NAME).assertIsDisplayed()
+    }
+
+    /** A disposable rTorrent RPC fixture that counts client-wide bandwidth reads. */
+    private fun withBandwidthFixture(block: (RTorrentRemote, AtomicInteger) -> Unit) {
+        val reads = AtomicInteger()
+        val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        fixture.createContext("/RPC2") { exchange ->
+            exchange.use {
+                val request = exchange.requestBody.bufferedReader().use { it.readText() }
+                if (exchange.requestHeaders.getFirst("Authorization").isNullOrEmpty()) {
+                    exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"fixture\"")
+                    exchange.sendResponseHeaders(401, -1)
+                    return@createContext
+                }
+                val reply = when {
+                    "<methodName>system.client_version</methodName>" in request -> "<string>0.9.8</string>"
+                    "<methodName>system.multicall</methodName>" in request &&
+                        "throttle.global_down.max_rate" in request && "throttle.global_up.max_rate" in request -> {
+                        reads.incrementAndGet()
+                        "<array><data>" + listOf(72_704, 0).joinToString("") { limit ->
+                            "<value><array><data><value><i8>$limit</i8></value></data></array></value>"
+                        } + "</data></array>"
+                    }
+                    else -> {
+                        exchange.sendResponseHeaders(405, -1)
+                        return@createContext
+                    }
+                }
+                val xml = "<methodResponse><params><param><value>$reply</value></param></params></methodResponse>"
+                    .toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, xml.size.toLong())
+                exchange.responseBody.use { it.write(xml) }
+            }
+        }
+        fixture.start()
+        try {
+            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${fixture.address.port}/RPC2",
+                "fixture", "fixture-only"))
+            assertEquals("0.9.8", runBlocking { remote.version() })
+            block(remote, reads)
+        } finally {
+            fixture.stop(0)
+        }
+    }
+
+    @Test fun optionsSearchOpensTheConnectedClientsSettingsDirectlyAndOnlyOnce() {
+        withBandwidthFixture { remote, reads ->
+            var consumed = 0
+            render(connected = "Studio", remote = remote, openClientSettings = true,
+                onClientSettingsOpened = { consumed++ })
+            // No Manage or Client settings tap: the exact connected client's settings are already open.
+            rule.waitUntil(15_000) {
+                rule.onAllNodes(androidx.compose.ui.test.hasText("Download limit · 71.0 KiB/s"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText("Close client settings").assertExists()
+            assertEquals(1, reads.get())
+            assertEquals("the one-shot request is consumed", 1, consumed)
+        }
+    }
+
+    @Test fun optionsSearchWithoutAConnectedClientShowsTheRosterAndReadsNothing() {
+        var consumed = 0
+        val profile = RememberedRemoteProfileRoster.Profile(
+            id = RememberedRemoteProfileRoster.identityOf("https://example.test/RPC2", "one"),
+            label = "Studio",
+            credentials = RemoteCredentials("https://example.test/RPC2", "one", "example-only")
+        )
+        render(profiles = listOf(profile), openClientSettings = true, onClientSettingsOpened = { consumed++ })
+        rule.waitForIdle()
+        assertEquals(1, consumed)
+        rule.onNodeWithText("Manage").assertExists()
+        rule.onNodeWithText("Client settings").assertDoesNotExist()
+        rule.onNodeWithText("Close client settings").assertDoesNotExist()
     }
 }

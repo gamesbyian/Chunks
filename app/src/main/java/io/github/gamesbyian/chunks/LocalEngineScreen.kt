@@ -227,6 +227,8 @@ internal fun LocalEngineScreen(
     showFirstRunWelcome: Boolean = false,
     /** The central Connections route; no connection is attempted by navigating. */
     onConnections: (() -> Unit)? = null,
+    /** Opens the connected remote client's settings directly; Connections when none is connected. */
+    onRemoteClientSettings: (() -> Unit)? = null,
     /** Existing authenticated rTorrent destinations; null when no exact current account. */
     remoteEnvironmentLabel: String? = null,
     onRemotePlaces: (() -> Unit)? = null,
@@ -2849,7 +2851,8 @@ internal fun LocalEngineScreen(
                 when (shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
-                    LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections?.invoke()
+                    LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
+                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> (onRemoteClientSettings ?: onConnections)?.invoke()
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()

@@ -1,0 +1,86 @@
+package io.github.gamesbyian.chunks.rpc
+
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import java.io.File
+import java.net.URI
+import java.security.SecureRandom
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+// Client-wide settings edit journeys shared by real-daemon interop tests; disposable daemons only.
+
+/**
+ * Disposable loopback daemons only: change one client-wide field, verify it with every other
+ * field as reviewed, then restore the original observation exactly.
+ */
+internal suspend fun bandwidthEditJourney(client: TorrentClient, stage: (String) -> Unit) {
+    val editor = ClientBandwidthEditor(client)
+    val original = requireNotNull(client.nativeBandwidth())
+    val step = original.nativeStepBytes ?: 1024L
+    val requested = (original.upload.bytesPerSecond / step + 37) * step
+    val changed = editor.apply(original, BandwidthField.UPLOAD, BandwidthTarget.Limit(requested))
+    assertTrue("upload edit: $changed", changed is BandwidthEditOutcome.Verified)
+    var current = (changed as BandwidthEditOutcome.Verified).observed
+    assertEquals(NativeBandwidth.Limit(true, requested), current.upload.copy(unlimitedWireValue = null))
+    val stale = editor.apply(original, BandwidthField.DOWNLOAD, BandwidthTarget.Limit(step))
+    assertEquals(BandwidthEditOutcome.ChangedSinceReview(current), stale)
+    original.alternate?.let { alternate ->
+        val alt = (alternate.downloadBytesPerSecond / step + 11) * step
+        val edited = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD, BandwidthTarget.Limit(alt))
+        assertTrue("alternate edit: $edited", edited is BandwidthEditOutcome.Verified)
+        current = (edited as BandwidthEditOutcome.Verified).observed
+        val back = editor.apply(current, BandwidthField.ALTERNATE_DOWNLOAD,
+            BandwidthTarget.Limit(alternate.downloadBytesPerSecond))
+        current = (back as? BandwidthEditOutcome.Verified)?.observed ?: error("alternate restore: $back")
+    }
+    // Restore the saved value first, then the original enabled state.
+    if (original.upload.bytesPerSecond > 0) {
+        val saved = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Limit(original.upload.bytesPerSecond))
+        current = (saved as? BandwidthEditOutcome.Verified)?.observed ?: error("upload restore: $saved")
+    }
+    if (!original.upload.enabled) {
+        val off = editor.apply(current, BandwidthField.UPLOAD, BandwidthTarget.Unlimited)
+        current = (off as? BandwidthEditOutcome.Verified)?.observed ?: error("unlimited restore: $off")
+    }
+    assertEquals(original, requireNotNull(client.nativeBandwidth()))
+    stage("bandwidth_edit=verified_one_field_writes_and_exact_restore")
+}
+
+/** Disposable loopback daemons only: flip each network switch and peer limit once, then restore exactly. */
+internal suspend fun networkEditJourney(client: TorrentClient, stage: (String) -> Unit) {
+    val reviewed: NativeNetwork = requireNotNull(client.nativeNetwork())
+    val original = reviewed
+    val editor = ClientNetworkEditor(client)
+    suspend fun set(current: NativeNetwork, field: NetworkField, target: NetworkTarget): NativeNetwork =
+        when (val outcome = editor.apply(current, field, target)) {
+            is SettingEditOutcome.Verified -> outcome.observed
+            else -> error("$field $target: $outcome")
+        }
+    var current = reviewed
+    for (field in NetworkField.entries) {
+        ClientNetworkEditor.switchOf(current, field)?.let { on ->
+            current = set(current, field, NetworkTarget.Switch(!on))
+            current = set(current, field, NetworkTarget.Switch(on))
+        }
+        ClientNetworkEditor.limitOf(current, field)?.let { limit ->
+            current = set(current, field, NetworkTarget.Count(limit.count.coerceAtLeast(1) + 11))
+            if (current.unlimitedPeersExpressible && limit.limited) current = set(current, field, NetworkTarget.Unlimited)
+            current = set(current, field, if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)
+        }
+    }
+    val stale = editor.apply(reviewed.copy(pex = !requireNotNull(reviewed.pex)), NetworkField.PEX, NetworkTarget.Switch(true))
+    assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
+    assertEquals(reviewed, requireNotNull(client.nativeNetwork()))
+    stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
+}
