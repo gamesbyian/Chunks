@@ -1,9 +1,11 @@
 """Offline negative controls for CI-only SHA-512 Robolectric SDK prefetch."""
+from contextlib import redirect_stdout
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.error import HTTPError
 import zipfile
 
 from tools.prefetch_robolectric_sdk import (
@@ -97,6 +99,21 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(2, sum(url.endswith(BASENAME + ".jar") for url in opener.requests))
         self.assertEqual(values[BASENAME + ".jar"],
                          (self.folder / (BASENAME + ".jar")).read_bytes())
+
+    def test_diagnostics_preserve_the_first_failure_without_endpoint_or_response_data(self):
+        private = "private-fixture-marker"
+        opener = BytesOpener(fixtures(), mutate={
+            BASENAME + ".jar.sha512": [HTTPError(f"https://private.invalid/{private}", 429, private, {}, None)],
+            BASENAME + ".jar": [HTTPError(f"https://private.invalid/{private}", 503, private, {}, None)],
+        })
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(3, self.run_prefetch(opener=opener)["attempts"])
+        self.assertEqual([
+            "CHUNKS_ROBOLECTRIC_DOWNLOAD: artifact=jar attempt=1 phase=checksum endpoint=origin kind=http-429",
+            "CHUNKS_ROBOLECTRIC_DOWNLOAD: artifact=jar attempt=2 phase=payload endpoint=origin kind=http-503",
+        ], output.getvalue().splitlines())
+        self.assertNotIn(private, output.getvalue())
 
     def test_corrupted_maven_pom_retries_and_is_never_committed(self):
         bad = b'<project><unexpected>wrong</unexpected></project>'

@@ -12,8 +12,11 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 import zipfile
@@ -61,6 +64,25 @@ def read_limited(url: str, destination: Path, *, limit: int, opener=urlopen) -> 
         raise PrefetchFailure("empty-artifact")
 
 
+def download_failure_kind(error: Exception) -> str:
+    """An allowlisted classification with no URL, response, or local pathname."""
+    if isinstance(error, HTTPError) and type(error.code) is int and 100 <= error.code <= 599:
+        return f"http-{error.code}"
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, TimeoutError):
+        return "timeout"
+    if isinstance(cause, socket.gaierror):
+        return "dns"
+    if isinstance(cause, ssl.SSLError):
+        return "tls"
+    if isinstance(error, PrefetchFailure) and error.args and error.args[0] in (
+        "insecure-url", "oversized-artifact", "empty-artifact",
+        "invalid-maven-checksum", "maven-sha512-mismatch",
+    ):
+        return error.args[0]
+    return "encoding" if isinstance(error, UnicodeError) else "unclassified-io-or-data"
+
+
 def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
                       attempts: int = MAX_ATTEMPTS, opener=urlopen,
                       pause=time.sleep, payload_base: str | None = None) -> tuple[Path, Path, int]:
@@ -68,14 +90,20 @@ def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
         raise PrefetchFailure("unexpected-artifact-name")
     payload = scratch / filename
     checksum = scratch / (filename + ".sha512")
+    artifact = payload.suffix[1:]
     for attempt in range(1, attempts + 1):
+        phase, endpoint = "checksum", "origin"
         try:
             read_limited(f"{base}/{filename}.sha512", checksum,
                          limit=CHECKSUM_LIMIT, opener=opener)
             expected = checksum.read_text(encoding="ascii").strip().lower()
             if not re.fullmatch(r"[0-9a-f]{128}", expected):
                 raise PrefetchFailure("invalid-maven-checksum")
+            phase = "payload"
+            if payload_base:
+                endpoint = "mirror"
             read_limited(f"{payload_base or base}/{filename}", payload, limit=limit, opener=opener)
+            phase = "verify-payload"
             actual = hashlib.sha512()
             with payload.open("rb") as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -83,7 +111,10 @@ def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
             if actual.hexdigest() != expected:
                 raise PrefetchFailure("maven-sha512-mismatch")
             return payload, checksum, attempt
-        except (OSError, UnicodeError, PrefetchFailure, ValueError):
+        except (OSError, PrefetchFailure, ValueError) as error:
+            kind = download_failure_kind(error)
+            print(f"CHUNKS_ROBOLECTRIC_DOWNLOAD: artifact={artifact} attempt={attempt} "
+                  f"phase={phase} endpoint={endpoint} kind={kind}", flush=True)
             payload.unlink(missing_ok=True)
             checksum.unlink(missing_ok=True)
             if attempt == attempts:

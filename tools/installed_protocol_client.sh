@@ -128,6 +128,10 @@ run_one() {
       echo "::error::Missing installed $kind exact-client Smart Routing and no-write witness"
       return 1
     fi
+    if ! grep -Fxq "INSTRUMENTATION_STATUS: chunks_stage=native-bandwidth-confirmed-${kind,,}" "$stages"; then
+      echo "::error::Missing installed $kind native bandwidth witness"
+      return 1
+    fi
   fi
   if [ "$mode" = fault ]; then
     for fault in drop timeout; do

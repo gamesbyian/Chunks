@@ -65,6 +65,7 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticRunner { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Values { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Approval { public *; }
 -keep class io.github.gamesbyian.chunks.LocalRarAndroidWorker { public *; }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction { public *; }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Outcome** { public *; }

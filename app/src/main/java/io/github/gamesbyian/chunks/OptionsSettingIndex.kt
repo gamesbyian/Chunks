@@ -76,6 +76,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "snapshot restore backup import compare recover"),
     CREATE_TORRENT("Create a torrent", "Make a .torrent from files on this device · opens Create",
         "create make new torrent metainfo share publish"),
+    AUTOMATIC_ARCHIVES("Automatic archive extraction", "On this device · in Downloads & storage",
+        "auto archives extract extraction unpack rar early completed before finishes torrent"),
     ZIP_REVIEW("Review ZIP archives", "Inspect and extract downloaded ZIP files · opens ZIP review",
         "zip archive archives extract unzip unpack compressed"),
     EXPORTS("Snapshots and exports", "Inventory snapshot, health export and magnet links · in Advanced tools",

@@ -2836,49 +2836,46 @@ internal fun LocalEngineScreen(
                 Text("No matching option. Clear search to see all settings and tools.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            results.forEach { shortcut ->
-                OutlinedButton(onClick = {
-                    val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS,
-                        LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
-                        LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
-                        LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SERVER_PLACES,
-                        LocalOptionsShortcut.SERVER_ORGANIZE, LocalOptionsShortcut.SERVER_NAMES,
-                        LocalOptionsShortcut.SERVER_BACKUP)
-                    if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
-                            LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW))
-                        optionsNavigation.openCategory(shortcut.category)
-                    when (shortcut) {
-                        LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
-                        LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
-                        LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
-                        LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
-                        LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
-                        LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
-                        LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
-                        LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
-                        LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
-                        LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
-                        LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
-                            androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
-                        }
-                        LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
-                            // These controls still live with the existing Add workflow.
-                            // Navigating cannot authorize or submit a transfer.
-                            if (onOpenAdd != null) onOpenAdd.invoke()
-                            else { addExpanded = true; addNavigationRevision++ }
-                        }
-                        LocalOptionsShortcut.SPEED_LIMITS -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
-                        LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
-                        LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
-                        LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
-                        LocalOptionsShortcut.COLLECTION_NAMES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.namesRequester.bringIntoView() }
-                        LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
+            LocalOptionsShortcutResults(results) { shortcut ->
+                val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS,
+                    LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
+                    LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
+                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SERVER_PLACES,
+                    LocalOptionsShortcut.SERVER_ORGANIZE, LocalOptionsShortcut.SERVER_NAMES,
+                    LocalOptionsShortcut.SERVER_BACKUP)
+                if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
+                        LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW))
+                    optionsNavigation.openCategory(shortcut.category)
+                when (shortcut) {
+                    LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
+                    LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
+                    LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
+                    LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
+                    LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
+                    LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
+                    LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
+                    LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
+                    LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
+                    LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
+                    LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(shortcut.title, fontWeight = FontWeight.Bold)
-                        Text(shortcut.where, style = MaterialTheme.typography.bodySmall)
+                    LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
+                        // These controls still live with the existing Add workflow.
+                        // Navigating cannot authorize or submit a transfer.
+                        if (onOpenAdd != null) onOpenAdd.invoke()
+                        else { addExpanded = true; addNavigationRevision++ }
                     }
+                    LocalOptionsShortcut.SPEED_LIMITS -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
+                    LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
+                    LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
+                    LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
+                    LocalOptionsShortcut.COLLECTION_NAMES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.namesRequester.bringIntoView() }
+                    LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.archiveRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
             }
         }
@@ -2894,7 +2891,8 @@ internal fun LocalEngineScreen(
                     .clearAndSetSemantics { })
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-        if (optionsCategory == OptionsCategory.DOWNLOADS) LocalArchiveOptions()
+        if (optionsCategory == OptionsCategory.DOWNLOADS)
+            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester))
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
@@ -3595,6 +3593,7 @@ private class LocalScrollTargets {
     val exportsRequester = BringIntoViewRequester()
     val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
+    val archiveRequester = BringIntoViewRequester()
 }
 
 private class LocalToolReturnTargets {

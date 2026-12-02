@@ -55,6 +55,7 @@ grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserv
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"
 grep -F 'automatic=both_modes_verified off_combinations_refused=true' <<<"$markers"
 grep -F 'automatic_options=defaults_and_persistence_verified' <<<"$markers"
+grep -F 'archive_reenabled_does_not_revive_decoder=true' <<<"$markers"
 grep -F 'archive_cold_phase=retained_exact_fixture' <<<"$markers"
 grep -F 'archive_cold_phase=pending_before_publication' <<<"$markers"
 adb shell am force-stop "$pkg"

@@ -57,6 +57,14 @@ class LocalOptionsSearchTest {
             rule.onAllNodesWithText("Download and upload limits for this device · in Options").fetchSemanticsNodes().size)
     }
 
+    @Test fun earlyExtractionSearchOpensTheExistingLocalArchiveSettings() {
+        search("early extraction")
+        rule.onNodeWithText("Automatic archive extraction").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Archive extraction on this device").assertIsDisplayed()
+        rule.onNodeWithText("Automatic archive extraction").assertDoesNotExist()
+    }
+
     @Test fun collectionNamesResultScrollsFarDownToTheExistingPanel() {
         search("collection")
         val text = "Create empty collection"

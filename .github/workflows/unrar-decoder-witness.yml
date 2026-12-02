@@ -8,6 +8,7 @@ on:
       - "tools/rar_unrar_fd_witness.*"
       - "tools/rar_unrar_corpus.py"
       - "tools/patch_unrar_fd_source.py"
+      - "tools/build_rar_worker_overlay.sh"
       - "tests/test_rar_unrar_witness.py"
       - "tools/verify_native_dependency_notices.py"
       - "experiments/unrar-app-probe/**"
@@ -16,6 +17,8 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/external/IsolatedArchiveDecoderTestService.java"
       - "app/src/androidTest/assets/rar-volume-review/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/LocalRarAndroidWorker.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveAutomaticRunner.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveAutomaticSettings.kt"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -209,16 +212,8 @@ jobs:
               -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$output"
             "$bin/llvm-readelf" -h -d "$output" | tee -a unrar-android-receipt.txt
             sha256sum "$output" | tee -a unrar-android-receipt.txt
-            worker="$RUNNER_TEMP/chunks-rar-worker/lib/$abi/libchunks_rar_worker.so"
-            mkdir -p "$(dirname "$worker")"
-            "$cxx" -std=c++11 -D_UNIX -DCHUNKS_UNRAR_JNI -DCHUNKS_APP_RAR_WORKER \
-              -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -shared -I "$source" \
-              tools/rar_unrar_fd_witness.cpp "$source/libunrar.a" -pthread -static-libstdc++ \
-              -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$worker"
-            "$bin/llvm-readelf" -h -d "$worker" | tee -a unrar-android-receipt.txt
-            test "$("$bin/llvm-nm" -D --defined-only "$worker" | awk '/Java_/ { print $NF }')" = \
-              Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage
-            sha256sum "$worker" | tee -a unrar-android-receipt.txt
+            bash tools/build_rar_worker_overlay.sh link "$ANDROID_HOME/ndk/$NDK_VERSION" \
+              "$source" "$RUNNER_TEMP/chunks-rar-worker" "$abi" | tee -a unrar-android-receipt.txt
           done
       - name: Assemble disposable JNI probe APK (not Chunks)
         run: |

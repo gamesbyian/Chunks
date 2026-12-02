@@ -211,6 +211,7 @@ internal object OwnedMediaStoreDocumentPublication {
             // The journal is forensic evidence only, not provider write authority.
             // Do not ever delete an uncertain row on an exception.
             // Do not treat an arbitrary returned content URI as an exclusive row.
+            if (cancelled()) throw IOException("Export cancelled before sending the create request")
             val returned = resolver.insert(root, values)
                 ?: throw IOException("MediaStore refused fresh Downloads creation")
             val id = try { ContentUris.parseId(returned) }
@@ -256,6 +257,7 @@ internal object OwnedMediaStoreDocumentPublication {
             val published = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
+            if (cancelled()) throw IOException("Export cancelled before sending the publication request")
             if (resolver.update(returned, published, null, null) != 1)
                 throw IOException("MediaStore publication was not acknowledged exactly once")
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 0,
