@@ -97,6 +97,48 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
+    override suspend fun nativeNetwork(): NativeNetwork? {
+        val fields = JSONArray(listOf("peer-port", "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",
+            "port-forwarding-enabled", "peer-limit-global", "peer-limit-per-torrent"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        fun flag(key: String) = args.opt(key) as? Boolean
+        fun peers(key: String) = exactWireInteger(args.opt(key))?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+            ?.let { NativeNetwork.Limit(true, it) }
+        return NativeNetwork(
+            exactWireInteger(args.opt("peer-port"))?.takeIf { it in 0..65_535 },
+            when (args.opt("encryption")) {
+                "required" -> NativeNetwork.Encryption.REQUIRED
+                "preferred" -> NativeNetwork.Encryption.PREFERRED
+                "tolerated" -> NativeNetwork.Encryption.ALLOWED
+                else -> NativeNetwork.Encryption.UNKNOWN
+            },
+            flag("dht-enabled") ?: return null, flag("pex-enabled") ?: return null,
+            flag("lpd-enabled") ?: return null, flag("port-forwarding-enabled") ?: return null,
+            peers("peer-limit-global") ?: return null, peers("peer-limit-per-torrent") ?: return null,
+            unlimitedPeersExpressible = false)
+    }
+
+    /** One `session-set` of exactly one network key. */
+    override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+        val key = when (field) {
+            NetworkField.DHT -> "dht-enabled"
+            NetworkField.PEX -> "pex-enabled"
+            NetworkField.LSD -> "lpd-enabled"
+            NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
+            NetworkField.PEERS_GLOBAL -> "peer-limit-global"
+            NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
+        }
+        val args = JSONObject()
+        when (target) {
+            is NetworkTarget.Switch -> args.put(key, target.on)
+            is NetworkTarget.Count -> args.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                ?: throw ClientRefusedException("Invalid Transmission peer limit"))
+            NetworkTarget.Unlimited -> throw ClientRefusedException("Transmission needs a peer limit")
+        }
+        call("session-set", args, mutating = true)
+    }
+
     /** Ratio and idle limits, each with its own switch; Transmission stops a transfer at a limit. */
     override suspend fun nativeSeedingLimits(): NativeSeedingLimits? {
         val fields = JSONArray(listOf("seedRatioLimit", "seedRatioLimited", "idle-seeding-limit", "idle-seeding-limit-enabled"))

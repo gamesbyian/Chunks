@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
 import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
+import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
@@ -67,9 +68,14 @@ internal fun RTorrentBandwidthSettingsEntry(
     var opened by remember(privacyScope, remote) { mutableStateOf(false) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
-        val editor = remember(remote) { ClientBandwidthEditor(RTorrentClientAdapter(remote)) }
-        NativeBandwidthSettings(label, "rTorrent", identity, editor) {
-            remote.nativeBandwidth()?.let(BandwidthReading::Configured)
+        val adapter = remember(remote) { RTorrentClientAdapter(remote) }
+        val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
+        val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            NativeBandwidthSettings(label, "rTorrent", identity, editor) {
+                remote.nativeBandwidth()?.let(BandwidthReading::Configured)
+            }
+            NativeNetworkSettings(label, "rTorrent", networkEditor) { remote.nativeNetwork() }
         }
     }
 }
@@ -93,6 +99,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         val editor = remember(client) { ClientBandwidthEditor(client) }
         val queueEditor = remember(client) { ClientQueueEditor(client) }
         val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
+        val networkEditor = remember(client) { ClientNetworkEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
             if (profile.backend == RemoteBackendKind.TRANSMISSION) {
@@ -107,6 +114,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         }
         NativeQueueSettings(profile.label, kind, queueEditor) { client.nativeQueue() }
         NativeSeedingLimitSettings(profile.label, kind, seedingEditor) { client.nativeSeedingLimits() }
+        NativeNetworkSettings(profile.label, kind, networkEditor) { client.nativeNetwork() }
         }
     }
 }

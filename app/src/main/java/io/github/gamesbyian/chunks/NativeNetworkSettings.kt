@@ -1,0 +1,201 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
+import io.github.gamesbyian.chunks.rpc.NativeNetwork
+import io.github.gamesbyian.chunks.rpc.NetworkField
+import io.github.gamesbyian.chunks.rpc.NetworkTarget
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The client's network and peer settings; switches and peer limits change one reviewed field at a time. */
+@Composable
+internal fun NativeNetworkSettings(label: String, kind: String, editor: ClientNetworkEditor, load: suspend () -> NativeNetwork?) {
+    var refresh by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var network by remember { mutableStateOf<NativeNetwork?>(null) }
+    var editing by remember { mutableStateOf<NetworkField?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(refresh) {
+        loading = true
+        network = null
+        try {
+            network = withTimeoutOrNull(45_000) { load() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            network = null // The reply may contain private account information.
+        } finally {
+            loading = false
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("$kind · Network & peers", style = MaterialTheme.typography.titleMedium)
+        Text(when {
+            applying -> "Changing this client's network setting…"
+            loading -> "Reading this client's network settings…"
+            network != null -> "Network settings confirmed by this client."
+            else -> "Could not confirm network settings for this client."
+        }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        val current = network
+        current?.let { networkLines(it).forEach { line -> Text(line) } }
+        result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        val field = editing
+        if (current != null && !loading && !applying) {
+            if (field == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NetworkField.entries.filter { ClientNetworkEditor.present(current, it) }.forEach { candidate ->
+                        OutlinedButton(onClick = { result = null; editing = candidate },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${networkFieldName(candidate)}") }
+                    }
+                }
+            } else {
+                NetworkEditReview(label, current, field, onCancel = { editing = null }) { target ->
+                    applying = true
+                    scope.launch {
+                        val outcome = try {
+                            editor.apply(current, field, target)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                        }
+                        result = networkOutcomeText(networkFieldName(field), outcome)
+                        editing = null
+                        applying = false
+                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                    }
+                }
+            }
+        }
+        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh network settings") }
+    }
+}
+
+@Composable
+private fun NetworkEditReview(
+    label: String, reviewed: NativeNetwork, field: NetworkField,
+    onCancel: () -> Unit, onApply: (NetworkTarget) -> Unit
+) {
+    var draft by remember(field) { mutableStateOf("") }
+    var target by remember(field) { mutableStateOf<NetworkTarget?>(null) }
+    val chosen = target
+    val switch = ClientNetworkEditor.switchOf(reviewed, field)
+    if (chosen == null) {
+        if (switch != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { target = NetworkTarget.Switch(!switch) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (switch) "Review turning off" else "Review turning on")
+                }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        } else {
+            val count = draft.toLongOrNull()
+            val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
+            OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
+                label = { Text("New ${networkFieldName(field)} (peers)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+                if (reviewed.unlimitedPeersExpressible) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        }
+    } else {
+        val value = when (chosen) {
+            is NetworkTarget.Switch -> if (chosen.on) "on" else "off"
+            NetworkTarget.Unlimited -> "unlimited"
+            is NetworkTarget.Count -> "${chosen.count} peers"
+        }
+        val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
+            field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
+            " The client will find and announce to more peers; clients still keep this off for private torrents." else ""
+        Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
+            "transfer on it, not only those added with Chunks.$discovery")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+}
+
+internal fun networkLines(network: NativeNetwork): List<String> = buildList {
+    network.listenPort?.let { add("Listening port · $it (read-only here)") }
+    network.encryption?.let {
+        add("Encryption · " + when (it) {
+            NativeNetwork.Encryption.REQUIRED -> "required"
+            NativeNetwork.Encryption.PREFERRED -> "preferred"
+            NativeNetwork.Encryption.ALLOWED -> "allowed"
+            NativeNetwork.Encryption.DISABLED -> "off"
+            NativeNetwork.Encryption.UNKNOWN -> "not recognised"
+        } + " (read-only here)")
+    }
+    for (field in NetworkField.entries) {
+        ClientNetworkEditor.switchOf(network, field)?.let { add("${networkFieldTitle(field)} · ${if (it) "on" else "off"}") }
+        ClientNetworkEditor.limitOf(network, field)?.let {
+            add("${networkFieldTitle(field)} · ${if (it.limited) it.count.toString() else "unlimited"}")
+        }
+    }
+}
+
+private fun networkFieldTitle(field: NetworkField) = when (field) {
+    NetworkField.DHT -> "DHT"
+    NetworkField.PEX -> "Peer exchange"
+    NetworkField.LSD -> "Local peer discovery"
+    NetworkField.PORT_FORWARDING -> "Automatic port forwarding"
+    NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
+    NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
+}
+
+private fun networkFieldName(field: NetworkField) = when (field) {
+    NetworkField.DHT -> "DHT"
+    NetworkField.PEX -> "peer exchange"
+    NetworkField.LSD -> "local peer discovery"
+    NetworkField.PORT_FORWARDING -> "automatic port forwarding"
+    NetworkField.PEERS_GLOBAL -> "overall peer limit"
+    NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
+}
+
+private fun networkOutcomeText(name: String, outcome: SettingEditOutcome<NativeNetwork>): String = when (outcome) {
+    is SettingEditOutcome.Verified -> "Changed: the client now reports the new $name setting."
+    is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that $name setting."
+    is SettingEditOutcome.ChangedSinceReview ->
+        "No change sent: the client's network settings changed since you reviewed them. Check the current values."
+    is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+    is SettingEditOutcome.Pending ->
+        "The client accepted the request but does not yet report exactly the new $name setting. Check before trying again."
+    is SettingEditOutcome.Uncertain ->
+        "Not confirmed: the client may have changed the $name setting. Check the current values before trying again."
+}

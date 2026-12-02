@@ -209,6 +209,29 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             listOf("", kib))
     }
 
+    /** Peer exchange, per-transfer peer limit and the listening port (read-only), from one multicall. */
+    internal suspend fun nativeNetwork(): NativeNetwork? {
+        val reply = call("system.multicall", listOf(NETWORK_GETTERS)) as? List<*> ?: return null
+        if (reply.size != NETWORK_GETTERS.size) return null
+        fun single(row: Any?) = (row as? List<*>)?.singleOrNull()
+        val pex = when (single(reply[0]) as? Long) { 0L -> false; 1L -> true; else -> return null }
+        val peers = (single(reply[1]) as? Long)?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return null
+        val port = (single(reply[2]) as? String)?.split('-')?.takeIf { it.size == 2 && it[0] == it[1] }
+            ?.get(0)?.toLongOrNull()?.takeIf { it in 0..65_535 }
+        return NativeNetwork(port, null, null, pex, null, null, null, NativeNetwork.Limit(true, peers),
+            unlimitedPeersExpressible = false)
+    }
+
+    /** ONE write of peer exchange or the per-transfer peer limit; never replayed. */
+    internal suspend fun setNetworkValue(pex: Boolean?, peersPerTorrent: Long?) {
+        when {
+            pex != null && peersPerTorrent == null -> call("protocol.pex.set", listOf("", if (pex) 1L else 0L))
+            pex == null && peersPerTorrent != null && peersPerTorrent in 1..Int.MAX_VALUE.toLong() ->
+                call("throttle.max_peers.normal.set", listOf("", peersPerTorrent))
+            else -> throw IllegalArgumentException("Exactly one rTorrent network value")
+        }
+    }
+
     internal suspend fun nativeBandwidth(): NativeBandwidth? {
         val reply = call("system.multicall", listOf(BANDWIDTH_GETTERS)) as? List<*> ?: return null
         if (reply.size != BANDWIDTH_GETTERS.size) return null
@@ -2595,6 +2618,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private companion object {
         private val BANDWIDTH_GETTERS = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
+        private val NETWORK_GETTERS = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
+            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
         // A future setter, or a setter smuggled inside a multicall, must never
         // inherit the read-only HTTP 401 challenge/replay path.
@@ -2635,7 +2661,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
-                if (nested == BANDWIDTH_GETTERS) return true
+                if (nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&
