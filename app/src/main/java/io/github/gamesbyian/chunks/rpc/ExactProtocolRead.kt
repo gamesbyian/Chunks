@@ -46,6 +46,15 @@ internal fun exactWireInteger(value: Any?): Long? = when (value) {
 internal fun JSONObject.exactFilePath(field: String): String =
     (opt(field) as? String)?.takeIf { it.isNotEmpty() } ?: throw IOException("Invalid client file path")
 
+/** An exact, finite, non-negative-or-minus-one wire decimal (a ratio), keeping integral spellings integral. */
+internal fun exactWireDecimal(value: Any?): java.math.BigDecimal? = when (value) {
+    is Int -> java.math.BigDecimal.valueOf(value.toLong())
+    is Long -> java.math.BigDecimal.valueOf(value)
+    is Double -> value.takeIf { it.isFinite() }?.let { java.math.BigDecimal.valueOf(it) }
+    is java.math.BigDecimal -> value
+    else -> null
+}
+
 internal fun exactProgressFraction(value: Any?): Double? =
     (value as? Number)?.toDouble()?.takeIf { it in 0.0..1.0 }
 

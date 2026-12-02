@@ -136,6 +136,84 @@ class RealClientInteropTest {
         stage("bandwidth_edit=verified_one_field_writes_and_exact_restore")
     }
 
+    /**
+     * Disposable loopback daemons only: change each client-wide queue limit once, check a stale
+     * review is refused, then restore the original observation exactly. rTorrent has no queue.
+     */
+    private suspend fun queueEditJourney(client: TorrentClient) {
+        val original = client.nativeQueue()
+        if (kind == RemoteBackendKind.RTORRENT) {
+            assertEquals(null, original)
+            return
+        }
+        requireNotNull(original)
+        val editor = ClientQueueEditor(client)
+        suspend fun set(current: NativeQueue, field: QueueField, target: QueueTarget): NativeQueue {
+            val outcome = editor.apply(current, field, target)
+            return when (outcome) {
+                is SettingEditOutcome.Verified -> outcome.observed
+                is SettingEditOutcome.Unchanged -> outcome.observed // already so: nothing was sent
+                else -> error("$field $target: $outcome")
+            }
+        }
+        var current = set(original, QueueField.DOWNLOADS, QueueTarget.Slots(original.downloads.slots.coerceAtLeast(1) + 2))
+        assertEquals(SettingEditOutcome.ChangedSinceReview(current),
+            editor.apply(original, QueueField.SEEDS, QueueTarget.Unlimited))
+        current = set(current, QueueField.SEEDS, QueueTarget.Unlimited)
+        if (original.total != null) current = set(current, QueueField.TOTAL, QueueTarget.Slots(original.total.slots.coerceAtLeast(0) + 4))
+        // Restore each field: the saved value first, then its original limited state.
+        for (field in QueueField.entries) {
+            val before = ClientQueueEditor.limitOf(original, field) ?: continue
+            if (before.slots >= 1 || (before.slots == 0L && before.limited))
+                current = set(current, field, QueueTarget.Slots(before.slots))
+            if (!before.limited) current = set(current, field, QueueTarget.Unlimited)
+        }
+        assertEquals(original, requireNotNull(client.nativeQueue()))
+        stage("queue_edit=verified_one_field_writes_and_exact_restore")
+    }
+
+    /**
+     * Disposable loopback daemons only, before any fixture is added: set each client-wide seeding
+     * limit once, check a stale review is refused, then restore the original exactly.
+     */
+    private suspend fun seedingLimitEditJourney(client: TorrentClient) {
+        val original = client.nativeSeedingLimits()
+        if (kind == RemoteBackendKind.RTORRENT) {
+            assertEquals(null, original)
+            return
+        }
+        requireNotNull(original)
+        assertFalse("Disposable fixture must not remove at a limit", original.action.removes)
+        val editor = ClientSeedingLimitEditor(client)
+        suspend fun set(current: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget): NativeSeedingLimits =
+            when (val outcome = editor.apply(current, field, target)) {
+                is SettingEditOutcome.Verified -> outcome.observed
+                is SettingEditOutcome.Unchanged -> outcome.observed
+                else -> error("$field $target: $outcome")
+            }
+        var current = set(original, SeedingLimitField.RATIO, SeedingLimitTarget.Ratio(java.math.BigDecimal("1.75")))
+        assertEquals(0, requireNotNull(current.ratio).value.compareTo(java.math.BigDecimal("1.75")))
+        assertEquals(SettingEditOutcome.ChangedSinceReview(current),
+            editor.apply(original, SeedingLimitField.RATIO, SeedingLimitTarget.Off))
+        for (field in listOf(SeedingLimitField.SEEDING_TIME, SeedingLimitField.IDLE_TIME)) {
+            if (!ClientSeedingLimitEditor.present(current, field)) continue
+            current = set(current, field, SeedingLimitTarget.Minutes(97))
+        }
+        // Restore: a saved value first (where the client keeps one while off), then the switch.
+        original.ratio?.let { ratio ->
+            if (ratio.value.signum() > 0) current = set(current, SeedingLimitField.RATIO, SeedingLimitTarget.Ratio(ratio.value))
+            if (!ratio.enabled) current = set(current, SeedingLimitField.RATIO, SeedingLimitTarget.Off)
+        }
+        for ((field, minutes) in listOf(SeedingLimitField.SEEDING_TIME to original.seedingMinutes,
+                SeedingLimitField.IDLE_TIME to original.idleMinutes)) {
+            minutes ?: continue
+            if (minutes.minutes > 0) current = set(current, field, SeedingLimitTarget.Minutes(minutes.minutes))
+            if (!minutes.enabled) current = set(current, field, SeedingLimitTarget.Off)
+        }
+        assertEquals(original, requireNotNull(client.nativeSeedingLimits()))
+        stage("seeding_limit_edit=verified_one_field_writes_and_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -209,6 +287,8 @@ class RealClientInteropTest {
             stage("native_bandwidth=observed_from_global_throttles")
         }
         if (disposableLoopback) bandwidthEditJourney(client)
+        if (disposableLoopback) queueEditJourney(client)
+        if (disposableLoopback) seedingLimitEditJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }

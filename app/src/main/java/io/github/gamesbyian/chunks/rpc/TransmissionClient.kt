@@ -97,6 +97,82 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** Ratio and idle limits, each with its own switch; Transmission stops a transfer at a limit. */
+    override suspend fun nativeSeedingLimits(): NativeSeedingLimits? {
+        val fields = JSONArray(listOf("seedRatioLimit", "seedRatioLimited", "idle-seeding-limit", "idle-seeding-limit-enabled"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        val ratio = exactWireDecimal(args.opt("seedRatioLimit"))?.takeIf { it.signum() >= 0 } ?: return null
+        val idle = exactWireInteger(args.opt("idle-seeding-limit"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+        return NativeSeedingLimits(
+            NativeSeedingLimits.Ratio(args.opt("seedRatioLimited") as? Boolean ?: return null, ratio),
+            null,
+            NativeSeedingLimits.Minutes(args.opt("idle-seeding-limit-enabled") as? Boolean ?: return null, idle),
+            SeedLimitAction.STOP)
+    }
+
+    /** One `session-set` of only the changed keys; turning a limit off keeps its saved value. */
+    override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        val args = JSONObject()
+        when (field) {
+            SeedingLimitField.RATIO -> {
+                val current = reviewed.ratio ?: throw ClientRefusedException("No Transmission ratio limit")
+                when (target) {
+                    SeedingLimitTarget.Off -> args.put("seedRatioLimited", false)
+                    is SeedingLimitTarget.Ratio -> {
+                        args.put("seedRatioLimit", target.value.toDouble())
+                        if (!current.enabled) args.put("seedRatioLimited", true)
+                    }
+                    else -> throw ClientRefusedException("Choose a ratio")
+                }
+            }
+            SeedingLimitField.IDLE_TIME -> {
+                val current = reviewed.idleMinutes ?: throw ClientRefusedException("No Transmission idle limit")
+                when (target) {
+                    SeedingLimitTarget.Off -> args.put("idle-seeding-limit-enabled", false)
+                    is SeedingLimitTarget.Minutes -> {
+                        args.put("idle-seeding-limit", target.minutes)
+                        if (!current.enabled) args.put("idle-seeding-limit-enabled", true)
+                    }
+                    else -> throw ClientRefusedException("Choose minutes")
+                }
+            }
+            SeedingLimitField.SEEDING_TIME -> throw ClientRefusedException("Transmission has no total seeding-time limit")
+        }
+        call("session-set", args, mutating = true)
+    }
+
+    /** Download and seed queues: each has its own switch and keeps its size while off. */
+    override suspend fun nativeQueue(): NativeQueue? {
+        val fields = JSONArray(listOf("download-queue-enabled", "download-queue-size",
+            "seed-queue-enabled", "seed-queue-size"))
+        val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        fun limit(prefix: String): NativeQueue.Limit? {
+            val enabled = args.opt("$prefix-enabled") as? Boolean ?: return null
+            val size = exactWireInteger(args.opt("$prefix-size"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+            return NativeQueue.Limit(enabled, size)
+        }
+        return NativeQueue(null, limit("download-queue") ?: return null, limit("seed-queue") ?: return null, null)
+    }
+
+    /** One `session-set` of only the changed keys of one queue; turning it off keeps the saved size. */
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        val (prefix, current) = when (field) {
+            QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
+            QueueField.SEEDS -> "seed-queue" to reviewed.seeds
+            QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
+        }
+        val args = JSONObject()
+        when (target) {
+            QueueTarget.Unlimited -> args.put("$prefix-enabled", false)
+            is QueueTarget.Slots -> {
+                args.put("$prefix-size", target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                    ?: throw ClientRefusedException("Transmission queues need at least one slot"))
+                if (!current.limited) args.put("$prefix-enabled", true)
+            }
+        }
+        call("session-set", args, mutating = true)
+    }
+
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))

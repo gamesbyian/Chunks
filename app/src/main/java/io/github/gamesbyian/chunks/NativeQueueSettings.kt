@@ -1,0 +1,174 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.QueueTarget
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Client-wide active-transfer queue limits: a separate fresh read, and one reviewed change at a
+ * time through [ClientQueueEditor]. Nothing is shown or offered when the client has no queue.
+ */
+@Composable
+internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueueEditor, load: suspend () -> NativeQueue?) {
+    var refresh by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var queue by remember { mutableStateOf<NativeQueue?>(null) }
+    var editing by remember { mutableStateOf<QueueField?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(refresh) {
+        loading = true
+        queue = null
+        try {
+            queue = withTimeoutOrNull(45_000) { load() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            queue = null // The reply may contain private account information.
+        } finally {
+            loading = false
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("$kind · Queue", style = MaterialTheme.typography.titleMedium)
+        Text(when {
+            applying -> "Changing this client's queue limit…"
+            loading -> "Reading this client's queue limits…"
+            queue != null -> "Queue limits confirmed by this client."
+            else -> "Could not confirm queue limits for this client."
+        }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        val current = queue
+        current?.let { queueLines(it).forEach { line -> Text(line) } }
+        result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        val field = editing
+        if (current != null && !loading && !applying) {
+            if (field == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QueueField.entries.filter { ClientQueueEditor.limitOf(current, it) != null }.forEach { candidate ->
+                        OutlinedButton(onClick = { result = null; editing = candidate },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${queueFieldName(candidate)}") }
+                    }
+                }
+            } else {
+                QueueEditReview(label, current, field, onCancel = { editing = null }) { target ->
+                    applying = true
+                    scope.launch {
+                        val outcome = try {
+                            editor.apply(current, field, target)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                        }
+                        result = queueOutcomeText(queueFieldName(field), outcome)
+                        editing = null
+                        applying = false
+                        // Every outcome is followed by a fresh read; nothing is ever re-sent.
+                        refresh++
+                    }
+                }
+            }
+        }
+        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh queue limits") }
+    }
+}
+
+@Composable
+private fun QueueEditReview(
+    label: String, reviewed: NativeQueue, field: QueueField,
+    onCancel: () -> Unit, onApply: (QueueTarget) -> Unit
+) {
+    var draft by remember(field) { mutableStateOf("") }
+    var target by remember(field) { mutableStateOf<QueueTarget?>(null) }
+    val chosen = target
+    if (chosen == null) {
+        val count = draft.toLongOrNull()
+        val valid = count != null &&
+            ClientQueueEditor.representable(reviewed, field, QueueTarget.Slots(count)) == null
+        OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
+            label = { Text("New ${queueFieldName(field)} (transfers)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth())
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { target = QueueTarget.Slots(requireNotNull(count)) }, enabled = valid,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+            OutlinedButton(onClick = { target = QueueTarget.Unlimited },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    } else {
+        val value = when (chosen) {
+            QueueTarget.Unlimited -> "unlimited"
+            is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
+        }
+        Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
+            "every transfer on it, not only those added with Chunks.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+}
+
+internal fun queueLines(queue: NativeQueue): List<String> = buildList {
+    queue.queueing?.let { add(if (it) "Queueing on" else "Queueing off: these limits are not applied") }
+    fun line(name: String, limit: NativeQueue.Limit) = when {
+        limit.limited -> "$name · ${limit.slots}"
+        limit.slots > 0 -> "$name · unlimited (saved ${limit.slots})"
+        else -> "$name · unlimited"
+    }
+    add(line("Active downloads", queue.downloads))
+    add(line("Active seeds", queue.seeds))
+    queue.total?.let { add(line("All active transfers", it)) }
+}
+
+private fun queueFieldName(field: QueueField): String = when (field) {
+    QueueField.DOWNLOADS -> "active download limit"
+    QueueField.SEEDS -> "active seed limit"
+    QueueField.TOTAL -> "overall active limit"
+}
+
+private fun queueOutcomeText(name: String, outcome: SettingEditOutcome<NativeQueue>): String = when (outcome) {
+    is SettingEditOutcome.Verified -> "Changed: the client now reports the new $name."
+    is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that $name."
+    is SettingEditOutcome.ChangedSinceReview ->
+        "No change sent: the client's queue changed since you reviewed it. Check the current values."
+    is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+    is SettingEditOutcome.Pending ->
+        "The client accepted the request but does not yet report exactly the new $name. Check before trying again."
+    is SettingEditOutcome.Uncertain ->
+        "Not confirmed: the client may have changed the $name. Check the current values before trying again."
+}

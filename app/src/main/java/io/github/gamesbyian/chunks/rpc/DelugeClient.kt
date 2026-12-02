@@ -14,6 +14,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
+/** Ordered as [QueueField]: downloading, seeding, overall. */
+private val DELUGE_QUEUE_KEYS = listOf("max_active_downloading", "max_active_seeding", "max_active_limit")
 
 /**
  * Authenticated Deluge Web JSON-RPC client bound to ONE explicit daemon host
@@ -48,6 +50,12 @@ internal class DelugeClient(
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
         routed { core.setNativeBandwidth(reviewed, field, target) }
+    override suspend fun nativeQueue() = routed { core.nativeQueue() }
+    override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
+    override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) =
+        routed { core.setNativeSeedingLimit(reviewed, field, target) }
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) =
+        routed { core.setNativeQueue(reviewed, field, target) }
     override suspend fun transferSource(hash: String) = routed { core.transferSource(hash) }
     override suspend fun torrents() = routed { core.torrents() }
     override suspend fun torrent(hash: String) = routed { core.torrent(hash) }
@@ -345,6 +353,69 @@ internal class DelugeClientCore(
         return try {
             NativeBandwidth.Limit(true, decimal.multiply(BigDecimal.valueOf(1024L)).longValueExact())
         } catch (_: ArithmeticException) { null }
+    }
+
+    /**
+     * The stop-at-ratio limit and whether the daemon then removes the torrent. Deluge's other ratio
+     * and time keys rotate its queue rather than stop seeding, so they are not presented as limits.
+     */
+    override suspend fun nativeSeedingLimits(): NativeSeedingLimits? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val keys = listOf("stop_seed_at_ratio", "stop_seed_ratio", "remove_seed_at_ratio")
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
+        if (result.length() != keys.size) return null
+        val ratio = exactWireDecimal(result.opt("stop_seed_ratio"))?.takeIf { it.signum() >= 0 } ?: return null
+        val removes = result.opt("remove_seed_at_ratio") as? Boolean ?: return null
+        return NativeSeedingLimits(
+            NativeSeedingLimits.Ratio(result.opt("stop_seed_at_ratio") as? Boolean ?: return null, ratio),
+            null, null, if (removes) SeedLimitAction.REMOVE_JOB else SeedLimitAction.STOP)
+    }
+
+    /** One `core.set_config` of only the changed stop-at-ratio keys. */
+    override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
+        val current = reviewed.ratio?.takeIf { field == SeedingLimitField.RATIO }
+            ?: throw ClientRefusedException("Deluge has only a ratio limit")
+        val config = JSONObject()
+        when (target) {
+            SeedingLimitTarget.Off -> config.put("stop_seed_at_ratio", false)
+            is SeedingLimitTarget.Ratio -> {
+                config.put("stop_seed_ratio", target.value.toDouble())
+                if (!current.enabled) config.put("stop_seed_at_ratio", true)
+            }
+            else -> throw ClientRefusedException("Choose a ratio")
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its seeding limits")
+        call("core.set_config", JSONArray().put(config), mutating = true)
+    }
+
+    /** The three active limits from one exact daemon config read (-1 = unlimited). */
+    override suspend fun nativeQueue(): NativeQueue? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(DELUGE_QUEUE_KEYS)))
+            as? JSONObject ?: return null
+        if (result.length() != DELUGE_QUEUE_KEYS.size) return null
+        fun limit(key: String): NativeQueue.Limit? = exactWireInteger(result.opt(key))
+            ?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.let { NativeQueue.Limit(it >= 0, it) }
+        return NativeQueue(null, limit(DELUGE_QUEUE_KEYS[0]) ?: return null,
+            limit(DELUGE_QUEUE_KEYS[1]) ?: return null, limit(DELUGE_QUEUE_KEYS[2]) ?: return null)
+    }
+
+    /** One `core.set_config` of exactly one active-limit key (-1 = unlimited). */
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        val key = DELUGE_QUEUE_KEYS[field.ordinal]
+        val value = when (target) {
+            QueueTarget.Unlimited -> -1L
+            is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
+                ?: throw ClientRefusedException("Invalid Deluge active limit")
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its queue limits")
+        call("core.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true)
     }
 
     /** One `core.set_config` of exactly one global rate key, in KiB/s (-1 = unlimited). */

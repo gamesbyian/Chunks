@@ -36,6 +36,8 @@ import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
 import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
+import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
@@ -89,6 +91,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
             RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
         }
         val editor = remember(client) { ClientBandwidthEditor(client) }
+        val queueEditor = remember(client) { ClientQueueEditor(client) }
+        val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
             if (profile.backend == RemoteBackendKind.TRANSMISSION) {
                 TransmissionClient(profile.credentials).authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
@@ -99,6 +104,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
                     ?: if (profile.backend == RemoteBackendKind.QBITTORRENT)
                         client.effectiveBandwidth()?.let(BandwidthReading::Effective) else null
             }
+        }
+        NativeQueueSettings(profile.label, kind, queueEditor) { client.nativeQueue() }
+        NativeSeedingLimitSettings(profile.label, kind, seedingEditor) { client.nativeSeedingLimits() }
         }
     }
 }

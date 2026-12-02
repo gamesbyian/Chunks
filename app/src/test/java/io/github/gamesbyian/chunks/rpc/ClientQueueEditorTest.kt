@@ -1,0 +1,80 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Queue limits through the shared edit workflow; native wire shapes are covered by real-daemon interop. */
+class ClientQueueEditorTest {
+    private val transmission = NativeQueue(null, NativeQueue.Limit(true, 5), NativeQueue.Limit(false, 10), null)
+    private val qbittorrent = NativeQueue(true, NativeQueue.Limit(true, 3), NativeQueue.Limit(true, 3), NativeQueue.Limit(true, 5))
+
+    private class Daemon(var value: NativeQueue, val sideEffect: ((NativeQueue) -> NativeQueue)? = null) : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val writes = mutableListOf<Pair<QueueField, QueueTarget>>()
+        override suspend fun nativeQueue() = value
+        override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+            writes += field to target
+            val limit = when (target) {
+                QueueTarget.Unlimited -> NativeQueue.Limit(false, -1)
+                is QueueTarget.Slots -> NativeQueue.Limit(true, target.count)
+            }
+            value = when (field) {
+                QueueField.DOWNLOADS -> value.copy(downloads = limit)
+                QueueField.SEEDS -> value.copy(seeds = limit)
+                QueueField.TOTAL -> value.copy(total = limit)
+            }.let { sideEffect?.invoke(it) ?: it }
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun representabilityFollowsEachClientsQueueShape() {
+        // Transmission has per-queue switches: off instead of zero, and no overall limit.
+        assertNotNull(ClientQueueEditor.representable(transmission, QueueField.DOWNLOADS, QueueTarget.Slots(0)))
+        assertNull(ClientQueueEditor.representable(transmission, QueueField.DOWNLOADS, QueueTarget.Slots(1)))
+        assertNotNull(ClientQueueEditor.representable(transmission, QueueField.TOTAL, QueueTarget.Slots(4)))
+        assertNull(ClientQueueEditor.representable(qbittorrent, QueueField.TOTAL, QueueTarget.Slots(0)))
+        assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS,
+            QueueTarget.Slots(ClientQueueEditor.MAX_SLOTS + 1)))
+        assertNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS, QueueTarget.Unlimited))
+    }
+
+    @Test fun unlimitedIsSatisfiedByAnOffQueueAndKeepsTheSavedSize() {
+        assertTrue(ClientQueueEditor.satisfies(transmission, QueueField.SEEDS, QueueTarget.Unlimited))
+        assertFalse(ClientQueueEditor.satisfies(transmission, QueueField.SEEDS, QueueTarget.Slots(10)))
+        assertTrue(ClientQueueEditor.satisfies(transmission, QueueField.DOWNLOADS, QueueTarget.Slots(5)))
+    }
+
+    @Test fun oneVerifiedWriteAndNoWriteWhenAlreadySatisfied() = runBlocking {
+        val daemon = Daemon(qbittorrent)
+        val editor = ClientQueueEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
+        val outcome = editor.apply(qbittorrent, QueueField.TOTAL, QueueTarget.Slots(9))
+        assertEquals(SettingEditOutcome.Verified(qbittorrent.copy(total = NativeQueue.Limit(true, 9))), outcome)
+        assertEquals(SettingEditOutcome.Unchanged(daemon.value),
+            editor.apply(daemon.value, QueueField.TOTAL, QueueTarget.Slots(9)))
+        assertEquals(1, daemon.writes.size)
+    }
+
+    @Test fun aSideEffectOnTheMasterSwitchIsPendingNotVerified() = runBlocking {
+        val daemon = Daemon(qbittorrent) { it.copy(queueing = false) }
+        val outcome = ClientQueueEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
+            .apply(qbittorrent, QueueField.DOWNLOADS, QueueTarget.Slots(4))
+        assertTrue(outcome is SettingEditOutcome.Pending)
+    }
+
+    @Test fun aChangedClientIsNotWritten() = runBlocking {
+        val daemon = Daemon(qbittorrent.copy(seeds = NativeQueue.Limit(true, 1)))
+        val outcome = ClientQueueEditor(daemon).apply(qbittorrent, QueueField.DOWNLOADS, QueueTarget.Slots(4))
+        assertEquals(SettingEditOutcome.ChangedSinceReview(daemon.value), outcome)
+        assertTrue(daemon.writes.isEmpty())
+    }
+}
