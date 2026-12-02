@@ -322,7 +322,13 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals("Bandwidth view preserved exact transfer inventory", inventory,
             runBlocking { witness.torrents().map { it.hash }.toSet() })
         stage("native-bandwidth-confirmed-" + kind.name.lowercase())
-        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+        // The global Transfers footer can leave this exact client view. Use
+        // the managed profile's own route before resuming the file journey.
+        val exactTransfers = hasText("View transfers") and isEnabled()
+        waitFor("return to the managed profile's transfers") {
+            runCatching { scrollToNode(exactTransfers); true }.getOrDefault(false)
+        }
+        LazyComposeActions.activateOnce(rule, exactTransfers)
     }
 
     @Test fun protocolClientConnectTransfersDetailsAddAndRemove() {
@@ -417,6 +423,9 @@ class ProtocolClientInstalledJourneyTest {
             }
             stage("transfers-shows-fixture")
             verifyNativeBandwidthInConnections(kind, url, credentials, client)
+            waitFor("exact fixture reappears after bandwidth review", 90_000) {
+                runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
+            }
 
             // Read-only file selection is deliberately independent of the
             // lifecycle batch review. Exercise the real canonical host and
@@ -426,7 +435,9 @@ class ProtocolClientInstalledJourneyTest {
             val expectedPath = reportedPaths.first()
             clickOnce("transfers-find-files", "Find files")
             val select = hasContentDescription("Select $name on", substring = true)
-            scrollToNode(select)
+            waitFor("exact fixture is selectable for file search") {
+                runCatching { scrollToNode(select); true }.getOrDefault(false)
+            }
             rule.onAllNodes(select).onFirst().performClick()
             val transferFilter = hasTestTag(ChunksSemantics.TRANSFERS_SEARCH)
             scrollToNode(transferFilter)
