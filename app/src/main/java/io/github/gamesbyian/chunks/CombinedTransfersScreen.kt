@@ -1248,6 +1248,12 @@ internal fun CombinedTransfersScreen(
                     observedDownloadDirectory = details.observation?.reportedSaveFolder,
                     isOwnerCurrent = { protocolOwnerCurrent(profile) }
                 )
+                if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+                    val createOperations = requireNotNull(profile.operations)
+                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label) {
+                        loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
+                    }
+                }
             }
         }
         Column(Modifier.fillMaxSize()) {
