@@ -281,22 +281,16 @@ class ProtocolClientInstalledJourneyTest {
     ) {
         val inventory = runBlocking { witness.torrents().map { it.hash }.toSet() }
         val expectedDownload = runBlocking {
-            if (kind == RemoteBackendKind.QBITTORRENT) {
-                val observed = requireNotNull(witness.effectiveBandwidth())
-                val rate = if (observed.downloadBytesPerSecond == 0L) "Unlimited"
-                    else "${Units.bytes(observed.downloadBytesPerSecond)}/s"
-                "Effective download · $rate"
-            } else {
-                val observed = if (kind == RemoteBackendKind.TRANSMISSION) {
-                    TransmissionClient(witnessCredentials).authenticatedNativeBandwidth()
-                } else witness.nativeBandwidth()
-                val limit = requireNotNull(observed).download
-                val rate = "${Units.bytes(limit.bytesPerSecond)}/s"
-                when {
-                    limit.enabled -> "Download limit · $rate"
-                    limit.bytesPerSecond > 0 -> "Download limit off · saved $rate"
-                    else -> "Download limit off"
-                }
+            // qBittorrent's configured rates are corroborated by its active mode, like the others' reads.
+            val observed = if (kind == RemoteBackendKind.TRANSMISSION) {
+                TransmissionClient(witnessCredentials).authenticatedNativeBandwidth()
+            } else witness.nativeBandwidth()
+            val limit = requireNotNull(observed).download
+            val rate = "${Units.bytes(limit.bytesPerSecond)}/s"
+            when {
+                limit.enabled -> "Download limit · $rate"
+                limit.bytesPerSecond > 0 -> "Download limit off · saved $rate"
+                else -> "Download limit off"
             }
         }
         val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)

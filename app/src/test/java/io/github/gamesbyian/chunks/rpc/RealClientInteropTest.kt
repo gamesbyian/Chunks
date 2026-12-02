@@ -125,13 +125,27 @@ class RealClientInteropTest {
         val disposableLoopback = payloadRoot != null && URI(env("URL")).host == "127.0.0.1"
         if (disposableLoopback && kind == RemoteBackendKind.QBITTORRENT) {
             val bandwidth = requireNotNull(client.effectiveBandwidth())
-            assertEquals(null, client.nativeBandwidth())
             val expected = env("EFFECTIVE_BANDWIDTH")
             if (expected.isNotEmpty()) {
                 assertEquals(expected, listOf(bandwidth.alternateMode, bandwidth.downloadBytesPerSecond,
                     bandwidth.uploadBytesPerSecond).joinToString(","))
             }
             stage("effective_bandwidth=observed_from_corroborated_transfer_accessors")
+            // Configured rates come from app/preferences and must agree with the active mode.
+            val configured = requireNotNull(client.nativeBandwidth())
+            val alternate = requireNotNull(configured.alternate)
+            assertEquals(bandwidth.alternateMode, alternate.enabled)
+            assertEquals(1024L, configured.nativeStepBytes)
+            assertEquals(listOf(bandwidth.downloadBytesPerSecond, bandwidth.uploadBytesPerSecond),
+                if (bandwidth.alternateMode) listOf(alternate.downloadBytesPerSecond, alternate.uploadBytesPerSecond)
+                else listOf(configured.download.bytesPerSecond, configured.upload.bytesPerSecond))
+            val expectedConfigured = env("NATIVE_BANDWIDTH")
+            if (expectedConfigured.isNotEmpty()) {
+                assertEquals(expectedConfigured, listOf(configured.download.bytesPerSecond,
+                    configured.upload.bytesPerSecond, alternate.enabled, alternate.downloadBytesPerSecond,
+                    alternate.uploadBytesPerSecond).joinToString(","))
+            }
+            stage("native_bandwidth=observed_from_preferences_corroborated_by_active_mode")
         }
         if (disposableLoopback && kind == RemoteBackendKind.TRANSMISSION) {
             val bandwidth = requireNotNull((client as TransmissionClient).authenticatedNativeBandwidth())

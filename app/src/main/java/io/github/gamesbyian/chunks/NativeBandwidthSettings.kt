@@ -71,9 +71,11 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
                 TransmissionClient(profile.credentials).authenticatedNativeBandwidth()?.let(::configuredBandwidthLines)
             } else {
                 val client = RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
-                if (profile.backend == RemoteBackendKind.QBITTORRENT)
-                    client.effectiveBandwidth()?.let(::effectiveBandwidthLines)
-                else client.nativeBandwidth()?.let(::configuredBandwidthLines)
+                // qBittorrent's configured rates are corroborated against its effective ones. A
+                // client that refuses that read can still report the active mode's effective rates.
+                client.nativeBandwidth()?.let(::configuredBandwidthLines)
+                    ?: if (profile.backend == RemoteBackendKind.QBITTORRENT)
+                        client.effectiveBandwidth()?.let(::effectiveBandwidthLines) else null
             }
         }
     }
@@ -133,8 +135,9 @@ private fun configuredBandwidthLines(value: NativeBandwidth): List<String> = bui
     add(limit("Upload", value.upload))
     value.alternate?.let {
         add(if (it.enabled) "Alternative limits active" else "Alternative limits inactive")
-        add("Alternative download · ${rate(it.downloadBytesPerSecond)}")
-        add("Alternative upload · ${rate(it.uploadBytesPerSecond)}")
+        fun alternate(bytes: Long) = if (it.zeroIsUnlimited && bytes == 0L) "Unlimited" else rate(bytes)
+        add("Alternative download · ${alternate(it.downloadBytesPerSecond)}")
+        add("Alternative upload · ${alternate(it.uploadBytesPerSecond)}")
     }
 }
 

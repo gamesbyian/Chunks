@@ -96,7 +96,7 @@ class DedicatedProtocolLiveReadOnlyTest {
                     RemoteBackendKind.DELUGE -> DelugeClient(config.credentials,
                         requireNotNull(config.delugeDaemonHostId)).nativeBandwidth()?.let { "configured" }
                     RemoteBackendKind.QBITTORRENT ->
-                        QBittorrentClient(config.credentials).effectiveBandwidth()?.let { "effective" }
+                        QBittorrentClient(config.credentials).nativeBandwidth()?.let { "configured" }
                     RemoteBackendKind.RTORRENT -> error("rTorrent has a separate protected workflow")
                 }
             } catch (cancel: CancellationException) { throw cancel }
