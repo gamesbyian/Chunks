@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.seeding.ProtocolSeedingPort
 import io.github.gamesbyian.chunks.seeding.RTorrentSeedingPort
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import io.github.gamesbyian.chunks.seeding.SeedingController
+import io.github.gamesbyian.chunks.seeding.SeedingLastKnown
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +45,11 @@ internal interface SeedingDryRunSource {
     /** Cheap and pure: no I/O. */
     fun checkable(environment: String): Boolean
     suspend fun read(environment: String): SeedingDryRunRead
+    /**
+     * Chunks' own last record of [ruleId] on [environment], without contacting the client. Null:
+     * not available here.
+     */
+    suspend fun lastKnown(environment: String, ruleId: String): SeedingLastKnown? = null
 }
 
 /**
@@ -147,6 +153,12 @@ internal class LiveSeedingDryRunSource(
         } catch (_: Exception) { SeedingDryRunRead.Unavailable(FAILED) }
     }
 
+    override suspend fun lastKnown(environment: String, ruleId: String): SeedingLastKnown? =
+        withContext(Dispatchers.IO) {
+            PreferencesAssignmentStore(context, environment.takeUnless { it == SeedingEnvironment.LOCAL_ID })
+                .lastKnownForRule(ruleId)
+        }
+
     private fun mayView(scope: String): Boolean =
         TransferPrivacyPolicyStore(context).loadInto(TransferPrivacyRuntime.session, scope) &&
             TransferPrivacyRuntime.session.mayView(scope)
@@ -169,4 +181,5 @@ internal class LocalOnlySeedingDryRunSource(context: Context) : SeedingDryRunSou
     private val live = LiveSeedingDryRunSource(context, null, "", { false }, emptyList())
     override fun checkable(environment: String) = environment == SeedingEnvironment.LOCAL_ID
     override suspend fun read(environment: String) = live.read(environment)
+    override suspend fun lastKnown(environment: String, ruleId: String) = live.lastKnown(environment, ruleId)
 }

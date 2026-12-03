@@ -104,6 +104,28 @@ class PreferencesAssignmentStore(
         } catch (_: Exception) { unreadableAssignment() }
     }
 
+    /**
+     * Chunks' own record of what one rule was frozen for on this exact environment, read without
+     * contacting any client. Bounded; unreadable records are counted, never guessed.
+     */
+    internal fun lastKnownForRule(ruleId: String, limit: Int = 10_000): SeedingLastKnown {
+        val keys = try { prefs.all.keys.filter { it.startsWith("a:") } } catch (_: RuntimeException) {
+            return SeedingLastKnown(0, emptyMap(), 0, 0, 0, complete = false) }
+        val policies = linkedMapOf<SeedingPolicy, Int>()
+        var count = 0; var stopped = 0; var uncertain = 0; var unreadable = 0
+        for (key in keys.take(limit)) {
+            val a = get(key.removePrefix("a:"))
+            if (a == null || (a.policy == null && a.source == null && a.note != null)) { unreadable++; continue }
+            if (a.ruleId != ruleId || a.source != SeedingResolution.Source.RULE) continue
+            val policy = a.policy ?: continue
+            count++
+            policies[policy] = (policies[policy] ?: 0) + 1
+            if (a.stoppedByRule != null) stopped++
+            else if (a.stopAttemptedReason != null) uncertain++
+        }
+        return SeedingLastKnown(count, policies, stopped, uncertain, unreadable, complete = keys.size <= limit)
+    }
+
     private fun unreadableAssignment() = SeedingController.Assignment(
         policy = null, source = null, ruleId = null,
         note = "Saved seeding assignment could not be read; this transfer was left unchanged."
@@ -137,3 +159,17 @@ object LocalSeeding {
             .tick(ENVIRONMENT, snapshot.rules, snapshot.defaults[ENVIRONMENT] ?: SeedingPolicy(), nowMs)
     }
 }
+
+/** One rule's frozen assignments on one environment, as Chunks last recorded them. */
+data class SeedingLastKnown(
+    val transfers: Int,
+    /** The limits those transfers were given, by count. */
+    val policies: Map<SeedingPolicy, Int>,
+    /** Confirmed paused by this rule. */
+    val stoppedByRule: Int,
+    /** A Pause was sent but never confirmed; it is never sent again. */
+    val uncertainStops: Int,
+    val unreadable: Int,
+    /** False when the bound applied or the records couldn't be listed. */
+    val complete: Boolean
+)

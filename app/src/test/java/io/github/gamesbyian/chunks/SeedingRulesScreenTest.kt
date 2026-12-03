@@ -376,4 +376,51 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("no per-transfer upload limit", substring = true).assertDoesNotExist()
         rule.onNodeWithText("not a total shared by them.", substring = true).assertExists()
     }
+    @Test fun aDisconnectedClientShowsOnlyLabelledLastKnownRecordsForAnEditedRuleAndSendsNothing() {
+        val ratio2 = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("2"))
+        val club = io.github.gamesbyian.chunks.seeding.SeedingRule("club", "Club", true, setOf("example.org"),
+            policy = ratio2, environments = setOf(box.id))
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(listOf(club), emptyMap())))
+        val store = io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context, box.id)
+        val byClub = io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(ratio2,
+            io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE, "club")
+        assertTrue(store.put("1".repeat(40), byClub))
+        assertTrue(store.put("2".repeat(40), byClub.copy(stoppedByRule = "ratio")))
+        assertTrue(store.put("3".repeat(40), byClub.copy(stopAttemptedReason = "ratio")))
+        assertTrue(store.put("4".repeat(40), byClub.copy(ruleId = "other")))
+        assertTrue(store.put("5".repeat(40), io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(null, null, null)))
+        var reads = 0
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = false
+            override suspend fun read(environment: String): SeedingDryRunRead { reads++; error("never read live") }
+            override suspend fun lastKnown(environment: String, ruleId: String) =
+                LocalOnlySeedingDryRunSource(context).lastKnown(environment, ruleId)
+        }
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments, source) {} } } }
+        // A new rule has no records anywhere yet: nothing to show.
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        rule.onNodeWithText("Show last known for ${box.label}").assertDoesNotExist()
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+
+        rule.onNodeWithText("Edit").performScrollTo().performClick()
+        field("Stop at ratio").performScrollTo().performTextReplacement("3")
+        rule.onNodeWithText("Show last known for ${box.label}").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("own records", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        listOf(
+            "Last known: 3 transfers on ${box.label} were given this rule's limits.",
+            "3 have different limits than this edit. If saved, they keep them. Applying to existing transfers is " +
+                "offered only after a check while ${box.label} is connected.",
+            "1 was paused by this rule.",
+            "1 has a Pause that was sent but never confirmed. Whether it is paused is uncertain, and Chunks won't send it again.",
+            "This is from Chunks' own records, not read from ${box.label} now, which may have changed since. " +
+                "Nothing is sent to ${box.label}, and no other client is changed."
+        ).forEach { rule.onNodeWithText(it).performScrollTo().assertExists() }
+        rule.onNodeWithText("Apply to existing transfers on ${box.label}").assertDoesNotExist()
+        assertEquals(0, reads)
+        // Reading the record changed none of them.
+        assertEquals(byClub.copy(stopAttemptedReason = "ratio"), store.get("3".repeat(40)))
+    }
 }
