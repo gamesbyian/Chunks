@@ -359,6 +359,15 @@ internal class QBittorrentClient(
         return source?.takeIf { it.infoHash == exact }
     }
 
+    override val reportsPeerDirections: Boolean get() = true
+
+    /** qBittorrent's per-transfer peer list (`sync/torrentPeers`); the peer flag "I" marks an incoming connection. */
+    override suspend fun peerDirections(hash: String): io.github.gamesbyian.chunks.model.RemotePeerDirections? {
+        val exact = ClientHashes.requireHash(hash)
+        val body = request("GET", "sync/torrentPeers?hash=$exact&rid=0", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        return qBittorrentPeerDirections(body)
+    }
+
     override suspend fun torrents(): List<ClientTorrent> = info(null)
 
     override suspend fun torrent(hash: String): ClientTorrent? {
@@ -785,4 +794,19 @@ internal class QBittorrentClient(
             else -> ClientRunState.UNKNOWN
         }
     }
+}
+
+/** Parses a full `sync/torrentPeers` reply. A malformed reply is an error, never zero peers. */
+internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunks.model.RemotePeerDirections {
+    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent peer list") }
+    val peers = root.opt("peers") as? JSONObject ?: throw IOException("qBittorrent did not report a peer list")
+    val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
+    if (peers.length() > io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS)
+        throw IOException("qBittorrent reported too many peers")
+    for (key in peers.keys()) {
+        val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
+        val flags = peer.opt("flags") as? String
+        builder.peer(incoming = flags?.split(' ')?.let { "I" in it }, address = peer.opt("ip") as? String)
+    }
+    return builder.build()
 }

@@ -290,6 +290,15 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
+    override val reportsPeerDirections: Boolean get() = true
+
+    /** Transmission's `peers` field for one exact transfer; each peer reports `isIncoming`. */
+    override suspend fun peerDirections(hash: String): io.github.gamesbyian.chunks.model.RemotePeerDirections? {
+        val exact = ClientHashes.requireHash(hash)
+        val row = readFileRow(exact, listOf("hashString", "peers"), searchBounded = false)
+        return transmissionPeerDirections(row)
+    }
+
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
@@ -632,4 +641,17 @@ internal class TransmissionClient(
             "metadataPercentComplete", "rateDownload", "rateUpload", "downloadDir"
         )
     }
+}
+
+/** One exact `torrent-get` row with `peers`. A missing or malformed list is an error, never zero peers. */
+internal fun transmissionPeerDirections(row: JSONObject): io.github.gamesbyian.chunks.model.RemotePeerDirections {
+    val peers = row.opt("peers") as? JSONArray ?: throw IOException("Transmission did not report a peer list")
+    if (peers.length() > io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS)
+        throw IOException("Transmission reported too many peers")
+    val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
+    for (i in 0 until peers.length()) {
+        val peer = peers.opt(i) as? JSONObject ?: throw IOException("Invalid Transmission peer entry")
+        builder.peer(incoming = peer.opt("isIncoming") as? Boolean, address = peer.opt("address") as? String)
+    }
+    return builder.build()
 }

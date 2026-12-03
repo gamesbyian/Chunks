@@ -131,9 +131,31 @@ class RemoteSwarmHealthInteropTest {
             if (kind == RemoteBackendKind.DELUGE) assertEquals("Deluge's seeding availability is ambiguous and not read",
                 null, facts.availabilityThousandths)
             assertTrue("the leecher is still incomplete", (leecher.status(local)?.doneBytes ?: 0) < 2 * 1024 * 1024)
+            // F08.07: the Local leecher dialled the client's peer port, so the client reports it as INCOMING, from a
+            // private (loopback or container-network) address: reachable from this host only, never "the internet".
+            var directions: io.github.gamesbyian.chunks.model.RemotePeerDirections? = null
+            if (kind == RemoteBackendKind.DELUGE) {
+                assertEquals("Deluge reports no peer direction", false, remote.reportsPeerDirections)
+                assertEquals(null, remote.peerDirections(hash))
+            } else {
+                assertTrue(remote.reportsPeerDirections)
+                waitFor("the client reports the Local leecher as an incoming peer") {
+                    directions = remote.peerDirections(hash)
+                    lastSeen = "directions=$directions"
+                    (directions?.incomingNow ?: 0) >= 1
+                }
+                val read = requireNotNull(directions)
+                assertEquals("one incoming peer: the Local leecher", 1, read.incomingNow)
+                assertEquals("a host-local peer is private, never public", 1, read.incomingFromPrivate)
+                assertEquals(0, read.incomingFromPublic)
+                assertEquals(0, read.directionUnreported)
+                assertTrue(io.github.gamesbyian.chunks.model.remotePeerDirectionLines(read, "the client")
+                    .none { it.contains("from the internet for this transfer") })
+            }
             println("CHUNKS_REMOTE_SWARM: ${kind.name} connected=${facts.connectedPeers} seeds=${facts.connectedSeeds} " +
                 "tracker_seeds=${facts.trackerReportedSeeds} tracker_leechers=${facts.trackerReportedLeechers} " +
-                "availability=${facts.availabilityThousandths}")
+                "availability=${facts.availabilityThousandths} incoming=${directions?.incomingNow} " +
+                "incoming_private=${directions?.incomingFromPrivate} incoming_public=${directions?.incomingFromPublic}")
         } finally {
             if (added) runCatching { ops.remove(hash, deleteData = ClientCapability.REMOVE_WITH_DATA in caps) }
             root.deleteRecursively()
