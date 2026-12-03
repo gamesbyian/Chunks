@@ -72,6 +72,45 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
             ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText().trim() }
         }
         assertEquals("Disposable emulator required", "1", qemu)
+        // #2118: automatic background lookup deliberately waits for an unmetered network. The
+        // emulator sometimes keeps its metered cellular link as the default for longer than the
+        // 45 s lookup wait, so establish the precondition explicitly instead of failing later as
+        // "no metadata request". The product gate itself is unchanged and still exercised.
+        try {
+            requireUnmeteredNetwork()
+            controlledHttps(block)
+        } finally {
+            shell("svc data enable")
+        }
+    }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText().trim() }
+
+    /**
+     * Turns the disposable emulator's mobile data off for the whole test, so a metered cellular
+     * link cannot become the default mid-run, then waits for an online, unmetered network.
+     * The caller re-enables mobile data afterwards.
+     */
+    private fun requireUnmeteredNetwork() {
+        val initial = media.currentNetworkState()
+        shell("svc data disable")
+        val deadline = android.os.SystemClock.elapsedRealtime() + 60_000
+        var net = media.currentNetworkState()
+        while (!(net.online && !net.metered) && android.os.SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(500)
+            net = media.currentNetworkState()
+        }
+        if (!(net.online && !net.metered)) {
+            throw AssertionError("Environment precondition: no unmetered network within 60 s after disabling mobile data. " +
+                "CHUNKS_SAFE_DIAG media-network-precondition initialOnline=${initial.online} " +
+                "initialMetered=${initial.metered} online=${net.online} metered=${net.metered}")
+        }
+        println("CHUNKS_SAFE_DIAG media-network-precondition unmetered initialMetered=${initial.metered}")
+    }
+
+    private fun controlledHttps(block: () -> Unit) {
         val originalSelector = ProxySelector.getDefault()
         val originalFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
         val originalSourceTransport = DebugTorrentLinkTransportOverride.transport
