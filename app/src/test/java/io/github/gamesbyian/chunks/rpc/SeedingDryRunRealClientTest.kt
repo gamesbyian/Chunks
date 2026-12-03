@@ -24,14 +24,15 @@ import org.robolectric.annotation.Config
 /**
  * MF31 "Check current transfers" against REAL clients (tools/interop/start_local_clients.sh): the
  * dry run's exact read path ([LiveSeedingDryRunSource.collect] over the Smart Seeding ports) sees the
- * same tracker facts enforcement would, matches a stopped public fixture by its tracker domain, never
- * exposes a private fixture's trackers, and changes nothing. Each backend is skipped unless its
+ * same tracker facts enforcement would, matches stopped public and private fixtures by tracker
+ * domain, keeps only the private tracker's host (never its passkey, path or query), and changes nothing. Each backend is skipped unless its
  * CHUNKS_INTEROP_<BACKEND>_URL and _PASS are set. Never prints endpoints, credentials or names.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SeedingDryRunRealClientTest {
     private val domain = "dryrun.chunks-interop.invalid"
+    private val passkey = "PK" + ByteArray(12).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
 
     private fun env(kind: RemoteBackendKind, name: String) =
         System.getenv("CHUNKS_INTEROP_" + kind.name + "_" + name).orEmpty()
@@ -42,7 +43,9 @@ class SeedingDryRunRealClientTest {
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(
             name = "chunks-dryrun-" + System.nanoTime().toString(36) + "-" + Integer.toHexString(random.nextInt()),
             entries = listOf(TorrentMetainfoBuilder.Entry(listOf("a.bin"), bytes.size.toLong()) { bytes.inputStream() }),
-            trackerTiers = listOf(listOf("http://$domain:1/announce")),
+            // A private announce URL carries a passkey, as on real private trackers.
+            trackerTiers = listOf(listOf(if (private) "http://$domain:1/$passkey/announce?passkey=$passkey"
+                else "http://$domain:1/announce")),
             private = private, pieceLength = 16 * 1024))
     }
 
@@ -82,19 +85,26 @@ class SeedingDryRunRealClientTest {
             assertTrue("public tracker facts are read", seenPublic.trackerUrls.orEmpty().any { domain in it })
             val seenPrivate = snapshot.transfers.single { it.infoHash == private.infoHashV1 }
             assertEquals(true, seenPrivate.isPrivate)
-            assertTrue("a private torrent's trackers are never read", seenPrivate.trackerUrls.orEmpty().isEmpty())
+            // D-REMOTE-PRIVATE-TRACKER-HOSTS-20261203: only the host survives the read, as on This device.
+            assertEquals("a private torrent yields its tracker host only", listOf("https://$domain/"), seenPrivate.trackerUrls)
+            assertFalse("no passkey, path or query is kept from any tracker",
+                snapshot.transfers.any { t -> t.trackerUrls.orEmpty().any { passkey in it } })
             val environment = "remote:dryrun"
             val draft = SeedingRule("dry", "Dry run", true, setOf(domain), policy = SeedingPolicy(ratioGoal = BigDecimal("1")),
                 environments = setOf(environment), knownEnvironments = setOf(environment))
             val result = SeedingRuleDryRun.evaluate(draft, emptyList(), environment, SeedingPolicy(),
                 snapshot.transfers.filter { it.infoHash == public.infoHashV1 || it.infoHash == private.infoHashV1 }) { null }
-            assertEquals("only the public fixture matches", 1, result.matching)
-            assertEquals(1, result.wouldApply)
+            assertEquals("the domain rule matches the public and the private fixture", 2, result.matching)
+            assertEquals(2, result.wouldApply)
+            val publicOnly = draft.copy(id = "pub", privateOnly = false)
+            val pub = SeedingRuleDryRun.evaluate(publicOnly, emptyList(), environment, SeedingPolicy(),
+                snapshot.transfers.filter { it.infoHash == public.infoHashV1 || it.infoHash == private.infoHashV1 }) { null }
+            assertEquals("a public-only rule still matches only the public fixture", 1, pub.matching)
             // Read-only: the same transfers in the same run states afterwards.
             assertEquals(before, client.torrents().associate { it.hash.lowercase() to it.runState })
             assertFalse(before.getValue(public.infoHashV1).started == true)
             println("CHUNKS_INTEROP: ${kind.name} seeding_dry_run listed=${snapshot.listed} " +
-                "unreadable=${snapshot.unreadable} public_matched=true private_trackers_hidden=true unchanged=true")
+                "unreadable=${snapshot.unreadable} public_matched=true private_host_only_matched=true passkey_kept=false unchanged=true")
         } finally {
             for (fx in listOf(public, private)) {
                 val removed = ops.remove(fx.infoHashV1, deleteData = false)

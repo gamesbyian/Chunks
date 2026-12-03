@@ -2328,6 +2328,30 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
     }
 
+    /**
+     * The tracker HOST names of one exact private transfer (D-REMOTE-PRIVATE-TRACKER-HOSTS-20261203).
+     * Each `t.url` is reduced to its host inside this read and the rest, including any passkey, is
+     * discarded at once. Null unless rTorrent still reports the transfer as private afterwards.
+     */
+    internal suspend fun readPrivateTrackerHosts(hash: String): List<String>? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        suspend fun sameTransfer() = (call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true
+        if (!sameTransfer() || number(call("d.is_private", listOf(hash))) != 1L) return null
+        val count = number(call("d.tracker_size", listOf(hash)))
+        require(count in 0L..64L) { "Unbounded or invalid tracker inventory" }
+        val hosts = if (count == 0L) emptyList() else {
+            val rows = extractRows(call("t.multicall", listOf(hash, "", "t.url=", "t.is_enabled=")))
+            require(rows.size.toLong() == count) { "Tracker inventory changed during read" }
+            trackerHostsOnly(rows.mapNotNull { raw ->
+                val row = raw as? List<*> ?: error("Malformed tracker row")
+                require(row.size == 2) { "Unsupported tracker field layout" }
+                (row[0] as? String)?.takeIf { number(row[1]) == 1L }
+            })
+        }
+        if (number(call("d.is_private", listOf(hash))) != 1L || !sameTransfer()) return null
+        return hosts
+    }
+
     suspend fun readPublicTrackers(hash: String): PublicTrackers {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
         suspend fun guardIdentity() {

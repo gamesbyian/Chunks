@@ -51,7 +51,8 @@ internal class RTorrentSeedingPort(
         // A magnet's meta download reports public with only its hint trackers: not judged yet.
         if (remote.readMetadataPending(facts.infoHash) == true) return@runBlocking facts
         when (val trackers = remote.readPublicTrackers(facts.infoHash)) {
-            RTorrentRemote.PublicTrackers.Private -> facts.copy(trackerUrls = emptyList(), isPrivate = true)
+            RTorrentRemote.PublicTrackers.Private -> facts.copy(isPrivate = true, trackerUrls =
+                remote.readPrivateTrackerHosts(facts.infoHash)?.let(::hostOnlyTrackers) ?: emptyList())
             is RTorrentRemote.PublicTrackers.Urls -> facts.copy(trackerUrls = trackers.urls, isPrivate = false)
         }
     }
@@ -131,8 +132,13 @@ internal class ProtocolSeedingPort(
         // No metadata yet: the private flag and trackers are not the torrent's own. Left unknown, so
         // nothing is frozen until real metadata arrives.
         if (seen.metadataPending == true) return@runBlocking facts
-        // Not provably public: no tracker URL is read, so only the default can apply.
-        val urls = seen.publicTrackerUrls?.takeIf { seen.isPrivate == false } ?: emptyList()
+        // Public: the client's tracker URLs. Private: host names only (D-REMOTE-PRIVATE-TRACKER-HOSTS-
+        // 20261203), so domain rules can match as on This device. Unknown: no tracker, the default.
+        val urls = when (seen.isPrivate) {
+            false -> seen.publicTrackerUrls
+            true -> seen.privateTrackerHosts?.let(::hostOnlyTrackers)
+            null -> null
+        } ?: emptyList()
         facts.copy(trackerUrls = urls, isPrivate = seen.isPrivate ?: true)
     }
 
@@ -283,3 +289,9 @@ internal object RemoteSeeding {
         return if (engine.stopAttempted) Tick.STOP_ATTEMPTED else Tick.NO_WRITE
     }
 }
+
+/**
+ * A private transfer's tracker hosts in the form the rule engine reads (`TrackerHosts.host`
+ * returns exactly the host back). No path, query or passkey: those were never kept.
+ */
+internal fun hostOnlyTrackers(hosts: List<String>): List<String> = hosts.map { "https://$it/" }

@@ -561,11 +561,18 @@ internal class QBittorrentClient(
             (0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("url") as? String }
                 .filter { it.contains("://") }
         } else null
+        // A private transfer's tracker hosts only. qBittorrent's tracker list carries no privacy flag,
+        // so privacy is re-read afterwards and the hosts are dropped unless it is still private.
+        val privateHosts = if (private == true) optionalRead {
+            ExactRpcJson.arrayBody(request("GET", "torrents/trackers?hash=$exact"))
+        }?.let { a ->
+            trackerHostsOnly((0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("url") as? String })
+        }?.takeIf { stillPrivate(exact) } else null
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         val state = r.optString("state")
         return ClientSeedingFacts(exact, count("uploaded"), count("downloaded"), count("seeding_time"),
             seeding = if (state.isBlank()) null else state in setOf("uploading", "stalledUP", "forcedUP"),
-            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending, privateTrackerHosts = privateHosts)
     }
 
     // An explicit has_metadata where reported; otherwise metadata states or the -1 size qBittorrent
@@ -575,6 +582,13 @@ internal class QBittorrentClient(
         if (row.optString("state") in setOf("metaDL", "forcedMetaDL")) return true
         if (!row.has("total_size")) return null
         return row.optLong("total_size", -1) < 0
+    }
+
+    private suspend fun stillPrivate(exact: String): Boolean {
+        val rows = optionalRead { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } ?: return false
+        val row = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hash") }
+            ?: return false
+        return metadataPending(row) != true && reportedPrivate(exact, row) == true
     }
 
     // Newer versions include the flag in torrents/info. Only use the legacy
