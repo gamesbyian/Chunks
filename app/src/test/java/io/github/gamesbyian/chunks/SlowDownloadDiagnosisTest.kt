@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.model.SlowDownloadDiagnosis
 import io.github.gamesbyian.chunks.model.SlowDownloadDiagnosis.Evidence
 import io.github.gamesbyian.chunks.model.SlowDownloadDiagnosis.Stage
 import io.github.gamesbyian.chunks.model.SwarmHealthFacts
+import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -40,10 +41,10 @@ class SlowDownloadDiagnosisTest {
     private fun detail(
         at: Long, ppm: Int = 250_000, started: Boolean? = true, swarm: SwarmHealthFacts? = null,
         availability: EnvironmentAvailability = EnvironmentAvailability.LIVE, hasError: Boolean = false,
-        metadataPending: Boolean? = false, peers: Int? = null
+        metadataPending: Boolean? = false, peers: Int? = null, trackers: TrackerFacts? = null
     ) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment, availability, true, at,
         listOf(UnifiedTransferObservation(key, "Film", "Film", size, ppm, started, 0L, 0L, peers, hasError = hasError,
-            metadataPending = metadataPending, swarm = swarm)))), null, at + 10)
+            metadataPending = metadataPending, swarm = swarm, trackers = trackers)))), null, at + 10)
 
     private fun facts(connected: Int?, seeds: Int? = null, trackerSeeds: Int? = null, known: Int? = null,
         availability: Int? = null) = SwarmHealthFacts("Local engine", connected, seeds, trackerSeeds, null, known, availability)
@@ -54,7 +55,10 @@ class SlowDownloadDiagnosisTest {
     @Test fun noPeersAndNoSeedsIsAnInferredCauseWithTestedFacts() {
         val findings = run(detail(0, swarm = facts(0, 0, trackerSeeds = 0, known = 0)),
             detail(12_000, swarm = facts(0, 0, trackerSeeds = 0, known = 0)))
-        assertEquals(listOf(Stage.READ, Stage.STATE, Stage.PEERS, Stage.AVAILABILITY, Stage.BYTES), findings.map { it.stage })
+        assertEquals(listOf(Stage.READ, Stage.STATE, Stage.PEERS, Stage.TRACKERS, Stage.AVAILABILITY, Stage.BYTES),
+            findings.map { it.stage })
+        assertEquals("an unreported tracker state is unknown, never failing", Evidence.UNKNOWN,
+            findings.single { it.stage == Stage.TRACKERS }.evidence)
         val peers = findings.single { it.stage == Stage.PEERS }
         assertEquals(Evidence.INFERRED, peers.evidence)
         assertTrue(peers.text.contains("tracker reports no seeds"))
@@ -62,6 +66,26 @@ class SlowDownloadDiagnosisTest {
         val bytes = findings.single { it.stage == Stage.BYTES }
         assertEquals(Evidence.TESTED, bytes.evidence)
         assertEquals("Completed bytes did not grow in 12s.", bytes.text)
+    }
+
+    /** F08.12 tracker stage: from announce outcomes the engine already reports; no announce is sent. */
+    @Test fun trackerStageSeparatesNoTrackersAllFailingAnsweringAndNotYetAnswered() {
+        fun trackers(t: TrackerFacts, connected: Int = 0) =
+            run(detail(0, swarm = facts(connected), trackers = t), detail(12_000, swarm = facts(connected), trackers = t))
+                .single { it.stage == Stage.TRACKERS }
+        val none = trackers(TrackerFacts(0, 0, 0, 0))
+        assertEquals(Evidence.TESTED, none.evidence)
+        assertEquals("This transfer has no trackers, so peers can come only from DHT, peer exchange or local discovery.", none.text)
+        assertEquals("If the original .torrent lists trackers, add them back from it.", none.nextAction)
+        assertEquals("with peers, no repair is suggested", null, trackers(TrackerFacts(0, 0, 0, 0), connected = 3).nextAction)
+        val failing = trackers(TrackerFacts(2, 0, 0, 2))
+        assertEquals("All 2 trackers failed their latest announce, so no new peers are coming from trackers.", failing.text)
+        assertTrue(failing.nextAction!!.contains("Do not re-add the transfer."))
+        assertEquals("1 of 3 trackers answered their latest announce.", trackers(TrackerFacts(3, 1, 1, 1)).text)
+        assertEquals("No tracker has answered yet: 1 announcing, 1 failed, 1 not contacted yet.",
+            trackers(TrackerFacts(3, 0, 1, 1)).text)
+        assertEquals("an inconsistent report is unknown, not guessed", null, TrackerFacts.of(1, 1, 1, 0))
+        assertEquals(TrackerFacts(2, 1, 0, 1), TrackerFacts.of(2, 1, 0, 1))
     }
 
     @Test fun knownButUnconnectedPeersPointAtTheNetworkNotTheSwarm() {

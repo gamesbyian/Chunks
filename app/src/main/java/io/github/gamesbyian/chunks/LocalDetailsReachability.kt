@@ -20,7 +20,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LocalNetworkIdentity
 import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.model.localNetworkLines
 import io.github.gamesbyian.chunks.model.MetainfoReview
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.model.localReachabilityLines
@@ -32,16 +34,27 @@ import kotlinx.coroutines.withContext
  * It sends nothing to any peer or external server and changes nothing.
  */
 @Composable
-internal fun LocalDetailsReachability(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalDetailsReachability(
+    infoHash: String, engine: () -> LocalDetailsPort?,
+    readNetwork: (android.content.Context) -> LocalNetworkIdentity? = LocalNetworkIdentity::read
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var request by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var facts by remember(infoHash) { mutableStateOf<LocalReachability?>(null) }
+    var network by remember(infoHash) { mutableStateOf<LocalNetworkIdentity?>(null) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
     LaunchedEffect(infoHash, request) {
         if (request == 0) return@LaunchedEffect
         reading = true
         val read = withContext(Dispatchers.IO) {
             try { engine()?.reachability(infoHash) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        // F08.07: the OS's active network, read in the same on-request pass (no request is sent anywhere).
+        network = if (read == null) null else withContext(Dispatchers.IO) {
+            try { readNetwork(context) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -57,7 +70,8 @@ internal fun LocalDetailsReachability(infoHash: String, engine: () -> LocalDetai
         val lines = when {
             reading -> listOf("Reading this device's connections…")
             problem != null -> listOf(problem!!)
-            else -> facts?.let(::localReachabilityLines).orEmpty()
+            else -> facts?.let { f -> localReachabilityLines(f).let { lines ->
+                lines.dropLast(1) + localNetworkLines(network, f.listenPort) + lines.last() } }.orEmpty()
         }
         if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {

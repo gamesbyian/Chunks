@@ -25,6 +25,8 @@ internal class RTorrentClientAdapter(
     override suspend fun nativeNetwork() = remote.nativeNetwork()
     override val reportsPeerDirections: Boolean get() = true
     override suspend fun peerDirections(hash: String) = remote.readPeerDirections(hash)
+    override val reportsTrackerStatus: Boolean get() = true
+    override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
 
     /** One peer-exchange or per-transfer peer-limit write; a fault is a processed refusal. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {

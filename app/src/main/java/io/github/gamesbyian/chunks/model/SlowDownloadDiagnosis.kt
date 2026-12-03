@@ -19,6 +19,7 @@ object SlowDownloadDiagnosis {
         READ("Current read"),
         STATE("Transfer state"),
         PEERS("Connected peers"),
+        TRACKERS("Trackers"),
         AVAILABILITY("Piece availability"),
         BYTES("Completed bytes")
     }
@@ -109,6 +110,26 @@ object SlowDownloadDiagnosis {
             else -> Finding(Stage.PEERS, Evidence.INFERRED,
                 "Connected to no peers, and no peer addresses are reported. The tracker may be unreachable or the swarm empty.",
                 "Check the transfer's trackers in the client.")
+        }
+
+        // Stage: trackers, from the announce outcomes the engine already reports (no announce is sent).
+        val trackers = observation.trackers
+        val noPeers = connected == 0
+        findings += when {
+            trackers == null -> Finding(Stage.TRACKERS, Evidence.UNKNOWN,
+                "The client does not report tracker announce results here.")
+            trackers.total == 0 -> Finding(Stage.TRACKERS, Evidence.TESTED,
+                "This transfer has no trackers, so peers can come only from DHT, peer exchange or local discovery.",
+                if (noPeers) "If the original .torrent lists trackers, add them back from it." else null)
+            trackers.working > 0 -> Finding(Stage.TRACKERS, Evidence.TESTED,
+                "${trackers.working} of ${trackers.total} trackers answered their latest announce.")
+            trackers.failing == trackers.total -> Finding(Stage.TRACKERS, Evidence.TESTED,
+                "All ${trackers.total} trackers failed their latest announce, so no new peers are coming from trackers.",
+                "Check this client's network connection and whether the tracker is up. Do not re-add the transfer.")
+            else -> Finding(Stage.TRACKERS, Evidence.TESTED,
+                "No tracker has answered yet: ${trackers.updating} announcing, ${trackers.failing} failed, " +
+                    "${trackers.notContacted} not contacted yet.",
+                if (noPeers) "Keep the transfer started; the first announce can take a minute." else null)
         }
 
         // Stage: availability among connected peers.

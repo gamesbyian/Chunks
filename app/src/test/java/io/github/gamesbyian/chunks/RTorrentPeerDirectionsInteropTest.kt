@@ -80,6 +80,15 @@ class RTorrentPeerDirectionsInteropTest {
             waitFor("rTorrent seeds its verified payload", { "seeding not reported" }) {
                 client.torrent(hash)?.let { it.runState == ClientRunState.SEEDING && it.completedBytes == it.totalBytes } == true
             }
+            // F08.12: rTorrent's own announce to the loopback tracker, read back as counts (t.url never read).
+            assertTrue(client.reportsTrackerStatus)
+            var trackers: io.github.gamesbyian.chunks.model.TrackerFacts? = null
+            waitFor("rTorrent reports its tracker announce as answered", { "trackers=$trackers" }) {
+                trackers = client.trackerStatus(hash)
+                (trackers?.working ?: 0) >= 1
+            }
+            assertEquals("the one loopback tracker answered", io.github.gamesbyian.chunks.model.TrackerFacts(1, 1, 0, 0),
+                requireNotNull(trackers))
             assertTrue(client.reportsPeerDirections)
             val alone = requireNotNull(client.peerDirections(hash)) { "rTorrent provides p.is_incoming" }
             assertEquals("no incoming peer before the leecher", 0, alone.incomingNow)
@@ -103,10 +112,11 @@ class RTorrentPeerDirectionsInteropTest {
             assertEquals(0, read.directionUnreported)
             assertTrue(remotePeerDirectionLines(read, "rTorrent").none { it.contains("from the internet for this transfer") })
             println("CHUNKS_RTORRENT_PEERS: connected=${read.connectedPeers} incoming=${read.incomingNow} " +
-                "incoming_private=${read.incomingFromPrivate} incoming_public=${read.incomingFromPublic} before=${alone.incomingNow}")
+                "incoming_private=${read.incomingFromPrivate} incoming_public=${read.incomingFromPublic} before=${alone.incomingNow} " +
+                "trackers=${trackers?.total} trackers_working=${trackers?.working}")
         } finally {
             if (added) runCatching { ops.remove(hash, deleteData = ClientCapability.REMOVE_WITH_DATA in caps) }
-            root.deleteRecursively()
+            runCatching { root.deleteRecursively() }
         }
     }
 }

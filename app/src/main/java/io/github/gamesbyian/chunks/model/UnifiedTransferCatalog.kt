@@ -57,7 +57,9 @@ data class UnifiedTransferObservation(
     /** That check stops the job by itself when it ends; nothing downloads. Null when unreported. */
     val stopsAfterCheck: Boolean? = null,
     /** F08.11 swarm facts from the owning engine; null when that source does not report them. */
-    val swarm: SwarmHealthFacts? = null
+    val swarm: SwarmHealthFacts? = null,
+    /** F08.12 tracker announce outcomes the owning engine already reports; null when it does not. */
+    val trackers: TrackerFacts? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -66,6 +68,25 @@ data class UnifiedTransferObservation(
         require(downloadBytesPerSecond == null || downloadBytesPerSecond >= 0)
         require(uploadBytesPerSecond == null || uploadBytesPerSecond >= 0)
         require(peers == null || peers >= 0)
+    }
+}
+
+/**
+ * Per-tracker outcome of the engine's latest announces: [working] answered, [updating] is announcing now,
+ * [failing] failed; any remainder has not been contacted yet. Counts only: no tracker URL, host or passkey.
+ */
+data class TrackerFacts(val total: Int, val working: Int, val updating: Int, val failing: Int) {
+    init {
+        require(total >= 0 && working >= 0 && updating >= 0 && failing >= 0)
+        require(working + updating + failing <= total)
+    }
+    val notContacted: Int get() = total - working - updating - failing
+
+    companion object {
+        /** Null for an inconsistent report, never a guessed count. */
+        fun of(total: Int, working: Int, updating: Int, failing: Int): TrackerFacts? =
+            if (listOf(total, working, updating, failing).all { it >= 0 } && working + updating + failing <= total)
+                TrackerFacts(total, working, updating, failing) else null
     }
 }
 
@@ -152,6 +173,7 @@ object UnifiedTransferObservations {
             reportedSaveFolder = item.savePath.takeIf { it.isNotBlank() },
             checkingExistingData = item.state == LocalTransferState.CHECKING,
             swarm = item.swarm,
+            trackers = item.trackers?.let { TrackerFacts.of(it.total, it.working, it.updating, it.failing) },
             stopsAfterCheck = item.stopsAfterCheck
         )
 
