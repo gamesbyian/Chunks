@@ -1370,6 +1370,13 @@ internal fun CombinedTransfersScreen(
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
                                 details.readState == TransferDetailReadState.STALE
                         )
+                        // F08.07: the same exact adapter and lease, one read-only peer read on request.
+                        val peerClient = remember(boundRemote) {
+                            io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote)
+                        }
+                        RemotePeerDirectionsCheck(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            current = !operationsStale, client = peerClient)
                     }
                     // Use the exact same Copy/Move receipt controller as the
                     // other protocols. Existing rTorrent lifecycle/Remove/Files
