@@ -351,7 +351,7 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_peer_preparation_progress.py
           python3 -m py_compile tools/peer_preparation_progress.py tools/real_magnet_peer.py
-      - name: Verify the #2302 input-focus classifier (offline)
+      - name: 'Verify the input-focus classifier for #2302 (offline)'
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_document_input_focus.py
       - name: Verify fail-closed manual AVD pilot with mocked ADB (no emulator)
