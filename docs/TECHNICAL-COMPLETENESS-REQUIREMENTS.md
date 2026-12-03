@@ -56,7 +56,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F05.11 — adaptive liveness | P | P4 | Counter-delta stall recovery, opt-in slot/requeue with cooldown. |
 | F06.08 — search-source proxy/credentials | U | P5 | Scoped index/feed auth and proxy, revocation and zero cross-credential disclosure. |
 | F06.14 — release/quality filters | U | P5 | Explainable quality/language/codec/date filters; positive/negative preview. |
-| F07.08 — notes/metadata | U | P3 | Editable private notes and typed annotations, safe export. |
+| F07.08 — notes/metadata | P | P3 | Editable private notes and typed annotations, safe export. 2026-12-03 ledger correction (the U status predated #2226): canonical Details has a private, device-local note per exact account scope + verified infohash (`TransferNotesStore`, `TransferNotesSection`). Notes are saved compare-and-set with explicit commit and readback; a conflicting edit or a corrupt store is refused, never silently overwritten or cleared; the privacy lock disposes an unsaved draft. A note is never a display alias, backend field, tracker value or file authority. `TransferNotesTest` (4 cases). Not done: typed annotations, export, per-environment privacy settings. |
 | F07.10 — favorites and recents | P | P3 | Exact-job/Place/view pins and recents, lock/removal and clearing tests. |
 
 ### [FILES-PROTOCOL-AND-DIAGNOSTICS.md](FILES-PROTOCOL-AND-DIAGNOSTICS.md)
