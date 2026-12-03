@@ -132,4 +132,39 @@ class SeedingPolicyPropertyTest {
                 e.findings.any { it.conflict == EffectiveSeedingExplanation.Conflict.PRIORITY_TIE })
         }
     }
+
+    @Test fun capUnitsParseExactlyRefuseAmbiguityAndRoundTripTheirOwnDescription() {
+        val random = Random(1024)
+        repeat(3_000) {
+            val unit = RateLimit.Unit.entries[random.nextInt(RateLimit.Unit.entries.size)]
+            val whole = random.nextLong(1, 100_000)
+            val decimals = random.nextInt(0, 4)
+            val amount = BigDecimal.valueOf(whole).movePointLeft(decimals)
+            val exactBytes = amount.multiply(unit.bytes)
+            val parsed = RateLimit.parse("$amount ${unit.label}")
+            if (exactBytes.stripTrailingZeros().scale() > 0) {
+                assertTrue("fractional bytes are refused, never rounded: $amount ${unit.label}", parsed.isFailure)
+                return@repeat
+            }
+            val cap = parsed.getOrThrow()
+            assertEquals(unit, cap.unit)
+            assertEquals("exact bytes for $amount ${unit.label}", exactBytes.longValueExact(), cap.bytesPerSecond)
+            // The description's leading amount and unit parse back to the same cap whenever the
+            // three-decimal amount is exact; the bits figure in it is bytes / 125.
+            val described = cap.describe()
+            val shown = described.substringBefore(" (")
+            val back = RateLimit.parse(shown)
+            if (BigDecimal(cap.bytesPerSecond).divide(unit.bytes).stripTrailingZeros().scale() <= 3)
+                assertEquals(cap, back.getOrThrow())
+            if (unit != RateLimit.Unit.KBIT)
+                assertTrue(described, described.endsWith("(" + BigDecimal(cap.bytesPerSecond)
+                    .divide(BigDecimal(125), 1, java.math.RoundingMode.HALF_UP).toPlainString() + " kbit/s)"))
+        }
+        for (text in listOf("24", "24 k", "24 bps", "0 KiB/s", "-1 KiB/s", "0.5 B/s", "24 KB/S/s", "1e3 KiB/s"))
+            assertTrue("refused: $text", RateLimit.parse(text).isFailure)
+        // Case is not a unit: kB/s and KB/s both mean 1000 bytes; kbit is never confused with KiB.
+        assertEquals(24_000L, RateLimit.parse("24 KB/s").getOrThrow().bytesPerSecond)
+        assertEquals(3_000L, RateLimit.parse("24 kbps").getOrThrow().bytesPerSecond)
+        assertEquals(24_576L, RateLimit.parse("24 KiB/s").getOrThrow().bytesPerSecond)
+    }
 }
