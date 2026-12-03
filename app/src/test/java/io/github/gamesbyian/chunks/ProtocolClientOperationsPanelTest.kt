@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -98,6 +101,10 @@ class ProtocolClientOperationsPanelTest {
         var trackers = false
         override val reportsTrackerStatus get() = trackers
         override suspend fun trackerStatus(hash: String) = io.github.gamesbyian.chunks.model.TrackerFacts(2, 0, 0, 2)
+        var definition: ByteArray? = null
+        var metainfoReads = 0
+        override val reportsMetainfo get() = definition != null
+        override suspend fun metainfo(hash: String): ByteArray? { metainfoReads++; return definition }
     }
 
     private inner class Target : TorrentClient {
@@ -623,6 +630,33 @@ class ProtocolClientOperationsPanelTest {
     @Test fun trackerCheckIsNotOfferedWhereTheClientCannotReportIt() {
         render(Fake())
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).assertDoesNotExist()
+    }
+
+    @Test fun metainfoReviewIsOfferedWhereTheClientExportsItAndAnotherTransfersDefinitionIsNeverShown() {
+        // The fake's transfer is "ab"x20; this definition is a different transfer, so it must be refused, not shown.
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val fake = Fake().apply { definition = torrent }
+        render(fake)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_REVIEW).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("did not match this transfer's info hash", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, fake.metainfoReads)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_SHARE).assertDoesNotExist()
+        assertEquals(0, rule.onAllNodesWithText("tracker.example.org", substring = true).fetchSemanticsNodes().size)
+        assertEquals("a read-only review writes nothing", 0, fake.writes)
+    }
+
+    @Test fun aStaleListCannotStartAMetainfoRead() {
+        val fake = Fake().apply { definition = ByteArray(1) }
+        render(fake, current = false)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_REVIEW).assertIsNotEnabled()
+        assertEquals(0, fake.metainfoReads)
+    }
+
+    @Test fun metainfoReviewIsNotOfferedWhereTheClientCannotExportIt() {
+        render(Fake())
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_REVIEW).assertDoesNotExist()
     }
 
     @Test fun staleListOffersNoCommands() {
