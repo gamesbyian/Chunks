@@ -59,10 +59,10 @@ Columns: runs (all-time = 60 d) · success/failure/cancelled/skipped · last run
 | `native-delete-boundary-research.yml` | KEEP-gate | 65 | 36/5/22/2 | 2026-11-24 success | 2026-11-24 | Path-selected PR witness; recently executed. |
 | `native-mediastore-owned-fd-probe.yml` | KEEP-gate | 9 | 4/2/3/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
 | `native-owned-android-link.yml` | KEEP-gate | 27 | 23/3/1/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
-| `native-owned-debug-overlay-smoke.yml` | ARCHIVE-candidate | 23 | 18/5/0/0 | 2026-11-21 failure | 2026-11-01 | Red since 2026-11-01 when triggered; research path (experiments/native-owned-writer) awaiting owner decision (A2611-04). Cause not diagnosed. |
+| `native-owned-debug-overlay-smoke.yml` | **ARCHIVED** ([archive](../archive/workflows/README.md)) | 23 | 18/5/0/0 | 2026-11-21 failure | 2026-11-01 | Red since 2026-11-01 when triggered; research path (experiments/native-owned-writer) awaiting owner decision (A2611-04). Cause not diagnosed. |
 | `native-owned-process-restart.yml` | KEEP-gate | 5 | 3/0/2/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
 | `native-owned-provider-fd.yml` | KEEP-gate | 7 | 3/0/4/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
-| `native-owned-writer-experiment.yml` | ARCHIVE-candidate | 138 | 89/48/1/0 | 2026-11-21 failure | 2026-11-01 | Red since 2026-11-01 (89/48 success/failure); research path awaiting owner decision (A2611-04). Cause not diagnosed. |
+| `native-owned-writer-experiment.yml` | **ARCHIVED** ([archive](../archive/workflows/README.md)) | 138 | 89/48/1/0 | 2026-11-21 failure | 2026-11-01 | Red since 2026-11-01 (89/48 success/failure); research path awaiting owner decision (A2611-04). Cause not diagnosed. |
 | `native-post-add-collision-witness.yml` | KEEP-gate | 21 | 13/1/7/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
 | `native-visual-atlas.yml` | KEEP-deferred | 1281 | 543/32/320/386 | 2026-11-25 skipped | 2026-11-23 | Owner-deferred visual atlas; manual dispatch only. |
 | `one-time-public-source-acceptance.yml` | KEEP-gate | 9 | 3/3/3/0 | 2026-11-21 failure | 2026-11-21 | Path-selected PR witness; recently executed. |
