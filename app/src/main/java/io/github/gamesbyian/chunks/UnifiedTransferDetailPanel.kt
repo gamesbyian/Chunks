@@ -110,6 +110,7 @@ internal fun UnifiedTransferDetailPanel(
             collections?.invoke(transfer)
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
+            TransferChangeRecordSection(detail)
             TransferSwarmHealthSection(detail)
             SlowDownloadDiagnosisSection(detail)
             similar?.invoke(transfer)
