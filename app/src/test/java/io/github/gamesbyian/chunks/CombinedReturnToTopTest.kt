@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
@@ -53,6 +54,18 @@ class CombinedReturnToTopTest {
         }
 
         rule.onNodeWithContentDescription("Back to top").assertDoesNotExist()
+        // #2353: scroll only once the list reports the row being scrolled to. The saved view loads off the test
+        // clock, so the item set can still be settling; a count that never arrives fails with what was seen.
+        var rows: Int? = null
+        try {
+            rule.waitUntil(10_000) {
+                rows = rule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().singleOrNull()?.config
+                    ?.getOrElseNullable(SemanticsProperties.CollectionInfo) { null }?.rowCount
+                (rows ?: 0) > 25
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("The transfer list never reported row 25; last row count: $rows", timeout)
+        }
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
         rule.onNodeWithContentDescription("Back to top").assertExists().performClick()
         rule.waitUntil(10_000) {
