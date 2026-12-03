@@ -1491,6 +1491,16 @@
       "tests": [
         "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.sessionRemove"
       ]
+    },
+    {
+      "id": "rtorrent-file-priority-swallows-cancellation",
+      "invariant": "A cancelled rTorrent file-priority write propagates cancellation; it never becomes an Uncertain outcome or a second write",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            call(\"f.priority.set\", listOf(hash + \":f\" + fileIndex, desiredPriority))\n            call(\"d.update_priorities\", listOf(hash))\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            call(\"f.priority.set\", listOf(hash + \":f\" + fileIndex, desiredPriority))\n            call(\"d.update_priorities\", listOf(hash))\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return FilePriorityOutcome.Uncertain(hash, fileIndex)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.filePriority"
+      ]
     }
   ]
 }

@@ -54,6 +54,9 @@ class RTorrentWriteCancellationTest {
                 "<value><string>$name</string></value><value><i8>5</i8></value><value><i8>5</i8></value>" +
                 "<value><i8>0</i8></value><value><string>$dir</string></value><value><i8>0</i8></value>" +
                 "<value><i8>0</i8></value><value><i8>0</i8></value></data></array></value></data></array>")
+            // One file row: path, size, priority (normal).
+            "f.multicall" -> value("<array><data><value><array><data><value><string>a.bin</string></value>" +
+                "<value><i8>5</i8></value><value><i8>1</i8></value></data></array></value></data></array>")
             else -> value("<int>0</int>")
         }
     }
@@ -110,6 +113,10 @@ class RTorrentWriteCancellationTest {
 
     @Test fun sessionRemove() = cancelledAfterDispatch("d.erase", presentSession) {
         it.eraseFromSession(hash, name, dir)
+    }
+
+    @Test fun filePriority() = cancelledAfterDispatch("f.priority.set", presentSession) {
+        it.setFilePriority(hash, 0, "a.bin", 5, 1, 0)
     }
 
     @Test fun recheck() = cancelledAfterDispatch("d.check_hash", presentSession) {
