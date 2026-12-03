@@ -25,5 +25,6 @@ if [ -f "$_root/rt/rtorrent.rc" ]; then
   export CHUNKS_INTEROP_RTORRENT_URL=http://127.0.0.1:18090/RPC2
   export CHUNKS_INTEROP_RTORRENT_USER=chunks CHUNKS_INTEROP_RTORRENT_PASS=chunkspass
   export CHUNKS_INTEROP_RTORRENT_PAYLOAD_DIR="$_root/dl/rt"
+  export CHUNKS_INTEROP_RTORRENT_PEER_PORT=51515
 fi
 export CHUNKS_INTEROP_TRACKER=http://127.0.0.1:16969/announce

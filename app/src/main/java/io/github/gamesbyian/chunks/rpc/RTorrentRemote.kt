@@ -2451,6 +2451,39 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         )
     }
 
+    /**
+     * F08.07 read-only: the direction of the peers rTorrent is connected to now for one freshly guarded infohash,
+     * from `p.is_incoming` with `p.address` (classified and counted, never returned). Null when this rTorrent does
+     * not provide the peer getters; any other fault, a malformed row or a changed identity is an error, never zero.
+     */
+    suspend fun readPeerDirections(hash: String): io.github.gamesbyian.chunks.model.RemotePeerDirections? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        suspend fun guardIdentity() {
+            val returned = call("d.hash", listOf(hash)) as? String
+            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+        }
+        guardIdentity()
+        val rows = try {
+            extractRows(call("p.multicall", listOf(hash, "", "p.is_incoming=", "p.address=")))
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            return null
+        }
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS) { "Too many rTorrent peers" }
+        val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
+        for (raw in rows) {
+            val row = raw as? List<*> ?: error("Malformed rTorrent peer row")
+            require(row.size == 2) { "Unsupported rTorrent peer field layout" }
+            val incoming = number(row[0])
+            require(incoming == 0L || incoming == 1L) { "Invalid rTorrent peer direction" }
+            builder.peer(incoming = incoming == 1L, address = row[1] as? String)
+        }
+        guardIdentity()
+        return builder.build()
+    }
+
     private fun extractRows(response: Any?): List<*> =
         response as? List<*> ?: error("Unexpected rTorrent array reply")
 
