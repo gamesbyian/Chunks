@@ -55,6 +55,8 @@ internal interface LocalDetailsPort {
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
     fun reachability(infoHash: String): io.github.gamesbyian.chunks.model.LocalReachability? = null
+    /** F08.13 read-only: this transfer's .torrent definition, for an on-request review; null when not held. */
+    fun metainfo(infoHash: String): ByteArray? = null
     fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     fun checksumReview(infoHash: String): LocalFileInspection.Review? = null
@@ -91,6 +93,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.removeWithDataIfMatching(infoHash, name, savePath, token)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
+    override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
     override fun checksumReview(infoHash: String) = LocalFileInspection.review(engine, infoHash)
@@ -202,6 +205,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsFiles(infoHash, locked, engine, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             LocalDetailsReachability(infoHash, engine)
+            LocalDetailsMetainfoReview(infoHash, engine)
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
         outcome?.let {
