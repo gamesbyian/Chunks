@@ -234,13 +234,16 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }?.first ?: "NONE"
             }.getOrDefault("UNAVAILABLE")
+            val net = runCatching { media.currentNetworkState() }.getOrNull()
             throw AssertionError(
                 "Controlled HTTPS review was not retained: " +
                     "fixtureSourceRequests=${sourceRequests ?: "unavailable"} " +
                     "ownerHasAnyReviewedTorrent=${ownerHasReview ?: "unavailable"} " +
                     "addFooterVisible=${addFooterVisible ?: "unavailable"} " +
                     "sourceFieldVisible=${sourceFieldVisible ?: "unavailable"} " +
-                    "intakeProblem=$refusalCategory",
+                    "intakeProblem=$refusalCategory " +
+                    // #2118: whether the network the product sees still allows the fetch.
+                    "online=${net?.online ?: "unavailable"} metered=${net?.metered ?: "unavailable"}",
                 timeout
             )
         }

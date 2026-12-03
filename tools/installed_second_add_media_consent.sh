@@ -65,8 +65,10 @@ run_phase() {
   # Capture it BEFORE the parser: the parser exits nonzero for a failed test, and
   # under `set -e` that ended the script before this line was ever saved, so the
   # first two recurrences produced no diagnostic at all.
-  grep -oE 'Controlled first metadata request absent: [^[:cntrl:]]*' "$scratch/$method.raw" \
-    > "$out/$method-assertion.txt" || true
+  # The signed-share review and network-precondition lines are matched field by
+  # field, so nothing beyond counts, Booleans and fixed categories is kept.
+  grep -oE 'Controlled first metadata request absent: [^[:cntrl:]]*|Controlled HTTPS review was not retained: fixtureSourceRequests=([0-9]{1,4}|unavailable) ownerHasAnyReviewedTorrent=(true|false|unavailable) addFooterVisible=(true|false|unavailable) sourceFieldVisible=(true|false|unavailable) intakeProblem=[A-Z_]{1,24} online=(true|false|unavailable) metered=(true|false|unavailable)( |$)|CHUNKS_SAFE_DIAG media-network-precondition (unmetered initialMetered=(true|false)|initialOnline=(true|false) initialMetered=(true|false) online=(true|false) metered=(true|false))( |$)' \
+    "$scratch/$method.raw" | sed 's/ $//' > "$out/$method-assertion.txt" || true
   python3 tools/parse_instrumentation_stream.py --raw "$scratch/$method.raw" --junit "$out/$method.xml" || parse_rc=$?
   python3 tools/ci_failure_digest.py --suite "installed-second-add-media-$method" --status "$result" \
     --require-executed --glob "$out/$method.xml" --output "$out/$method-digest.json" || digest_rc=$?

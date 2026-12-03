@@ -66,6 +66,31 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
         self.assertIn(f"{method}-digest.json", files, "digest saved")
         self.assertEqual({}, json.loads(files[f"{method}-counts.json"]))
 
+    def test_signed_share_review_diagnostic_is_saved_field_by_field(self):
+        method = "sharedSignedLinkWaitsForReplacementAndExplicitFetch"
+        message = ("Controlled HTTPS review was not retained: fixtureSourceRequests=0 "
+                   "ownerHasAnyReviewedTorrent=false addFooterVisible=true sourceFieldVisible=true "
+                   "intakeProblem=OFFLINE online=true metered=false")
+        result, files = self.run_phase(method, raw_stream(method, -2, message))
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(message + "\n", files[f"{method}-assertion.txt"])
+
+    def test_signed_share_line_with_unexpected_content_is_not_saved(self):
+        method = "sharedSignedLinkWaitsForReplacementAndExplicitFetch"
+        message = ("Controlled HTTPS review was not retained: fixtureSourceRequests=0 "
+                   "ownerHasAnyReviewedTorrent=false addFooterVisible=true sourceFieldVisible=true "
+                   "intakeProblem=https://example.com/signed.torrent?access=token online=true metered=false")
+        _, files = self.run_phase(method, raw_stream(method, -2, message))
+        self.assertEqual("", files[f"{method}-assertion.txt"])
+
+    def test_network_precondition_lines_are_saved(self):
+        method = "phaseA_submitTwoSourcesAndRefreshInventory"
+        ok = "CHUNKS_SAFE_DIAG media-network-precondition unmetered initialMetered=true"
+        bad = ("CHUNKS_SAFE_DIAG media-network-precondition initialOnline=true initialMetered=true "
+               "online=false metered=true")
+        _, files = self.run_phase(method, ok + "\n" + raw_stream(method, -2, "Environment precondition: x. " + bad))
+        self.assertEqual(ok + "\n" + bad + "\n", files[f"{method}-assertion.txt"])
+
     def test_passing_phase_returns_normally(self):
         method = "phaseB_restoredExclusionAndFreshPositiveControl"
         result, files = self.run_phase(method, raw_stream(method, 0))
