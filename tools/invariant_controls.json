@@ -1501,6 +1501,26 @@
       "tests": [
         "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.filePriority"
       ]
+    },
+    {
+      "id": "local-details-cancel-keeps-fence",
+      "invariant": "A cancelled or failed Local Details change releases the shared Local mutation fence",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
+      "old": "            } finally {\n                LocalMutationFence.revision.settledMutation()\n                synchronized(this@LocalDetailsRuns) { running.remove(infoHash) }",
+      "new": "            } finally {\n                synchronized(this@LocalDetailsRuns) { running.remove(infoHash) }",
+      "tests": [
+        "*LocalDetailsRunsCancellationTest"
+      ]
+    },
+    {
+      "id": "local-details-cancel-becomes-outcome",
+      "invariant": "A cancelled Local Details change is never reported to the user as an outcome",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
+      "old": "                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }",
+      "new": "                    catch (cancel: kotlinx.coroutines.CancellationException) { \"Cancelled\" }",
+      "tests": [
+        "*LocalDetailsRunsCancellationTest"
+      ]
     }
   ]
 }
