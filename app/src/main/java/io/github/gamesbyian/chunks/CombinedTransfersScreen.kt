@@ -1377,6 +1377,10 @@ internal fun CombinedTransfersScreen(
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient)
+                        // F08.12: the same adapter, one read-only tracker read on request.
+                        RemoteTrackerStatusCheck(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            current = !operationsStale, client = peerClient)
                     }
                     // Use the exact same Copy/Move receipt controller as the
                     // other protocols. Existing rTorrent lifecycle/Remove/Files

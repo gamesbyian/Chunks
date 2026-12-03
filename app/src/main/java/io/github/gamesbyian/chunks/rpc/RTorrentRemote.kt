@@ -2484,6 +2484,49 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return builder.build()
     }
 
+    /**
+     * F08.12 read-only: rTorrent's own latest announce outcome for each tracker of one freshly guarded infohash, as
+     * counts. `t.type` 3 (rTorrent's DHT pseudo tracker) is skipped; `t.url` is never read. A tracker with a request
+     * in flight is announcing; otherwise the later of its last success and last failure decides; neither is not
+     * contacted yet. Null when this rTorrent lacks the tracker getters; any other fault, a malformed row or a changed
+     * identity is an error, never zero.
+     */
+    suspend fun readTrackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        suspend fun guardIdentity() {
+            val returned = call("d.hash", listOf(hash)) as? String
+            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+        }
+        guardIdentity()
+        val rows = try {
+            extractRows(call("t.multicall", listOf(hash, "", "t.type=", "t.is_enabled=", "t.is_busy=",
+                "t.success_time_last=", "t.failed_time_last=")))
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            return null
+        }
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { "Too many rTorrent trackers" }
+        val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
+        for (raw in rows) {
+            val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
+            require(row.size == 5) { "Unsupported rTorrent tracker field layout" }
+            val type = number(row[0])
+            require(type in 1L..3L) { "Unrecognized rTorrent tracker type" }
+            val enabled = number(row[1])
+            val busy = number(row[2])
+            require(enabled == 0L || enabled == 1L) { "Invalid rTorrent tracker enabled flag" }
+            require(busy == 0L || busy == 1L) { "Invalid rTorrent tracker busy flag" }
+            val success = nonNegativeNumber(row[3], "tracker success time")
+            val failed = nonNegativeNumber(row[4], "tracker failure time")
+            if (type == 3L) continue
+            builder.tracker(rTorrentTrackerOutcome(busy == 1L, success, failed))
+        }
+        guardIdentity()
+        return builder.build()
+    }
+
     private fun extractRows(response: Any?): List<*> =
         response as? List<*> ?: error("Unexpected rTorrent array reply")
 
@@ -2760,3 +2803,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 class RpcReplyTooLarge(message: String) : IOException(message)
 
 internal class FileSearchLimitReached : IOException("This file list exceeds the search limit")
+
+/** One rTorrent tracker's latest outcome from its busy flag and last success/failure times (0 = never). */
+internal fun rTorrentTrackerOutcome(busy: Boolean, successTimeLast: Long, failedTimeLast: Long) = when {
+    busy -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.UPDATING
+    successTimeLast == 0L && failedTimeLast == 0L -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED
+    successTimeLast >= failedTimeLast -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.WORKING
+    else -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.FAILING
+}
