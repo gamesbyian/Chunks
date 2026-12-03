@@ -133,6 +133,8 @@ data class LocalTransferStatus(
     val uploadOnly: Boolean = false,
     /** Counts only: tracker URLs can embed private passkeys and are never exposed. */
     val trackers: LocalTrackerSummary? = null,
+    /** F08.11: connected, tracker-reported and known-address counts as distinct evidence. */
+    val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null,
     /** Current native payload rates, sampled by libtorrent in bytes per second. */
     val downloadPayloadRateBytesPerSecond: Int = 0,
     val uploadPayloadRateBytesPerSecond: Int = 0,
@@ -2792,7 +2794,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun snapshot(hash: String, handle: TorrentHandle): LocalTransferStatus? {
         if (!handle.isValid) return null
-        val status = handle.status(TorrentHandle.QUERY_NAME)
+        // F08.11: distributed copies are computed only when asked for (as qBittorrent's refresh does).
+        val status = handle.status(TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES))
         val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val error = status.errorCode()?.takeIf { it.isError }?.message
         return LocalTransferStatus(
@@ -2819,6 +2822,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
             trackers = trackerSummary(handle),
+            swarm = try {
+                io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),
+                    status.numComplete(), status.numIncomplete(), status.listPeers(), status.distributedCopies())
+            } catch (_: RuntimeException) { null },
             downloadPayloadRateBytesPerSecond = status.downloadPayloadRate().coerceAtLeast(0),
             uploadPayloadRateBytesPerSecond = status.uploadPayloadRate().coerceAtLeast(0),
             addedAtEpochMillis = status.addedTime().takeIf { it > 0 },

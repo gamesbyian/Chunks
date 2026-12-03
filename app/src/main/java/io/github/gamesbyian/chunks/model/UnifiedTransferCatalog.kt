@@ -55,7 +55,9 @@ data class UnifiedTransferObservation(
      */
     val checkingExistingData: Boolean? = null,
     /** That check stops the job by itself when it ends; nothing downloads. Null when unreported. */
-    val stopsAfterCheck: Boolean? = null
+    val stopsAfterCheck: Boolean? = null,
+    /** F08.11 swarm facts from the owning engine; null when that source does not report them. */
+    val swarm: SwarmHealthFacts? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -149,6 +151,7 @@ object UnifiedTransferObservations {
             metadataPending = !item.metadataKnown,
             reportedSaveFolder = item.savePath.takeIf { it.isNotBlank() },
             checkingExistingData = item.state == LocalTransferState.CHECKING,
+            swarm = item.swarm,
             stopsAfterCheck = item.stopsAfterCheck
         )
 
