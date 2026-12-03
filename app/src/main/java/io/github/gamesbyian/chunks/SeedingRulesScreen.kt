@@ -23,13 +23,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
@@ -40,7 +43,13 @@ import io.github.gamesbyian.chunks.seeding.SeedingPolicy
 import io.github.gamesbyian.chunks.seeding.SeedingRule
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
 import io.github.gamesbyian.chunks.seeding.SeedingDurationInput
+import io.github.gamesbyian.chunks.seeding.SeedingController
+import io.github.gamesbyian.chunks.seeding.SeedingRuleDryRun
 import java.math.BigDecimal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One environment a seeding rule can apply to: the local device, or one saved server profile. */
 internal data class SeedingEnvironment(val id: String, val label: String, val server: Boolean) {
@@ -59,8 +68,13 @@ internal data class SeedingEnvironment(val id: String, val label: String, val se
  * screen says so. Every rule shows exactly which environments it applies to.
  */
 @Composable
-internal fun SeedingRulesScreen(environments: List<SeedingEnvironment>, onBack: () -> Unit) {
+internal fun SeedingRulesScreen(
+    environments: List<SeedingEnvironment>,
+    readLocalTransfers: (suspend () -> LocalSeedingSnapshot?)? = null,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
+    val readLocal = readLocalTransfers ?: { readLocalSeedingSnapshot(context) }
     val store = remember { SeedingRuleStore(context) }
     var snapshot by remember { mutableStateOf(store.load()) }
     var editing by remember { mutableStateOf<SeedingRule?>(null) }
@@ -125,10 +139,9 @@ internal fun SeedingRulesScreen(environments: List<SeedingEnvironment>, onBack: 
         val rule = editing
         val defaultFor = editingDefault
         when {
-            rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules, onCancel = { editing = null }) { saved ->
-                val others = snapshot.rules.filter { it.id != saved.id }
-                val index = snapshot.rules.indexOfFirst { it.id == saved.id }
-                val rules = if (index < 0) others + saved else others.toMutableList().apply { add(index, saved) }
+            rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules,
+                snapshot.defaults[SeedingEnvironment.LOCAL_ID] ?: SeedingPolicy(), readLocal, onCancel = { editing = null }) { saved ->
+                val rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)
                 if (persist(snapshot.copy(rules = rules))) editing = null
             }
             defaultFor != null -> {
@@ -309,6 +322,7 @@ internal fun appliesTo(rule: SeedingRule, labels: Map<String, String>): String {
 @Composable
 private fun SeedingRuleEditor(
     initial: SeedingRule, environments: List<SeedingEnvironment>, savedRules: List<SeedingRule>,
+    localDefault: SeedingPolicy, readLocal: suspend () -> LocalSeedingSnapshot?,
     onCancel: () -> Unit, onSave: (SeedingRule) -> Unit
 ) {
     var trackers by remember { mutableStateOf(initial.trackerDomains.sorted().joinToString(", ")) }
@@ -356,7 +370,8 @@ private fun SeedingRuleEditor(
     if (current != null && domainError == null && domains.isNotEmpty())
         RuleOverlapPreview(initial.copy(trackerDomains = domains, privateOnly = privateOnly, policy = current,
             environments = selected, includeFutureEnvironments = future,
-            knownEnvironments = initial.knownEnvironments + environments.map { it.id }), savedRules, environments)
+            knownEnvironments = initial.knownEnvironments + environments.map { it.id }), savedRules, environments,
+            localDefault, readLocal)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionTile("Save rule", ChunksColors.Green, {
             if (current != null) onSave(initial.copy(name = name.trim(), nameIsCustom = nameIsCustom, trackerDomains = domains,
@@ -372,7 +387,10 @@ private fun SeedingRuleEditor(
  * Pure over the rules in memory; nothing is saved or sent, and existing transfers never change.
  */
 @Composable
-private fun RuleOverlapPreview(draft: SeedingRule, savedRules: List<SeedingRule>, environments: List<SeedingEnvironment>) {
+private fun RuleOverlapPreview(
+    draft: SeedingRule, savedRules: List<SeedingRule>, environments: List<SeedingEnvironment>,
+    localDefault: SeedingPolicy, readLocal: suspend () -> LocalSeedingSnapshot?
+) {
     val overlaps = io.github.gamesbyian.chunks.seeding.SeedingRuleOverlap.preview(draft, savedRules, environments.map { it.id })
     val labels = environments.associate { it.id to it.label }
     Text("If saved", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
@@ -392,6 +410,63 @@ private fun RuleOverlapPreview(draft: SeedingRule, savedRules: List<SeedingRule>
     }
     Text("Saving changes only transfers added afterwards; existing transfers keep the limits they were given.",
         style = MaterialTheme.typography.bodySmall)
+    val local = environments.firstOrNull { it.id == SeedingEnvironment.LOCAL_ID }
+    if (local != null && draft.appliesTo(local.id)) CurrentTransfersCheck(draft, savedRules, localDefault, local.label, readLocal)
+    if (draft.environments.any { it != SeedingEnvironment.LOCAL_ID } || draft.includeFutureEnvironments)
+        Text("Current transfers on remote clients aren't checked here.", style = MaterialTheme.typography.bodySmall)
+}
+
+/** This device's transfers and their frozen assignments, read together off the main thread. */
+internal class LocalSeedingSnapshot(
+    val transfers: List<SeedingController.Facts>,
+    val assignment: (String) -> SeedingController.Assignment?
+)
+
+/** Null when the local engine is not running; never starts it (no networking from a preview). */
+internal suspend fun readLocalSeedingSnapshot(context: android.content.Context): LocalSeedingSnapshot? =
+    withContext(Dispatchers.IO) {
+        val engine = LocalEngineHolder.current() ?: return@withContext null
+        val store = io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore(context)
+        val transfers = engine.seedingFacts()
+        val frozen = transfers.associate { it.infoHash to store.get(it.infoHash) }
+        LocalSeedingSnapshot(transfers) { frozen[it] }
+    }
+
+/**
+ * MF31 "Check conflicts": a read-only dry run of this draft against This device's current
+ * transfers, only on an explicit tap. A changed draft clears the result rather than showing a
+ * stale one. Nothing is saved, written or paused.
+ */
+@Composable
+private fun CurrentTransfersCheck(
+    draft: SeedingRule, savedRules: List<SeedingRule>, default: SeedingPolicy, label: String,
+    read: suspend () -> LocalSeedingSnapshot?
+) {
+    val scope = rememberCoroutineScope()
+    var lines by remember(draft, savedRules, default) { mutableStateOf<List<String>?>(null) }
+    var checking by remember(draft, savedRules, default) { mutableStateOf(false) }
+    OutlinedButton(onClick = {
+        checking = true
+        scope.launch {
+            lines = try {
+                val snapshot = read()
+                if (snapshot == null) listOf("Transfers on $label aren't loaded right now, so there is nothing to check. Nothing was changed.")
+                else SeedingRuleDryRun.describe(SeedingRuleDryRun.evaluate(draft, savedRules, SeedingEnvironment.LOCAL_ID,
+                    default, snapshot.transfers, snapshot.assignment), label)
+            } catch (e: CancellationException) { throw e
+            } catch (_: Exception) {
+                listOf("Current transfers on $label couldn't be read. Nothing was changed.")
+            }
+            checking = false
+        }
+    }, enabled = !checking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (checking) "Checking current transfers\u2026" else "Check current transfers on $label")
+    }
+    lines?.let { result ->
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            result.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 /**

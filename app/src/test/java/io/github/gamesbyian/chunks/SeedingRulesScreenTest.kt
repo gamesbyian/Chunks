@@ -214,4 +214,39 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("No other rule matches these trackers on these clients with different limits.")
             .performScrollTo().assertExists()
     }
+
+    @Test fun checkingCurrentTransfersIsAReadOnlyDryRunOnlyOnRequestAndClearsWhenTheDraftChanges() {
+        val store = SeedingRuleStore(context)
+        assertTrue(store.save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        var reads = 0
+        val ratio3 = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("3"))
+        fun f(hash: String, host: String?) = io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
+            hash, 2_000, host?.let { listOf("https://$it/announce") }, if (host == null) null else false)
+        val snapshot = LocalSeedingSnapshot(listOf(f("a", "tracker.example.org"), f("b", null), f("c", "other.net"))) {
+            if (it == "a") io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(ratio3,
+                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null) else null
+        }
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
+            SeedingRulesScreen(environments, readLocalTransfers = { reads++; snapshot }) {}
+        } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        rule.onNodeWithText("Current transfers on remote clients aren't checked here.").performScrollTo().assertExists()
+        assertEquals("nothing is read before the owner asks", 0, reads)
+        val label = SeedingEnvironment.local().label
+        rule.onNodeWithText("Check current transfers on $label").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, reads)
+        rule.onNodeWithText("Checked 3 transfers on $label now.").performScrollTo().assertExists()
+        rule.onNodeWithText("This rule would apply to 1 if it were added after saving: 1 currently has different limits.")
+            .assertExists()
+        rule.onNodeWithText("1 transfer is still fetching tracker details, so it can't be checked yet.").assertExists()
+        rule.onNodeWithText("Nothing was changed. Existing transfers keep the limits they were given.").assertExists()
+        assertEquals("a dry run never saves", emptyList<io.github.gamesbyian.chunks.seeding.SeedingRule>(),
+            SeedingRuleStore(context).load().rules)
+        // A different draft never shows the earlier draft's result.
+        field("Stop at ratio").performScrollTo().performTextReplacement("2")
+        rule.onNodeWithText("Checked 3 transfers on $label now.").assertDoesNotExist()
+    }
 }
