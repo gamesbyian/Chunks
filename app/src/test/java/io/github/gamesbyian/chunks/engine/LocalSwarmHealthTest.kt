@@ -1,0 +1,70 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.io.File
+import java.net.InetSocketAddress
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * F08.11 against real libtorrent on loopback: a leecher given one seeder's address reports that seeder as a
+ * CONNECTED seed, the address as KNOWN, and no tracker-reported totals (there is no tracker), with availability
+ * computed from the connected seed. Nothing is inferred from the absence of a scrape.
+ */
+class LocalSwarmHealthTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { it.close() } }
+
+    private fun engine(rateLimitLocal: Boolean) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = rateLimitLocal)).also { it.start(); engines += it }
+
+    private fun wait(timeoutMs: Long, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
+        throw AssertionError("Timed out")
+    }
+
+    @Test fun aLeecherReportsItsConnectedSeedSeparatelyFromTrackerTotals() {
+        val root = File(temp.newFolder("seed"), "payload").apply { mkdirs() }
+        File(root, "a.bin").writeBytes(ByteArray(2 * 1024 * 1024).also { Random(811).nextBytes(it) })
+        val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val seeder = engine(rateLimitLocal = true)
+        seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 128 * 1024))
+        val hash = (seeder.addStopped(torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped).status.infoHash
+        seeder.resume(hash)
+        wait(30_000) { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+
+        val leecher = engine(rateLimitLocal = true)
+        leecher.addStopped(torrent, temp.newFolder("leech"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        leecher.resume(hash)
+        wait(30_000) {
+            val swarm = leecher.status(hash)?.swarm
+            swarm?.connectedSeeds == 1 && (leecher.status(hash)?.doneBytes ?: 0) > 0
+        }
+        val swarm = requireNotNull(leecher.status(hash)?.swarm)
+        assertEquals("Local engine", swarm.source)
+        assertEquals(1, swarm.connectedPeers)
+        assertEquals(1, swarm.connectedSeeds)
+        assertTrue("the supplied address is known", (swarm.knownPeerAddresses ?: 0) >= 1)
+        assertNull("no tracker, so no tracker-reported seeds", swarm.trackerReportedSeeds)
+        assertNull(swarm.trackerReportedLeechers)
+        val availability = swarm.availabilityThousandths
+        assertNotNull("availability is computed while downloading", availability)
+        availability!!
+        assertTrue("one complete connected seed is at least one full copy: $availability", availability >= 1_000)
+        println("CHUNKS_SWARM_HEALTH: connected=${swarm.connectedPeers} seeds=${swarm.connectedSeeds} " +
+            "known=${swarm.knownPeerAddresses} availability=$availability tracker=none")
+    }
+}
