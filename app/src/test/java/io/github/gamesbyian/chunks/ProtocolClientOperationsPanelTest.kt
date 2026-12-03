@@ -95,6 +95,9 @@ class ProtocolClientOperationsPanelTest {
         override val reportsPeerDirections get() = directions
         override suspend fun peerDirections(hash: String) =
             io.github.gamesbyian.chunks.model.RemotePeerDirections(1, 1, 0, 0, 0)
+        var trackers = false
+        override val reportsTrackerStatus get() = trackers
+        override suspend fun trackerStatus(hash: String) = io.github.gamesbyian.chunks.model.TrackerFacts(2, 0, 0, 2)
     }
 
     private inner class Target : TorrentClient {
@@ -606,6 +609,20 @@ class ProtocolClientOperationsPanelTest {
     @Test fun peerDirectionCheckIsNotOfferedWhereTheClientCannotReportIt() {
         render(Fake())
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_PEER_DIRECTIONS).assertDoesNotExist()
+    }
+
+    @Test fun trackerCheckIsOfferedWhereTheClientReportsIt() {
+        val fake = Fake().apply { trackers = true }
+        render(fake)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Tested: every tracker failed its latest announce", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("a read-only check writes nothing", 0, fake.writes)
+    }
+
+    @Test fun trackerCheckIsNotOfferedWhereTheClientCannotReportIt() {
+        render(Fake())
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).assertDoesNotExist()
     }
 
     @Test fun staleListOffersNoCommands() {

@@ -69,6 +69,38 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithText("Check incoming connections again").assertExists()
     }
 
+    @Test fun theActiveNetworkIsReadOnlyWhenAskedOffTheMainThreadAndAVpnIsNamed() {
+        val port = Port(LocalReachability(51413, false, 2, 0, 0, 0, true))
+        val networkReads = AtomicInteger()
+        var networkThread: Thread? = null
+        var main: Thread? = null
+        val vpn = io.github.gamesbyian.chunks.model.LocalNetworkIdentity(setOf(
+            io.github.gamesbyian.chunks.model.LocalNetworkIdentity.Transport.WIFI,
+            io.github.gamesbyian.chunks.model.LocalNetworkIdentity.Transport.VPN), false)
+        rule.setContent { main = Thread.currentThread(); ChunksTheme {
+            LocalDetailsReachability(hash, engine = { port }, readNetwork = {
+                networkReads.incrementAndGet(); networkThread = Thread.currentThread(); vpn })
+        } }
+        rule.waitForIdle()
+        assertEquals("the network is not read until the person asks", 0, networkReads.get())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("This device's traffic goes through a VPN (over Wi-Fi).").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, networkReads.get())
+        assertNotEquals("the network read runs off the main thread", main, networkThread)
+        rule.onNodeWithText("only if the VPN forwards a port", substring = true).assertExists()
+        rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
+    }
+
+    @Test fun anUnreadableEngineNeverReadsTheNetwork() {
+        val networkReads = AtomicInteger()
+        rule.setContent { ChunksTheme {
+            LocalDetailsReachability(hash, engine = { Port(null) }, readNetwork = { networkReads.incrementAndGet(); null })
+        } }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Incoming connections could not be read", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, networkReads.get())
+    }
+
     @Test fun anUnreadableEngineSaysSoAndClaimsNothing() {
         rule.setContent { ChunksTheme { LocalDetailsOperations(hash, current = true, stale = false, engine = { Port(null) }) } }
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).performClick()

@@ -102,6 +102,21 @@ class RemoteSwarmHealthInteropTest {
             waitFor("remote seeds its verified payload") {
                 remote.torrent(hash)?.let { it.runState == ClientRunState.SEEDING && it.completedBytes == it.totalBytes } == true
             }
+            // F08.12: the client's own announce to the loopback tracker, read back as counts only (no announce sent).
+            var trackers: io.github.gamesbyian.chunks.model.TrackerFacts? = null
+            if (kind == RemoteBackendKind.DELUGE) {
+                assertEquals("Deluge offers no per-tracker outcomes here", false, remote.reportsTrackerStatus)
+                assertEquals(null, remote.trackerStatus(hash))
+            } else {
+                assertTrue(remote.reportsTrackerStatus)
+                waitFor("the client reports its tracker announce as answered") {
+                    trackers = remote.trackerStatus(hash)
+                    lastSeen = "trackers=$trackers"
+                    (trackers?.working ?: 0) >= 1
+                }
+                assertEquals("the one loopback tracker answered", io.github.gamesbyian.chunks.model.TrackerFacts(1, 1, 0, 0),
+                    requireNotNull(trackers))
+            }
             val alone = swarm(hash)
             // A seeding job with no one else in the swarm: whatever is reported is a real zero, never invented.
             assertTrue("no connected peer before the leecher: $alone", alone == null || (alone.connectedPeers ?: 0) == 0)
@@ -155,10 +170,12 @@ class RemoteSwarmHealthInteropTest {
             println("CHUNKS_REMOTE_SWARM: ${kind.name} connected=${facts.connectedPeers} seeds=${facts.connectedSeeds} " +
                 "tracker_seeds=${facts.trackerReportedSeeds} tracker_leechers=${facts.trackerReportedLeechers} " +
                 "availability=${facts.availabilityThousandths} incoming=${directions?.incomingNow} " +
-                "incoming_private=${directions?.incomingFromPrivate} incoming_public=${directions?.incomingFromPublic}")
+                "incoming_private=${directions?.incomingFromPrivate} incoming_public=${directions?.incomingFromPublic} " +
+                "trackers=${trackers?.total} trackers_working=${trackers?.working}")
         } finally {
             if (added) runCatching { ops.remove(hash, deleteData = ClientCapability.REMOVE_WITH_DATA in caps) }
-            root.deleteRecursively()
+            // The client may still be deleting this disposable payload itself; a concurrent walk must not fail the test.
+            runCatching { root.deleteRecursively() }
         }
     }
 

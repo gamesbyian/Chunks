@@ -1,0 +1,85 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TrackerFacts
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** F08.12 for a typed remote client in Details: tracker outcomes read only when asked, off the main thread, counts only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp-xxhdpi")
+class RemoteTrackerStatusCheckTest {
+    @get:Rule val rule = createComposeRule()
+    private val hash = "cd".repeat(20)
+
+    private class Client(val reply: () -> TrackerFacts?) : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val reads = AtomicInteger()
+        @Volatile var readThread: Thread? = null
+        @Volatile var readHash: String? = null
+        override val reportsTrackerStatus get() = true
+        override suspend fun trackerStatus(hash: String): TrackerFacts? {
+            reads.incrementAndGet(); readThread = Thread.currentThread(); readHash = hash; return reply()
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun readsOnlyWhenAskedOffTheMainThreadForTheExactTransfer() {
+        val client = Client { TrackerFacts(3, 1, 0, 1) }
+        var main: Thread? = null
+        rule.setContent { main = Thread.currentThread(); ChunksTheme { RemoteTrackerStatusCheck(hash, "Studio", true, client) } }
+        rule.waitForIdle()
+        assertEquals("nothing is read until the person asks", 0, client.reads.get())
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Trackers on Studio: 3. 1 answered their latest announce, 0 announcing now, 1 failed, 1 not contacted yet.")
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, client.reads.get())
+        assertEquals(hash, client.readHash)
+        assertNotEquals("the read runs off the main thread", main, client.readThread)
+        rule.onNodeWithText("Tested: at least one tracker is answering Studio for this transfer.").assertExists()
+        rule.onNodeWithText("Tracker addresses are not shown or kept. No announce was sent.", substring = true).assertExists()
+        rule.onNodeWithText("Check trackers again").assertExists()
+    }
+
+    @Test fun aFailedReadSaysSoAndClaimsNothing() {
+        val failing = Client { throw java.io.IOException("qBittorrent connection or response failed") }
+        rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Studio", true, failing) } }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Tracker results could not be read", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithText("Tested", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aStaleListCannotStartARead() {
+        val client = Client { TrackerFacts(0, 0, 0, 0) }
+        rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Studio", false, client) } }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).assertIsNotEnabled()
+        assertEquals(0, client.reads.get())
+    }
+}

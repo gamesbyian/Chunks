@@ -299,6 +299,15 @@ internal class TransmissionClient(
         return transmissionPeerDirections(row)
     }
 
+    override val reportsTrackerStatus: Boolean get() = true
+
+    /** Transmission's `trackerStats` for one exact transfer; only the announce state and outcome flags are read. */
+    override suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {
+        val exact = ClientHashes.requireHash(hash)
+        val row = readFileRow(exact, listOf("hashString", "trackerStats"), searchBounded = false)
+        return transmissionTrackerStatus(row)
+    }
+
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> {
@@ -652,6 +661,33 @@ internal fun transmissionPeerDirections(row: JSONObject): io.github.gamesbyian.c
     for (i in 0 until peers.length()) {
         val peer = peers.opt(i) as? JSONObject ?: throw IOException("Invalid Transmission peer entry")
         builder.peer(incoming = peer.opt("isIncoming") as? Boolean, address = peer.opt("address") as? String)
+    }
+    return builder.build()
+}
+
+/**
+ * One exact `torrent-get` row with `trackerStats`. Announce state 3 is announcing now; otherwise a tracker that has
+ * announced either succeeded or failed, and one that has not is not contacted yet (a backup tracker included). The
+ * announce and scrape addresses in each row are never read. A missing or malformed list is an error, never zero.
+ */
+internal fun transmissionTrackerStatus(row: JSONObject): io.github.gamesbyian.chunks.model.TrackerFacts {
+    val stats = row.opt("trackerStats") as? JSONArray ?: throw IOException("Transmission did not report tracker stats")
+    if (stats.length() > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS)
+        throw IOException("Transmission reported too many trackers")
+    val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
+    for (i in 0 until stats.length()) {
+        val stat = stats.opt(i) as? JSONObject ?: throw IOException("Invalid Transmission tracker entry")
+        val state = (stat.opt("announceState") as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
+        val announced = stat.opt("hasAnnounced") as? Boolean
+        val succeeded = stat.opt("lastAnnounceSucceeded") as? Boolean
+        if (state == null || state !in 0..3 || announced == null || succeeded == null)
+            throw IOException("Invalid Transmission tracker entry")
+        builder.tracker(when {
+            state == 3 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.UPDATING
+            !announced -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED
+            succeeded -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.WORKING
+            else -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.FAILING
+        })
     }
     return builder.build()
 }

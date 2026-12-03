@@ -368,6 +368,15 @@ internal class QBittorrentClient(
         return qBittorrentPeerDirections(body)
     }
 
+    override val reportsTrackerStatus: Boolean get() = true
+
+    /** qBittorrent's per-transfer tracker list (`torrents/trackers`); only each row's status code is counted. */
+    override suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {
+        val exact = ClientHashes.requireHash(hash)
+        val body = request("GET", "torrents/trackers?hash=$exact", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
+        return qBittorrentTrackerStatus(body)
+    }
+
     override suspend fun torrents(): List<ClientTorrent> = info(null)
 
     override suspend fun torrent(hash: String): ClientTorrent? {
@@ -807,6 +816,35 @@ internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunk
         val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
         val flags = peer.opt("flags") as? String
         builder.peer(incoming = flags?.split(' ')?.let { "I" in it }, address = peer.opt("ip") as? String)
+    }
+    return builder.build()
+}
+
+/**
+ * One exact `torrents/trackers` reply. The DHT, PeX and LSD pseudo rows (`** [DHT] **` and so on) are not trackers
+ * and are skipped; the address is read only to recognise them and is never kept. Status: 0 disabled and 1 not
+ * contacted yet, 2 working, 3 updating, 4 not working. Any other or missing status is an error, never zero.
+ */
+internal fun qBittorrentTrackerStatus(body: String): io.github.gamesbyian.chunks.model.TrackerFacts {
+    val rows = try { ExactRpcJson.arrayBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent tracker list") }
+    if (rows.length() > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 3)
+        throw IOException("qBittorrent reported too many trackers")
+    val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
+    var real = 0
+    for (i in 0 until rows.length()) {
+        val row = rows.opt(i) as? JSONObject ?: throw IOException("Invalid qBittorrent tracker entry")
+        val url = row.opt("url") as? String ?: throw IOException("Invalid qBittorrent tracker entry")
+        if (url.startsWith("** [") && url.endsWith("] **")) continue
+        if (++real > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS)
+            throw IOException("qBittorrent reported too many trackers")
+        val status = (row.opt("status") as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
+        builder.tracker(when (status) {
+            0, 1 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED
+            2 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.WORKING
+            3 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.UPDATING
+            4 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.FAILING
+            else -> throw IOException("Unrecognized qBittorrent tracker status")
+        })
     }
     return builder.build()
 }

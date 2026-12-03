@@ -701,6 +701,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly && operations.client.reportsPeerDirections)
             RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client)
+        if (!moveOnly && operations.client.reportsTrackerStatus)
+            RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: retained?.description()
         operationStatus?.let {

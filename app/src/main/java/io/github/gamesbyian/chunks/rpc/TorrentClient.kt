@@ -143,6 +143,15 @@ internal interface TorrentClient {
     val reportsPeerDirections: Boolean get() = false
 
     /**
+     * F08.12 read-only: the outcome of this client's own latest announces for one exact transfer, as counts, or null
+     * when this client does not report them. No tracker address is returned and no announce is sent.
+     */
+    suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? = null
+
+    /** Whether [trackerStatus] is implemented for this client kind (so Details offers the check). */
+    val reportsTrackerStatus: Boolean get() = false
+
+    /**
      * Read-only seeding counters and tracker facts for Smart Seeding, or null
      * when this client does not provide them. Tracker URLs of a private (or
      * not-provably-public) transfer are never read: they carry passkeys.
