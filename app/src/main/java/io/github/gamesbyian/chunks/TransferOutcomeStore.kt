@@ -1,0 +1,94 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import java.security.MessageDigest
+import java.util.Locale
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Device-local MF02 outcomes keyed by the exact owner scope + verified infohash, as private notes are. Versioned
+ * JSON; a stored value that does not parse under this schema is unavailable, never silently an absent outcome.
+ * Writes compare against the last reviewed value, commit explicitly and read the same key back.
+ */
+internal class TransferOutcomeStore(context: Context) {
+    companion object {
+        private val lock = Any()
+        private val unverifiedKeys = mutableSetOf<String>()
+        private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+
+        internal fun encode(outcome: TransferOutcome): String = JSONObject().apply {
+            put("schema", TransferOutcome.SCHEMA)
+            put("created", outcome.createdAtMillis)
+            put("updated", outcome.updatedAtMillis)
+            outcome.dataVerified?.let {
+                put("verifiedAt", it.observedAtMillis)
+                put("verifiedSource", it.source.name)
+            }
+            outcome.ownGoal?.let { put("goal", it) }
+            outcome.ownGoalMarkedAtMillis?.let { put("goalMarkedAt", it) }
+        }.toString()
+
+        /** Throws on anything but an exact schema-1 record. */
+        internal fun decode(raw: String): TransferOutcome {
+            val json = try { JSONObject(raw) } catch (error: JSONException) { throw IllegalStateException("Unreadable outcome") }
+            check(json.optInt("schema", -1) == TransferOutcome.SCHEMA) { "Unsupported outcome schema" }
+            val known = setOf("schema", "created", "updated", "verifiedAt", "verifiedSource", "goal", "goalMarkedAt")
+            check(json.keys().asSequence().all { it in known }) { "Unknown outcome field" }
+            fun long(name: String): Long? = if (!json.has(name)) null else (json.get(name) as? Number)?.toLong()
+                ?.takeIf { it >= 0 } ?: throw IllegalStateException("Invalid $name")
+            val verifiedAt = long("verifiedAt")
+            val source = if (json.has("verifiedSource")) OutcomeEvidenceSource.entries
+                .firstOrNull { it.name == json.get("verifiedSource") } ?: throw IllegalStateException("Invalid source")
+                else null
+            check((verifiedAt == null) == (source == null)) { "Incomplete receipt" }
+            val goal = if (json.has("goal")) json.get("goal") as? String ?: throw IllegalStateException("Invalid goal") else null
+            return try {
+                TransferOutcome(requireNotNull(long("created")), requireNotNull(long("updated")),
+                    verifiedAt?.let { OutcomeReceipt(it, requireNotNull(source)) }, goal, long("goalMarkedAt"))
+            } catch (error: IllegalArgumentException) {
+                throw IllegalStateException("Invalid outcome")
+            }
+        }
+    }
+
+    enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
+    data class SaveResult(val status: SaveStatus, val observed: TransferOutcome?)
+    data class Observation(val outcome: TransferOutcome?, val writeUnverified: Boolean)
+
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "chunks_transfer_outcomes_v1", Context.MODE_PRIVATE)
+
+    fun read(scope: String, hash: String): Observation = synchronized(lock) {
+        val key = key(scope, hash)
+        Observation(readKey(key), key in unverifiedKeys)
+    }
+
+    /** [proposed] null stops tracking: only this outcome record is removed. */
+    fun save(scope: String, hash: String, expected: TransferOutcome?, proposed: TransferOutcome?): SaveResult =
+        synchronized(lock) {
+            val key = key(scope, hash)
+            val before = readKey(key)
+            if (before != expected) return@synchronized SaveResult(SaveStatus.CONFLICT, before)
+            if (before == proposed && key !in unverifiedKeys) return@synchronized SaveResult(SaveStatus.VERIFIED, before)
+            unverifiedKeys.add(key)
+            val editor = prefs.edit()
+            if (proposed == null) editor.remove(key) else editor.putString(key, encode(proposed))
+            val committed = editor.commit()
+            val observed = readKey(key)
+            val verified = committed && observed == proposed
+            if (verified) unverifiedKeys.remove(key)
+            SaveResult(if (verified) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, observed)
+        }
+
+    private fun readKey(key: String): TransferOutcome? = prefs.getString(key, null)?.let(::decode)
+
+    private fun key(scope: String, hash: String): String {
+        require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash)) {
+            "Invalid exact transfer identity"
+        }
+        val identity = scope + "\u0000" + hash.uppercase(Locale.ROOT)
+        return "outcome_" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+}

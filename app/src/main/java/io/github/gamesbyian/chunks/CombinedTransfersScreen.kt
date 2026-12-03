@@ -1274,7 +1274,9 @@ internal fun CombinedTransfersScreen(
                     identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment))
             }),
             collections = if (renameScope == null) null else ({ transfer ->
-                DetailsCollections(renameScope, transfer.key.infoHash, transfer.displayName)
+                DetailsCollections(renameScope, transfer.key.infoHash, transfer.displayName,
+                    OutcomeObservation.of(transfer, details.readState == TransferDetailReadState.CURRENT,
+                        focusedKey.environment == EnvironmentSnapshots.LOCAL))
             }),
             environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) "Local"
                 else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel

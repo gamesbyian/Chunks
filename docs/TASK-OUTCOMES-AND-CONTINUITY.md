@@ -1,6 +1,20 @@
 # Human task outcomes and continuity (MF02 + MF04)
 
-> **Authority:** planned binding feature contract for outcome receipts (MF02) and resumable human intentions (MF04). [PRODUCT](PRODUCT.md) owns promises, [UX](UX.md) owns navigation, [ARCHITECTURE](ARCHITECTURE.md) owns domain orchestration, and [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md) owns environment scope. **No implementation is claimed.**
+> **Authority:** planned binding feature contract for outcome receipts (MF02) and resumable human intentions (MF04). [PRODUCT](PRODUCT.md) owns promises, [UX](UX.md) owns navigation, [ARCHITECTURE](ARCHITECTURE.md) owns domain orchestration, and [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md) owns environment scope. Implementation is partial: see Implementation status.
+
+## Implementation status (2026-12-03)
+
+**First MF02 slice: one transfer's outcome in canonical Details** (`TransferOutcome.kt`, `TransferOutcomeStore.kt`, `TransferOutcomeSection.kt`).
+- **Opt-in.** A person can **Track outcome** for one exact transfer identity (owner scope + verified infohash) from the Details metadata slot, beside the private note. Viewing Details writes nothing, and ordinary Add and Transfers are unchanged.
+- **Two milestones.**
+  - **Data verified** is recorded only from a CURRENT exact read that reports 100% verified progress, metadata known, no hash check running and no error. The receipt keeps its source (Local engine piece check or authenticated client read) and time. It is monotonic until the person chooses **Clear data receipt**; a later lower read is shown next to it, not used to erase it.
+  - **Your own goal** is optional free text that Chunks cannot observe. It is only ever **Marked done by you**, with the qualification visible.
+- **Aggregate.** Complete only when data is verified and any own goal is marked. "Complete, including your own confirmation" is distinct from "complete, verified by Chunks".
+- **Storage.** Device-local, versioned schema-1 JSON under a hashed exact key. Writes are compare-and-set and read back; an unreadable or unknown record is unavailable, never an empty outcome.
+- **Stopping tracking** removes only the outcome record. It never stops, moves or deletes a job, its files or its note.
+- **Evidence:** `TransferOutcomeTest`: JVM and Robolectric Compose through the real Details panel, plus mutation checks for monotonicity, the current-read requirement and the user-mark aggregate.
+
+**Not yet implemented:** multi-transfer Tasks, milestone kinds beyond these two, MF04 checkpoints and **Continue**, a Tasks entry, redacted export, and installed, physical or TalkBack evidence.
 
 ## Purpose and boundaries
 
