@@ -31,8 +31,13 @@ class LocalDetailsReachabilityTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "ab".repeat(20)
 
-    private class Port(val reading: LocalReachability?) : LocalDetailsPort {
+    private class Port(val reading: LocalReachability?, val definition: ByteArray? = null) : LocalDetailsPort {
         val reads = AtomicInteger()
+        val metainfoReads = AtomicInteger()
+        @Volatile var metainfoThread: Thread? = null
+        override fun metainfo(infoHash: String): ByteArray? {
+            metainfoReads.incrementAndGet(); metainfoThread = Thread.currentThread(); return definition
+        }
         @Volatile var readThread: Thread? = null
         override fun reachability(infoHash: String): LocalReachability? {
             reads.incrementAndGet(); readThread = Thread.currentThread(); return reading
@@ -72,5 +77,25 @@ class LocalDetailsReachabilityTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(0, rule.onAllNodesWithText("Tested", substring = true).fetchSemanticsNodes().size)
+    }
+
+    /** F08.13: the definition review is read only when asked, off the main thread, and shows host names only. */
+    @Test fun theDefinitionReviewReadsOnlyWhenAskedAndShowsNoTrackerPath() {
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val port = Port(null, torrent)
+        var main: Thread? = null
+        rule.setContent { main = Thread.currentThread(); ChunksTheme { LocalDetailsOperations(exact, current = true, stale = false, engine = { port }) } }
+        rule.waitForIdle()
+        assertEquals("nothing is read until the person asks", 0, port.metainfoReads.get())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Info hash (v1): $exact").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, port.metainfoReads.get())
+        assertNotEquals("the read runs off the main thread", main, port.metainfoThread)
+        rule.onNodeWithText("Trackers: 1 address on 1 host: tracker.example.org.").assertExists()
+        rule.onNodeWithText("Private: yes.", substring = true).assertExists()
+        assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Review .torrent definition again").assertExists()
     }
 }

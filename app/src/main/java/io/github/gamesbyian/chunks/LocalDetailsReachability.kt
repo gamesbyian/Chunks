@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.model.MetainfoReview
+import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.model.localReachabilityLines
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,6 +59,38 @@ internal fun LocalDetailsReachability(infoHash: String, engine: () -> LocalDetai
             problem != null -> listOf(problem!!)
             else -> facts?.let(::localReachabilityLines).orEmpty()
         }
+        if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+/**
+ * F08.13 for a Local Device job: one read-only review of its .torrent definition, only when the person asks, off
+ * the main thread. Tracker addresses are reduced to host names; nothing is shared, saved or changed.
+ */
+@Composable
+internal fun LocalDetailsMetainfoReview(infoHash: String, engine: () -> LocalDetailsPort?) {
+    var request by remember(infoHash) { mutableIntStateOf(0) }
+    var reading by remember(infoHash) { mutableStateOf(false) }
+    var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
+    LaunchedEffect(infoHash, request) {
+        if (request == 0) return@LaunchedEffect
+        reading = true
+        review = withContext(Dispatchers.IO) {
+            try { MetainfoReview.of(engine()?.metainfo(infoHash), infoHash) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { MetainfoReview.NotAvailable }
+        }
+        reading = false
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = { request++ }, enabled = !reading,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW)) {
+            Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
+        }
+        val lines = if (reading) listOf("Reading this transfer's definition…") else review?.let(::metainfoReviewLines).orEmpty()
         if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
