@@ -46,6 +46,7 @@ import io.github.gamesbyian.chunks.seeding.SeedingDurationInput
 import io.github.gamesbyian.chunks.seeding.SeedingRuleDryRun
 import java.math.BigDecimal
 import io.github.gamesbyian.chunks.seeding.SeedingController
+import io.github.gamesbyian.chunks.seeding.SeedingLastKnown
 import io.github.gamesbyian.chunks.seeding.SeedingRuleApply
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -454,9 +455,41 @@ private fun RuleOverlapPreview(
     inScope.filter { source.checkable(it.id) }.forEach { env ->
         CurrentTransfersCheck(draft, savedRules, defaults[env.id] ?: SeedingPolicy(), env, source, canSave, onSaveAndApply)
     }
-    val unread = inScope.filterNot { source.checkable(it.id) }.map { it.label }
+    val unconnected = inScope.filterNot { source.checkable(it.id) }
+    val unread = unconnected.map { it.label }
     if (unread.isNotEmpty()) Text("Current transfers on ${unread.joinToString(", ")} can't be checked until Chunks " +
         "is connected to ${if (unread.size == 1) "it" else "them"}.", style = MaterialTheme.typography.bodySmall)
+    // An edited rule may already have been given to transfers there: Chunks' own record, never a live read.
+    if (savedRules.any { it.id == draft.id }) unconnected.forEach { LastKnownCheck(draft, it, source) }
+}
+
+/**
+ * MF31 acceptance 6: for a client that isn't connected, what Chunks last recorded for this saved
+ * rule there, only on an explicit tap and off the main thread. It is labelled as a record, not the
+ * client's current state, and nothing is sent to that client or applied anywhere else.
+ */
+@Composable
+private fun LastKnownCheck(draft: SeedingRule, environment: SeedingEnvironment, source: SeedingDryRunSource) {
+    val scope = rememberCoroutineScope()
+    var lines by remember(draft, environment.id) { mutableStateOf<List<String>?>(null) }
+    var reading by remember(draft, environment.id) { mutableStateOf(false) }
+    OutlinedButton(onClick = {
+        reading = true
+        scope.launch {
+            lines = try {
+                lastKnownLines(source.lastKnown(environment.id, draft.id), draft.policy, environment.label)
+            } catch (e: CancellationException) { throw e
+            } catch (_: Exception) { listOf("Chunks' records for ${environment.label} couldn't be read. Nothing was changed.") }
+            reading = false
+        }
+    }, enabled = !reading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Show last known for ${environment.label}")
+    }
+    lines?.let { result ->
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            result.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 /**
@@ -561,6 +594,33 @@ internal fun uploadLimitScopeNote(policy: SeedingPolicy?, selected: List<Seeding
         if (without.isEmpty()) "" else " ${without.joinToString(", ")} " +
             "${if (without.size == 1) "has" else "have"} no per-transfer upload limit, so it isn't applied there. " +
             "Chunks never turns it into a shared limit for all transfers."
+}
+
+/** Last-known wording: counts and the owner's own limits only, always marked as a record, not a reading. */
+internal fun lastKnownLines(known: SeedingLastKnown?, draftPolicy: SeedingPolicy, label: String): List<String> {
+    val tail = "This is from Chunks' own records, not read from $label now, which may have changed since. " +
+        "Nothing is sent to $label, and no other client is changed."
+    if (known == null) return listOf("Chunks has no records for $label it can show. $tail")
+    val lines = mutableListOf<String>()
+    val n = known.transfers
+    if (n == 0) lines += "Chunks hasn't recorded this rule being given to any transfer on $label."
+    else {
+        lines += "Last known: ${if (n == 1) "1 transfer" else "$n transfers"} on $label ${if (n == 1) "was" else "were"} " +
+            "given this rule's limits."
+        val different = known.policies.filterKeys { it != draftPolicy }.values.sum()
+        if (different > 0) lines += "$different ${if (different == 1) "has" else "have"} different limits than this edit. " +
+            "If saved, ${if (different == 1) "it keeps" else "they keep"} them. Applying to existing transfers is " +
+            "offered only after a check while $label is connected."
+        if (known.stoppedByRule > 0) lines += "${known.stoppedByRule} ${if (known.stoppedByRule == 1) "was" else "were"} paused by this rule."
+        if (known.uncertainStops > 0) lines += "${known.uncertainStops} ${if (known.uncertainStops == 1) "has" else "have"} " +
+            "a Pause that was sent but never confirmed. Whether ${if (known.uncertainStops == 1) "it is" else "they are"} " +
+            "paused is uncertain, and Chunks won't send it again."
+    }
+    if (known.unreadable > 0) lines += "${known.unreadable} saved ${if (known.unreadable == 1) "record" else "records"} " +
+        "couldn't be read and ${if (known.unreadable == 1) "was" else "were"} left out."
+    if (!known.complete) lines += "Not every record was read, so there may be more."
+    lines += tail
+    return lines
 }
 
 /** What happened, per transfer count; never one combined success when some were left alone. */
