@@ -1431,6 +1431,66 @@
       "tests": [
         "io.github.gamesbyian.chunks.rpc.RTorrentRemoteFixtureTest.fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster"
       ]
+    },
+    {
+      "id": "rtorrent-metainfo-load-swallows-cancellation",
+      "invariant": "A cancelled rTorrent load.raw_verbose propagates cancellation; it never becomes an outcome or a second load",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            call(\"load.raw_verbose\", params, beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            call(\"load.raw_verbose\", params, beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return RemoteAddOutcome.Uncertain(hash)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.stoppedMetainfoLoad"
+      ]
+    },
+    {
+      "id": "rtorrent-started-load-swallows-cancellation",
+      "invariant": "A cancelled rTorrent load.start propagates cancellation; it never becomes StartNotVerified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            call(\"load.start\", params)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            call(\"load.start\", params)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return RemoteAddAndStart.StartNotVerified(hash, null)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.startedMagnetLoad"
+      ]
+    },
+    {
+      "id": "rtorrent-started-metainfo-load-swallows-cancellation",
+      "invariant": "A cancelled rTorrent load.raw_start propagates cancellation; it never becomes StartNotVerified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            call(\"load.raw_start\", params)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            call(\"load.raw_start\", params)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return RemoteAddAndStart.StartNotVerified(hash, null)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.startedMetainfoLoad"
+      ]
+    },
+    {
+      "id": "rtorrent-lifecycle-swallows-cancellation",
+      "invariant": "A cancelled rTorrent Start/Stop propagates cancellation; it never becomes an Uncertain outcome",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            for (method in commands) call(method, listOf(hash))\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            for (method in commands) call(method, listOf(hash))\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return LifecycleOutcome.Uncertain(desiredStarted)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.stop"
+      ]
+    },
+    {
+      "id": "rtorrent-recheck-swallows-cancellation",
+      "invariant": "A cancelled rTorrent d.check_hash propagates cancellation; it never becomes an Uncertain outcome",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            if (acknowledgement != 0L) return RemoteHashRecheckOutcome.Uncertain(hash)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            if (acknowledgement != 0L) return RemoteHashRecheckOutcome.Uncertain(hash)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return RemoteHashRecheckOutcome.Uncertain(hash)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.recheck"
+      ]
+    },
+    {
+      "id": "rtorrent-erase-swallows-cancellation",
+      "invariant": "A cancelled rTorrent session-only d.erase propagates cancellation; it never becomes an Uncertain outcome or a second erase",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
+      "old": "            call(\"d.erase\", listOf(hash), beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
+      "new": "            call(\"d.erase\", listOf(hash), beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return SessionEraseOutcome.Uncertain(hash)",
+      "tests": [
+        "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.sessionRemove"
+      ]
     }
   ]
 }
