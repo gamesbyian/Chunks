@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -33,6 +34,7 @@ import io.github.gamesbyian.chunks.seeding.SeedingResolution
 import io.github.gamesbyian.chunks.seeding.SeedingRule
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
 import java.math.BigDecimal
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -123,5 +125,40 @@ class TryAChangeAccessibilityTest {
             .performScrollTo().assertInsideScreen()
         rule.onNodeWithText("\u201cClub\u201d is earlier in your saved order", substring = true)
             .performScrollTo().assertInsideScreen()
+    }
+
+    @Test fun currentTransfersCheckIsATouchTargetAndAnnouncesItsResultInWords() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val box = SeedingEnvironment("remote:box", "Seedbox", server = true)
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        val frozen = io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(SeedingPolicy(ratioGoal = BigDecimal("3")),
+            SeedingResolution.Source.DEFAULT, null)
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = environment == box.id
+            override suspend fun read(environment: String) = SeedingDryRunRead.Ready(SeedingDryRunSnapshot(
+                listOf(io.github.gamesbyian.chunks.seeding.SeedingController.Facts("a", 0, listOf("https://example.org/a"), false)),
+                listed = 400, unreadable = 1) { frozen })
+        }
+        rule.setContent { ChunksTheme { Surface { SeedingRulesScreen(listOf(box), dryRun = source) {} } } }
+        rule.onNodeWithText("New rule").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction() and hasText("Tracker domains", substring = true)).performTextReplacement("example.org")
+        rule.onNode(hasSetTextAction() and hasText("Stop at ratio", substring = true)).performScrollTo().performTextReplacement("1")
+        val button = rule.onNodeWithText("Check current transfers on Seedbox").performScrollTo().assertInsideScreen()
+        with(rule.density) {
+            assertTrue("48dp touch target", button.fetchSemanticsNode().layoutInfo.coordinates.size.height.toDp() >= 48.dp)
+        }
+        button.performClick()
+        rule.waitForIdle()
+        val lines = listOf(
+            "Checked 1 transfer on Seedbox now.",
+            "This rule would apply to 1 if it were added after saving: 1 currently has different limits.",
+            "Only the first 2 of 400 transfers were checked.",
+            "1 transfer's tracker details couldn't be read, so it wasn't checked.",
+            "Nothing was changed. Existing transfers keep the limits they were given.")
+        lines.forEach { rule.onNodeWithText(it).performScrollTo().assertInsideScreen() }
+        // The result is announced politely when it arrives, without moving focus.
+        val announced = rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .fetchSemanticsNodes()
+        assertEquals(1, announced.size)
     }
 }
