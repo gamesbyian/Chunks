@@ -45,8 +45,12 @@ import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
 import io.github.gamesbyian.chunks.seeding.SeedingDurationInput
 import io.github.gamesbyian.chunks.seeding.SeedingRuleDryRun
 import java.math.BigDecimal
+import io.github.gamesbyian.chunks.seeding.SeedingController
+import io.github.gamesbyian.chunks.seeding.SeedingRuleApply
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One environment a seeding rule can apply to: the local device, or one saved server profile. */
 internal data class SeedingEnvironment(val id: String, val label: String, val server: Boolean) {
@@ -86,6 +90,7 @@ internal fun SeedingRulesScreen(
     var defaultsOpen by rememberSaveable { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val labels = environments.associate { it.id to it.label }
+    val screenScope = rememberCoroutineScope()
 
     fun persist(next: SeedingRuleStore.Snapshot, replaceUnreadable: Boolean = false): Boolean {
         val ok = store.save(next, replaceUnreadable)
@@ -137,7 +142,26 @@ internal fun SeedingRulesScreen(
         val defaultFor = editingDefault
         when {
             rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules,
-                snapshot.defaults, source, onCancel = { editing = null }) { saved ->
+                snapshot.defaults, source, onCancel = { editing = null },
+                onSaveAndApply = { saved, plan, assignments ->
+                    // Save first: the existing transfers are changed only to a rule that is saved.
+                    if (persist(snapshot.copy(rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)))) {
+                        editing = null
+                        val where = labels[plan.environment] ?: plan.environment
+                        screenScope.launch {
+                            val receipt = try {
+                                withContext(Dispatchers.IO) {
+                                    // The rule as stored now; a different one means the preview is stale.
+                                    val stored = SeedingRuleStore(context).load().takeUnless { it.unreadable }
+                                        ?.rules?.firstOrNull { it.id == saved.id }
+                                    SeedingRuleApply.apply(plan, stored, assignments)
+                                }
+                            } catch (e: CancellationException) { throw e
+                            } catch (_: Exception) { null }
+                            message = applyReceiptMessage(receipt, plan.changes.size, where)
+                        }
+                    }
+                }) { saved ->
                 val rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)
                 if (persist(snapshot.copy(rules = rules))) editing = null
             }
@@ -320,7 +344,9 @@ internal fun appliesTo(rule: SeedingRule, labels: Map<String, String>): String {
 private fun SeedingRuleEditor(
     initial: SeedingRule, environments: List<SeedingEnvironment>, savedRules: List<SeedingRule>,
     defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource,
-    onCancel: () -> Unit, onSave: (SeedingRule) -> Unit
+    onCancel: () -> Unit,
+    onSaveAndApply: (SeedingRule, SeedingRuleApply.Plan, SeedingController.AssignmentStore) -> Unit,
+    onSave: (SeedingRule) -> Unit
 ) {
     var trackers by remember { mutableStateOf(initial.trackerDomains.sorted().joinToString(", ")) }
     var privateOnly by remember { mutableStateOf(initial.privateOnly) }
@@ -364,16 +390,19 @@ private fun SeedingRuleEditor(
     val ready = current != null && domainError == null && domains.isNotEmpty() && selected.isNotEmpty() && name.isNotBlank()
     if (domains.isEmpty()) Text("Add at least one tracker domain.", style = MaterialTheme.typography.bodySmall)
     if (selected.isEmpty()) Text("Choose at least one client.", style = MaterialTheme.typography.bodySmall)
-    if (current != null && domainError == null && domains.isNotEmpty())
-        RuleOverlapPreview(initial.copy(trackerDomains = domains, privateOnly = privateOnly, policy = current,
-            environments = selected, includeFutureEnvironments = future,
-            knownEnvironments = initial.knownEnvironments + environments.map { it.id }), savedRules, environments,
-            defaults, source)
+    // Exactly the rule Save stores: previews, the current-transfer check and Apply all use it.
+    val candidate = current?.let {
+        initial.copy(name = name.trim(), nameIsCustom = nameIsCustom, trackerDomains = domains,
+            privateOnly = privateOnly, policy = it, environments = selected, includeFutureEnvironments = future,
+            knownEnvironments = initial.knownEnvironments + environments.map { env -> env.id })
+    }
+    if (candidate != null && domainError == null && domains.isNotEmpty())
+        RuleOverlapPreview(candidate, savedRules, environments, defaults, source, canSave = ready) { plan, store ->
+            onSaveAndApply(candidate, plan, store)
+        }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionTile("Save rule", ChunksColors.Green, {
-            if (current != null) onSave(initial.copy(name = name.trim(), nameIsCustom = nameIsCustom, trackerDomains = domains,
-                privateOnly = privateOnly, policy = current, environments = selected, includeFutureEnvironments = future,
-                knownEnvironments = initial.knownEnvironments + environments.map { it.id }))
+            if (candidate != null) onSave(candidate)
         }, Modifier.weight(1f), enabled = ready, stacked = false)
         OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Cancel") }
     }
@@ -386,7 +415,8 @@ private fun SeedingRuleEditor(
 @Composable
 private fun RuleOverlapPreview(
     draft: SeedingRule, savedRules: List<SeedingRule>, environments: List<SeedingEnvironment>,
-    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource
+    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource, canSave: Boolean,
+    onSaveAndApply: (SeedingRuleApply.Plan, SeedingController.AssignmentStore) -> Unit
 ) {
     val overlaps = io.github.gamesbyian.chunks.seeding.SeedingRuleOverlap.preview(draft, savedRules, environments.map { it.id })
     val labels = environments.associate { it.id to it.label }
@@ -410,7 +440,7 @@ private fun RuleOverlapPreview(
     // Each exact client in scope whose current transfers can be read now gets its own check.
     val inScope = environments.filter { draft.appliesTo(it.id) }
     inScope.filter { source.checkable(it.id) }.forEach { env ->
-        CurrentTransfersCheck(draft, savedRules, defaults[env.id] ?: SeedingPolicy(), env, source)
+        CurrentTransfersCheck(draft, savedRules, defaults[env.id] ?: SeedingPolicy(), env, source, canSave, onSaveAndApply)
     }
     val unread = inScope.filterNot { source.checkable(it.id) }.map { it.label }
     if (unread.isNotEmpty()) Text("Current transfers on ${unread.joinToString(", ")} can't be checked until Chunks " +
@@ -425,19 +455,32 @@ private fun RuleOverlapPreview(
 @Composable
 private fun CurrentTransfersCheck(
     draft: SeedingRule, savedRules: List<SeedingRule>, default: SeedingPolicy, environment: SeedingEnvironment,
-    source: SeedingDryRunSource
+    source: SeedingDryRunSource, canSave: Boolean,
+    onSaveAndApply: (SeedingRuleApply.Plan, SeedingController.AssignmentStore) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var lines by remember(draft, savedRules, default, environment.id) { mutableStateOf<List<String>?>(null) }
     var checking by remember(draft, savedRules, default, environment.id) { mutableStateOf(false) }
+    // The plan is exactly what the check found; a changed draft or saved order discards it.
+    var plan by remember(draft, savedRules, default, environment.id) { mutableStateOf<SeedingRuleApply.Plan?>(null) }
+    var applyStore by remember(draft, savedRules, default, environment.id) {
+        mutableStateOf<SeedingController.AssignmentStore?>(null) }
+    var confirming by remember(draft, savedRules, default, environment.id) { mutableStateOf(false) }
     val label = environment.label
     OutlinedButton(onClick = {
         checking = true
+        confirming = false
         scope.launch {
+            plan = null
             lines = try {
                 when (val read = source.read(environment.id)) {
                     is SeedingDryRunRead.Unavailable -> listOf(read.message)
-                    is SeedingDryRunRead.Ready -> currentTransferLines(draft, savedRules, default, environment, read.snapshot)
+                    is SeedingDryRunRead.Ready -> {
+                        plan = SeedingRuleApply.plan(draft, savedRules, environment.id, default,
+                            read.snapshot.transfers, read.snapshot.assignment)
+                        applyStore = read.snapshot.applyStore
+                        currentTransferLines(draft, savedRules, default, environment, read.snapshot)
+                    }
                 }
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) {
@@ -453,6 +496,51 @@ private fun CurrentTransfersCheck(
             result.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
+    val found = plan?.takeIf { it.changes.isNotEmpty() } ?: return
+    val n = found.changes.size
+    val store = applyStore
+    Text("Apply to existing transfers on $label", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+    if (store == null) {
+        Text("Smart Seeding isn't applying rules on $label, so these limits can't be applied to its existing " +
+            "transfers. Turn on \"Apply while Chunks is open\" for it first.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    Text("${if (n == 1) "1 transfer this rule matches has" else "$n transfers this rule matches have"} different " +
+        "limits. You can change ${if (n == 1) "it" else "them"} to this rule's limits.", style = MaterialTheme.typography.bodySmall)
+    SeedingRuleApply.consequences(found, label).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (!confirming) {
+        OutlinedButton(onClick = { confirming = true }, enabled = canSave,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Review applying to ${if (n == 1) "1 transfer" else "$n transfers"} on $label")
+        }
+        if (!canSave) Text("Finish the rule before applying it.", style = MaterialTheme.typography.bodySmall)
+    } else {
+        Text("Save this rule and change the limits of ${if (n == 1) "1 existing transfer" else "$n existing transfers"} " +
+            "on $label?", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionTile("Save and apply", ChunksColors.Green, { onSaveAndApply(found, store) },
+                Modifier.weight(1f), enabled = canSave, stacked = false)
+            OutlinedButton(onClick = { confirming = false }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                Text("Don't apply")
+            }
+        }
+    }
+}
+
+/** What happened, per transfer count; never one combined success when some were left alone. */
+internal fun applyReceiptMessage(receipt: SeedingRuleApply.Receipt?, planned: Int, label: String): String {
+    if (receipt == null) return "Saved. The existing transfers on $label couldn't be updated, so they keep their limits."
+    val parts = mutableListOf("Saved.")
+    if (receipt.applied > 0) parts += "Changed the limits of ${if (receipt.applied == 1) "1 existing transfer" else
+        "${receipt.applied} existing transfers"} on $label; Smart Seeding applies them at its next check while Chunks is running."
+    if (receipt.changedSinceCheck > 0) parts += "${receipt.changedSinceCheck} changed after the check and " +
+        "${if (receipt.changedSinceCheck == 1) "was" else "were"} left alone; check again to include " +
+        "${if (receipt.changedSinceCheck == 1) "it" else "them"}."
+    if (receipt.notSaved > 0) parts += "${receipt.notSaved} couldn't be updated and " +
+        "${if (receipt.notSaved == 1) "keeps its" else "keep their"} previous limits."
+    if (receipt.applied == 0 && receipt.changedSinceCheck == 0 && receipt.notSaved == 0 && planned > 0)
+        parts += "No existing transfers were changed."
+    return parts.joinToString(" ")
 }
 
 internal fun currentTransferLines(
