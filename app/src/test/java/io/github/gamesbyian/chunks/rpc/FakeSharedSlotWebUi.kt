@@ -49,7 +49,9 @@ internal class FakeSharedSlotWebUi(
     private fun fail(id: Int, code: Int, message: String) = DelugeReadOnlyRpc.Response(200,
         """{"id":$id,"result":null,"error":{"code":$code,"message":"$message"}}""")
 
-    private fun status(host: String) = """["$host","${if (slot == host) "Connected" else "Online"}","2.1.1"]"""
+    /** Hosts whose daemon the Web UI currently reports as Offline (#2359). */
+    @Volatile var offline: Set<String> = emptySet()
+    private fun status(host: String) = """["$host","${when { host in offline -> "Offline"; slot == host -> "Connected"; else -> "Online" }}","2.1.1"]"""
     private val methods = """["core.get_torrents_status","core.get_torrent_status","core.add_torrent_magnet",""" +
         """"core.set_torrent_options","core.get_config_value","core.pause_torrents","core.resume_torrents"]"""
 

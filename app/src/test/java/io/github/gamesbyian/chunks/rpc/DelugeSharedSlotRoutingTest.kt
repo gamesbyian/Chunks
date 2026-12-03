@@ -62,6 +62,15 @@ class DelugeSharedSlotRoutingTest {
         return failures
     }
 
+    /** #2359 diagnostic: an Offline daemon is refused with the reported state class, and nothing reaches core. */
+    @Test fun anOfflineDaemonIsRefusedWithItsReportedStateAndNothingIsSent(): Unit = runBlocking {
+        val ui = FakeSharedSlotWebUi(listOf(a, b)).apply { offline = setOf(a) }
+        val failure = attempt { DelugeClient(creds("offline"), a, ui).torrents() }
+        assertEquals("ClientRefusedException: Selected Deluge daemon is unavailable (reported state: offline)", failure)
+        assertEquals(0, ui.coreCalls())
+        assertEquals(0, ui.count("web.connect"))
+    }
+
     @Test fun concurrentTwoDaemonBracketsNeverInterfereWithFreshClients(): Unit = runBlocking {
         val ui = FakeSharedSlotWebUi(listOf(a, b))
         val failures = hammer(ui, creds("fresh"), persistent = false)
