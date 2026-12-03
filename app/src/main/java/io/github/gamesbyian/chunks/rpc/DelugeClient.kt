@@ -695,9 +695,9 @@ internal class DelugeClientCore(
                     if (searchBounded && !mutating) throw limit
                     if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
                     throw IOException("Deluge RPC transport failed")
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
                     if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
-                    throw IOException("Deluge RPC transport failed")
+                    throw TransportFailure.wrap("Deluge RPC transport failed", failure)
                 }
                 routing.step(method, "replied")
                 if (response.status != 200) {
@@ -781,8 +781,8 @@ internal class DelugeClientCore(
         val body = JSONObject().put("method", "auth.login").put("params", JSONArray().put(auth.password))
             .put("id", 1).toString().toByteArray(Charsets.UTF_8)
         val response = try { wire.exchange(DelugeReadOnlyRpc.Request(endpoint, body, null)) }
-            catch (e: CancellationException) { throw e } catch (_: Exception) {
-                throw IOException("Deluge connection failed")
+            catch (e: CancellationException) { throw e } catch (failure: Exception) {
+                throw TransportFailure.wrap("Deluge connection failed", failure)
             }
         val ok = response.status == 200 && try {
             val reply = ExactRpcJson.objectBody(response.body)

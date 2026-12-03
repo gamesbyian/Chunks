@@ -398,8 +398,8 @@ internal class DelugeReadOnlyRpc(
                 return Response(status, text, headers)
             } catch (limit: FileSearchLimitReached) {
                 throw limit
-            } catch (_: IOException) {
-                throw IOException("Deluge RPC transport failed")
+            } catch (failure: IOException) {
+                throw TransportFailure.wrap("Deluge RPC transport failed", failure)
             } finally {
                 connection.disconnect()
             }

@@ -383,8 +383,8 @@ internal class QBittorrentClient(
             val response = try {
                 wire.exchange(QBittorrentReadOnlyRpc.Request(URI(webRoot.toString() + "api/v2/torrents/export?hash=$exact"),
                     "GET", null, origin, session, maxResponseBytes = TorrentMetainfoReader.MAX_BYTES + 1))
-            } catch (e: CancellationException) { throw e } catch (_: Exception) {
-                throw IOException("qBittorrent connection or response failed")
+            } catch (e: CancellationException) { throw e } catch (failure: Exception) {
+                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
             }
             when (response.status) {
                 200 -> {
@@ -738,9 +738,9 @@ internal class QBittorrentClient(
                 if (searchBounded && !mutating) throw limit
                 if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
                 throw IOException("qBittorrent connection or response failed")
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
-                throw IOException("qBittorrent connection or response failed")
+                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
             }
             when (response.status) {
                 200, 204 -> {
@@ -781,8 +781,8 @@ internal class QBittorrentClient(
             wire.exchange(QBittorrentReadOnlyRpc.Request(
                 URI(webRoot.toString() + "api/v2/auth/login"), "POST",
                 form.toByteArray(Charsets.UTF_8), origin, null))
-        } catch (e: CancellationException) { throw e } catch (_: Exception) {
-            throw IOException("qBittorrent connection failed")
+        } catch (e: CancellationException) { throw e } catch (failure: Exception) {
+            throw TransportFailure.wrap("qBittorrent connection failed", failure)
         }
         // qBittorrent <= 5.0 answers 200 "Ok."; newer releases answer 204 No
         // Content. Either still needs exactly one valid SID cookie below.

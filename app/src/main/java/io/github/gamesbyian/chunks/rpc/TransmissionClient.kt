@@ -585,7 +585,7 @@ internal class TransmissionClient(
                     throw IOException("Transmission RPC transport failed")
                 } catch (e: Exception) {
                     if (mutating) throw ClientWriteUncertainException("Transmission reply lost")
-                    throw IOException("Transmission RPC transport failed")
+                    throw TransportFailure.wrap("Transmission RPC transport failed", e)
                 }
                 when (response.status) {
                     409 -> {

@@ -3178,6 +3178,10 @@ internal fun readableFailure(failure: Exception): String = when (failure) {
     is RemoteSmartConnect.ConnectionFailed -> failure.message.orEmpty()
     // A real HTTP status from the transport says more than "network error".
     is io.github.gamesbyian.chunks.rpc.RpcHttpStatusException -> httpStatusExplanation(failure.status)
+    is io.github.gamesbyian.chunks.rpc.TransportFailure ->
+        if (failure.stage == io.github.gamesbyian.chunks.rpc.TransportFailure.Stage.UNKNOWN)
+            "Network or proxy error. Check your network and connection settings."
+        else failure.stage.explanation
     is java.net.UnknownHostException -> "The host name could not be resolved."
     is java.net.SocketTimeoutException -> "The remote client did not respond before the timeout. If a command was submitted, its outcome must be checked before retrying."
     is java.net.ConnectException -> "The host did not accept the connection."

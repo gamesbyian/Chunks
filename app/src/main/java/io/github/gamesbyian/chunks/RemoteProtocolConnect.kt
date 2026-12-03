@@ -90,6 +90,11 @@ internal object RemoteProtocolConnect {
             ?: "The client refused the connection."
         is IllegalArgumentException -> error.message?.takeIf { "://" !in it }
             ?: "Check the address. HTTPS is required."
+        // F08.12: a classified connection stage (DNS, refused, timeout, TLS...) says where it failed.
+        is io.github.gamesbyian.chunks.rpc.TransportFailure ->
+            if (error.stage == io.github.gamesbyian.chunks.rpc.TransportFailure.Stage.UNKNOWN)
+                "Could not reach or verify this client. Nothing was changed."
+            else error.stage.explanation + " Nothing was changed."
         is IOException -> when {
             error.message?.contains("authenticat", true) == true ||
                 error.message?.contains("login", true) == true ->
