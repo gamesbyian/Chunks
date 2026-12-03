@@ -41,6 +41,35 @@ class RTorrentPeerDirectionsTest {
             finally { server.stop(0) }
         }
 
+    @Test fun peerDirectionsIsAReadNotAWriteBehindAnAuthenticatedGateway(): Unit = runBlocking {
+        // A read answers its own 401 challenge and retries; a write would first be preauthorized with an extra
+        // system.client_version probe and pass the write-owner fence.
+        val methods = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        server.createContext("/RPC2") { exchange ->
+            val request = exchange.requestBody.bufferedReader().use { it.readText() }
+            methods += Regex("<methodName>([^<]+)</methodName>").find(request)?.groupValues?.get(1).orEmpty()
+            if (exchange.requestHeaders.getFirst("Authorization") == null) {
+                exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"Fixture\"")
+                exchange.sendResponseHeaders(401, -1); exchange.close(); return@createContext
+            }
+            val raw = if (request.contains("<methodName>d.hash</methodName>")) str(hash) else rows(num(1) + str("8.8.8.8"))
+            val body = "<methodResponse><params><param>$raw</param></params></methodResponse>".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${server.address.port}/RPC2", "alice", "secret"))
+            assertEquals(1, remote.readPeerDirections(hash)?.incomingFromPublic)
+            assertEquals(listOf("d.hash", "d.hash", "p.multicall", "p.multicall", "d.hash", "d.hash"), methods.toList())
+            // Any other peer field (here a disconnect command) keeps the write path: preauthorized, never replayed.
+            methods.clear()
+            remote.call("p.multicall", listOf(hash, "", "p.is_incoming=", "p.disconnect="))
+            assertEquals(listOf("system.client_version", "p.multicall"), methods.toList())
+        } finally { server.stop(0) }
+    }
+
     @Test fun directionAndLocalityAreCountedForTheGuardedHash() = withServer({ method, request ->
         when (method) {
             "d.hash" -> str(hash)

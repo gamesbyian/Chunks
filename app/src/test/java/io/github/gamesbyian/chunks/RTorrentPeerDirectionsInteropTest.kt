@@ -92,6 +92,10 @@ class RTorrentPeerDirectionsInteropTest {
             assertTrue(client.reportsPeerDirections)
             val alone = requireNotNull(client.peerDirections(hash)) { "rTorrent provides p.is_incoming" }
             assertEquals("no incoming peer before the leecher", 0, alone.incomingNow)
+            // F08.11: rTorrent's own swarm counts on request; before the leecher nobody is connected.
+            assertTrue(client.reportsSwarmHealth)
+            val before = requireNotNull(client.swarmHealth(hash)) { "rTorrent provides peer counts" }
+            assertEquals(0, before.connectedPeers)
 
             val leecher = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
@@ -111,9 +115,24 @@ class RTorrentPeerDirectionsInteropTest {
             assertEquals(0, read.incomingFromPublic)
             assertEquals(0, read.directionUnreported)
             assertTrue(remotePeerDirectionLines(read, "rTorrent").none { it.contains("from the internet for this transfer") })
+            var swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
+            waitFor("rTorrent counts the Local leecher in its swarm", { "swarm=$swarm" }) {
+                swarm = client.swarmHealth(hash)
+                (swarm?.connectedPeers ?: 0) >= 1
+            }
+            val counted = requireNotNull(swarm)
+            assertEquals("one connected peer: the Local leecher", 1, counted.connectedPeers)
+            assertEquals("the leecher is not a seed", 0, counted.connectedSeeds)
+            assertTrue("a connected peer is a known address", (counted.knownPeerAddresses ?: 0) >= 1)
+            assertEquals("rTorrent does not report availability", null, counted.availabilityThousandths)
+            // A scrape, when rTorrent has made one, counts rTorrent itself as the one seed.
+            counted.trackerReportedSeeds?.let { assertTrue("scrape seeds=$it", it >= 1) }
             println("CHUNKS_RTORRENT_PEERS: connected=${read.connectedPeers} incoming=${read.incomingNow} " +
                 "incoming_private=${read.incomingFromPrivate} incoming_public=${read.incomingFromPublic} before=${alone.incomingNow} " +
-                "trackers=${trackers?.total} trackers_working=${trackers?.working}")
+                "trackers=${trackers?.total} trackers_working=${trackers?.working} " +
+                "swarm_connected=${swarm?.connectedPeers} swarm_seeds=${swarm?.connectedSeeds} " +
+                "swarm_known=${swarm?.knownPeerAddresses} scrape_seeds=${swarm?.trackerReportedSeeds} " +
+                "scrape_leechers=${swarm?.trackerReportedLeechers}")
         } finally {
             if (added) runCatching { ops.remove(hash, deleteData = ClientCapability.REMOVE_WITH_DATA in caps) }
             runCatching { root.deleteRecursively() }

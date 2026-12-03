@@ -25,12 +25,19 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.SlowDownloadDiagnosis
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private sealed interface DiagnosisRun {
     data object Idle : DiagnosisRun
     data class Watching(val token: Int, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
-    data class Done(val findings: List<SlowDownloadDiagnosis.Finding>) : DiagnosisRun
+    /** The diagnosed read and samples; findings are drawn with the free-space reading once it arrives. */
+    data class Done(val detail: UnifiedTransferDetail, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
     data object Cancelled : DiagnosisRun
     data class TimedOut(val reads: Int) : DiagnosisRun
 }
@@ -46,16 +53,33 @@ internal fun diagnosisLines(findings: List<SlowDownloadDiagnosis.Finding>): List
  * watches the CURRENT reads Details already receives and sends no request, write or external test of its own.
  */
 @Composable
-internal fun SlowDownloadDiagnosisSection(detail: UnifiedTransferDetail) {
+internal fun SlowDownloadDiagnosisSection(
+    detail: UnifiedTransferDetail,
+    /** Reads free space where this transfer saves; run off the main thread once per check. Null: no storage stage. */
+    readFreeSpace: (suspend () -> SlowDownloadDiagnosis.FreeSpace)? = null
+) {
     var run by remember(detail.key) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
     var nextToken by remember(detail.key) { mutableStateOf(0) }
+    var freeSpace by remember(detail.key) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
     val watching = run as? DiagnosisRun.Watching
+
+    // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O, no remote request).
+    if (readFreeSpace != null && nextToken > 0) LaunchedEffect(detail.key, nextToken) {
+        freeSpace = null
+        freeSpace = try {
+            withContext(Dispatchers.IO) { readFreeSpace() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            SlowDownloadDiagnosis.FreeSpace.Unreadable
+        }
+    }
 
     // Each newer current read is one watched sample; enough of them, over enough time, ends the watch.
     LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, watching?.token) {
         val current = run as? DiagnosisRun.Watching ?: return@LaunchedEffect
         val samples = SlowDownloadDiagnosis.watch(current.samples, SlowDownloadDiagnosis.sample(detail))
-        run = if (SlowDownloadDiagnosis.enoughWatched(samples)) DiagnosisRun.Done(SlowDownloadDiagnosis.diagnose(detail, samples))
+        run = if (SlowDownloadDiagnosis.enoughWatched(samples)) DiagnosisRun.Done(detail, samples)
             else current.copy(samples = samples)
     }
     if (watching != null) LaunchedEffect(detail.key, watching.token) {
@@ -78,7 +102,7 @@ internal fun SlowDownloadDiagnosisSection(detail: UnifiedTransferDetail) {
                         else (state.samples.last().atEpochMillis - state.samples.first().atEpochMillis) / 1000
                     listOf("Watching current reads: ${state.samples.size} so far, ${span}s watched.")
                 }
-                is DiagnosisRun.Done -> diagnosisLines(state.findings) +
+                is DiagnosisRun.Done -> diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
                     "Tested: read from the client now. Inferred: a likely cause, not proven. Unknown: not reported."
                 DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
                 is DiagnosisRun.TimedOut -> listOf("Stopped after ${SlowDownloadDiagnosis.TIMEOUT_MILLIS / 60_000} min: " +
@@ -95,13 +119,39 @@ internal fun SlowDownloadDiagnosisSection(detail: UnifiedTransferDetail) {
                     onClick = {
                     val observation = detail.observation
                     val first = SlowDownloadDiagnosis.sample(detail)
+                    val token = ++nextToken
                     run = if (observation != null && first != null && SlowDownloadDiagnosis.conclusiveNow(observation))
-                        DiagnosisRun.Done(SlowDownloadDiagnosis.diagnose(detail, listOf(first)))
-                    else DiagnosisRun.Watching(++nextToken, listOfNotNull(first))
+                        DiagnosisRun.Done(detail, listOf(first))
+                    else DiagnosisRun.Watching(token, listOfNotNull(first))
                 }) { Text(if (run == DiagnosisRun.Idle) "Diagnose" else "Diagnose again") }
                 if (!current) Text("Needs a current read: ${detail.readState.explanation}",
                     style = MaterialTheme.typography.bodySmall)
             }
         }
     }
+}
+
+/**
+ * Free space on this device's volume that holds a Local transfer's engine-reported save folder. The folder must be
+ * an absolute, normalized, existing directory (not a link); anything else is [SlowDownloadDiagnosis.FreeSpace.Unreadable].
+ * Remote transfers are never read here: a remote path names another machine's disk. Call off the main thread.
+ */
+internal object LocalSaveFolderFreeSpace {
+    fun read(folder: String?, available: (File) -> Long = { android.os.StatFs(it.path).availableBytes }):
+        SlowDownloadDiagnosis.FreeSpace {
+        val file = folder?.let(::File) ?: return SlowDownloadDiagnosis.FreeSpace.Unreadable
+        if (!file.isAbsolute || file.toPath().normalize() != file.toPath() ||
+            !Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return SlowDownloadDiagnosis.FreeSpace.Unreadable
+        val bytes = available(file)
+        return if (bytes >= 0) SlowDownloadDiagnosis.FreeSpace.Bytes(bytes) else SlowDownloadDiagnosis.FreeSpace.Unreadable
+    }
+
+    /** The reader Details uses: Local reads its own volume; every other environment is not reported. */
+    fun readerFor(detail: UnifiedTransferDetail): suspend () -> SlowDownloadDiagnosis.FreeSpace =
+        if (detail.key.environment != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
+            { SlowDownloadDiagnosis.FreeSpace.NotReported }
+        } else {
+            val folder = detail.observation?.reportedSaveFolder
+            ({ read(folder) })
+        }
 }

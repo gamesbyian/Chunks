@@ -1381,6 +1381,10 @@ internal fun CombinedTransfersScreen(
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient)
+                        // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
+                        RemoteSwarmHealthCheck(boundRow.hash,
+                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            current = !operationsStale, client = peerClient)
                     }
                     // Use the exact same Copy/Move receipt controller as the
                     // other protocols. Existing rTorrent lifecycle/Remove/Files

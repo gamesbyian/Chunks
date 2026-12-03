@@ -173,6 +173,77 @@ class SlowDownloadDiagnosisTest {
         rule.onNodeWithText("Diagnose again").assertExists()
     }
 
+    @Test fun storageStageComparesFreeSpaceWithWhatIsLeftAndNeverGuesses() {
+        val samples = listOf(detail(0), detail(15_000)).mapNotNull { SlowDownloadDiagnosis.sample(it) }
+        fun storage(free: SlowDownloadDiagnosis.FreeSpace?, latest: io.github.gamesbyian.chunks.model.UnifiedTransferDetail = detail(15_000)) =
+            SlowDownloadDiagnosis.diagnose(latest, samples, free).singleOrNull { it.stage == Stage.STORAGE }
+        assertNull("no reading supplied, no stage", storage(null))
+        // 25% of 100 MiB done: 75 MiB left.
+        val short = storage(SlowDownloadDiagnosis.FreeSpace.Bytes(10L * 1024 * 1024))!!
+        assertEquals(Evidence.TESTED, short.evidence)
+        assertEquals("Only 10.0 MiB is free where this transfer saves, but 75.0 MiB is still to download. " +
+            "The download stops with an error when space runs out.", short.text)
+        assertEquals("Free up space on this device, or choose a Place with more room.", short.nextAction)
+        val exact = storage(SlowDownloadDiagnosis.FreeSpace.Bytes(75L * 1024 * 1024))!!
+        assertEquals("exactly enough is enough", "75.0 MiB is free where this transfer saves; 75.0 MiB is still to download.", exact.text)
+        assertNull(exact.nextAction)
+        assertEquals("1.0 GiB is free where this transfer saves.",
+            storage(SlowDownloadDiagnosis.FreeSpace.Bytes(1L shl 30), detail(15_000, metadataPending = true))!!.text)
+        assertEquals(Evidence.UNKNOWN, storage(SlowDownloadDiagnosis.FreeSpace.NotReported)!!.evidence)
+        assertEquals(Evidence.UNKNOWN, storage(SlowDownloadDiagnosis.FreeSpace.Unreadable)!!.evidence)
+        // An erroring transfer may have run out of space; a stopped one is explained by its state alone.
+        val erroring = SlowDownloadDiagnosis.diagnose(detail(0, hasError = true),
+            listOfNotNull(SlowDownloadDiagnosis.sample(detail(0, hasError = true))), SlowDownloadDiagnosis.FreeSpace.Bytes(0))
+        assertEquals(listOf(Stage.READ, Stage.STATE, Stage.STORAGE), erroring.map { it.stage })
+        assertEquals(listOf(Stage.READ, Stage.STATE), SlowDownloadDiagnosis.diagnose(detail(0, started = false),
+            listOfNotNull(SlowDownloadDiagnosis.sample(detail(0, started = false))), SlowDownloadDiagnosis.FreeSpace.Bytes(0))
+            .map { it.stage })
+    }
+
+    @Test fun localFreeSpaceReadsOnlyAnExistingAbsoluteSaveFolderAndRemotesAreNotRead() {
+        val root = java.nio.file.Files.createTempDirectory("chunks-free").toFile()
+        try {
+            val read = mutableListOf<java.io.File>()
+            val reader: (java.io.File) -> Long = { read += it; 42L }
+            assertEquals(SlowDownloadDiagnosis.FreeSpace.Bytes(42), LocalSaveFolderFreeSpace.read(root.path, reader))
+            for (bad in listOf(null, "relative/folder", root.path + "/missing", root.path + "/../" + root.name)) {
+                assertEquals("$bad", SlowDownloadDiagnosis.FreeSpace.Unreadable, LocalSaveFolderFreeSpace.read(bad, reader))
+            }
+            val link = java.io.File(root, "link").toPath()
+            java.nio.file.Files.createSymbolicLink(link, root.toPath())
+            assertEquals("a link is not followed", SlowDownloadDiagnosis.FreeSpace.Unreadable,
+                LocalSaveFolderFreeSpace.read(link.toString(), reader))
+            assertEquals(SlowDownloadDiagnosis.FreeSpace.Unreadable, LocalSaveFolderFreeSpace.read(root.path) { -1L })
+            assertEquals("only the valid folder was read", listOf(root), read)
+            val remote = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment,
+                EnvironmentAvailability.LIVE, true, 1L, listOf(UnifiedTransferObservation(key, "Film", "Film", size, 0, true,
+                    0L, 0L, 0, reportedSaveFolder = root.path)))), null, 11L)
+            assertEquals("a remote path names another machine's disk", SlowDownloadDiagnosis.FreeSpace.NotReported,
+                kotlinx.coroutines.runBlocking { LocalSaveFolderFreeSpace.readerFor(remote)() })
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun detailsShowsTheFreeSpaceReadingOnceTheCheckEnds() {
+        val current = mutableStateOf(detail(1_000))
+        var reads = 0
+        rule.setContent { ChunksTheme { Surface {
+            SlowDownloadDiagnosisSection(current.value) { reads++; SlowDownloadDiagnosis.FreeSpace.Bytes(10L * 1024 * 1024) }
+        } } }
+        rule.onNodeWithText("Diagnose").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Watching current reads: 1 so far, 0s watched.").fetchSemanticsNodes().isNotEmpty() }
+        current.value = detail(8_000)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Watching current reads: 2 so far, 7s watched.").fetchSemanticsNodes().isNotEmpty() }
+        current.value = detail(16_000)
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Free space (tested): Only 10.0 MiB is free where this transfer saves", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Next: Free up space on this device, or choose a Place with more room.", substring = true).assertExists()
+        current.value = detail(30_000)
+        rule.waitForIdle()
+        assertEquals("one reading per check, not per read", 1, reads)
+    }
+
     @Test fun aStaleReadCannotStartTheCheck() {
         rule.setContent { ChunksTheme { Surface {
             UnifiedTransferDetailPanel(detail(1_000, availability = EnvironmentAvailability.STALE), "Test client", onBack = {})
