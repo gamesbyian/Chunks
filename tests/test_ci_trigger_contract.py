@@ -510,8 +510,9 @@ class AndroidCiTriggerContract(unittest.TestCase):
     def test_native_research_source_changes_but_not_markdown_only_edits(self):
         # Positive allowlist stays active for native source; the following
         # negative patterns prevent documentation-only edits wasting JNI/NDK CI.
+        # native-owned-writer-experiment.yml was archived (D-A2611-04-FOUNDATIONS-20261203).
+        self.assertFalse((ROOT / ".github/workflows/native-owned-writer-experiment.yml").exists())
         for name in (
-            "native-owned-writer-experiment.yml",
             "native-owned-android-link.yml",
         ):
             with self.subTest(workflow=name):

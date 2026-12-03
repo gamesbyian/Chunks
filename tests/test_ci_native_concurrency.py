@@ -5,6 +5,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = (
     "native-owned-android-link.yml",
+)
+# Archived with the native writer research (D-A2611-04-FOUNDATIONS-20261203); they no longer run.
+ARCHIVED = (
     "native-owned-writer-experiment.yml",
     "native-owned-debug-overlay-smoke.yml",
 )
@@ -20,6 +23,12 @@ def should_cancel(event_name):
 
 
 class NativeRunCancellationTests(unittest.TestCase):
+    def test_archived_research_workflows_are_inactive_and_kept(self):
+        for name in ARCHIVED:
+            with self.subTest(name=name):
+                self.assertFalse((ROOT / ".github/workflows" / name).exists())
+                self.assertTrue((ROOT / "docs/archive/workflows" / name).is_file())
+
     def test_workflow_specific_pr_and_manual_exprs(self):
         for name in NAMES:
             with self.subTest(name=name):
