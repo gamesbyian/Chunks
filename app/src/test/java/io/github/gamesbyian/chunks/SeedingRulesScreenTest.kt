@@ -343,4 +343,37 @@ class SeedingRulesScreenTest {
         assertEquals("an uncertain earlier Pause stays recorded", "earlier", assignments.getValue("b").stopAttemptedReason)
         rule.onNodeWithText("Changed the limits of 2 existing transfers on $local", substring = true).assertExists()
     }
+
+    @Test fun aStoppingRuleThatCanMatchPrivateTorrentsSaysTrackerRequirementsAreUnchecked() {
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments) {} } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        // Seeding without a limit can't fall short of a tracker's minimum: no note.
+        rule.onNodeWithText("Tracker requirements").assertDoesNotExist()
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        rule.onNodeWithText("This rule can match private torrents.", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("can't promise this rule meets them", substring = true).assertExists()
+        rule.onNodeWithText("Private only").performScrollTo().performClick()
+        rule.onNodeWithText("This rule is for private torrents.", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("Public only").performScrollTo().performClick()
+        rule.onNodeWithText("Tracker requirements").assertDoesNotExist()
+    }
+    @Test fun anUploadLimitIsPerTransferAndNamesTheClientThatCannotApplyIt() {
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments) {} } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        rule.onNodeWithText("for each matching transfer", substring = true).assertDoesNotExist()
+        field("Upload limit per transfer").performScrollTo().performTextReplacement("24 KiB/s")
+        rule.onNodeWithText("for each matching transfer, not a total shared by them.", substring = true)
+            .performScrollTo().assertExists()
+        // A new rule covers every client, including the rTorrent account, which is named.
+        rule.onNodeWithText("${box.label} has no per-transfer upload limit, so it isn't applied there. " +
+            "Chunks never turns it into a shared limit for all transfers.", substring = true).performScrollTo().assertExists()
+        // Without the rTorrent account in scope there is nothing to name.
+        rule.onNodeWithText(box.label).performScrollTo().performClick()
+        rule.onNodeWithText("no per-transfer upload limit", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("not a total shared by them.", substring = true).assertExists()
+    }
 }

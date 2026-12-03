@@ -2315,6 +2315,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * before any t.url is read, so passkeys are never fetched. Identity is
      * guarded before and after; the caller still filters credential-like URLs.
      */
+    /** d.is_meta for one exact transfer; null where this rTorrent has no such getter. */
+    internal suspend fun readMetadataPending(hash: String): Boolean? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        return try {
+            val flag = number(call("d.is_meta", listOf(hash)))
+            require(flag in 0L..1L) { "Invalid metadata flag" }
+            flag == 1L
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+    }
+
     suspend fun readPublicTrackers(hash: String): PublicTrackers {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
         suspend fun guardIdentity() {

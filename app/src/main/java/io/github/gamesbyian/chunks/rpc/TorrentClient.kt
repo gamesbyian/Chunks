@@ -465,7 +465,13 @@ internal data class ClientSeedingFacts(
     /** Complete and currently seeding (not stopped, checking or queued). */
     val seeding: Boolean?,
     val isPrivate: Boolean?,
-    val publicTrackerUrls: List<String>?
+    val publicTrackerUrls: List<String>?,
+    /**
+     * True while the client has no metadata yet (a magnet nobody has answered): its private flag and
+     * trackers are then not the torrent's own, so nothing may be judged from them. Null when the
+     * client gives no metadata signal.
+     */
+    val metadataPending: Boolean? = null
 ) {
     override fun toString() = "ClientSeedingFacts(private transfer)"
 }

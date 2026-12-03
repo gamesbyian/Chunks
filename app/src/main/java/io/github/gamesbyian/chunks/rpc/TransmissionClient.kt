@@ -436,9 +436,11 @@ internal class TransmissionClient(
                 ?: throw IOException("Transmission seeding facts unavailable")
             return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
         }
-        val r = row(listOf("uploadedEver", "downloadedEver", "secondsSeeding", "status", "leftUntilDone", "isPrivate"))
-            ?: return null
-        val private = r.opt("isPrivate") as? Boolean
+        val r = row(listOf("uploadedEver", "downloadedEver", "secondsSeeding", "status", "leftUntilDone", "isPrivate",
+            "metadataPercentComplete")) ?: return null
+        // Before metadata Transmission reports isPrivate false and only the magnet's hint trackers.
+        val pending = if (r.has("metadataPercentComplete")) r.optDouble("metadataPercentComplete", 0.0) < 1.0 else null
+        val private = if (pending == true) null else r.opt("isPrivate") as? Boolean
         // Tracker URLs only for a reported-public transfer, re-checked after the read.
         val trackers = if (private == false) row(listOf("trackers", "isPrivate"))?.let { t ->
             if ((t.opt("isPrivate") as? Boolean) != false) null
@@ -449,7 +451,7 @@ internal class TransmissionClient(
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         return ClientSeedingFacts(exact, count("uploadedEver"), count("downloadedEver"), count("secondsSeeding"),
             seeding = if (r.has("status")) r.optInt("status") == 6 && r.optLong("leftUntilDone", 1) == 0L else null,
-            isPrivate = private, publicTrackerUrls = trackers)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
     }
 
     private fun ids(hash: String) = JSONObject().put("ids", JSONArray().put(ClientHashes.requireHash(hash)))
