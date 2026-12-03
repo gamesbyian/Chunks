@@ -547,9 +547,11 @@ internal class DelugeClientCore(
                 ?: throw IOException("Deluge seeding facts unavailable")
             return exactProtocolRow(result.keys().asSequence().toList(), exact) { it }?.let(result::getJSONObject)
         }
-        val r = row(listOf("total_uploaded", "all_time_download", "seeding_time", "state", "is_finished", "private"))
-            ?: return null
-        val private = r.opt("private") as? Boolean
+        val r = row(listOf("total_uploaded", "all_time_download", "seeding_time", "state", "is_finished", "private",
+            "num_pieces")) ?: return null
+        // Deluge reports private False and zero pieces until it has metadata; every real torrent has a piece.
+        val pending = if (r.has("num_pieces")) r.optLong("num_pieces", 0) <= 0 else null
+        val private = if (pending == true) null else r.opt("private") as? Boolean
         val trackers = if (private == false) row(listOf("trackers", "private"))?.let { t ->
             if ((t.opt("private") as? Boolean) != false) null
             else t.optJSONArray("trackers")?.let { a ->
@@ -559,7 +561,7 @@ internal class DelugeClientCore(
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         return ClientSeedingFacts(exact, count("total_uploaded"), count("all_time_download"), count("seeding_time"),
             seeding = if (r.has("state")) r.optString("state") == "Seeding" && r.optBoolean("is_finished") else null,
-            isPrivate = private, publicTrackerUrls = trackers)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
     }
 
     private suspend fun status(filter: JSONObject): List<ClientTorrent> {

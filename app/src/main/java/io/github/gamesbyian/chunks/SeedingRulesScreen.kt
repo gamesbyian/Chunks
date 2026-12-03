@@ -372,6 +372,10 @@ private fun SeedingRuleEditor(
     }
     Text("Then", fontWeight = FontWeight.Bold)
     SeedingPolicyEditor(initial.policy, onChange = { policy = it }, onCancel = null, onSave = null)
+    trackerRequirementNote(privateOnly, policy)?.let {
+        Text("Tracker requirements", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+        Text(it, style = MaterialTheme.typography.bodySmall)
+    }
     Text("Applies to", fontWeight = FontWeight.Bold)
     environments.forEach { env ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(env.id in selected, role = Role.Checkbox) {
@@ -525,6 +529,17 @@ private fun CurrentTransfersCheck(
             }
         }
     }
+}
+
+/**
+ * MF31 acceptance 8: a private tracker's own seeding requirement is external and unverified. When a
+ * rule that can stop seeding may match private torrents, say so separately and promise nothing.
+ */
+internal fun trackerRequirementNote(privateOnly: Boolean?, policy: SeedingPolicy?): String? {
+    if (privateOnly == false || policy == null || policy.seedsForever) return null
+    return (if (privateOnly == true) "This rule is for private torrents. " else "This rule can match private torrents. ") +
+        "Private trackers often require a minimum ratio or seeding time of their own. Chunks can't read or check " +
+        "those requirements, so it can't promise this rule meets them. Check your tracker's rules before relying on it."
 }
 
 /** What happened, per transfer count; never one combined success when some were left alone. */

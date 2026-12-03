@@ -230,6 +230,37 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.stops)
     }
 
+    @Test fun aMagnetWithoutMetadataIsNotFrozenFromItsHintTrackersUntilItsOwnFactsArrive() {
+        val profile = "pending-magnet-not-frozen"
+        val environment = RemoteSeeding.protocolEnvironment(profile)
+        val store = PreferencesAssignmentStore(context, environment)
+        val hint = listOf("http://hint.example.org/announce")
+        val client = FakeClient().apply {
+            jobs[new] = true
+            // What real clients report before metadata: public, with only the magnet's hint tracker.
+            facts[new] = ClientSeedingFacts(new, 0, 0, 0, false, false, hint, metadataPending = true)
+        }
+        val operations = ClientOperations(client, 2, 1)
+        val publicRule = SeedingRule("hint", "Hint tracker", true, setOf("hint.example.org"),
+            policy = SeedingPolicy(ratioGoal = BigDecimal("5")), environments = setOf(environment))
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(listOf(publicRule),
+            mapOf(environment to SeedingPolicy(ratioGoal = BigDecimal.ONE)))))
+        assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
+        // Activated before this job was added, so it is managed once its own facts are known.
+        assertTrue(store.establishRemoteBaseline(1_000, emptyList()) { true })
+        RemoteSeeding.tickProtocol(context, profile, operations, nowMs = 2_000)
+        RemoteSeeding.tickProtocol(context, profile, operations, nowMs = 3_000)
+        assertNull("nothing is frozen while metadata is pending", store.get(new))
+
+        // Metadata arrives: the torrent is private, so the public-tracker rule cannot apply.
+        client.facts[new] = ClientSeedingFacts(new, 0, 0, 0, false, true, null, metadataPending = false)
+        RemoteSeeding.tickProtocol(context, profile, operations, nowMs = 4_000)
+        val frozen = requireNotNull(store.get(new))
+        assertEquals(SeedingResolution.Source.DEFAULT, frozen.source)
+        assertEquals(SeedingPolicy(ratioGoal = BigDecimal.ONE), frozen.policy)
+        assertEquals(0, client.stops)
+    }
+
     @Test fun previouslyActivatedAccountRetainsSavedPolicyAndUnresolvedJournalBytes() {
         val profile = "baseline-upgrade"
         val environment = RemoteSeeding.protocolEnvironment(profile)

@@ -551,7 +551,9 @@ internal class QBittorrentClient(
             throw IOException("Invalid qBittorrent seeding facts")
         }
         val r = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hash") } ?: return null
-        val private = reportedPrivate(exact, r)
+        val pending = metadataPending(r)
+        // Before metadata qBittorrent 4.x reports is_private false and the magnet's hint trackers.
+        val private = if (pending == true) null else reportedPrivate(exact, r)
         val trackers = if (private == false) optionalRead {
             ExactRpcJson.arrayBody(request("GET", "torrents/trackers?hash=$exact"))
         }?.let { a ->
@@ -563,7 +565,16 @@ internal class QBittorrentClient(
         val state = r.optString("state")
         return ClientSeedingFacts(exact, count("uploaded"), count("downloaded"), count("seeding_time"),
             seeding = if (state.isBlank()) null else state in setOf("uploading", "stalledUP", "forcedUP"),
-            isPrivate = private, publicTrackerUrls = trackers)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
+    }
+
+    // An explicit has_metadata where reported; otherwise metadata states or the -1 size qBittorrent
+    // reports before metadata. Null: no signal at all.
+    private fun metadataPending(row: JSONObject): Boolean? {
+        (row.opt("has_metadata") as? Boolean)?.let { return !it }
+        if (row.optString("state") in setOf("metaDL", "forcedMetaDL")) return true
+        if (!row.has("total_size")) return null
+        return row.optLong("total_size", -1) < 0
     }
 
     // Newer versions include the flag in torrents/info. Only use the legacy

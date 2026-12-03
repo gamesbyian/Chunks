@@ -48,6 +48,8 @@ internal class RTorrentSeedingPort(
     }
 
     override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {
+        // A magnet's meta download reports public with only its hint trackers: not judged yet.
+        if (remote.readMetadataPending(facts.infoHash) == true) return@runBlocking facts
         when (val trackers = remote.readPublicTrackers(facts.infoHash)) {
             RTorrentRemote.PublicTrackers.Private -> facts.copy(trackerUrls = emptyList(), isPrivate = true)
             is RTorrentRemote.PublicTrackers.Urls -> facts.copy(trackerUrls = trackers.urls, isPrivate = false)
@@ -126,6 +128,9 @@ internal class ProtocolSeedingPort(
 
     override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {
         val seen = operations.client.seedingFacts(facts.infoHash) ?: return@runBlocking facts
+        // No metadata yet: the private flag and trackers are not the torrent's own. Left unknown, so
+        // nothing is frozen until real metadata arrives.
+        if (seen.metadataPending == true) return@runBlocking facts
         // Not provably public: no tracker URL is read, so only the default can apply.
         val urls = seen.publicTrackerUrls?.takeIf { seen.isPrivate == false } ?: emptyList()
         facts.copy(trackerUrls = urls, isPrivate = seen.isPrivate ?: true)
