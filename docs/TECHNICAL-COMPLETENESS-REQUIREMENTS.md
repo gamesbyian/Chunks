@@ -85,7 +85,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F13.10 — isolation | P | P4 | Existing exact-profile boundaries; test all additional traffic/settings scopes. |
 | F13.14 — audit and recovery | P | P4 | Operation receipts exist; bounded redacted audit/export/retention across new actions. |
 | F08.07 — port/NAT diagnostics | P | P4 | Port/NAT diagnosis with locality and unknown state. |
-| F08.10 — graphs | U | P4 | Timestamped traffic/speed charts, gaps and counter resets. |
+| F08.10 — graphs | P | P4 | 2026-12-03: a canonical Details speed history records client-reported download/upload rates from CURRENT reads at the snapshot's own observation time. It is bounded and process-only (240 samples, 30 min, 32 transfers), keeps one sample per poll, leaves unreported rates out rather than counting them as zero, and shades and labels gaps wider than 3× the median interval. KiB/s units; the text summary doubles as the chart description (`TransferSpeedHistoryTest`). Missing: cumulative traffic counters with reset/rollover, app-offline interval labels across process restarts, source-specific health charts, installed/TalkBack evidence. |
 | F08.11 — swarm health | P | P4 | Separate connected, tracker and DHT counts and verified-byte growth. |
 | F08.12 — health checks | P | P4 | Cancellable staged slow-download diagnostics without unapproved requests. |
 | F08.13 — metadata export and change record | P | P4 | Review redacted metainfo/audit export; no accidental private share. |

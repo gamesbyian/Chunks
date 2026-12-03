@@ -109,6 +109,7 @@ internal fun UnifiedTransferDetailPanel(
             })
             collections?.invoke(transfer)
             TransferDetailFacts(transfer)
+            TransferSpeedHistorySection(detail)
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
