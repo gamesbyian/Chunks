@@ -222,17 +222,25 @@ class SeedingRulesScreenTest {
         val ratio3 = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("3"))
         fun f(hash: String, host: String?) = io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
             hash, 2_000, host?.let { listOf("https://$it/announce") }, if (host == null) null else false)
-        val snapshot = LocalSeedingSnapshot(listOf(f("a", "tracker.example.org"), f("b", null), f("c", "other.net"))) {
+        val snapshot = SeedingDryRunSnapshot(listOf(f("a", "tracker.example.org"), f("b", null), f("c", "other.net"))) {
             if (it == "a") io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(ratio3,
                 io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null) else null
         }
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = environment == SeedingEnvironment.LOCAL_ID
+            override suspend fun read(environment: String): SeedingDryRunRead {
+                assertEquals(SeedingEnvironment.LOCAL_ID, environment)
+                reads++; return SeedingDryRunRead.Ready(snapshot)
+            }
+        }
         rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
-            SeedingRulesScreen(environments, readLocalTransfers = { reads++; snapshot }) {}
+            SeedingRulesScreen(environments, dryRun = source) {}
         } } }
         rule.onNodeWithText("New rule").performClick()
         field("Tracker domains").performTextReplacement("example.org")
         field("Stop at ratio").performScrollTo().performTextReplacement("1")
-        rule.onNodeWithText("Current transfers on remote clients aren't checked here.").performScrollTo().assertExists()
+        rule.onNodeWithText("Current transfers on ${box.label} can't be checked until Chunks is connected to it.")
+            .performScrollTo().assertExists()
         assertEquals("nothing is read before the owner asks", 0, reads)
         val label = SeedingEnvironment.local().label
         rule.onNodeWithText("Check current transfers on $label").performScrollTo().performClick()
@@ -248,5 +256,33 @@ class SeedingRulesScreenTest {
         // A different draft never shows the earlier draft's result.
         field("Stop at ratio").performScrollTo().performTextReplacement("2")
         rule.onNodeWithText("Checked 3 transfers on $label now.").assertDoesNotExist()
+    }
+
+    @Test fun eachConnectedRemoteClientGetsItsOwnReadOnlyCheckAndAnUnavailableReadSaysWhy() {
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        val requested = mutableListOf<String>()
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = environment == box.id
+            override suspend fun read(environment: String): SeedingDryRunRead {
+                requested += environment
+                return SeedingDryRunRead.Unavailable(
+                    "This client's transfers are locked. Unlock them in Transfers, then check again.")
+            }
+        }
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
+            SeedingRulesScreen(environments, dryRun = source) {}
+        } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        val local = SeedingEnvironment.local().label
+        rule.onNodeWithText("Check current transfers on $local").assertDoesNotExist()
+        rule.onNodeWithText("Current transfers on $local can't be checked until Chunks is connected to it.")
+            .performScrollTo().assertExists()
+        rule.onNodeWithText("Check current transfers on ${box.label}").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(box.id), requested)
+        rule.onNodeWithText("This client's transfers are locked. Unlock them in Transfers, then check again.")
+            .performScrollTo().assertExists()
     }
 }

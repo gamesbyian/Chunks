@@ -1947,7 +1947,15 @@ internal fun ChunksApp(
                 }
             )
         } else if (section == Section.SEEDING) {
-            SeedingRulesScreen(seedingEnvironments, onBack = { leaveTool() })
+            val connectedForDryRun = server
+            val scopeForDryRun = aliasScope
+            // Read-only "Check current transfers": this device, the connected rTorrent account
+            // while it is still this exact session, and each connected typed client.
+            val dryRun = remember(connectedForDryRun, scopeForDryRun, combinedProtocolProfiles) {
+                LiveSeedingDryRunSource(context, connectedForDryRun, scopeForDryRun,
+                    { server === connectedForDryRun && aliasScope == scopeForDryRun }, combinedProtocolProfiles)
+            }
+            SeedingRulesScreen(seedingEnvironments, dryRun = dryRun, onBack = { leaveTool() })
         } else if (section == Section.MEDIA) {
             MediaSettingsScreen(onBack = { leaveTool() })
         } else if (section == Section.ROUTING) {
