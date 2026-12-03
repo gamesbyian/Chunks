@@ -167,4 +167,71 @@ class SeedingPolicyPropertyTest {
         assertEquals(3_000L, RateLimit.parse("24 kbps").getOrThrow().bytesPerSecond)
         assertEquals(24_576L, RateLimit.parse("24 KiB/s").getOrThrow().bytesPerSecond)
     }
+
+    /** In-memory engine and store: records every write and Pause; observations are unknown. */
+    private class Rig(var facts: List<SeedingController.Facts>) : SeedingController.EnginePort, SeedingController.AssignmentStore {
+        val writes = mutableListOf<String>()
+        val pauses = mutableListOf<String>()
+        val assignments = HashMap<String, SeedingController.Assignment>()
+        var epochMs: Long? = 1_000
+        override fun transfers() = facts
+        override fun observe(infoHash: String): SeedingObservation? = null
+        override fun uploadLimit(infoHash: String): Int = 0
+        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean { writes += infoHash; return true }
+        override fun pause(infoHash: String): Boolean { pauses += infoHash; return true }
+        override fun epoch() = epochMs
+        override fun setEpoch(ms: Long): Boolean { epochMs = ms; return true }
+        override fun get(infoHash: String) = assignments[infoHash]
+        override fun put(infoHash: String, assignment: SeedingController.Assignment): Boolean { assignments[infoHash] = assignment; return true }
+    }
+
+    @Test fun addTimeSafetyNeverFreezesOrActsOnUnknownMetadataAndAssignmentsAreSticky() {
+        val random = Random(9_001)
+        repeat(1_000) {
+            val rules = List(random.nextInt(0, 5)) { random.rule("r$it") }
+            val default = policies[random.nextInt(policies.size)]
+            val environment = environments[random.nextInt(2)]
+            val known = List(random.nextInt(1, 6)) { i ->
+                SeedingController.Facts("h$i", if (random.nextInt(4) == 0) 500 else 2_000,
+                    listOf("https://" + domains[random.nextInt(domains.size)] + "/a"), random.nextBoolean())
+            }
+            // First tick: some metadata is still unknown, as for a magnet fetching its info.
+            val partial = known.map { f -> when (random.nextInt(3)) {
+                0 -> f.copy(trackerUrls = null, isPrivate = null)
+                1 -> f.copy(isPrivate = null)
+                else -> f
+            } }
+            val rig = Rig(partial)
+            val controller = SeedingController(rig, rig)
+            controller.tick(environment, rules, default, nowMs = 3_000)
+            for (f in partial) {
+                val saved = rig.assignments[f.infoHash]
+                if (f.addedAtMs < 1_000) {
+                    assertEquals("pre-existing transfers are never managed", null, saved?.policy)
+                    continue
+                }
+                val r = f.trackerUrls?.let {
+                    SeedingRuleEngine.resolve(TransferFacts(environment, it, f.isPrivate), rules, default)
+                }
+                if (r == null || r.source == SeedingResolution.Source.PENDING) {
+                    assertEquals("unknown metadata is never frozen into an assignment", null, saved)
+                    assertTrue("nothing is written for a pending transfer", f.infoHash !in rig.writes && f.infoHash !in rig.pauses)
+                } else {
+                    assertEquals(SeedingController.Assignment(r.policy, r.source, r.ruleId, r.reasons, r.conflicts),
+                        saved?.copy(note = null))
+                }
+            }
+            // Only managed transfers with a cap are written; observations are unknown, so nothing stops.
+            assertTrue(rig.pauses.isEmpty())
+            rig.writes.forEach { assertTrue(rig.assignments.getValue(it).policy?.uploadLimit != null) }
+            // Metadata arrives and the rules change: every assignment already made is kept as it was.
+            val before = HashMap(rig.assignments)
+            rig.facts = known
+            controller.tick(environment, rules.map { it.copy(policy = SeedingPolicy(ratioGoal = BigDecimal("9"))) },
+                SeedingPolicy(ratioGoal = BigDecimal("8")), nowMs = 4_000)
+            before.forEach { (hash, assignment) ->
+                assertEquals("sticky", assignment.policy, rig.assignments.getValue(hash).policy)
+            }
+        }
+    }
 }
