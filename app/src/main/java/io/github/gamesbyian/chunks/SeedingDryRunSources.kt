@@ -24,6 +24,12 @@ internal class SeedingDryRunSnapshot(
     val listed: Int = transfers.size,
     /** Transfers whose tracker details could not be read; they are left out, not guessed. */
     val unreadable: Int = 0,
+    /**
+     * This exact environment's own assignment store, only where Smart Seeding is enforced there
+     * (always on This device; on a remote client only with "Apply while Chunks is open" on and its
+     * baseline recorded). Null: limits cannot be applied to existing transfers here.
+     */
+    val applyStore: SeedingController.AssignmentStore? = null,
     val assignment: (String) -> SeedingController.Assignment?
 )
 
@@ -80,7 +86,7 @@ internal class LiveSeedingDryRunSource(
                 if (described == null) unreadable++ else checked += described
             }
             if (!stillCurrent()) return null
-            return SeedingDryRunSnapshot(checked, listed.size, unreadable, assignment)
+            return SeedingDryRunSnapshot(checked, listed.size, unreadable, assignment = assignment)
         }
 
         private fun frozen(context: Context, environment: String?, hashes: List<String>):
@@ -107,6 +113,7 @@ internal class LiveSeedingDryRunSource(
                     val all = engine.seedingFacts()
                     val transfers = all.take(MAX_TRANSFERS)
                     SeedingDryRunRead.Ready(SeedingDryRunSnapshot(transfers, all.size,
+                        applyStore = PreferencesAssignmentStore(context),
                         assignment = frozen(context, null, transfers.map { it.infoHash })))
                 }
                 environment == rtorrentEnvironment && rtorrent != null -> {
@@ -150,7 +157,10 @@ internal class LiveSeedingDryRunSource(
         val listed = collect(port, current) { null } ?: return SeedingDryRunRead.Unavailable(CHANGED)
         // This exact account's own assignment store, read for exactly the transfers checked.
         val assignment = frozen(context, environment, listed.transfers.map { it.infoHash })
-        return SeedingDryRunRead.Ready(SeedingDryRunSnapshot(listed.transfers, listed.listed, listed.unreadable, assignment))
+        val store = PreferencesAssignmentStore(context, environment)
+        val enforced = RemoteSeeding.EnforcementSwitch(context).enabled(environment) && store.remoteBaselineComplete()
+        return SeedingDryRunRead.Ready(SeedingDryRunSnapshot(listed.transfers, listed.listed, listed.unreadable,
+            if (enforced) store else null, assignment))
     }
 }
 

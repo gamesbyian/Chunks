@@ -285,4 +285,62 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("This client's transfers are locked. Unlock them in Transfers, then check again.")
             .performScrollTo().assertExists()
     }
+
+    @Test fun applyingToExistingTransfersSavesTheRuleFirstAndReportsEachOutcome() {
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        val ratio2 = io.github.gamesbyian.chunks.seeding.SeedingPolicy(ratioGoal = java.math.BigDecimal("2"))
+        val assignments = mutableMapOf(
+            "a" to io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(ratio2,
+                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null),
+            "b" to io.github.gamesbyian.chunks.seeding.SeedingController.Assignment(ratio2,
+                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null,
+                stopAttemptedReason = "earlier"))
+        val store = object : io.github.gamesbyian.chunks.seeding.SeedingController.AssignmentStore {
+            override fun epoch(): Long = 1
+            override fun setEpoch(ms: Long) = false
+            override fun get(infoHash: String) = assignments[infoHash]
+            override fun put(infoHash: String, assignment: io.github.gamesbyian.chunks.seeding.SeedingController.Assignment): Boolean {
+                assignments[infoHash] = assignment; return true
+            }
+        }
+        val facts = listOf("a", "b").map {
+            io.github.gamesbyian.chunks.seeding.SeedingController.Facts(it, 2_000, listOf("https://example.org/a"), false)
+        }
+        var enforcedOnBox = false
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = true
+            override suspend fun read(environment: String) = SeedingDryRunRead.Ready(SeedingDryRunSnapshot(facts,
+                applyStore = if (environment == box.id && !enforcedOnBox) null else store) { assignments[it] })
+        }
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
+            SeedingRulesScreen(environments, dryRun = source) {}
+        } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        // A remote client where Smart Seeding is off offers no Apply.
+        rule.onNodeWithText("Check current transfers on ${box.label}").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Smart Seeding isn't applying rules on ${box.label}", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("Review applying to 2 transfers on ${box.label}").assertDoesNotExist()
+        val local = SeedingEnvironment.local().label
+        rule.onNodeWithText("Check current transfers on $local").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("This can stop seeding sooner", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("Transfers already paused by a rule stay paused", substring = true).assertExists()
+        rule.onNodeWithText("Review applying to 2 transfers on $local").performScrollTo().performClick()
+        assertEquals("reviewing changes nothing", ratio2, assignments.getValue("a").policy)
+        rule.onNodeWithText("Save this rule and change the limits of 2 existing transfers on $local?").performScrollTo().assertExists()
+        rule.onNodeWithText("Save and apply").performScrollTo().performClick()
+        rule.waitUntil(10_000) { assignments.getValue("a").policy != ratio2 }
+        rule.waitForIdle()
+        val saved = SeedingRuleStore(context).load().rules.single()
+        assertEquals(java.math.BigDecimal("1"), saved.policy.ratioGoal)
+        listOf("a", "b").forEach {
+            assertEquals(saved.policy, assignments.getValue(it).policy)
+            assertEquals(saved.id, assignments.getValue(it).ruleId)
+        }
+        assertEquals("an uncertain earlier Pause stays recorded", "earlier", assignments.getValue("b").stopAttemptedReason)
+        rule.onNodeWithText("Changed the limits of 2 existing transfers on $local", substring = true).assertExists()
+    }
 }
