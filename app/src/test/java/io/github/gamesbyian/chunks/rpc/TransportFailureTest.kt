@@ -90,6 +90,28 @@ class TransportFailureTest {
         }
     }
 
+    @Test fun rTorrentConnectionAdviceLeadsWithTheStageFromARealTransport(): Unit = runBlocking {
+        val port = closedPort()
+        var probes = 0
+        val failure = runCatching {
+            RemoteSmartConnect.connect("http://127.0.0.1:$port/RPC2", "user", "secret-password") {
+                probes++; RTorrentRemote(it).call("system.client_version")
+            }
+        }.exceptionOrNull() as RemoteSmartConnect.ConnectionFailed
+        assertEquals(RemoteSmartConnect.Category.NETWORK, failure.category)
+        assertEquals(Stage.REFUSED, failure.stage)
+        assertEquals("discovery stops at the first unreachable address", 1, probes)
+        val advice = RemoteSmartConnect.repairAdvice(failure, "http://127.0.0.1:$port/RPC2")
+        assertEquals(Stage.REFUSED.explanation, advice.first())
+        assertTrue("the generic advice remains", advice.size > 1)
+        // An unclassified failure and a non-transport category add nothing.
+        assertNull(RemoteSmartConnect.ConnectionFailed(RemoteSmartConnect.Category.NETWORK, 1).stage)
+        assertEquals(RemoteSmartConnect.repairAdvice(RemoteSmartConnect.ConnectionFailed(
+                RemoteSmartConnect.Category.AUTH, 1), "x"),
+            RemoteSmartConnect.repairAdvice(RemoteSmartConnect.ConnectionFailed(
+                RemoteSmartConnect.Category.AUTH, 1, stage = Stage.DNS), "x"))
+    }
+
     @Test fun aHostThatNeverAnswersIsReportedAsATimeout(): Unit = runBlocking {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { silent ->
             val accepted = ArrayList<java.net.Socket>()
@@ -128,6 +150,14 @@ class TransportFailureTest {
             assertEquals("$failure", Stage.TLS_CERTIFICATE, TransportFailure.stageOf(requireNotNull(failure)))
             assertEquals("no request ever reached the untrusted server", 0, plaintextRequests)
             assertTrue(RemoteProtocolConnect.explain(failure).contains("does not fall back to an insecure connection"))
+            val rTorrent = runCatching {
+                RemoteSmartConnect.connect("https://127.0.0.1:${server.address.port}/RPC2", "user", "pw") {
+                    RTorrentRemote(it).call("system.client_version")
+                }
+            }.exceptionOrNull() as RemoteSmartConnect.ConnectionFailed
+            assertEquals(RemoteSmartConnect.Category.TLS, rTorrent.category)
+            assertEquals(Stage.TLS_CERTIFICATE, rTorrent.stage)
+            assertEquals(0, plaintextRequests)
         } finally { server.stop(0) }
     }
 }
