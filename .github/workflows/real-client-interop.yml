@@ -13,6 +13,8 @@ on:
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/RemoteBackendIdentity.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeRoutingInteropTest.kt"
@@ -41,6 +43,8 @@ on:
     paths:
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeRoutingInteropTest.kt"
@@ -117,6 +121,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest \
             --tests io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
+            --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest'
           status=$?
@@ -186,6 +191,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest.xml", 3, "CHUNKS_APPLY_INTEROP:"),
                   # A magnet without metadata is never judged from its hint trackers (MF31 acceptance 4, four daemons).
                   ("TEST-io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest.xml", 4, "CHUNKS_PENDING_SEEDING:"),
+                  # F08.11: each protocol daemon reports a real connected Local leecher in its read-only inventory.
+                  ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).

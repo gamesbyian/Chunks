@@ -3,13 +3,17 @@ _root="$(realpath -m "${1:-build/interop}")"
 export CHUNKS_INTEROP_TRANSMISSION_URL=http://127.0.0.1:19091/transmission/rpc
 export CHUNKS_INTEROP_TRANSMISSION_USER=chunks CHUNKS_INTEROP_TRANSMISSION_PASS=chunkspass
 export CHUNKS_INTEROP_TRANSMISSION_PAYLOAD_DIR="$_root/dl/tr"
+# Fixed peer ports from start_local_clients.sh, for tests that hand a peer address over directly.
+export CHUNKS_INTEROP_TRANSMISSION_PEER_PORT=51513
 export CHUNKS_INTEROP_QBITTORRENT_URL=http://127.0.0.1:18080/
 export CHUNKS_INTEROP_QBITTORRENT_USER=chunks CHUNKS_INTEROP_QBITTORRENT_PASS=chunkspass
 export CHUNKS_INTEROP_QBITTORRENT_PAYLOAD_DIR="$_root/dl/qb"
+export CHUNKS_INTEROP_QBITTORRENT_PEER_PORT=51514
 if [ -f "$_root/de/hostlist.conf" ]; then
   export CHUNKS_INTEROP_DELUGE_URL=http://127.0.0.1:18112/json
   export CHUNKS_INTEROP_DELUGE_PASS=deluge
   export CHUNKS_INTEROP_DELUGE_PAYLOAD_DIR="$_root/dl/de"
+  export CHUNKS_INTEROP_DELUGE_PEER_PORT=51516
   if [ -f "$_root/de2web/hostlist.conf" ]; then
     export CHUNKS_INTEROP_DELUGE2_URL=http://127.0.0.1:18113/json
     export CHUNKS_INTEROP_DELUGE2_PASS=deluge

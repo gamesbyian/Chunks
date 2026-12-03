@@ -63,7 +63,9 @@ internal class QBittorrentReadOnlyRpc(
         val downloadBytesPerSecond: Long?,
         val uploadBytesPerSecond: Long?,
         /** RPC-reported only, not independent filesystem/Place proof. */
-        val reportedSavePath: String?
+        val reportedSavePath: String?,
+        /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
+        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
     )
 
     internal data class Snapshot(
@@ -102,7 +104,8 @@ internal class QBittorrentReadOnlyRpc(
                 completedBytes = nonnegative(row, "completed"),
                 downloadBytesPerSecond = nonnegative(row, "dlspeed"),
                 uploadBytesPerSecond = nonnegative(row, "upspeed"),
-                reportedSavePath = optionalText(row, "save_path", 4096)
+                reportedSavePath = optionalText(row, "save_path", 4096),
+                swarm = swarm(row)
             )
         }
         Snapshot(version, webApiVersion, torrents)
@@ -183,6 +186,15 @@ internal class QBittorrentReadOnlyRpc(
     }
 
     /** qBittorrent's documented -1 means unknown; any other negative stays invalid. */
+    private fun swarm(row: JSONObject): io.github.gamesbyian.chunks.model.SwarmHealthFacts? {
+        val facts = io.github.gamesbyian.chunks.model.SwarmHealthFacts
+        // num_seeds/num_leechs are connected peers; num_complete/num_incomplete are swarm totals.
+        val seeds = facts.count(row.opt("num_seeds"))
+        val leechers = facts.count(row.opt("num_leechs"))
+        return facts.remote("qBittorrent", if (seeds != null && leechers != null) seeds + leechers else null, seeds,
+            facts.count(row.opt("num_complete")), facts.count(row.opt("num_incomplete")), facts.copies(row.opt("availability")))
+    }
+
     private fun nonnegativeOrUnknown(row: JSONObject, name: String): Long? {
         if (row.has(name) && (row.opt(name) as? Number)?.toString() == "-1") return null
         return nonnegative(row, name)
