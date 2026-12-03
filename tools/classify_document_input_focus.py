@@ -6,7 +6,22 @@ import sys
 from pathlib import Path
 
 
+LAST_ANR_HEADER = "Input Dispatcher State at time of last ANR:"
+
+
 def classify(raw, package):
+    # Android's InputDispatcher::dump appends a full copy of the dispatcher state
+    # captured at the last ANR of any app. That copy repeats every field, so read
+    # the current state only and report the ANR copy as a separate category.
+    current, separator, last_anr = raw.partition(LAST_ANR_HEADER)
+    result = classify_state(current, package)
+    result["last_anr"] = "present" if separator else "absent"
+    result["last_anr_application"] = (
+        classify_state(last_anr, package)["application"] if separator else "none")
+    return result
+
+
+def classify_state(raw, package):
     def single(pattern, content=raw):
         hits = re.findall(pattern, content, re.MULTILINE)
         return hits[0] if len(hits) == 1 else None

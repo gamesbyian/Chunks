@@ -27,6 +27,7 @@ class DocumentInputFocusTest(unittest.TestCase):
             "display": "default", "dispatch_enabled": "true", "dispatch_frozen": "false",
             "window": "launcher", "application": "chunks",
             "requested_window": "chunks", "request_reason": "NOT_VISIBLE",
+            "last_anr": "absent", "last_anr_application": "none",
         })
         alternate = classify(INPUT_DISPATCHER.replace("FocusedDisplayId: 0", "FocusedDisplayId: 5"), PACKAGE)
         self.assertEqual(alternate["display"], "non-default")
@@ -48,3 +49,24 @@ class DocumentInputFocusTest(unittest.TestCase):
         result = classify("  FocusedDisplayId: 0\n  FocusedWindows: <none>\n", PACKAGE)
         self.assertEqual(result["window"], "none")
         self.assertEqual(result["application"], "unknown")
+
+
+class LastAnrStateTest(unittest.TestCase):
+    def test_reads_the_current_state_when_android_appends_the_last_anr_copy(self):
+        # #2302: the appended copy repeated every field, so each one read as unknown.
+        anr_copy = INPUT_DISPATCHER.replace(
+            "Input Dispatcher State:", "\nInput Dispatcher State at time of last ANR:").replace(
+            "io.github.gamesbyian.chunks/.MainActivity}", "com.android.launcher3/.Launcher}")
+        result = classify(INPUT_DISPATCHER + anr_copy, PACKAGE)
+        self.assertEqual(result["display"], "default")
+        self.assertEqual(result["dispatch_enabled"], "true")
+        self.assertEqual(result["window"], "launcher")
+        self.assertEqual(result["application"], "chunks")
+        self.assertEqual(result["request_reason"], "NOT_VISIBLE")
+        self.assertEqual(result["last_anr"], "present")
+        self.assertEqual(result["last_anr_application"], "launcher")
+        self.assertNotIn("Launcher}", str(result))
+
+    def test_a_duplicate_inside_the_current_state_is_still_refused(self):
+        doubled = INPUT_DISPATCHER.replace("  DispatchEnabled: true\n", "  DispatchEnabled: true\n" * 2)
+        self.assertEqual(classify(doubled, PACKAGE)["dispatch_enabled"], "unknown")
