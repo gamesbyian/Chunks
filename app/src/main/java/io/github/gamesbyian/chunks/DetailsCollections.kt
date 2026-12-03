@@ -21,7 +21,13 @@ import kotlinx.coroutines.withContext
  * server command. Store reads and writes stay off the UI thread.
  */
 @Composable
-internal fun DetailsCollections(scope: String, infoHash: String, displayName: String) {
+internal fun DetailsCollections(
+    scope: String,
+    infoHash: String,
+    displayName: String,
+    /** MF02: the exact Details read for an optional device-local outcome; null omits the section. */
+    outcome: OutcomeObservation? = null
+) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
     val registry = remember(context) { CollectionNameRegistry(context) }
@@ -43,4 +49,5 @@ internal fun DetailsCollections(scope: String, infoHash: String, displayName: St
         }
     }
     TransferNotesSection(scope, infoHash)
+    outcome?.let { TransferOutcomeSection(scope, infoHash, it) }
 }
