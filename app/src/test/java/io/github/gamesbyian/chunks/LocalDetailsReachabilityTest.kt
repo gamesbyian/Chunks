@@ -1,0 +1,76 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
+import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.LocalReachability
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** F08.07 in Local Details: read only when asked, off the main thread, and worded by locality. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h1600dp-xxhdpi")
+class LocalDetailsReachabilityTest {
+    @get:Rule val rule = createComposeRule()
+    private val hash = "ab".repeat(20)
+
+    private class Port(val reading: LocalReachability?) : LocalDetailsPort {
+        val reads = AtomicInteger()
+        @Volatile var readThread: Thread? = null
+        override fun reachability(infoHash: String): LocalReachability? {
+            reads.incrementAndGet(); readThread = Thread.currentThread(); return reading
+        }
+        override fun status(infoHash: String) = LocalTransferStatus(infoHash, "Film", LocalTransferState.SEEDING, true,
+            1_000_000, 10, 10, 0, 0, 0, "/storage/Download/Chunks Downloads", null, nativeReviewToken = "t")
+        override fun files(infoHash: String) = emptyList<LocalTransferFile>()
+        override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) = LocalCommandOutcome.VERIFIED
+        override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = LocalFileBatchOutcome.VERIFIED
+        override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = LocalFileBatchOutcome.VERIFIED
+        override fun focusEpisodesOnce(infoHash: String, plan: io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner.Plan) = LocalFileBatchOutcome.VERIFIED
+        override fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String) = false
+        override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
+            LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
+    }
+
+    @Test fun readsOnlyWhenAskedOffTheMainThreadAndSaysLocalIsNotTheInternet() {
+        val port = Port(LocalReachability(51413, false, 2, 0, 1, 0, true))
+        var main: Thread? = null
+        rule.setContent { main = Thread.currentThread(); ChunksTheme { LocalDetailsOperations(hash, current = true, stale = false, engine = { port }) } }
+        rule.waitForIdle()
+        assertEquals("nothing is read until the person asks", 0, port.reads.get())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("This device is listening for peers on port 51413.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, port.reads.get())
+        assertNotEquals("the read runs off the main thread", main, port.readThread)
+        rule.onNodeWithText("Tested: 1 of them connected from a private or local address", substring = true).assertExists()
+        rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
+        rule.onNodeWithText("Check incoming connections again").assertExists()
+    }
+
+    @Test fun anUnreadableEngineSaysSoAndClaimsNothing() {
+        rule.setContent { ChunksTheme { LocalDetailsOperations(hash, current = true, stale = false, engine = { Port(null) }) } }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Incoming connections could not be read. The local engine may not be running.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, rule.onAllNodesWithText("Tested", substring = true).fetchSemanticsNodes().size)
+    }
+}

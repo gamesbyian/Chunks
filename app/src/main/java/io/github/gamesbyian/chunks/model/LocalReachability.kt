@@ -1,0 +1,88 @@
+package io.github.gamesbyian.chunks.model
+
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+
+/**
+ * F08.07 for Local Device: what this device's own engine can show about reachability for one exact transfer, read
+ * once on the user's request. Peers that connected IN to this device are TESTED evidence that this device accepted a
+ * connection on its listen port, and their address says from where: a public address shows reachability from the
+ * internet; a private, loopback, link-local or carrier-shared address shows reachability from that network only.
+ * No incoming connection is UNKNOWN, never "blocked": no peer may have tried. Chunks runs no external port test.
+ */
+data class LocalReachability(
+    /** The bound TCP listen port, or null when the engine is not listening. */
+    val listenPort: Int?,
+    val portMappingEnabled: Boolean,
+    val connectedPeers: Int,
+    val incomingFromPublic: Int,
+    val incomingFromPrivate: Int,
+    /** Incoming peers whose address could not be read. */
+    val incomingUnclassified: Int,
+    /** libtorrent's has_incoming: this transfer has accepted at least one incoming connection while running. */
+    val acceptedIncomingBefore: Boolean
+) {
+    init {
+        require(listenPort == null || listenPort in 1..65535)
+        listOf(connectedPeers, incomingFromPublic, incomingFromPrivate, incomingUnclassified).forEach { require(it >= 0) }
+        require(incomingFromPublic + incomingFromPrivate + incomingUnclassified <= connectedPeers)
+    }
+
+    val incomingNow: Int get() = incomingFromPublic + incomingFromPrivate + incomingUnclassified
+
+    enum class AddressKind { PUBLIC, PRIVATE, UNKNOWN }
+
+    companion object {
+        /**
+         * Classifies a peer endpoint as libtorrent4j prints it ("tcp://1.2.3.4:6881", "tcp://[2001:db8::1]:6881"; the
+         * scheme is optional). Only IP literals are parsed, so no name is ever looked up.
+         */
+        fun addressKind(raw: String): AddressKind {
+            val endpoint = raw.substringAfter("://")
+            val host = when {
+                endpoint.startsWith("[") -> endpoint.substringAfter('[').substringBefore(']', "")
+                endpoint.count { it == ':' } == 1 -> endpoint.substringBefore(':')
+                else -> endpoint
+            }
+            if (host.isEmpty() || !host.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == '.' || it == ':' })
+                return AddressKind.UNKNOWN
+            val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return AddressKind.UNKNOWN
+            return if (isPrivate(address)) AddressKind.PRIVATE else AddressKind.PUBLIC
+        }
+
+        private fun isPrivate(address: InetAddress): Boolean {
+            if (address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress ||
+                address.isAnyLocalAddress || address.isMulticastAddress) return true
+            val bytes = address.address
+            return when (address) {
+                // Carrier-grade NAT 100.64.0.0/10 is shared by an ISP's customers, not the internet at large.
+                is Inet4Address -> bytes[0].toInt() and 0xff == 100 && bytes[1].toInt() and 0xc0 == 64
+                // Unique local fc00::/7.
+                is Inet6Address -> bytes[0].toInt() and 0xfe == 0xfc
+                else -> true
+            }
+        }
+    }
+}
+
+/** Plain-language lines: what was tested, from where, and what stays unknown. */
+fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
+    add(facts.listenPort?.let { "This device is listening for peers on port $it." }
+        ?: "This device is not listening for incoming peer connections right now.")
+    add(if (facts.portMappingEnabled) "Automatic port mapping (UPnP/NAT-PMP) is on; whether the router accepted it is not shown here."
+        else "Automatic port mapping (UPnP/NAT-PMP) is off.")
+    add("Connected now: ${facts.connectedPeers} peers, of which ${facts.incomingNow} connected in to this device.")
+    when {
+        facts.incomingFromPublic > 0 -> add("Tested: ${facts.incomingFromPublic} of them connected from a public address, " +
+            "so this device accepted a connection from the internet for this transfer.")
+        facts.incomingFromPrivate > 0 -> add("Tested: ${facts.incomingFromPrivate} of them connected from a private or local " +
+            "address (this network, a VPN or a carrier network). That shows reachability from there only, not from the internet.")
+        facts.acceptedIncomingBefore -> add("Tested earlier: this transfer accepted an incoming connection while it ran; " +
+            "none is connected now, so where it came from is not known.")
+        else -> add("Unknown: no incoming connection has been seen. This device may be unreachable (behind NAT or a " +
+            "firewall), or no peer has tried yet. Outgoing connections still work without it.")
+    }
+    if (facts.incomingUnclassified > 0) add("${facts.incomingUnclassified} incoming peers had an address that could not be read.")
+    add("Chunks runs no external port test. Reachability from inside the same network does not prove reachability from the internet.")
+}

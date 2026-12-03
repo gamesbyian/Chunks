@@ -87,6 +87,7 @@ internal object ChunksSemantics {
     const val DETAILS_FOREIGN_PARTIAL_REUSE = "chunks.details.foreign_partial.reuse"
     const val DETAILS_LOCAL_RECHECK = "chunks.details.local.recheck"
     const val DETAILS_LOCAL_FILES = "chunks.details.local.files"
+    const val DETAILS_LOCAL_REACHABILITY = "chunks.details.local.reachability"
     const val DETAILS_LOCAL_REMOVE = "chunks.details.local.remove"
     const val DETAILS_LOCAL_REMOVE_DATA = "chunks.details.local.remove-data"
     const val DETAILS_LOCAL_OUTCOME = "chunks.details.local.outcome"
