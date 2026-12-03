@@ -3,9 +3,14 @@ package io.github.gamesbyian.chunks.seeding
 import io.github.gamesbyian.chunks.rpc.NativeSeedingLimits
 import io.github.gamesbyian.chunks.rpc.SeedLimitAction
 import java.math.BigDecimal
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -233,5 +238,157 @@ class SeedingPolicyPropertyTest {
                 assertEquals("sticky", assignment.policy, rig.assignments.getValue(hash).policy)
             }
         }
+    }
+
+    /** One transfer's independent engine/store faults for a single tick. */
+    private enum class Call { OK, REFUSED, THROWS }
+    private data class Plan(
+        /** Current cap readback: 0 (differs), the exact cap, unknown (null) or a thrown read. */
+        val readCap: Int?, val readThrows: Boolean, val set: Call,
+        /** Observation: goal reached, not reached, unknown or a thrown read. */
+        val observe: Int, val pause: Call, val markerPutFails: Boolean)
+
+    private fun Random.plan(cap: Int) = Plan(listOf(0, cap, null)[nextInt(3)], nextInt(5) == 0,
+        Call.values()[nextInt(3)], nextInt(4), Call.values()[nextInt(3)], nextInt(4) == 0)
+
+    /** Engine and store with a per-transfer fault [Plan]; logs every call in order. */
+    private class FaultRig(val facts: List<SeedingController.Facts>, var plans: Map<String, Plan>,
+                           val cancelAt: String? = null) :
+        SeedingController.EnginePort, SeedingController.AssignmentStore {
+        val log = mutableListOf<Pair<String, String>>()
+        val assignments = HashMap<String, SeedingController.Assignment>()
+        private val markerFailed = HashSet<String>()
+        override fun transfers() = facts
+        override fun uploadLimit(infoHash: String): Int? {
+            log += infoHash to "read"
+            if (infoHash == cancelAt) throw CancellationException("cancelled")
+            val p = plans.getValue(infoHash)
+            if (p.readThrows) throw IllegalStateException("handle gone")
+            return p.readCap
+        }
+        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+            log += infoHash to "set"
+            return when (plans.getValue(infoHash).set) { Call.OK -> true; Call.REFUSED -> false
+                Call.THROWS -> throw IllegalStateException("lost") }
+        }
+        override fun observe(infoHash: String): SeedingObservation? {
+            log += infoHash to "observe"
+            return when (plans.getValue(infoHash).observe) {
+                0 -> SeedingObservation(300, 100, 10, seeding = true)
+                1 -> SeedingObservation(50, 100, 10, seeding = true)
+                2 -> null
+                else -> throw IllegalStateException("counter unavailable")
+            }
+        }
+        override fun pause(infoHash: String): Boolean {
+            log += infoHash to "pause"
+            return when (plans.getValue(infoHash).pause) { Call.OK -> true; Call.REFUSED -> false
+                Call.THROWS -> throw IllegalStateException("no ack") }
+        }
+        override fun epoch(): Long = 1_000
+        override fun setEpoch(ms: Long) = true
+        override fun get(infoHash: String) = assignments[infoHash]
+        override fun put(infoHash: String, assignment: SeedingController.Assignment): Boolean {
+            val marker = assignment.stopAttemptedReason != null && assignments[infoHash]?.stopAttemptedReason == null
+            if (marker && plans.getValue(infoHash).markerPutFails && markerFailed.add(infoHash)) {
+                log += infoHash to "marker-refused"; return false
+            }
+            if (marker) log += infoHash to "marker"
+            assignments[infoHash] = assignment
+            return true
+        }
+        fun calls(hash: String) = log.filter { it.first == hash }.map { it.second }
+    }
+
+    @Test fun partialMutationFailuresYieldPerTransferReceiptsAndNeverReplayAnUncertainPause() {
+        val random = Random(31_337)
+        val cap = 24_576
+        val choices = listOf(
+            SeedingPolicy(ratioGoal = BigDecimal("1")),
+            SeedingPolicy(ratioGoal = BigDecimal("1"), uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow()),
+            SeedingPolicy(uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow()))
+        repeat(1_000) {
+            val default = choices[random.nextInt(choices.size)]
+            val facts = List(random.nextInt(1, 7)) { i ->
+                SeedingController.Facts("h$i", 2_000, listOf("https://example.org/a"), false)
+            }
+            val plans = facts.associate { it.infoHash to random.plan(cap) }
+            val rig = FaultRig(facts, plans)
+            SeedingController(rig, rig).tick("local", emptyList(), default, nowMs = 3_000)
+            for (f in facts) {
+                val h = f.infoHash
+                val p = plans.getValue(h)
+                val calls = rig.calls(h)
+                val saved = assertNotNullAndGet(rig.assignments[h])
+                assertEquals(default, saved.policy)
+                // Cap: written only after a successful read that differs; a read fault is never authority.
+                val readOk = !p.readThrows && p.readCap != null
+                val shouldSet = default.uploadLimit != null && readOk && p.readCap != cap
+                assertEquals("set for $p", shouldSet, "set" in calls)
+                // Stop: Pause only after the write-ahead marker was durably stored.
+                val goalReached = default.ratioGoal != null && p.observe == 0
+                val paused = goalReached && !p.markerPutFails
+                assertEquals("pause for $p", paused, "pause" in calls)
+                if (paused) assertTrue(calls.indexOf("marker") in 0 until calls.indexOf("pause"))
+                when {
+                    paused && p.pause == Call.OK -> {
+                        assertNotNull(saved.stoppedByRule); assertNull(saved.note)
+                    }
+                    paused -> {
+                        assertNull("an unconfirmed Pause is never recorded as a stop", saved.stoppedByRule)
+                        assertNotNull(saved.stopAttemptedReason)
+                        assertTrue(saved.note!!.contains("will not retry"))
+                    }
+                    else -> {
+                        assertNull(saved.stopAttemptedReason)
+                        val expected = when {
+                            default.uploadLimit == null -> null
+                            !readOk -> "The client could not check this transfer's upload limit; it was left unchanged."
+                            shouldSet && p.set != Call.OK -> "The client did not confirm the upload limit."
+                            else -> null
+                        }
+                        assertEquals("receipt for $p", expected, saved.note)
+                    }
+                }
+                // Isolation: the same faults alone produce the same receipt and the same calls.
+                val solo = FaultRig(listOf(f), mapOf(h to p))
+                SeedingController(solo, solo).tick("local", emptyList(), default, nowMs = 3_000)
+                assertEquals("transfer $h is isolated from the others' faults", solo.assignments[h], saved)
+                assertEquals(solo.calls(h), calls)
+            }
+            // Every fault heals: an attempted Pause, confirmed or not, is never sent again.
+            val attempted = facts.map { it.infoHash }.filter { rig.assignments[it]?.stopAttemptedReason != null }
+            val pausesBefore = rig.log.count { it.second == "pause" }
+            rig.plans = plans.mapValues { Plan(cap, false, Call.OK, 0, Call.OK, false) }
+            SeedingController(rig, rig).tick("local", emptyList(), default, nowMs = 4_000)
+            attempted.forEach { h -> assertEquals(1, rig.calls(h).count { it == "pause" }) }
+            val newPauses = rig.log.count { it.second == "pause" } - pausesBefore
+            assertEquals("only never-attempted transfers can stop now",
+                facts.count { it.infoHash !in attempted && default.ratioGoal != null &&
+                    rig.assignments.getValue(it.infoHash).stoppedByRule != null }, newPauses)
+        }
+    }
+
+    @Test fun aCancellationStopsTheWholeTickBeforeAnyLaterTransferIsTouched() {
+        val random = Random(4_242)
+        val capped = SeedingPolicy(ratioGoal = BigDecimal("1"), uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow())
+        repeat(500) {
+            val facts = List(random.nextInt(2, 7)) { i ->
+                SeedingController.Facts("h$i", 2_000, listOf("https://example.org/a"), false)
+            }
+            val at = random.nextInt(facts.size)
+            val plans = facts.associate { it.infoHash to random.plan(24_576) }
+            val rig = FaultRig(facts, plans, cancelAt = facts[at].infoHash)
+            try {
+                SeedingController(rig, rig).tick("local", emptyList(), capped, nowMs = 3_000)
+                fail("cancellation must propagate")
+            } catch (_: CancellationException) {}
+            assertEquals(listOf("read"), rig.calls(facts[at].infoHash))
+            facts.drop(at + 1).forEach { assertFalse(it.infoHash in rig.assignments); assertTrue(rig.calls(it.infoHash).isEmpty()) }
+        }
+    }
+
+    private fun assertNotNullAndGet(a: SeedingController.Assignment?): SeedingController.Assignment {
+        assertNotNull(a); return a!!
     }
 }
