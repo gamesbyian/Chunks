@@ -89,9 +89,10 @@ internal fun SlowDownloadDiagnosisSection(detail: UnifiedTransferDetail) {
                 status.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
             if (watching != null) OutlinedButton(onClick = { run = DiagnosisRun.Cancelled },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel check") }
+                modifier = Modifier.heightIn(min = 48.dp).testTag("slow-download-diagnosis-cancel")) { Text("Cancel check") }
             else {
-                OutlinedButton(enabled = current, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                OutlinedButton(enabled = current, modifier = Modifier.heightIn(min = 48.dp).testTag("slow-download-diagnosis-start"),
+                    onClick = {
                     val observation = detail.observation
                     val first = SlowDownloadDiagnosis.sample(detail)
                     run = if (observation != null && first != null && SlowDownloadDiagnosis.conclusiveNow(observation))
