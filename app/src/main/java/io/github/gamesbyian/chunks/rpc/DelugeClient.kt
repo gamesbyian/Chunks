@@ -641,7 +641,13 @@ internal class DelugeClientCore(
         val methods = when (state) {
             "connected" -> (call("daemon.get_method_list", JSONArray()) as? JSONArray)
             "online" -> (call("web.connect", JSONArray().put(daemonHostId)) as? JSONArray)
-            else -> throw ClientRefusedException("Selected Deluge daemon is unavailable")
+            // #2359: name the reported state class (never the server's own text, a host or a credential), so a
+            // recurrence shows whether the Web UI saw the daemon as offline, sent no state, or something else.
+            else -> throw ClientRefusedException("Selected Deluge daemon is unavailable (reported state: " + when (state) {
+                null -> "none"
+                "offline" -> "offline"
+                else -> "unrecognized"
+            } + ")")
         } ?: throw IOException("Deluge daemon method list unavailable")
         if (!isConnected(selectedHostStatus()))
             throw IOException("Deluge Web UI is not connected to the selected daemon")
