@@ -102,14 +102,25 @@ class ClipboardUriIntakeInstrumentedTest {
         val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40) + "&dn=ClipboardUri"
         val torrentLink = "https://example.org/releases/test.torrent"
         val manager = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        var fixture = 0
         fun evaluate(clip: ClipData): Pair<String?, String?> {
+            fixture++
             rule.runOnUiThread { manager.setPrimaryClip(clip) }
             // Clipboard changes cause asynchronous Android window/clipboard UI
             // work. Let those events run between fixtures, and require real
             // foreground focus for EACH read, not only before the entire batch.
             // The production read itself is invoked exactly once, never polled.
             rule.waitForIdle()
-            rule.waitUntil(5_000) { rule.activity.hasWindowFocus() }
+            try {
+                rule.waitUntil(5_000) { rule.activity.hasWindowFocus() }
+            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                // #1699: say which kind of window held focus, never its title,
+                // package or any clipboard content. The 5 s boundary is unchanged.
+                val focus = focusedWindowKind(device, rule.activity.packageName)
+                Log.e("ChunksClipboardFocus", "per-read-focus-failed fixture=$fixture focus=$focus")
+                throw AssertionError("Clipboard fixture $fixture: Activity did not regain window focus within 5 s.\n" +
+                    "CHUNKS_SAFE_DIAG clipboard-read-focus fixture=$fixture focus=$focus", timeout)
+            }
             var raw: String? = null
             rule.runOnUiThread {
                 org.junit.Assert.assertTrue("Every clipboard read requires a focused Activity",
@@ -154,5 +165,19 @@ class ClipboardUriIntakeInstrumentedTest {
         val raw = evaluate(ClipData.newRawUri("magnet", Uri.parse(magnet))).first
         assertNull(ClipboardMagnetPrefill.decide(true, "existing", false, raw))
         assertNull(ClipboardMagnetPrefill.decide(true, "", true, raw))
+    }
+
+    /** Kind of window holding input focus, from the window manager's current-focus line only. */
+    private fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
+        val line = runCatching { device.executeShellCommand("dumpsys window displays") }.getOrNull()
+            ?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("mCurrentFocus=") } ?: return "unavailable"
+        return when {
+            line.contains("null") -> "none"
+            line.contains(ownPackage) -> "test-activity"
+            line.contains("Clipboard", ignoreCase = true) -> "clipboard-overlay"
+            line.contains("com.android.systemui") -> "systemui"
+            line.contains("launcher", ignoreCase = true) -> "launcher"
+            else -> "other"
+        }
     }
 }
