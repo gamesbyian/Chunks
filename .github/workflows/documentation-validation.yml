@@ -111,6 +111,8 @@ on:
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
+      - 'tools/classify_document_input_focus.py'
+      - 'tests/test_document_input_focus.py'
       - 'tests/test_minified_smoke_digest.py'
       - 'tests/test_ci_orchestration.py'
       - '.github/workflows/android-radio-harness-qa.yml'
@@ -267,6 +269,8 @@ on:
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
+      - 'tools/classify_document_input_focus.py'
+      - 'tests/test_document_input_focus.py'
       - 'tests/test_minified_smoke_digest.py'
       - 'tests/test_ci_orchestration.py'
       - '.github/workflows/android-radio-harness-qa.yml'
@@ -347,6 +351,9 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_peer_preparation_progress.py
           python3 -m py_compile tools/peer_preparation_progress.py tools/real_magnet_peer.py
+      - name: Verify the #2302 input-focus classifier (offline)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_document_input_focus.py
       - name: Verify fail-closed manual AVD pilot with mocked ADB (no emulator)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_avd_pilot_probe.py
