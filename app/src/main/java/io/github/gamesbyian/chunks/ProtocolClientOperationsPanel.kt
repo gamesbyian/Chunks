@@ -703,6 +703,13 @@ internal fun ProtocolClientOperationsPanel(
             RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client)
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
+        // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
+        if (!moveOnly && operations.client.reportsMetainfo) {
+            val client = operations.client
+            MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
+                reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
+                explainFailure = RemoteProtocolConnect::explain)
+        }
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: retained?.description()
         operationStatus?.let {

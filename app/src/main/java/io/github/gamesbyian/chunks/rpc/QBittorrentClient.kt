@@ -368,6 +368,39 @@ internal class QBittorrentClient(
         return qBittorrentPeerDirections(body)
     }
 
+    override val reportsMetainfo: Boolean get() = true
+
+    /**
+     * qBittorrent's `torrents/export` (WebAPI 2.8.14+): the exact .torrent bytes. 404 (unknown transfer, or a WebUI
+     * without export) and 409 (metadata not received yet) are "none held", never a definition. A rejected session
+     * is signed in again once; any other status or an oversized reply is an error.
+     */
+    override suspend fun metainfo(hash: String): ByteArray? = withContext(Dispatchers.IO) {
+        val exact = ClientHashes.requireHash(hash)
+        var relogged = false
+        while (true) {
+            val session = cookie ?: login().also { cookie = it }
+            val response = try {
+                wire.exchange(QBittorrentReadOnlyRpc.Request(URI(webRoot.toString() + "api/v2/torrents/export?hash=$exact"),
+                    "GET", null, origin, session, maxResponseBytes = TorrentMetainfoReader.MAX_BYTES + 1))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                throw IOException("qBittorrent connection or response failed")
+            }
+            when (response.status) {
+                200 -> {
+                    val raw = response.raw ?: throw IOException("qBittorrent export reply was not binary")
+                    if (raw.isEmpty() || raw.size > TorrentMetainfoReader.MAX_BYTES)
+                        throw IOException("qBittorrent export reply has an unexpected size")
+                    return@withContext raw
+                }
+                403 -> { cookie = null; if (relogged) throw ClientRefusedException("qBittorrent session was refused"); relogged = true }
+                404, 409 -> return@withContext null
+                else -> throw ClientRefusedException("qBittorrent HTTP ${response.status}")
+            }
+        }
+        @Suppress("UNREACHABLE_CODE") null
+    }
+
     override val reportsTrackerStatus: Boolean get() = true
 
     /** qBittorrent's per-transfer tracker list (`torrents/trackers`); only each row's status code is counted. */

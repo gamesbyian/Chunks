@@ -134,6 +134,16 @@ internal interface TorrentClient {
     suspend fun transferSource(hash: String): ClientAddSource? = null
 
     /**
+     * F08.13 read-only: this client's own .torrent definition for one exact transfer, as it exports it, or null when
+     * it holds none yet (metadata pending) or does not know the transfer. Contains tracker URLs (possibly passkeys):
+     * it is only reviewed as host names or copied without trackers, never logged, kept or shown whole.
+     */
+    suspend fun metainfo(hash: String): ByteArray? = null
+
+    /** Whether [metainfo] is implemented for this client kind (so Details offers the review). */
+    val reportsMetainfo: Boolean get() = false
+
+    /**
      * F08.07 read-only: the direction of the peers this client is connected to now for one exact transfer, or null
      * when this client does not report peer direction. Addresses are classified and counted, never returned.
      */

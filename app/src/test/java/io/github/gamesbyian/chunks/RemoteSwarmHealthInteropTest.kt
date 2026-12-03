@@ -117,6 +117,23 @@ class RemoteSwarmHealthInteropTest {
                 assertEquals("the one loopback tracker answered", io.github.gamesbyian.chunks.model.TrackerFacts(1, 1, 0, 0),
                     requireNotNull(trackers))
             }
+            // F08.13: qBittorrent exports its own definition of this exact job; reviewed as host names, copied
+            // without trackers, the same info hash either way. The other clients export none.
+            if (kind == RemoteBackendKind.QBITTORRENT) {
+                assertTrue(remote.reportsMetainfo)
+                val exported = requireNotNull(remote.metainfo(hash)) { "qBittorrent exports the seeding job's definition" }
+                val review = io.github.gamesbyian.chunks.model.MetainfoReview.of(exported, hash)
+                assertTrue("$review", review is io.github.gamesbyian.chunks.model.MetainfoReview.Reviewed)
+                assertEquals(listOf(java.net.URI(tracker).host),
+                    (review as io.github.gamesbyian.chunks.model.MetainfoReview.Reviewed).preview.trackerHosts)
+                val copy = io.github.gamesbyian.chunks.model.MetainfoShareCopy.of(exported, hash)
+                assertTrue("$copy", copy is io.github.gamesbyian.chunks.model.MetainfoShareCopy.Ready)
+                val bytes = (copy as io.github.gamesbyian.chunks.model.MetainfoShareCopy.Ready).bytes
+                assertTrue("no tracker address in the copy", !String(bytes, Charsets.ISO_8859_1).contains(tracker))
+                assertEquals(hash, org.libtorrent4j.TorrentInfo(bytes).infoHash().toHex())
+                assertEquals("an unknown transfer exports none", null, remote.metainfo("0f".repeat(20)))
+                println("CHUNKS_REMOTE_METAINFO: QBITTORRENT reviewed=true same_hash=true tracker_in_copy=false")
+            } else assertEquals(false, remote.reportsMetainfo)
             val alone = swarm(hash)
             // A seeding job with no one else in the swarm: whatever is reported is a real zero, never invented.
             assertTrue("no connected peer before the leecher: $alone", alone == null || (alone.connectedPeers ?: 0) == 0)

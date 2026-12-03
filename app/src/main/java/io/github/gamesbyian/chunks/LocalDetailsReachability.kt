@@ -94,6 +94,20 @@ internal fun LocalDetailsReachability(
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
     shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+) = MetainfoReviewSection(infoHash, read = { engine()?.metainfo(infoHash) }, enabled = true,
+    reviewTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW, shareTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE,
+    explainFailure = null, shareCopy = shareCopy)
+
+/**
+ * The shared review-and-share-copy section. [read] runs on Dispatchers.IO and returns the exact definition, or null
+ * when none is held. A failed read becomes "not held" when [explainFailure] is null (the Local engine), else that
+ * explanation; it is never shown as a definition. [enabled] false (an out-of-date list) starts no read.
+ */
+@Composable
+internal fun MetainfoReviewSection(
+    infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String,
+    explainFailure: ((Exception) -> String)?,
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -102,23 +116,33 @@ internal fun LocalDetailsMetainfoReview(
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
     var sharing by remember(infoHash) { mutableStateOf(false) }
     var shareLines by remember(infoHash) { mutableStateOf<List<String>>(emptyList()) }
+    var problem by remember(infoHash) { mutableStateOf<String?>(null) }
     LaunchedEffect(infoHash, request) {
         if (request == 0) return@LaunchedEffect
         reading = true
         shareLines = emptyList()
+        problem = null
+        var failure: String? = null
         review = withContext(Dispatchers.IO) {
-            try { MetainfoReview.of(engine()?.metainfo(infoHash), infoHash) }
+            try { MetainfoReview.of(read(), infoHash) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { MetainfoReview.NotAvailable }
+            catch (error: Exception) {
+                if (explainFailure == null) MetainfoReview.NotAvailable else { failure = explainFailure(error); null }
+            }
         }
+        problem = failure?.let { "The .torrent definition could not be read: $it" }
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = !reading && !sharing,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW)) {
+        OutlinedButton(onClick = { request++ }, enabled = enabled && !reading && !sharing,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(reviewTag)) {
             Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
         }
-        val lines = if (reading) listOf("Reading this transfer's definition…") else review?.let(::metainfoReviewLines).orEmpty()
+        val lines = when {
+            reading -> listOf("Reading this transfer's definition…")
+            problem != null -> listOf(problem!!)
+            else -> review?.let(::metainfoReviewLines).orEmpty()
+        }
         if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -131,7 +155,7 @@ internal fun LocalDetailsMetainfoReview(
                 shareLines = listOf("Preparing a copy without trackers…")
                 scope.launch {
                     shareLines = try {
-                        val copy = withContext(Dispatchers.IO) { MetainfoShareCopy.of(engine()?.metainfo(infoHash), infoHash) }
+                        val copy = withContext(Dispatchers.IO) { MetainfoShareCopy.of(read(), infoHash) }
                         when (copy) {
                             is MetainfoShareCopy.Ready -> {
                                 shareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
@@ -152,8 +176,8 @@ internal fun LocalDetailsMetainfoReview(
                             "No external document was changed.")
                     } finally { sharing = false }
                 }
-            }, enabled = !sharing,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE)) {
+            }, enabled = enabled && !sharing,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(shareTag)) {
                 Text("Share copy without trackers")
             }
         }
