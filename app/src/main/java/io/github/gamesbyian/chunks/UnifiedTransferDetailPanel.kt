@@ -111,6 +111,7 @@ internal fun UnifiedTransferDetailPanel(
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
             TransferSwarmHealthSection(detail)
+            SlowDownloadDiagnosisSection(detail)
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)

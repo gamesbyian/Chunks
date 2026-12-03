@@ -1,0 +1,139 @@
+package io.github.gamesbyian.chunks.model
+
+/**
+ * F08.12 "Diagnose slow download": a user-started, cancellable, staged check of one exact transfer that sends
+ * NO request of its own. It only watches CURRENT Details reads the app already makes, for at least
+ * [MIN_SPAN_MILLIS] and [MIN_READS] reads, then reports each stage as TESTED (read from the client now),
+ * INFERRED (a likely cause drawn from tested facts) or UNKNOWN (the client does not report it). It never runs a
+ * remote write to "test" anything, never contacts a speed-test or other external server, and never says a
+ * cause is proven when it is only likely.
+ */
+object SlowDownloadDiagnosis {
+    const val MIN_READS = 2
+    const val MIN_SPAN_MILLIS = 10_000L
+    const val TIMEOUT_MILLIS = 120_000L
+
+    enum class Evidence(val label: String) { TESTED("Tested"), INFERRED("Inferred"), UNKNOWN("Unknown") }
+
+    enum class Stage(val label: String) {
+        READ("Current read"),
+        STATE("Transfer state"),
+        PEERS("Connected peers"),
+        AVAILABILITY("Piece availability"),
+        BYTES("Completed bytes")
+    }
+
+    data class Finding(val stage: Stage, val evidence: Evidence, val text: String, val nextAction: String? = null)
+
+    /** One watched read: when the client observed it, and its completed bytes and reported rate. */
+    data class Sample(val atEpochMillis: Long, val completedBytes: Long?, val downloadBytesPerSecond: Long?)
+
+    /** Completed bytes the client reports (size x progress); unknown while metadata is pending. */
+    fun completedBytes(observation: UnifiedTransferObservation): Long? {
+        val size = observation.sizeBytes ?: return null
+        val ppm = observation.progressPpm ?: return null
+        if (observation.metadataPending == true) return null
+        return size * ppm / 1_000_000L
+    }
+
+    /** Only a CURRENT read with its own observation time becomes a sample. */
+    fun sample(detail: UnifiedTransferDetail): Sample? {
+        val observation = detail.observation ?: return null
+        val at = detail.observedAtEpochMillis ?: return null
+        if (detail.readState != TransferDetailReadState.CURRENT) return null
+        return Sample(at, completedBytes(observation), observation.downloadBytesPerSecond)
+    }
+
+    /** Appends [next] only when it is a newer observation than the last one watched. */
+    fun watch(samples: List<Sample>, next: Sample?): List<Sample> {
+        if (next == null) return samples
+        val last = samples.lastOrNull()
+        return if (last == null || next.atEpochMillis > last.atEpochMillis) samples + next else samples
+    }
+
+    fun enoughWatched(samples: List<Sample>): Boolean =
+        samples.size >= MIN_READS && samples.last().atEpochMillis - samples.first().atEpochMillis >= MIN_SPAN_MILLIS
+
+    private fun complete(observation: UnifiedTransferObservation) =
+        observation.metadataPending != true && observation.progressPpm == 1_000_000
+
+    /** The state alone explains why nothing downloads (complete, error, stopped, checking): no need to watch. */
+    fun conclusiveNow(observation: UnifiedTransferObservation): Boolean =
+        complete(observation) || observation.hasError || observation.started == false ||
+            observation.checkingExistingData == true
+
+    fun diagnose(latest: UnifiedTransferDetail, samples: List<Sample>): List<Finding> {
+        val observation = latest.observation
+        if (latest.readState != TransferDetailReadState.CURRENT || observation == null || samples.isEmpty())
+            return listOf(Finding(Stage.READ, Evidence.UNKNOWN,
+                "No current read of this transfer, so nothing could be checked. ${latest.readState.explanation}",
+                "Reconnect to this client, then run the check again."))
+        val findings = mutableListOf(Finding(Stage.READ, Evidence.TESTED,
+            "Watched ${samples.size} current reads over ${(samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000}s. " +
+                "No extra request was sent."))
+
+        // Stage: state. A state that fully explains "no download" ends the check here.
+        val stop: Finding? = when {
+            complete(observation) -> Finding(Stage.STATE, Evidence.TESTED, "This transfer is complete. Nothing is left to download.")
+            observation.hasError -> Finding(Stage.STATE, Evidence.TESTED, "The client reports an error for this transfer.",
+                "Read the client's message for this transfer before changing anything.")
+            observation.started == false -> Finding(Stage.STATE, Evidence.TESTED, "This transfer is stopped, so it is not downloading.",
+                "Start it if you want it to download.")
+            observation.checkingExistingData == true -> Finding(Stage.STATE, Evidence.TESTED,
+                "The client is checking data already on disk. Downloading continues after the check.",
+                "Wait for the check to finish.")
+            else -> null
+        }
+        if (stop != null) return findings + stop
+        findings += when {
+            observation.metadataPending == true -> Finding(Stage.STATE, Evidence.TESTED,
+                "Waiting for metadata. A magnet link needs a connected peer that has the torrent's metadata.")
+            observation.started == true -> Finding(Stage.STATE, Evidence.TESTED, "Started and not complete.")
+            else -> Finding(Stage.STATE, Evidence.UNKNOWN, "The client does not report whether this transfer is started.")
+        }
+
+        // Stage: peers.
+        val swarm = observation.swarm
+        val connected = swarm?.connectedPeers ?: observation.peers
+        findings += when {
+            connected == null -> Finding(Stage.PEERS, Evidence.UNKNOWN, "The client does not report connected peers.")
+            connected > 0 -> Finding(Stage.PEERS, Evidence.TESTED,
+                "Connected to $connected peers" + (swarm?.connectedSeeds?.let { ", $it of them seeds." } ?: "."))
+            swarm?.trackerReportedSeeds == 0 -> Finding(Stage.PEERS, Evidence.INFERRED,
+                "Connected to no peers, and the tracker reports no seeds. The swarm may have no complete copy online.",
+                "Keep the transfer started and check again later, or find another source for the same content.")
+            (swarm?.knownPeerAddresses ?: 0) > 0 -> Finding(Stage.PEERS, Evidence.INFERRED,
+                "Connected to no peers, although ${swarm?.knownPeerAddresses} peer addresses are known. Those peers may be " +
+                    "offline, or incoming and outgoing connections may be blocked on this network.",
+                "Check that this client's network allows peer connections.")
+            else -> Finding(Stage.PEERS, Evidence.INFERRED,
+                "Connected to no peers, and no peer addresses are reported. The tracker may be unreachable or the swarm empty.",
+                "Check the transfer's trackers in the client.")
+        }
+
+        // Stage: availability among connected peers.
+        val availability = swarm?.availabilityThousandths
+        findings += when {
+            availability == null -> Finding(Stage.AVAILABILITY, Evidence.UNKNOWN,
+                "The client does not report piece availability for this transfer.")
+            availability < 1000 && (connected ?: 0) > 0 -> Finding(Stage.AVAILABILITY, Evidence.INFERRED,
+                "Connected peers hold less than one full copy between them, so some pieces may not be available now.",
+                "Keep the transfer started; pieces can arrive when a seed connects.")
+            else -> Finding(Stage.AVAILABILITY, Evidence.TESTED,
+                "Connected peers hold at least one full copy between them.")
+        }
+
+        // Stage: completed-byte growth across the watched reads.
+        val first = samples.first().completedBytes
+        val last = samples.last().completedBytes
+        val span = (samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000
+        findings += when {
+            first == null || last == null -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+                "Completed bytes are not reported, so growth could not be measured.")
+            last > first -> Finding(Stage.BYTES, Evidence.TESTED,
+                "Completed bytes grew by ${Units.bytes(last - first)} in ${span}s.")
+            else -> Finding(Stage.BYTES, Evidence.TESTED, "Completed bytes did not grow in ${span}s.")
+        }
+        return findings
+    }
+}
