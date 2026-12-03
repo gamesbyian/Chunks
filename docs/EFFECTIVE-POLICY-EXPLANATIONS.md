@@ -54,4 +54,4 @@ Privacy: redacted tracker host/passkeys and full announce URLs absent from scree
 
 ## Explicit non-goals
 
-No replacement rule engine, no new tracker account or API requirement, no bypass of engine capabilities, no guarantee that trackers grant upload credit, and no unattended destructive “repair” of conflicting rules. Scope remains **planned** pending implementation and independently verified acceptance.
+No replacement rule engine, no new tracker account or API requirement, no bypass of engine capabilities, no guarantee that trackers grant upload credit, and no unattended destructive “repair” of conflicting rules. All ten acceptance items have implementations with the JVM and real-daemon evidence listed under the implementation status. Physical TalkBack and handset review remain separate and are not claimed.
