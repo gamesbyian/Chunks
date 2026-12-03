@@ -70,7 +70,7 @@ Columns: runs (all-time = 60 d) · success/failure/cancelled/skipped · last run
 | `p0-remote-start-preview.yml` | KEEP-gate | 10 | 4/0/6/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
 | `pages-iconography-atlas.yml` | KEEP-manual | 2 | 2/0/0/0 | 2026-11-21 success | 2026-11-21 | Release/distribution or published page. |
 | `portable-agent-skills.yml` | KEEP-gate | 28 | 26/2/0/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
-| `public-magnet-metadata-probe.yml` | ARCHIVE-candidate | 8 | 3/4/1/0 | 2026-11-21 failure | 2026-11-02 | Red when triggered; 2026-11-21 logs show both legacy/modern rTorrent jobs failing after real public-swarm metadata discovery (public network dependent; not diagnosed further). Keep as candidate; rerun alone before citing. |
+| `public-magnet-metadata-probe.yml` | **ARCHIVED** ([archive](../archive/workflows/README.md)) | 8 | 3/4/1/0 | 2026-11-21 failure | 2026-11-02 | Rerun alone 2026-12-03 (run 47072972116): Sintel passed on both engines; the Debian fixture found 0 Python-libtorrent peers in 90 s. Public-swarm dependent, not a Chunks path. |
 | `public-source-fixtures.yml` | KEEP-gate | 36 | 34/1/1/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
 | `publish-debug-apk.yml` | KEEP-manual | 27 | 25/1/1/0 | 2026-11-16 success | 2026-11-16 | Release/distribution or published page. |
 | `real-client-interop.yml` | KEEP-gate | 210 | 143/8/36/23 | 2026-11-25 success | 2026-11-25 | Path-selected PR witness; recently executed. |
