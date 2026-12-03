@@ -61,7 +61,9 @@ internal class TransmissionReadOnlyRpc(
         /** Numeric status is left uninterpreted until versioned capabilities exist. */
         val nativeStatus: Int,
         val downloadBytesPerSecond: Long,
-        val uploadBytesPerSecond: Long
+        val uploadBytesPerSecond: Long,
+        /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
+        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
     )
 
     internal data class Snapshot(
@@ -86,10 +88,10 @@ internal class TransmissionReadOnlyRpc(
         val dialect = if (rpcVersion >= 18) Dialect.JSON_RPC_2 else Dialect.LEGACY
         val fields = if (dialect == Dialect.JSON_RPC_2) listOf(
             "id", "hash_string", "name", "total_size", "left_until_done",
-            "download_dir", "status", "rate_download", "rate_upload"
+            "download_dir", "status", "rate_download", "rate_upload", "peers_connected"
         ) else listOf(
             "id", "hashString", "name", "totalSize", "leftUntilDone",
-            "downloadDir", "status", "rateDownload", "rateUpload"
+            "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected"
         )
         val params = JSONObject().put("fields", JSONArray(fields))
         val inventory = read("torrent-get", "torrent_get", params, dialect, 2)
@@ -122,7 +124,12 @@ internal class TransmissionReadOnlyRpc(
                 reportedDirectory = string(item, dirKey, 4096),
                 nativeStatus = integer(item, "status").toIntExact(),
                 downloadBytesPerSecond = integer(item, downKey),
-                uploadBytesPerSecond = integer(item, upKey)
+                uploadBytesPerSecond = integer(item, upKey),
+                // F08.11, optional: only the connected count; trackerStats is not read because
+                // its rows carry announce URLs that can embed private passkeys.
+                swarm = io.github.gamesbyian.chunks.model.SwarmHealthFacts.remote("Transmission",
+                    io.github.gamesbyian.chunks.model.SwarmHealthFacts.count(item.opt(
+                        if (dialect == Dialect.JSON_RPC_2) "peers_connected" else "peersConnected")), null, null, null, null)
             )
         }
         Snapshot(version, rpcVersion, dialect, torrents, challengedRead)

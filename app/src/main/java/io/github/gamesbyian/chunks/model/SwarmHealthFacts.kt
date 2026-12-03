@@ -23,7 +23,29 @@ data class SwarmHealthFacts(
         require(connectedSeeds == null || connectedPeers == null || connectedSeeds <= connectedPeers)
     }
 
+    val reportsAnything: Boolean get() = listOf(connectedPeers, connectedSeeds, trackerReportedSeeds,
+        trackerReportedLeechers, knownPeerAddresses, availabilityThousandths).any { it != null }
+
     companion object {
+        /** A remote's optional field: an integral count 0..10,000,000, else unknown. Never throws. */
+        fun count(raw: Any?): Int? {
+            val number = raw as? Number ?: return null
+            val value = number.toString().toLongOrNull() ?: return null
+            return value.takeIf { it in 0..10_000_000 }?.toInt()
+        }
+
+        /** Distributed copies 0..100,000 as thousandths, else unknown (clients use -1 for "not computed"). */
+        fun copies(raw: Any?): Int? {
+            val value = (raw as? Number)?.toDouble() ?: return null
+            return value.takeIf { it.isFinite() && it in 0.0..100_000.0 }?.let { (it * 1000).toInt() }
+        }
+
+        /** Null when the source reported none of the fields. */
+        fun remote(source: String, connectedPeers: Int?, connectedSeeds: Int?, trackerSeeds: Int?,
+            trackerLeechers: Int?, availabilityThousandths: Int?): SwarmHealthFacts? = SwarmHealthFacts(source,
+            connectedPeers, connectedSeeds?.let { if (connectedPeers != null) minOf(it, connectedPeers) else it },
+            trackerSeeds, trackerLeechers, null, availabilityThousandths).takeIf { it.reportsAnything }
+
         /** libtorrent reports -1 for "no scrape / not computed"; any negative is unknown. */
         fun known(value: Int): Int? = value.takeIf { it >= 0 }
 

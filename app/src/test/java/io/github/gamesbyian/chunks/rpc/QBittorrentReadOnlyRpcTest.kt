@@ -194,6 +194,25 @@ class QBittorrentReadOnlyRpcTest {
             clean.calls.drop(1).map { it.url.rawQuery })
     }
 
+    @Test fun swarmFieldsAreOptionalAndAnOddValueIsUnknownNotAFailedRead() = runBlocking {
+        val good = row(hash).replace("\"save_path\"", "\"num_seeds\":2,\"num_leechs\":3,\"num_complete\":40," +
+            "\"num_incomplete\":-1,\"availability\":1.5,\"save_path\"")
+        val odd = row("b".repeat(40)).replace("\"save_path\"", "\"num_seeds\":\"two\",\"num_leechs\":1.5," +
+            "\"num_complete\":-1,\"availability\":-1,\"save_path\"")
+        val inventory = client(Scripted(loginOk(), ok("v5.0.2"), ok("2.9.3"), ok("[$good,$odd," + row("c".repeat(40)) + "]")))
+            .inspect().torrents
+        val facts = requireNotNull(inventory[0].swarm)
+        assertEquals("qBittorrent", facts.source)
+        assertEquals("connected = seeds + leechers", 5, facts.connectedPeers)
+        assertEquals(2, facts.connectedSeeds)
+        assertEquals(40, facts.trackerReportedSeeds)
+        assertNull("-1 is unknown, not zero", facts.trackerReportedLeechers)
+        assertEquals(1_500, facts.availabilityThousandths)
+        assertNull("odd values everywhere: no facts, but the row is still read", inventory[1].swarm)
+        assertEquals(40L, inventory[1].completedBytes)
+        assertNull("an older qBittorrent without the fields reports nothing", inventory[2].swarm)
+    }
+
     @Test fun oneLoginAndCompleteReadOnlyInventoryStayAtOneVerifiedOrigin() = runBlocking {
         val script = Scripted(loginOk(), ok("v5.0.2"), ok("2.9.3"), ok("[" + row(hash) + "]"))
         val snapshot = client(script).inspect()

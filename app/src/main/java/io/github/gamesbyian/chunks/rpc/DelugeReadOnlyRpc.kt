@@ -56,7 +56,9 @@ internal class DelugeReadOnlyRpc(
         val totalSizeBytes: Long?, val completedBytes: Long?,
         val downloadBytesPerSecond: Long?, val uploadBytesPerSecond: Long?,
         /** Daemon-reported only, never a verified client-side Place. */
-        val reportedSavePath: String?
+        val reportedSavePath: String?,
+        /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
+        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
     )
 
     internal data class Snapshot(
@@ -126,7 +128,12 @@ internal class DelugeReadOnlyRpc(
         if (!alreadyBound) routing.noteBound(daemonHostId)
         val keys = JSONArray(listOf(
             "name", "state", "total_size", "total_done",
-            "download_payload_rate", "upload_payload_rate", "save_path"
+            "download_payload_rate", "upload_payload_rate", "save_path",
+            // F08.11, optional. total_seeds/total_peers are not read: Deluge falls back from
+            // the tracker scrape to its own known-address list, so their meaning is ambiguous.
+            // distributed_copies is not read either: real Deluge 2 reports 0 for a job it seeds,
+            // where libtorrent itself reports "not computed".
+            "num_seeds", "num_peers"
         ))
         val update = rpc("web.update_ui", JSONArray().put(keys).put(JSONObject()), 6, cookie)
             as? JSONObject ?: throw IOException("Deluge inventory unavailable")
@@ -150,7 +157,8 @@ internal class DelugeReadOnlyRpc(
                 completedBytes = number(entry, "total_done"),
                 downloadBytesPerSecond = number(entry, "download_payload_rate"),
                 uploadBytesPerSecond = number(entry, "upload_payload_rate"),
-                reportedSavePath = optionalText(entry, "save_path", 4096)
+                reportedSavePath = optionalText(entry, "save_path", 4096),
+                swarm = swarm(entry)
             )
         }
         // The Web UI's daemon slot is shared and the JSON call carries no host ID. Confirm the
@@ -239,6 +247,14 @@ internal class DelugeReadOnlyRpc(
         if (value.length > max || value.any { it.isISOControl() })
             throw IOException("Invalid Deluge inventory text")
         return value
+    }
+
+    private fun swarm(entry: JSONObject): io.github.gamesbyian.chunks.model.SwarmHealthFacts? {
+        val facts = io.github.gamesbyian.chunks.model.SwarmHealthFacts
+        // Deluge's num_peers excludes the connected seeds counted in num_seeds.
+        val seeds = facts.count(entry.opt("num_seeds"))
+        val others = facts.count(entry.opt("num_peers"))
+        return facts.remote("Deluge", if (seeds != null && others != null) seeds + others else null, seeds, null, null, null)
     }
 
     private fun number(row: JSONObject, key: String): Long? {
