@@ -867,6 +867,33 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun listenPort(): Int = session.swig()?.listen_port() ?: 0
 
     /**
+     * F08.07: one read-only, user-requested reachability read for an exact registered transfer: its connected
+     * peers' direction (libtorrent's outgoing_connection flag) and address kind, and has_incoming. No command, no
+     * external test. Null when the engine is not running or the transfer is not registered here.
+     */
+    @Synchronized
+    fun reachability(infoHash: String): io.github.gamesbyian.chunks.model.LocalReachability? {
+        if (!started) return null
+        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
+        // status() can return a copy cached for up to 500 ms; force a fresh read so has_incoming and the peer
+        // list describe the same moment.
+        val status = handle.status(true)
+        val peers = handle.peerInfo()
+        val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
+        val incoming = peers.filter { it.flags() and outgoing == 0 }
+            .map { io.github.gamesbyian.chunks.model.LocalReachability.addressKind(it.ip().orEmpty()) }
+        val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
+        return io.github.gamesbyian.chunks.model.LocalReachability(
+            listenPort = if (listening) listenPort() else null,
+            portMappingEnabled = config.enablePortMapping,
+            connectedPeers = peers.size,
+            incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
+            incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },
+            incomingUnclassified = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.UNKNOWN },
+            acceptedIncomingBefore = status.hasIncoming())
+    }
+
+    /**
      * Production Add: validate torrent-relative payload paths before registering
      * a job. Existing regular files inside the selected directory are permitted
      * as ordinary libtorrent recheck/reuse/replacement candidates.

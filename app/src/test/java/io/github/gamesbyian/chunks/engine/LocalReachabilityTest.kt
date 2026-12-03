@@ -1,0 +1,105 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.model.LocalReachability.AddressKind
+import io.github.gamesbyian.chunks.model.localReachabilityLines
+import java.io.File
+import java.net.InetSocketAddress
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * F08.07 against real libtorrent on loopback. The seeder is reached on its listen port, so it reports one
+ * INCOMING peer from a private (loopback) address, which is reachability from this host only, never "from the
+ * internet". The leecher connected OUT, so it reports no incoming peer, and that is unknown, not blocked.
+ */
+class LocalReachabilityTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { it.close() } }
+
+    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+
+    private fun wait(timeoutMs: Long, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
+        throw AssertionError("Timed out")
+    }
+
+    @Test fun addressKindsNeverLookUpANameAndCarrierNatIsNotPublic() {
+        assertEquals(AddressKind.PUBLIC, LocalReachability.addressKind("8.8.8.8:6881"))
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("192.168.1.20:6881"))
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("10.0.0.5:1"))
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("127.0.0.1:51413"))
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("169.254.3.4:1"))
+        assertEquals("carrier-grade NAT", AddressKind.PRIVATE, LocalReachability.addressKind("100.64.1.1:1"))
+        assertEquals(AddressKind.PUBLIC, LocalReachability.addressKind("100.128.0.1:1"))
+        assertEquals(AddressKind.PUBLIC, LocalReachability.addressKind("[2001:4860::8888]:6881"))
+        assertEquals("unique local", AddressKind.PRIVATE, LocalReachability.addressKind("[fd12:3456::1]:6881"))
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("[::1]:6881"))
+        assertEquals("a name is never resolved", AddressKind.UNKNOWN, LocalReachability.addressKind("example.com:80"))
+        assertEquals(AddressKind.UNKNOWN, LocalReachability.addressKind(""))
+        // libtorrent4j's own TcpEndpoint format, seen from the real engine below.
+        assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("tcp://127.0.0.1:39229"))
+        assertEquals(AddressKind.PUBLIC, LocalReachability.addressKind("tcp://[2001:4860::8888]:6881"))
+        assertEquals(AddressKind.UNKNOWN, LocalReachability.addressKind("tcp://"))
+    }
+
+    @Test fun linesSeparateTestedFromUnknownAndNeverClaimTheInternetFromLocalSuccess() {
+        val local = localReachabilityLines(LocalReachability(6881, false, 3, 0, 2, 0, true))
+        assertTrue(local.any { it.startsWith("Tested: 2 of them connected from a private or local address") })
+        assertFalse(local.any { it.contains("from the internet for this transfer") })
+        val public = localReachabilityLines(LocalReachability(6881, true, 1, 1, 0, 0, true))
+        assertTrue(public.any { it.contains("accepted a connection from the internet for this transfer") })
+        val none = localReachabilityLines(LocalReachability(null, false, 2, 0, 0, 0, false))
+        assertEquals("This device is not listening for incoming peer connections right now.", none[0])
+        assertTrue(none.any { it.startsWith("Unknown: no incoming connection has been seen.") })
+        val earlier = localReachabilityLines(LocalReachability(6881, false, 0, 0, 0, 0, true))
+        assertTrue(earlier.any { it.startsWith("Tested earlier:") })
+    }
+
+    @Test fun theSeederSeesAnIncomingLoopbackPeerAndTheLeecherSeesNone() {
+        val root = File(temp.newFolder("seed"), "payload").apply { mkdirs() }
+        File(root, "a.bin").writeBytes(ByteArray(2 * 1024 * 1024).also { Random(907).nextBytes(it) })
+        val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val seeder = engine()
+        seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 64 * 1024))
+        val hash = (seeder.addStopped(torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped).status.infoHash
+        seeder.resume(hash)
+        wait(30_000) { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        val alone = requireNotNull(seeder.reachability(hash))
+        assertEquals(0, alone.incomingNow)
+        assertFalse("no peer has connected in yet", alone.acceptedIncomingBefore)
+        assertEquals(seeder.listenPort(), alone.listenPort)
+
+        val leecher = engine()
+        leecher.addStopped(torrent, temp.newFolder("leech"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        leecher.resume(hash)
+        wait(30_000) { (seeder.reachability(hash)?.incomingNow ?: 0) >= 1 && (leecher.reachability(hash)?.connectedPeers ?: 0) >= 1 }
+        val seen = requireNotNull(seeder.reachability(hash))
+        assertEquals(1, seen.connectedPeers)
+        assertEquals("loopback is private, never public", 1, seen.incomingFromPrivate)
+        assertEquals(0, seen.incomingFromPublic)
+        assertTrue(seen.acceptedIncomingBefore)
+        val out = requireNotNull(leecher.reachability(hash))
+        assertEquals(1, out.connectedPeers)
+        assertEquals("the leecher connected out", 0, out.incomingNow)
+        assertFalse(out.acceptedIncomingBefore)
+        assertNull("an unregistered transfer has no reading", seeder.reachability("00".repeat(20)))
+        println("CHUNKS_LOCAL_REACHABILITY: seeder incoming_private=${seen.incomingFromPrivate} " +
+            "incoming_public=${seen.incomingFromPublic} leecher_incoming=${out.incomingNow}")
+    }
+}
