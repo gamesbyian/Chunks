@@ -47,7 +47,9 @@ object RemoteSmartConnect {
     class ConnectionFailed(
         val category: Category,
         val tested: Int,
-        val attempts: List<Attempt> = emptyList()
+        val attempts: List<Attempt> = emptyList(),
+        /** F08.12: where a NETWORK or TLS failure happened, from the exception class only; null when unknown. */
+        val stage: TransportFailure.Stage? = null
     ) : IOException(
         when (category) {
             Category.AUTH -> "Login rejected. Check the username/password for this rTorrent instance."
@@ -69,7 +71,10 @@ object RemoteSmartConnect {
         val explicit = "://" in input && try {
             URI(input.trim()).rawPath.orEmpty().trim('/').isNotEmpty()
         } catch (_: Exception) { false }
-        return when (failure.category) {
+        // A classified connection stage (DNS, refused, timeout, certificate...) leads the generic advice.
+        val stage = failure.stage?.takeIf { failure.category == Category.NETWORK || failure.category == Category.TLS }
+            ?.explanation
+        return listOfNotNull(stage) + when (failure.category) {
             Category.RATE_LIMIT -> listOf(
                 "The server asked Chunks to stop making connection attempts.",
                 "Check the provider status or try connecting later; Chunks will not automatically retry with your credentials.")
@@ -318,7 +323,10 @@ object RemoteSmartConnect {
                     Category.PROTOCOL -> "Could not verify rTorrent identity; no further paths tried"
                 })
                 if (category != Category.ENDPOINT)
-                    throw ConnectionFailed(category, attempted, attempts)
+                    throw ConnectionFailed(category, attempted, attempts,
+                        if (category == Category.NETWORK || category == Category.TLS)
+                            TransportFailure.stageOf(failure).takeIf { it != TransportFailure.Stage.UNKNOWN }
+                        else null)
             }
         }
         throw ConnectionFailed(Category.ENDPOINT, attempted, attempts)

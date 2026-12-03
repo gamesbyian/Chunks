@@ -288,8 +288,8 @@ internal class QBittorrentReadOnlyRpc(
                 throw cancel
             } catch (limit: FileSearchLimitReached) {
                 throw limit
-            } catch (_: IOException) {
-                throw IOException("qBittorrent connection or response failed")
+            } catch (failure: IOException) {
+                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
             } finally {
                 connection.disconnect()
             }

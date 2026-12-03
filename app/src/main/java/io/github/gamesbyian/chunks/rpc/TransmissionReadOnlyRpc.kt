@@ -307,8 +307,8 @@ internal class TransmissionReadOnlyRpc(
                 throw cancel
             } catch (limit: FileSearchLimitReached) {
                 throw limit
-            } catch (_: IOException) {
-                throw IOException("Transmission RPC transport failed")
+            } catch (failure: IOException) {
+                throw TransportFailure.wrap("Transmission RPC transport failed", failure)
             } finally {
                 connection.disconnect()
             }
