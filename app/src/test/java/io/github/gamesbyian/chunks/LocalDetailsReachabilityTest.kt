@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -129,5 +130,53 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithText("Private: yes.", substring = true).assertExists()
         assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
         rule.onNodeWithText("Review .torrent definition again").assertExists()
+    }
+
+    /** F08.13: a share copy is offered only after review, read fresh off the main thread, and holds no tracker. */
+    @Test fun theShareCopyIsOfferedOnlyAfterReviewAndHoldsNoTrackerAddress() {
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val port = Port(null, torrent)
+        var shared: Pair<String, ByteArray>? = null
+        var main: Thread? = null
+        rule.setContent { main = Thread.currentThread(); ChunksTheme {
+            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, name, bytes -> shared = name to bytes })
+        } }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, port.metainfoReads.get())
+        assertEquals("nothing is shared until the person asks", null, shared)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Nothing was added, started or changed.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("the copy is built from a fresh read", 2, port.metainfoReads.get())
+        assertNotEquals("the fresh read runs off the main thread", main, port.metainfoThread)
+        val (name, bytes) = requireNotNull(shared)
+        assertEquals("chunks-$exact-no-trackers.torrent", name)
+        assertEquals("d4:info" + "d6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1ee" + "e",
+            String(bytes, Charsets.ISO_8859_1))
+        rule.onNodeWithText("Left out: every tracker address, so no passkey (removed: announce).").assertExists()
+        rule.onNodeWithText("This is a private transfer.", substring = true).assertExists()
+        assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aDefinitionThatChangedIdentityIsNeverShared() {
+        val torrent = "d4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val other = "d4:infod6:lengthi11e4:name4:Film12:piece lengthi16384e6:pieces20:bbbbbbbbbbbbbbbbbbbbee"
+            .toByteArray(Charsets.ISO_8859_1)
+        var reads = 0
+        val port = object : LocalDetailsPort by Port(null) {
+            override fun metainfo(infoHash: String): ByteArray = if (++reads == 1) torrent else other
+        }
+        var shared = 0
+        rule.setContent { ChunksTheme { LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, _, _ -> shared++ }) } }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("did not match this transfer's info hash", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, shared)
     }
 }

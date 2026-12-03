@@ -59,6 +59,28 @@ object TorrentMetainfoReader {
         }.toByteArray()
     }
 
+    /**
+     * F08.13 share copy: a NEW document holding only this definition's `info` dictionary, copied byte for byte, so
+     * the v1 info hash is unchanged. Every other top-level entry (announce, announce-list, comment, created by,
+     * url-list web seeds, nodes and any client resume data) is dropped, because those are where tracker addresses,
+     * passkeys and other personal links live. The `info` dictionary itself is never edited.
+     */
+    internal fun infoOnlyCopy(bytes: ByteArray): InfoOnlyCopy {
+        preview(bytes)
+        val reader = Reader(bytes)
+        val root = reader.readRoot()
+        val info = root["info"] as Map<*, *>
+        val copy = java.io.ByteArrayOutputStream(reader.infoEnd - reader.infoStart + 8).apply {
+            write("d4:info".toByteArray(Charsets.US_ASCII))
+            write(bytes, reader.infoStart, reader.infoEnd - reader.infoStart)
+            write('e'.code)
+        }.toByteArray()
+        return InfoOnlyCopy(copy, reader.rootEntries.keys.filter { it != "info" }.sorted(), info.containsKey("source"))
+    }
+
+    /** [bytes] is the share copy; [droppedKeys] the top-level entries left out; [namesSource] an info `source` field. */
+    internal class InfoOnlyCopy(val bytes: ByteArray, val droppedKeys: List<String>, val namesSource: Boolean)
+
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
         val reader = Reader(bytes)

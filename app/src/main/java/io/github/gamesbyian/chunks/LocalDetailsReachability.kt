@@ -24,9 +24,12 @@ import io.github.gamesbyian.chunks.model.LocalNetworkIdentity
 import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.localNetworkLines
 import io.github.gamesbyian.chunks.model.MetainfoReview
+import io.github.gamesbyian.chunks.model.MetainfoShareCopy
+import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.model.localReachabilityLines
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -82,16 +85,27 @@ internal fun LocalDetailsReachability(
 
 /**
  * F08.13 for a Local Device job: one read-only review of its .torrent definition, only when the person asks, off
- * the main thread. Tracker addresses are reduced to host names; nothing is shared, saved or changed.
+ * the main thread. Tracker addresses are reduced to host names; the review itself shares, saves and changes nothing.
+ * Once reviewed, the person may share a NEW copy holding only the `info` dictionary (same info hash, no tracker
+ * address or passkey), built from a fresh engine read and handed to Android's share sheet through the app-owned
+ * read-only export provider; no external document is written.
  */
 @Composable
-internal fun LocalDetailsMetainfoReview(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalDetailsMetainfoReview(
+    infoHash: String, engine: () -> LocalDetailsPort?,
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var request by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
+    var sharing by remember(infoHash) { mutableStateOf(false) }
+    var shareLines by remember(infoHash) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(infoHash, request) {
         if (request == 0) return@LaunchedEffect
         reading = true
+        shareLines = emptyList()
         review = withContext(Dispatchers.IO) {
             try { MetainfoReview.of(engine()?.metainfo(infoHash), infoHash) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -100,7 +114,7 @@ internal fun LocalDetailsMetainfoReview(infoHash: String, engine: () -> LocalDet
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { request++ }, enabled = !reading,
+        OutlinedButton(onClick = { request++ }, enabled = !reading && !sharing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW)) {
             Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
         }
@@ -109,5 +123,52 @@ internal fun LocalDetailsMetainfoReview(infoHash: String, engine: () -> LocalDet
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+        if (!reading && review is MetainfoReview.Reviewed) {
+            Text("A shared copy keeps the name, every file name and size, and the info hash. It leaves out every " +
+                "tracker address.", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = {
+                sharing = true
+                shareLines = listOf("Preparing a copy without trackers…")
+                scope.launch {
+                    shareLines = try {
+                        val copy = withContext(Dispatchers.IO) { MetainfoShareCopy.of(engine()?.metainfo(infoHash), infoHash) }
+                        when (copy) {
+                            is MetainfoShareCopy.Ready -> {
+                                shareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
+                                metainfoShareCopyLines(copy)
+                            }
+                            MetainfoShareCopy.NotAvailable -> listOf("No complete definition is held for this transfer " +
+                                "now, so nothing was shared.")
+                            MetainfoShareCopy.Unsupported -> listOf("This definition could not be copied without " +
+                                "trackers here, so nothing was shared.")
+                            MetainfoShareCopy.IdentityMismatch -> listOf("The definition read back did not match this " +
+                                "transfer's info hash, so nothing was shared.")
+                        }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        shareLines = listOf("Sharing was interrupted. No external document was changed.")
+                        throw cancel
+                    } catch (failure: Exception) {
+                        listOf("Could not prepare the copy: ${failure.message ?: "private export unavailable"}. " +
+                            "No external document was changed.")
+                    } finally { sharing = false }
+                }
+            }, enabled = !sharing,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE)) {
+                Text("Share copy without trackers")
+            }
+        }
+        if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            shareLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
     }
+}
+
+/** Publishes a NEW app-owned read-only file (never overwriting one) and opens Android's share sheet for it. */
+internal suspend fun offerMetainfoShareCopy(context: android.content.Context, filename: String, bytes: ByteArray) {
+    val uri = withContext(Dispatchers.IO) {
+        io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.publish(context, filename, bytes)
+    }
+    io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent",
+        ".torrent file")
 }

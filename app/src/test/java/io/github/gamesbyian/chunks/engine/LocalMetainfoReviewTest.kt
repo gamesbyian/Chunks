@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.MetainfoReview
+import io.github.gamesbyian.chunks.model.MetainfoShareCopy
+import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import java.io.File
 import kotlin.random.Random
@@ -35,6 +37,8 @@ class LocalMetainfoReviewTest {
         val bytes = TorrentBuilder().path(root).pieceSize(64 * 1024).flags(TorrentBuilder.V1_ONLY)
             .addTracker("https://tracker.example.org/$passkey/announce", 0)
             .addTracker("udp://backup.example.net:6969/announce?passkey=$passkey", 1)
+            .addUrlSeed("https://seed.example.org/$passkey/payload/")
+            .comment("Downloaded from https://tracker.example.org/details?id=7&passkey=$passkey")
             .setPrivate(true).generate().entry().bencode()
         return bytes to requireNotNull(root.parentFile)
     }
@@ -81,5 +85,38 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.any { it.startsWith("Private: no.") })
         assertTrue(lines.contains("1 file, ${io.github.gamesbyian.chunks.model.Units.bytes(20_000)} in total."))
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
+    }
+
+    @Test fun theShareCopyKeepsTheInfoHashAndLeavesOutEveryTrackerAndPasskey() {
+        val (torrent, save) = privateTorrent()
+        assertTrue("the fixture really carries the passkey", String(torrent, Charsets.ISO_8859_1).contains(passkey))
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(torrent, save) as LocalAddResult.AddedStopped).status.infoHash
+        for ((label, source) in listOf("original file" to torrent, "engine read-back" to engine.exportTorrentFile(hash))) {
+            val copy = MetainfoShareCopy.of(source, hash)
+            assertTrue("$label: $copy", copy is MetainfoShareCopy.Ready)
+            val ready = copy as MetainfoShareCopy.Ready
+            val raw = String(ready.bytes, Charsets.ISO_8859_1)
+            assertFalse("$label: no passkey anywhere in the copy", raw.contains(passkey, ignoreCase = true))
+            assertFalse("$label: no tracker, web seed or comment", raw.contains("example.org") || raw.contains("example.net") ||
+                raw.contains("8:announce") || raw.contains("13:announce-list") || raw.contains("8:url-list") || raw.contains("7:comment"))
+            assertEquals(hash, ready.preview.infoHashV1)
+            assertTrue(ready.preview.isPrivate)
+            assertEquals(0, ready.preview.trackerCount)
+            // Real libtorrent reads the copy as the same transfer.
+            assertEquals(hash, org.libtorrent4j.TorrentInfo(ready.bytes).infoHash().toHex())
+            val lines = metainfoShareCopyLines(ready)
+            assertTrue(lines.any { it.startsWith("This is a private transfer.") })
+            assertFalse(lines.joinToString().contains(passkey))
+            assertEquals("chunks-$hash-no-trackers.torrent", MetainfoShareCopy.filename(ready.preview))
+        }
+        val fromFile = MetainfoShareCopy.of(torrent, hash) as MetainfoShareCopy.Ready
+        assertTrue("each dropped entry is named", fromFile.droppedKeys.containsAll(listOf("announce", "announce-list", "comment", "url-list")))
+        // The copy is a NEW document; the engine's own definition is unchanged.
+        assertTrue(String(requireNotNull(engine.exportTorrentFile(hash)), Charsets.ISO_8859_1).contains(passkey))
+        assertTrue("still stopped: nothing was started or announced", requireNotNull(engine.status(hash)).stopped)
+        assertEquals(MetainfoShareCopy.IdentityMismatch, MetainfoShareCopy.of(torrent, "ff".repeat(20)))
+        assertEquals(MetainfoShareCopy.NotAvailable, MetainfoShareCopy.of(null, hash))
+        println("CHUNKS_METAINFO_SHARE: same_hash=true passkey_in_copy=false dropped=${fromFile.droppedKeys.size}")
     }
 }
