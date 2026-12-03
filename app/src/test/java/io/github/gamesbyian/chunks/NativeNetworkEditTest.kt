@@ -54,6 +54,7 @@ class NativeNetworkEditTest {
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("DHT · off")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Listening port · 51413 (read-only here)").assertExists()
+        rule.onNodeWithText(PEER_PORT_DISTINCTION).assertExists()
         rule.onNodeWithText("Encryption · preferred (read-only here)").assertExists()
         rule.onNodeWithText("Change DHT").performClick()
         rule.onNodeWithText("Review turning on").performClick()
