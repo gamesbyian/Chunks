@@ -30,7 +30,7 @@ Columns: runs (all-time = 60 d) · success/failure/cancelled/skipped · last run
 | `android-radio-harness-qa.yml` | KEEP-gate | 56 | 50/0/6/0 | 2026-11-24 success | 2026-11-24 | Path-selected PR witness; recently executed. |
 | `android10-downloads-instrumentation.yml` | KEEP-gate | 1024 | 522/93/394/15 | 2026-11-25 success | 2026-11-25 | Path-selected PR witness; recently executed. |
 | `anonymous-zip-stage-api29.yml` | KEEP-gate | 32 | 18/0/14/0 | 2026-11-21 success | 2026-11-21 | Path-selected PR witness; recently executed. |
-| `avd-snapshot-pilot.yml` | ARCHIVE-candidate | 1 | 0/1/0/0 | 2026-11-03 failure | — | Persistent AVD restore route retired by #2096; 1 run. |
+| `avd-snapshot-pilot.yml` | **ARCHIVED** ([archive](../archive/workflows/README.md)) | 1 | 0/1/0/0 | 2026-11-03 failure | — | Persistent AVD restore route retired by #2096; 1 run. |
 | `chunks-accent-context-audit.yml` | KEEP-font-lab | 32 | 19/12/1/0 | 2026-10-28 success | 2026-10-28 | Main-only push/path-filtered PR per font-lab contract; no routine dispatch. |
 | `chunks-cross-family-font-audit.yml` | KEEP-font-lab | 159 | 132/27/0/0 | 2026-11-02 success | 2026-11-02 | Main-only push/path-filtered PR per font-lab contract; no routine dispatch. |
 | `chunks-font-family.yml` | KEEP-font-lab | 216 | 180/36/0/0 | 2026-11-02 success | 2026-11-02 | Main-only push/path-filtered PR per font-lab contract; no routine dispatch. |

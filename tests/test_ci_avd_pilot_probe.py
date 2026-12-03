@@ -7,7 +7,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = ROOT / "tools/ci_avd_pilot_probe.sh"
-PILOT = ROOT / ".github/workflows/avd-snapshot-pilot.yml"
+ACTIVE_PILOT = ROOT / ".github/workflows/avd-snapshot-pilot.yml"
+ARCHIVED_PILOT = ROOT / "docs/archive/workflows/avd-snapshot-pilot.yml"
 DOC_CI = ROOT / ".github/workflows/documentation-validation.yml"
 
 
@@ -106,36 +107,25 @@ class CleanAvdProbeTests(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertNotIn("clean=verified", result.stdout)
 
-    def test_ci_selection_and_coverage_contract(self):
-        source = PILOT.read_text(encoding="utf-8")
-        docs = DOC_CI.read_text(encoding="utf-8")
+    def test_archived_pilot_stays_manual_and_the_probe_stays_covered(self):
+        # A2611-03: the pilot workflow is archived and no longer runs; its probe and
+        # fail-closed tests are kept for a future ephemeral-snapshot experiment.
+        self.assertFalse(ACTIVE_PILOT.exists())
+        source = ARCHIVED_PILOT.read_text(encoding="utf-8")
         self.assertIn("on:\n  workflow_dispatch:\n", source)
         self.assertNotIn("\n  push:", source)
         self.assertNotIn("\n  pull_request:", source)
-        self.assertIn("if: github.ref == 'refs/heads/main'", source)
-        self.assertEqual(1, source.count("script: bash tools/ci_avd_pilot_probe.sh measure"))
-        self.assertNotIn("script: bash tools/ci_avd_pilot_probe.sh pristine", source)
-        self.assertNotIn("script: |\n", source)
-        self.assertIn("force-avd-creation: true", source)
-        self.assertIn("emulator-options: -no-snapshot ", source)
         self.assertNotIn("actions/cache", source)
-        self.assertNotIn("actions: write", source)
-        self.assertNotIn("actions: read", source)
-        self.assertIn("Delete only the disposable local AVD\n        if: always()", source)
         self.assertIn('rm -rf -- "$HOME/.android/avd/test.avd"', source)
-        self.assertIn('rm -f -- "$HOME/.android/avd/test.ini"', source)
         self.assertNotIn('rm -rf -- "$HOME/.android/avd"', source)
-        for path in (
-            ".github/workflows/avd-snapshot-pilot.yml",
-            "tools/ci_avd_pilot_probe.sh",
-            "tests/test_ci_avd_pilot_probe.py",
-        ):
+        docs = DOC_CI.read_text(encoding="utf-8")
+        self.assertNotIn(".github/workflows/avd-snapshot-pilot.yml", docs)
+        for path in ("tools/ci_avd_pilot_probe.sh", "tests/test_ci_avd_pilot_probe.py"):
             self.assertEqual(2, docs.count(f"      - '{path}'"))
         self.assertIn(
             "python3 -m unittest discover -s tests -p test_ci_avd_pilot_probe.py",
             docs,
         )
-
 
 if __name__ == "__main__":
     unittest.main()
