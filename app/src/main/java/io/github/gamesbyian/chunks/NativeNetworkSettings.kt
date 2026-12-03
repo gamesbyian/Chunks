@@ -155,8 +155,15 @@ private fun NetworkEditReview(
     }
 }
 
+/** F08.07: the client's peer port is not how Chunks reaches the client, and is not a reachability result. */
+internal const val PEER_PORT_DISTINCTION = "This is the port the client itself uses for BitTorrent peers. It is not the " +
+    "address or port Chunks uses to reach the client, and Chunks has not tested whether peers can reach it."
+
 internal fun networkLines(network: NativeNetwork): List<String> = buildList {
-    network.listenPort?.let { add("Listening port · $it (read-only here)") }
+    network.listenPort?.let {
+        add("Listening port · $it (read-only here)")
+        add(PEER_PORT_DISTINCTION)
+    }
     network.encryption?.let {
         add("Encryption · " + when (it) {
             NativeNetwork.Encryption.REQUIRED -> "required"
