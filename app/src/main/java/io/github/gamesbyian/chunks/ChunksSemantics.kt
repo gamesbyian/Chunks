@@ -41,6 +41,7 @@ internal object ChunksSemantics {
     const val PROTOCOL_REMOVE = "chunks.protocol.remove"
     const val PROTOCOL_REMOVE_CONFIRM = "chunks.protocol.remove.confirm"
     const val PROTOCOL_OPERATION_STATUS = "chunks.protocol.operation_status"
+    const val PROTOCOL_PEER_DIRECTIONS = "chunks.protocol.peer_directions"
     const val PROTOCOL_MOVE = "chunks.protocol.move"
     const val PROTOCOL_MOVE_RETIRE = "chunks.protocol.move.retire"
     const val PROTOCOL_MOVE_SUGGESTION = "chunks.protocol.move.suggestion"

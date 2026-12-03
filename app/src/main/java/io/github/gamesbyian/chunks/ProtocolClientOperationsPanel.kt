@@ -699,6 +699,8 @@ internal fun ProtocolClientOperationsPanel(
                     .testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
             ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
         }
+        if (!moveOnly && operations.client.reportsPeerDirections)
+            RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client)
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: retained?.description()
         operationStatus?.let {

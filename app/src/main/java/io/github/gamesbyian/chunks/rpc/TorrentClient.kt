@@ -134,6 +134,15 @@ internal interface TorrentClient {
     suspend fun transferSource(hash: String): ClientAddSource? = null
 
     /**
+     * F08.07 read-only: the direction of the peers this client is connected to now for one exact transfer, or null
+     * when this client does not report peer direction. Addresses are classified and counted, never returned.
+     */
+    suspend fun peerDirections(hash: String): io.github.gamesbyian.chunks.model.RemotePeerDirections? = null
+
+    /** Whether [peerDirections] is implemented for this client kind (so Details offers the check). */
+    val reportsPeerDirections: Boolean get() = false
+
+    /**
      * Read-only seeding counters and tracker facts for Smart Seeding, or null
      * when this client does not provide them. Tracker URLs of a private (or
      * not-provably-public) transfer are never read: they carry passkeys.

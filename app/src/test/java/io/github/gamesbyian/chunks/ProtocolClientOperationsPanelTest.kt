@@ -91,6 +91,10 @@ class ProtocolClientOperationsPanelTest {
         override suspend fun recheck(hash: String) = write {}
         override suspend fun transferSource(hash: String) =
             io.github.gamesbyian.chunks.rpc.ClientMagnets.build(hash, "n", emptyList())
+        var directions = false
+        override val reportsPeerDirections get() = directions
+        override suspend fun peerDirections(hash: String) =
+            io.github.gamesbyian.chunks.model.RemotePeerDirections(1, 1, 0, 0, 0)
     }
 
     private inner class Target : TorrentClient {
@@ -588,6 +592,20 @@ class ProtocolClientOperationsPanelTest {
         }
         assertEquals(0, fake.writes)
         assertEquals(true, fake.present)
+    }
+
+    @Test fun peerDirectionCheckIsOfferedWhereTheClientReportsIt() {
+        val fake = Fake().apply { directions = true }
+        render(fake)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_PEER_DIRECTIONS).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Seedbox qB accepted a connection from the internet", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("a read-only check writes nothing", 0, fake.writes)
+    }
+
+    @Test fun peerDirectionCheckIsNotOfferedWhereTheClientCannotReportIt() {
+        render(Fake())
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_PEER_DIRECTIONS).assertDoesNotExist()
     }
 
     @Test fun staleListOffersNoCommands() {
