@@ -1,0 +1,162 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.seeding.PreferencesAssignmentStore
+import io.github.gamesbyian.chunks.seeding.ProtocolSeedingPort
+import io.github.gamesbyian.chunks.seeding.RTorrentSeedingPort
+import io.github.gamesbyian.chunks.seeding.RemoteSeeding
+import io.github.gamesbyian.chunks.seeding.SeedingController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** One environment's current transfers and frozen assignments, read together for a dry run. */
+internal class SeedingDryRunSnapshot(
+    /** Transfers with the facts Smart Seeding itself would evaluate (unknown stays null). */
+    val transfers: List<SeedingController.Facts>,
+    /** How many transfers the client listed; more than were checked when the bound applied. */
+    val listed: Int = transfers.size,
+    /** Transfers whose tracker details could not be read; they are left out, not guessed. */
+    val unreadable: Int = 0,
+    val assignment: (String) -> SeedingController.Assignment?
+)
+
+internal sealed interface SeedingDryRunRead {
+    class Ready(val snapshot: SeedingDryRunSnapshot) : SeedingDryRunRead
+    /** Nothing was read (or the result was discarded); [message] says why in plain words. */
+    class Unavailable(val message: String) : SeedingDryRunRead
+}
+
+/** Which environments' current transfers can be read now, and the read itself. */
+internal interface SeedingDryRunSource {
+    /** Cheap and pure: no I/O. */
+    fun checkable(environment: String): Boolean
+    suspend fun read(environment: String): SeedingDryRunRead
+}
+
+/**
+ * The real readers. Every read is explicit, off the main thread, bounded to [MAX_TRANSFERS]
+ * per-transfer detail reads, cancellable between transfers and read-only: the seeding ports are
+ * used only for their list and detail reads, never for a cap, Pause or baseline write. A client
+ * whose transfers are privacy-locked is not read.
+ */
+internal class LiveSeedingDryRunSource(
+    private val context: Context,
+    /** The connected rTorrent account, if any, with a check that it is still the same session. */
+    private val rtorrent: RTorrentRemote?,
+    private val rtorrentAliasScope: String,
+    private val rtorrentStillCurrent: () -> Boolean,
+    private val protocolProfiles: List<CombinedReadOnlyProtocolProfile>
+) : SeedingDryRunSource {
+    companion object {
+        const val MAX_TRANSFERS = 300
+        private const val CHANGED = "The connection changed while checking. Nothing was changed; check again."
+        private const val LOCKED = "This client's transfers are locked. Unlock them in Transfers, then check again."
+        private const val FAILED = "Current transfers couldn't be read. Nothing was changed."
+
+        /**
+         * List, then read details for at most [MAX_TRANSFERS] transfers whose trackers are not
+         * yet known. A failed detail read is counted as unreadable, never guessed.
+         */
+        internal suspend fun collect(
+            port: SeedingController.EnginePort, stillCurrent: () -> Boolean,
+            assignment: (String) -> SeedingController.Assignment?
+        ): SeedingDryRunSnapshot? {
+            val listed = port.transfers()
+            val checked = mutableListOf<SeedingController.Facts>()
+            var unreadable = 0
+            for (facts in listed.take(MAX_TRANSFERS)) {
+                currentCoroutineContext().ensureActive()
+                if (!stillCurrent()) return null
+                if (facts.trackerUrls != null) { checked += facts; continue }
+                val described = try { port.details(facts) } catch (e: CancellationException) { throw e
+                } catch (_: Exception) { null }
+                if (described == null) unreadable++ else checked += described
+            }
+            if (!stillCurrent()) return null
+            return SeedingDryRunSnapshot(checked, listed.size, unreadable, assignment)
+        }
+
+        private fun frozen(context: Context, environment: String?, hashes: List<String>):
+            (String) -> SeedingController.Assignment? {
+            val store = PreferencesAssignmentStore(context, environment)
+            val map = hashes.associateWith { store.get(it) }
+            return { map[it] }
+        }
+    }
+
+    private val rtorrentEnvironment = rtorrent?.let { RemoteSeeding.environmentOf(it) }
+
+    override fun checkable(environment: String): Boolean =
+        environment == SeedingEnvironment.LOCAL_ID || environment == rtorrentEnvironment ||
+            protocolProfiles.any { RemoteSeeding.protocolEnvironment(it.id) == environment && it.operations != null }
+
+    override suspend fun read(environment: String): SeedingDryRunRead = withContext(Dispatchers.IO) {
+        try {
+            when {
+                environment == SeedingEnvironment.LOCAL_ID -> {
+                    val engine = LocalEngineHolder.current() ?: return@withContext SeedingDryRunRead.Unavailable(
+                        "Transfers on $LOCAL_ENVIRONMENT_LABEL aren't loaded right now, so there is nothing to check. " +
+                            "Nothing was changed.")
+                    val all = engine.seedingFacts()
+                    val transfers = all.take(MAX_TRANSFERS)
+                    SeedingDryRunRead.Ready(SeedingDryRunSnapshot(transfers, all.size,
+                        assignment = frozen(context, null, transfers.map { it.infoHash })))
+                }
+                environment == rtorrentEnvironment && rtorrent != null -> {
+                    val scope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(rtorrentAliasScope)
+                        ?: return@withContext SeedingDryRunRead.Unavailable(FAILED)
+                    if (!mayView(scope)) return@withContext SeedingDryRunRead.Unavailable(LOCKED)
+                    val current = { rtorrentStillCurrent() && TransferPrivacyRuntime.session.mayView(scope) }
+                    // Reads only: a port that may never mutate, used for list and details.
+                    val port = RTorrentSeedingPort(rtorrent, activationBaseline = false, ownerCurrent = { false })
+                    snapshotOrChanged(port, current, environment)
+                }
+                else -> {
+                    val profile = protocolProfiles.firstOrNull { RemoteSeeding.protocolEnvironment(it.id) == environment }
+                    val factory = profile?.operations ?: return@withContext SeedingDryRunRead.Unavailable(
+                        "Connect to this remote client first, then check again. Nothing was changed.")
+                    val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile)
+                        ?: return@withContext SeedingDryRunRead.Unavailable(FAILED)
+                    if (!mayView(scope)) return@withContext SeedingDryRunRead.Unavailable(LOCKED)
+                    val generation = RemoteCredentialLock.capture()
+                    val current = { RemoteCredentialLock.current(generation) && TransferPrivacyRuntime.session.mayView(scope) }
+                    val operations = factory()
+                    val inventory = operations.client.torrents()
+                    // ProtocolSeedingPort lists only while its owner is current; it is
+                    // never asked to write here (no tick, no cap, no Pause).
+                    val port = ProtocolSeedingPort(operations, activationBaseline = false, inventory = inventory,
+                        ownerCurrent = current)
+                    snapshotOrChanged(port, current, environment)
+                }
+            }
+        } catch (e: CancellationException) { throw e
+        } catch (_: Exception) { SeedingDryRunRead.Unavailable(FAILED) }
+    }
+
+    private fun mayView(scope: String): Boolean =
+        TransferPrivacyPolicyStore(context).loadInto(TransferPrivacyRuntime.session, scope) &&
+            TransferPrivacyRuntime.session.mayView(scope)
+
+    private suspend fun snapshotOrChanged(
+        port: SeedingController.EnginePort, current: () -> Boolean, environment: String
+    ): SeedingDryRunRead {
+        val listed = collect(port, current) { null } ?: return SeedingDryRunRead.Unavailable(CHANGED)
+        // This exact account's own assignment store, read for exactly the transfers checked.
+        val assignment = frozen(context, environment, listed.transfers.map { it.infoHash })
+        return SeedingDryRunRead.Ready(SeedingDryRunSnapshot(listed.transfers, listed.listed, listed.unreadable, assignment))
+    }
+}
+
+/** This device only: what the rules screen uses when no live source is supplied. */
+internal class LocalOnlySeedingDryRunSource(context: Context) : SeedingDryRunSource {
+    private val live = LiveSeedingDryRunSource(context, null, "", { false }, emptyList())
+    override fun checkable(environment: String) = environment == SeedingEnvironment.LOCAL_ID
+    override suspend fun read(environment: String) = live.read(environment)
+}
