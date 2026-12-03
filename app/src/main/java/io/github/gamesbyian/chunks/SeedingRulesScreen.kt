@@ -53,13 +53,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** One environment a seeding rule can apply to: the local device, or one saved server profile. */
-internal data class SeedingEnvironment(val id: String, val label: String, val server: Boolean) {
+internal data class SeedingEnvironment(
+    val id: String, val label: String, val server: Boolean,
+    /** False for rTorrent: it has only shared throttles, and a rule's cap is never emulated with one. */
+    val perTransferUploadCap: Boolean = true
+) {
     companion object {
         const val LOCAL_ID = "local"
         fun local() = SeedingEnvironment(LOCAL_ID, LOCAL_ENVIRONMENT_LABEL, server = false)
+        /** An rTorrent account. */
         fun server(endpoint: String, username: String) = SeedingEnvironment(
             "remote:" + RememberedRemoteProfileRoster.identityOf(endpoint, username),
-            serverEnvironmentLabel(endpoint + "\u0000" + username), server = true)
+            serverEnvironmentLabel(endpoint + "\u0000" + username), server = true, perTransferUploadCap = false)
     }
 }
 
@@ -377,6 +382,9 @@ private fun SeedingRuleEditor(
         Text(it, style = MaterialTheme.typography.bodySmall)
     }
     Text("Applies to", fontWeight = FontWeight.Bold)
+    uploadLimitScopeNote(policy, environments.filter { it.id in selected })?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall)
+    }
     environments.forEach { env ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(env.id in selected, role = Role.Checkbox) {
             selected = if (it) selected + env.id else selected - env.id }, verticalAlignment = Alignment.CenterVertically) {
@@ -540,6 +548,19 @@ internal fun trackerRequirementNote(privateOnly: Boolean?, policy: SeedingPolicy
     return (if (privateOnly == true) "This rule is for private torrents. " else "This rule can match private torrents. ") +
         "Private trackers often require a minimum ratio or seeding time of their own. Chunks can't read or check " +
         "those requirements, so it can't promise this rule meets them. Check your tracker's rules before relying on it."
+}
+
+/**
+ * MF31 acceptance 3: a rule's upload limit is for each matching transfer, never a total shared by
+ * them, and a client without a per-transfer limit is named rather than given a shared throttle.
+ */
+internal fun uploadLimitScopeNote(policy: SeedingPolicy?, selected: List<SeedingEnvironment>): String? {
+    val cap = policy?.uploadLimit ?: return null
+    val without = selected.filterNot { it.perTransferUploadCap }.map { it.label }
+    return "The upload limit is ${cap.describe()} for each matching transfer, not a total shared by them." +
+        if (without.isEmpty()) "" else " ${without.joinToString(", ")} " +
+            "${if (without.size == 1) "has" else "have"} no per-transfer upload limit, so it isn't applied there. " +
+            "Chunks never turns it into a shared limit for all transfers."
 }
 
 /** What happened, per transfer count; never one combined success when some were left alone. */
