@@ -58,3 +58,49 @@ fun metainfoReviewLines(review: MetainfoReview): List<String> = when (review) {
         add("This review shared, saved and changed nothing.")
     }
 }
+
+/**
+ * F08.13 share copy of one exact transfer's definition: only its `info` dictionary, so the info hash is unchanged
+ * and no tracker address, passkey, comment or web seed is included. Built from a fresh engine read and checked again
+ * before it is offered; anything that does not match this transfer is never shared.
+ */
+sealed interface MetainfoShareCopy {
+    class Ready(val bytes: ByteArray, val preview: TorrentMetainfoPreview, val droppedKeys: List<String>,
+        val namesSource: Boolean) : MetainfoShareCopy
+    data object NotAvailable : MetainfoShareCopy
+    data object Unsupported : MetainfoShareCopy
+    data object IdentityMismatch : MetainfoShareCopy
+
+    companion object {
+        fun of(bytes: ByteArray?, expectedInfoHash: String): MetainfoShareCopy {
+            when (val review = MetainfoReview.of(bytes, expectedInfoHash)) {
+                MetainfoReview.NotAvailable -> return NotAvailable
+                MetainfoReview.Unsupported -> return Unsupported
+                MetainfoReview.IdentityMismatch -> return IdentityMismatch
+                is MetainfoReview.Reviewed -> Unit
+            }
+            val copy = try { TorrentMetainfoReader.infoOnlyCopy(requireNotNull(bytes)) } catch (_: Exception) { return Unsupported }
+            // Re-read the copy itself: the same identity, and no tracker left in it.
+            val preview = try { TorrentMetainfoReader.preview(copy.bytes) } catch (_: Exception) { return Unsupported }
+            if (!preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) return IdentityMismatch
+            if (preview.trackerCount != 0 || preview.trackerHosts.isNotEmpty()) return Unsupported
+            return Ready(copy.bytes, preview, copy.droppedKeys, copy.namesSource)
+        }
+
+        /** Plain ASCII, from the info hash: the owned export provider accepts no other characters. */
+        fun filename(preview: TorrentMetainfoPreview): String = "chunks-${preview.infoHashV1.lowercase()}-no-trackers.torrent"
+    }
+}
+
+/** What the share copy holds and leaves out, said before and after it is prepared. */
+fun metainfoShareCopyLines(copy: MetainfoShareCopy.Ready): List<String> = buildList {
+    add("Prepared a read-only copy of this transfer's .torrent definition with the same info hash " +
+        "(${copy.preview.infoHashV1}). The receiving app controls where it goes.")
+    add("Left out: every tracker address, so no passkey" +
+        (if (copy.droppedKeys.isEmpty()) "." else " (removed: ${copy.droppedKeys.joinToString(", ")})."))
+    if (copy.preview.isPrivate) add("This is a private transfer. Someone who opens the copy finds peers only " +
+        "through a tracker they add with their own access.")
+    if (copy.namesSource) add("The definition's info section names a source, which may identify the tracker. " +
+        "It cannot be removed without changing the info hash.")
+    add("Nothing was added, started or changed.")
+}
