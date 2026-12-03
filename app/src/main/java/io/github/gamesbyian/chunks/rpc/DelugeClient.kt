@@ -558,10 +558,17 @@ internal class DelugeClientCore(
                 (0 until a.length()).mapNotNull { (a.optJSONObject(it)?.opt("url") as? String)?.takeIf(String::isNotBlank) }
             }
         } else null
+        // A private transfer's tracker hosts only, re-checked as still private after the read.
+        val privateHosts = if (private == true) row(listOf("trackers", "private"))?.let { t ->
+            if ((t.opt("private") as? Boolean) != true) null
+            else t.optJSONArray("trackers")?.let { a ->
+                trackerHostsOnly((0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("url") as? String })
+            }
+        } else null
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         return ClientSeedingFacts(exact, count("total_uploaded"), count("all_time_download"), count("seeding_time"),
             seeding = if (r.has("state")) r.optString("state") == "Seeding" && r.optBoolean("is_finished") else null,
-            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending, privateTrackerHosts = privateHosts)
     }
 
     private suspend fun status(filter: JSONObject): List<ClientTorrent> {

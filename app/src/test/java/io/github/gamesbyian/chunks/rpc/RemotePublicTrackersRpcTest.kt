@@ -139,4 +139,53 @@ class RemotePublicTrackersRpcTest {
             assertEquals(listOf("d.hash", "d.is_private"), methods)
         }
     }
+    // D-REMOTE-PRIVATE-TRACKER-HOSTS-20261203: host names only, for Smart Seeding domain matching.
+    @Test fun privateTransferYieldsOnlyEnabledTrackerHostsNeverThePasskey() = withServer({ method ->
+        when (method) {
+            "d.hash" -> str(hash)
+            "d.is_private" -> num(1)
+            "d.tracker_size" -> num(3)
+            "t.multicall" -> "<value><array><data>" +
+                "<value><array><data>${str("https://Tracker.Private.example:443/SECRETPK/announce?passkey=SECRETPK")}${num(1)}</data></array></value>" +
+                "<value><array><data>${str("https://user:SECRETPK@creds.example/announce")}${num(1)}</data></array></value>" +
+                "<value><array><data>${str("https://off.example/SECRETPK/announce")}${num(0)}</data></array></value>" +
+                "</data></array></value>"
+            else -> error("Unexpected $method")
+        }
+    }) { remote, methods ->
+        val hosts = remote.readPrivateTrackerHosts(hash)
+        // A URL with user info is dropped entirely; a disabled tracker is not read.
+        assertEquals(listOf("tracker.private.example"), hosts)
+        assertFalse(hosts.toString().contains("SECRETPK"))
+        assertEquals(listOf("d.hash", "d.is_private", "d.tracker_size", "t.multicall", "d.is_private", "d.hash"), methods)
+    }
+
+    @Test fun publicTransferYieldsNoPrivateHostsAndReadsNoTrackers() = withServer({ method ->
+        when (method) {
+            "d.hash" -> str(hash)
+            "d.is_private" -> num(0)
+            else -> error("Unexpected $method")
+        }
+    }) { remote, methods ->
+        assertNull(remote.readPrivateTrackerHosts(hash))
+        assertFalse(methods.contains("t.multicall"))
+    }
+
+    @Test fun aTransferThatStopsBeingPrivateDuringTheReadYieldsNoHosts() {
+        var privacyReads = 0
+        withServer({ method ->
+            when (method) {
+                "d.hash" -> str(hash)
+                "d.is_private" -> { privacyReads++; num(if (privacyReads == 1) 1 else 0) }
+                "d.tracker_size" -> num(1)
+                "t.multicall" -> "<value><array><data>" +
+                    "<value><array><data>${str("https://private.example/announce")}${num(1)}</data></array></value>" +
+                    "</data></array></value>"
+                else -> error("Unexpected $method")
+            }
+        }) { remote, _ ->
+            assertNull(remote.readPrivateTrackerHosts(hash))
+            assertEquals(2, privacyReads)
+        }
+    }
 }

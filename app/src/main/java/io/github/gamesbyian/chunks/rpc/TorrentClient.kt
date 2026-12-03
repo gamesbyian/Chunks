@@ -471,7 +471,20 @@ internal data class ClientSeedingFacts(
      * trackers are then not the torrent's own, so nothing may be judged from them. Null when the
      * client gives no metadata signal.
      */
-    val metadataPending: Boolean? = null
+    val metadataPending: Boolean? = null,
+    /**
+     * For a transfer the client reports as private: its trackers' host names only (D-REMOTE-PRIVATE-
+     * TRACKER-HOSTS-20261203). Each announce URL is reduced to its host inside the read; its path,
+     * query and passkey are never kept. Null when not private or not read.
+     */
+    val privateTrackerHosts: List<String>? = null
 ) {
     override fun toString() = "ClientSeedingFacts(private transfer)"
 }
+
+/**
+ * Host names of [urls], de-duplicated; any URL that isn't a plain http, https or udp tracker (or
+ * carries user info) is dropped. Nothing but the lower-cased host survives.
+ */
+internal fun trackerHostsOnly(urls: List<String>): List<String> =
+    urls.asSequence().mapNotNull(io.github.gamesbyian.chunks.seeding.TrackerHosts::host).distinct().take(64).toList()

@@ -448,10 +448,17 @@ internal class TransmissionClient(
                 (0 until a.length()).mapNotNull { (a.optJSONObject(it)?.opt("announce") as? String)?.takeIf(String::isNotBlank) }
             }
         } else null
+        // A private transfer's tracker hosts only, re-checked as still private after the read.
+        val privateHosts = if (private == true) row(listOf("trackers", "isPrivate"))?.let { t ->
+            if ((t.opt("isPrivate") as? Boolean) != true) null
+            else t.optJSONArray("trackers")?.let { a ->
+                trackerHostsOnly((0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("announce") as? String })
+            }
+        } else null
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         return ClientSeedingFacts(exact, count("uploadedEver"), count("downloadedEver"), count("secondsSeeding"),
             seeding = if (r.has("status")) r.optInt("status") == 6 && r.optLong("leftUntilDone", 1) == 0L else null,
-            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending)
+            isPrivate = private, publicTrackerUrls = trackers, metadataPending = pending, privateTrackerHosts = privateHosts)
     }
 
     private fun ids(hash: String) = JSONObject().put("ids", JSONArray().put(ClientHashes.requireHash(hash)))

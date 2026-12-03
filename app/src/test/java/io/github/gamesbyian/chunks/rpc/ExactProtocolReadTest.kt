@@ -231,9 +231,13 @@ class ExactProtocolReadTest {
             }
             assertEquals(privacy as? Boolean, facts.isPrivate)
             assertEquals(if (privacy == false) listOf(tracker) else null, facts.publicTrackerUrls)
+            // D-REMOTE-PRIVATE-TRACKER-HOSTS-20261203: an explicitly private transfer yields its tracker
+            // host and nothing else of the URL; any other privacy evidence yields no host.
+            assertEquals(if (privacy == true) listOf("tracker.invalid") else null, facts.privateTrackerHosts)
             if (kind == TorrentClientKind.QBITTORRENT) {
                 assertEquals(privacy === null, "torrents/properties" in calls)
-                assertEquals(privacy == false, "torrents/trackers" in calls)
+                // Trackers are read only for an explicit Boolean privacy flag, never for malformed evidence.
+                assertEquals(privacy == false || privacy == true, "torrents/trackers" in calls)
             }
             assertEquals(0, f.writes())
         }
