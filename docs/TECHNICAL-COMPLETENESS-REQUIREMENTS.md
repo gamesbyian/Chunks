@@ -46,7 +46,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F02.08 — retries | P | P4 | Bounded retry/read-only check with no uncertain-write replay. |
 | F02.11 — history | P | P4 | Persistent bounded observed/requested/inferred timeline, retention and privacy. |
 | F12.11 — watchdog | U | P6 | Opt-in watchdog only after verified failures, cooldown and no unknown-write replay. |
-| F05.02 — alternate-speed calendar | U | P4 | Time-zone/DST schedules, expiry of manual overrides, readback. |
+| F05.02 — alternate-speed calendar | P | P4 | Time-zone/DST schedules, expiry of manual overrides, readback. 2026-12-03 ledger correction: the client's own alternative-speed schedule is read and edited for Transmission and qBittorrent (switch, start, end, days, each one reviewed field, in the client's own time zone, with readback). Malformed days are refused, Deluge (plugin) and rTorrent (none) show no schedule, and real-daemon interop flipped, moved and restored each field exactly; see [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md) (`NativeScheduleTest`, `NativeScheduleEditTest`, `RealClientInteropTest`). Not done: a Chunks-owned schedule or named low-traffic profile, Local Device schedules, DST gap/overlap handling, expiring manual overrides. |
 | F05.05 — quota limits | U | P4 | Period accounting, reset and metered/provider distinction, actual enforcement if supported. |
 | F05.07 — conditional scheduling and F15.09 ISP/battery/Wi-Fi scheduler | V | P4 | Local Wi-Fi/unmetered/charging/battery/time policy transitions and recovery. |
 | F15.09 — conditional scheduling and F15.09 ISP/battery/Wi-Fi scheduler | V | P4 | ISP/battery/Wi-Fi scheduler; Android network/power and process transitions. |
