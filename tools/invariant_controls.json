@@ -1792,6 +1792,16 @@
       "tests": [
         "*RemotePeerBansTest"
       ]
+    },
+    {
+      "id": "data-budget-save-uses-stale-settings",
+      "invariant": "A data limit tap changes the freshly stored settings, never the copy the panel last displayed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudgetOptions.kt",
+      "old": "s.setSettings(change(s.read().settings))",
+      "new": "s.setSettings(change(state?.settings ?: LocalDataBudgetPolicy.Settings()))",
+      "tests": [
+        "*LocalDataBudgetOptionsTest"
+      ]
     }
   ]
 }
