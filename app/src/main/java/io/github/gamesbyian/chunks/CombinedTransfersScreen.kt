@@ -988,12 +988,7 @@ internal fun CombinedTransfersScreen(
         context, rawSources, aliasScopes, batchIdentity,
         "$privacyRevision/$policyRevision", batchScope, now)
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
-    val searched = rememberTransferInventorySearch(query.search, sources.sumOf { it.transfers.size },
-        sources, query, mediaTitles) { checkActive ->
-        UnifiedTransferCatalog.query(sources, query, checkActive) { key ->
-            mediaTitles[io.github.gamesbyian.chunks.media.MediaTransferKey.of(key)]
-        }
-    }
+    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles)
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }

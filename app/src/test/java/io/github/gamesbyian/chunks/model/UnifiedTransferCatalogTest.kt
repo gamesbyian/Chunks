@@ -55,6 +55,17 @@ class UnifiedTransferCatalogTest {
         assertTrue(UnifiedTransferCatalog.query(sources, query.copy(search = "S02E05 offcie")).transfers.isEmpty())
     }
 
+    @Test fun fullV1LookupDoesNotReturnAV2HashWithTheSamePrefix() {
+        val v1 = item(local, 'a', "Exact v1")
+        val v2 = item(server1, 'a', "Different v2")
+            .copy(key = UnifiedTransferKey.of(server1, "a".repeat(40) + "b".repeat(24)))
+        val rows = listOf(snapshot(local, v1), snapshot(server1, v2))
+        assertEquals(listOf(v1.key), UnifiedTransferCatalog.query(rows,
+            UnifiedTransferQuery(search = v1.key.infoHash)).transfers.map { it.key })
+        assertEquals(setOf(v1.key, v2.key), UnifiedTransferCatalog.query(rows,
+            UnifiedTransferQuery(search = "aaaa")).transfers.map { it.key }.toSet())
+    }
+
     @Test fun unreportedSaveFolderNeverBecomesAClaimAboutServerOrLocalFiles() {
         val remote = RemoteTransfer(hash('a'), "Server", 1000, 500, true, "")
         assertNull(UnifiedTransferObservations.fromRTorrent(server1, remote).reportedSaveFolder)
