@@ -1,0 +1,83 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalDataBudgetOptionsTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val prefs get() = context.getSharedPreferences(LocalDataBudgetStore.PREFS, 0)
+
+    @Before fun clean() { prefs.edit().clear().commit() }
+
+    @Test fun offByDefaultEnablingStartsAFreshCountAndUnreadableMeansOff() {
+        val store = LocalDataBudgetStore(context)
+        assertFalse("no limit without consent", store.read().settings.enabled)
+        assertTrue(store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true)))
+        val usage = LocalDataBudgetPolicy.Usage(1, 42, mapOf("a".repeat(40) to 7L), 2, 1)
+        assertTrue(store.write(usage, mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD)))
+        val back = LocalDataBudgetStore(context).read()
+        assertEquals(usage, back.usage); assertEquals(1, back.held)
+        // Off then on again: bytes from the gap are unknown, so the count restarts.
+        store.setSettings(LocalDataBudgetPolicy.Settings(enabled = false))
+        store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true))
+        assertNull(LocalDataBudgetStore(context).read().usage)
+        prefs.edit().putString("marks", "{not json").commit()
+        assertFalse("an unreadable journal never starts new holds", LocalDataBudgetStore(context).read().settings.enabled)
+    }
+
+    @Test fun switchLimitCountingAndResetDayAreAccessibleAndSaved() {
+        rule.setContent { LocalDataBudgetOptions() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.options.data_budget").assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { LocalDataBudgetStore(context).read().settings.enabled }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.limit").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.options.data_budget").assertIsOn()
+        rule.onNodeWithText("10.0 GiB").performClick()
+        rule.waitUntil(5_000) { LocalDataBudgetStore(context).read().settings.limitBytes == 10 * LocalDataBudgetPolicy.GIB }
+        rule.onNodeWithTag("chunks.options.data_budget.all").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { !LocalDataBudgetStore(context).read().settings.meteredOnly }
+        rule.onNodeWithContentDescription("Earlier reset day").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Later reset day").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { LocalDataBudgetStore(context).read().settings.resetDay == 2 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Resets on day 2 of each month", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.options.data_budget.reset_day", useUnmergedTree = true).assertTextEquals("Resets on day 2 of each month")
+        rule.onNodeWithText("Counting starts with the next status check", substring = true).assertExists()
+    }
+
+    @Test fun heldTransfersAreReportedWithoutPromisingAResume() {
+        val store = LocalDataBudgetStore(context)
+        store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = LocalDataBudgetPolicy.GIB))
+        store.write(LocalDataBudgetPolicy.Usage(0, 2 * LocalDataBudgetPolicy.GIB, emptyMap(), 1, 0),
+            mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD, "b".repeat(40) to LocalDataBudgetPolicy.Mark.ATTEMPT))
+        rule.setContent { LocalDataBudgetOptions() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.status").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("2 transfers are paused for the data limit", substring = true).assertExists()
+        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithText("Used 2.0 GiB of 1.0 GiB", substring = true).assertExists()
+    }
+}

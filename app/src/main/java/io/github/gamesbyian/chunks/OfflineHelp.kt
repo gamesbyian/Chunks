@@ -44,6 +44,15 @@ internal object OfflineHelp {
             "Options → Downloads & storage has an optional low-storage hold, off until you turn it on. When free " +
                 "space falls below the level you choose, Chunks pauses incomplete downloads on this device. Transfers " +
                 "that are sharing keep sharing, and nothing resumes by itself."),
+        Topic("Limiting data use",
+            "Options → Downloads & storage has an optional monthly data limit, off until you turn it on. Chunks " +
+                "counts the torrent data its transfers on this device move, on metered networks only or on all " +
+                "networks. At the limit it pauses running transfers once. Network overhead and other apps are not " +
+                "counted, and nothing resumes by itself, even after the monthly reset."),
+        Topic("Blocking a peer",
+            "In a transfer's details on this device, Show connected peers lists who you are connected to. Block " +
+                "stops one exact address, for a day, a week or until you unblock it, for every transfer on this " +
+                "device. Nothing is blocked automatically, and no range of addresses is ever blocked."),
         Topic("Discover",
             "Discovery is off until you enable it. Searches and feed refreshes happen only when you tap them. " +
                 "Background feed checks are a separate choice; they only count new items for a notification and " +
@@ -70,6 +79,9 @@ internal object OfflineHelp {
             "Find moved files: a stopped transfer on this device whose folder was moved by another app can be " +
                 "pointed at the new folder and checked, without moving any file.",
             "Export setup and Import setup move your list of remote clients to another phone without passwords.",
+            "An optional monthly data limit for transfers on this device, and release filters in Discover " +
+                "(resolution, codec, source, HDR, language and age).",
+            "Details on this device: show connected peers and block one exact address.",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",

@@ -1722,6 +1722,56 @@
       "tests": [
         "*DiscoveryReleaseFilterTest"
       ]
+    },
+    {
+      "id": "data-budget-charges-history-before-counting",
+      "invariant": "Bytes a transfer moved before counting began are never charged to the data limit",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudget.kt",
+      "old": "                prev == null -> if (last != null && t.addedAtEpochMillis != null && t.addedAtEpochMillis >= last) total else 0L",
+      "new": "                prev == null -> total",
+      "tests": [
+        "*LocalDataBudgetPolicyTest"
+      ]
+    },
+    {
+      "id": "data-budget-pauses-before-durable-mark",
+      "invariant": "A data-limit Pause is dispatched only after its at-most-once mark is durable",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudget.kt",
+      "old": "        if (!store.write(usage, marks.toMap())) return TickResult(0, usage, settings.limitBytes)",
+      "new": "        store.write(usage, marks.toMap())",
+      "tests": [
+        "*LocalDataBudgetPolicyTest"
+      ]
+    },
+    {
+      "id": "data-budget-holds-on-unmetered-when-metered-only",
+      "invariant": "When only metered data counts, the data limit never pauses transfers on an unmetered network",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudget.kt",
+      "old": "        val enforce = settings.enabled && reached && (!settings.meteredOnly || metered == true)",
+      "new": "        val enforce = settings.enabled && reached",
+      "tests": [
+        "*LocalDataBudgetPolicyTest"
+      ]
+    },
+    {
+      "id": "peer-block-accepts-partial-or-range-literal",
+      "invariant": "A peer block accepts only one exact, complete literal address, never a shorthand that names a different or broader address",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerAddress.kt",
+      "old": "        if (!t.contains(':') && !Regex(\"\\\\d{1,3}(\\\\.\\\\d{1,3}){3}\").matches(t)) return null\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerBlockEngineTest"
+      ]
+    },
+    {
+      "id": "peer-block-expired-entry-stays-applied",
+      "invariant": "An expired exact-address block is removed from the saved list and the engine filter",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerBlocks.kt",
+      "old": "        val active = all.filterValues { it == LocalPeerBlockStore.FOREVER || it > now }",
+      "new": "        val active = all",
+      "tests": [
+        "*LocalPeerBlockEngineTest"
+      ]
     }
   ]
 }

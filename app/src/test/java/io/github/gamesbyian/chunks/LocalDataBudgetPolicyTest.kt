@@ -1,0 +1,103 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LocalDataBudgetPolicyTest {
+    private val zone = ZoneId.of("Europe/London")
+    private fun at(y: Int, m: Int, d: Int, h: Int = 12) = LocalDate.of(y, m, d).atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
+    private fun t(hash: String, down: Long, up: Long = 0, added: Long? = null, stopped: Boolean = false,
+        state: LocalTransferState = LocalTransferState.DOWNLOADING) =
+        LocalTransferStatus(hash, "n", state, stopped, 0, 100, 0, down, up, 0, "/x", null, addedAtEpochMillis = added)
+    private val on = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = 1_000, meteredOnly = false)
+
+    @Test fun periodsStartAtLocalMidnightOnTheResetDay() {
+        assertEquals(LocalDate.of(2026, 11, 15).atStartOfDay(zone).toInstant().toEpochMilli(),
+            LocalDataBudgetPolicy.periodStart(at(2026, 12, 14), 15, zone))
+        assertEquals(LocalDate.of(2026, 12, 15).atStartOfDay(zone).toInstant().toEpochMilli(),
+            LocalDataBudgetPolicy.periodStart(at(2026, 12, 15, 0), 15, zone))
+        assertEquals(LocalDate.of(2027, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            LocalDataBudgetPolicy.nextReset(LocalDataBudgetPolicy.periodStart(at(2026, 12, 31), 1, zone), zone))
+    }
+
+    @Test fun deltasAreCountedHistoryIsNotAndANewPeriodStartsAtZero() {
+        val now = at(2026, 12, 4)
+        val first = LocalDataBudgetPolicy.account(on, null, listOf(t("a", 5_000, 2_000)), now, null, zone)
+        assertEquals("history before counting is the baseline", 0L, first.usedBytes)
+        val second = LocalDataBudgetPolicy.account(on, first, listOf(t("a", 5_300, 2_100),
+            t("b", 400, added = now + 500), t("c", 9_000, added = now - 60_000)), now + 1_000, null, zone)
+        assertEquals("a's delta plus b added since; c was older", 400L + 400L, second.usedBytes)
+        val readded = LocalDataBudgetPolicy.account(on, second, listOf(t("a", 50)), now + 2_000, null, zone)
+        assertEquals("a lower counter is a re-added transfer and counts its new value", 850L, readded.usedBytes)
+        val next = LocalDataBudgetPolicy.account(on, readded, listOf(t("a", 80)), at(2027, 1, 2), null, zone)
+        assertEquals(30L, next.usedBytes)
+        assertEquals(next.periodStartMillis, next.countingSinceMillis)
+        assertTrue(first.countingSinceMillis > first.periodStartMillis)
+    }
+
+    @Test fun meteredOnlyCountsMeteredAndUnknownAndHoldsOnlyOnMetered() {
+        val metered = on.copy(meteredOnly = true)
+        val now = at(2026, 12, 4)
+        val base = LocalDataBudgetPolicy.account(metered, null, listOf(t("a", 0)), now, true, zone)
+        val wifi = LocalDataBudgetPolicy.account(metered, base, listOf(t("a", 600)), now + 1, false, zone)
+        assertEquals(0L, wifi.usedBytes)
+        val unknown = LocalDataBudgetPolicy.account(metered, wifi, listOf(t("a", 1_200)), now + 2, null, zone)
+        assertEquals("unknown is counted", 600L, unknown.usedBytes)
+        val over = unknown.copy(usedBytes = 2_000)
+        assertTrue(LocalDataBudgetPolicy.plan(metered, over, emptyMap(), listOf(t("a", 0)), false).hold.isEmpty())
+        assertEquals(listOf("a"), LocalDataBudgetPolicy.plan(metered, over, emptyMap(), listOf(t("a", 0)), true).hold)
+        assertEquals("all networks holds on any network", listOf("a"),
+            LocalDataBudgetPolicy.plan(on, over, emptyMap(), listOf(t("a", 0)), false).hold)
+    }
+
+    @Test fun holdsOnlyRunningPayloadTransfersAndKeepsOverrides() {
+        val over = LocalDataBudgetPolicy.Usage(0, 5_000, emptyMap(), null, 0)
+        val observed = listOf(t("run", 0), t("seed", 0, state = LocalTransferState.SEEDING), t("stopped", 0, stopped = true),
+            t("check", 0, state = LocalTransferState.CHECKING), t("over", 0), t("held", 0, stopped = true))
+        val plan = LocalDataBudgetPolicy.plan(on, over,
+            mapOf("over" to LocalDataBudgetPolicy.Mark.OVERRIDE, "held" to LocalDataBudgetPolicy.Mark.ATTEMPT, "gone" to LocalDataBudgetPolicy.Mark.HELD),
+            observed, null)
+        assertEquals(listOf("run", "seed"), plan.hold)
+        assertEquals(mapOf("over" to LocalDataBudgetPolicy.Mark.OVERRIDE, "held" to LocalDataBudgetPolicy.Mark.HELD), plan.marks)
+        assertTrue("off holds nothing", LocalDataBudgetPolicy.plan(on.copy(enabled = false), over, emptyMap(), observed, null).hold.isEmpty())
+        assertTrue("under the limit holds nothing",
+            LocalDataBudgetPolicy.plan(on, over.copy(usedBytes = 999), emptyMap(), observed, null).hold.isEmpty())
+    }
+
+    private class Journal(val settings: LocalDataBudgetPolicy.Settings, val failWrites: Boolean) : LocalDataBudgetJournal {
+        var usage: LocalDataBudgetPolicy.Usage? = LocalDataBudgetPolicy.Usage(0, 0, emptyMap(), null, 0)
+        var marks: Map<String, LocalDataBudgetPolicy.Mark> = emptyMap()
+        override fun read() = LocalDataBudgetStore.State(settings, usage, marks)
+        override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
+            if (failWrites) return false
+            this.usage = usage; this.marks = marks; return true
+        }
+    }
+
+    @Test fun aPauseIsSentOnlyAfterItsMarkIsDurableAndAnUncertainOneIsNeverResent() {
+        val now = at(2026, 12, 4)
+        val sent = ArrayList<String>()
+        val uncertain = object : LocalDataBudget.Port {
+            override fun pause(infoHash: String): io.github.gamesbyian.chunks.engine.LocalCommandOutcome {
+                sent += infoHash; return io.github.gamesbyian.chunks.engine.LocalCommandOutcome.UNCERTAIN
+            }
+        }
+        val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)
+        val seeded = { j: Journal -> j.usage = LocalDataBudgetPolicy.Usage(period, 0, mapOf("a" to 0L), now - 1, period); j }
+        val broken = seeded(Journal(on, failWrites = true))
+        LocalDataBudget.tick(broken, uncertain, listOf(t("a", 5_000)), now, null, zone)
+        assertTrue("an unsavable mark sends nothing", sent.isEmpty())
+        val ok = seeded(Journal(on, failWrites = false))
+        LocalDataBudget.tick(ok, uncertain, listOf(t("a", 5_000)), now, null, zone)
+        assertEquals(listOf("a"), sent)
+        assertEquals(LocalDataBudgetPolicy.Mark.ATTEMPT, ok.marks["a"])
+        repeat(3) { LocalDataBudget.tick(ok, uncertain, listOf(t("a", 6_000, stopped = true)), now + 1_000, null, zone) }
+        assertEquals("uncertain is never resent", 1, sent.size)
+        assertEquals(LocalDataBudgetPolicy.Mark.HELD, ok.marks["a"])
+    }
+}

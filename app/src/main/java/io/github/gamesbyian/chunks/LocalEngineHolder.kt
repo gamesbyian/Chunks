@@ -37,6 +37,9 @@ internal object LocalEngineHolder {
             setLimits = { running, desired -> running.setRateLimits(desired) },
             close = { it.close() }
         )
+        // F04.11: the person's exact-address blocks are in place before any transfer can run.
+        try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }
+        catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.
         engine = verified
         return verified

@@ -1,0 +1,252 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.Instant
+import java.time.ZoneId
+import org.json.JSONObject
+
+/**
+ * Monthly data limit for This device (F05.05). Opt-in. It counts torrent payload bytes that
+ * transfers on this device download and upload: the sum of libtorrent's per-transfer all-time
+ * payload counters, taken as deltas between observations on the service poll lane. Protocol
+ * overhead, DHT, tracker traffic and other apps are not counted, so a carrier's meter reads
+ * higher. Counting can be limited to metered networks, as Android reports them at each
+ * observation. When the period's total reaches the limit, each running transfer is paused
+ * at most once through a durable journal, the same way as the low-storage hold. Resuming a
+ * transfer is the person's override, respected until the period resets. Chunks never resumes
+ * anything by itself, not even at the reset.
+ */
+internal object LocalDataBudgetPolicy {
+    data class Settings(
+        val enabled: Boolean = false,
+        val limitBytes: Long = DEFAULT_LIMIT,
+        /** Day of the month the period starts, 1–28, at local midnight. */
+        val resetDay: Int = 1,
+        val meteredOnly: Boolean = true
+    )
+
+    enum class Mark { ATTEMPT, HELD, OVERRIDE }
+
+    data class Usage(
+        val periodStartMillis: Long,
+        val usedBytes: Long,
+        /** Info-hash → download + upload payload counter at the last observation. */
+        val counters: Map<String, Long>,
+        val lastObservedMillis: Long?,
+        /** When counting began in this period: the period start, or later if enabled mid-period. */
+        val countingSinceMillis: Long
+    )
+
+    data class Plan(val hold: List<String>, val marks: Map<String, Mark>)
+
+    const val GIB = 1024L * 1024 * 1024
+    const val DEFAULT_LIMIT = 5 * GIB
+    val LIMITS = listOf(1 * GIB, 2 * GIB, 5 * GIB, 10 * GIB, 20 * GIB, 50 * GIB)
+
+    fun periodStart(now: Long, resetDay: Int, zone: ZoneId): Long {
+        val day = resetDay.coerceIn(1, 28)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        var start = today.withDayOfMonth(day)
+        if (start.isAfter(today)) start = start.minusMonths(1)
+        return start.atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
+    fun nextReset(periodStart: Long, zone: ZoneId): Long =
+        Instant.ofEpochMilli(periodStart).atZone(zone).toLocalDate().plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /**
+     * Fold one complete observation into the period's total. A transfer seen for the first
+     * time counts in full only when libtorrent reports it was added after the previous
+     * observation; otherwise its counters become the baseline, so history before counting
+     * began is never charged. A counter that went down (the transfer was removed and added
+     * again) counts its new value. [metered] null (unknown) is counted: the limit errs high.
+     */
+    fun account(settings: Settings, usage: Usage?, observed: List<LocalTransferStatus>, now: Long,
+        metered: Boolean?, zone: ZoneId): Usage {
+        val start = periodStart(now, settings.resetDay, zone)
+        val samePeriod = usage != null && usage.periodStartMillis == start
+        var used = if (samePeriod) usage!!.usedBytes else 0L
+        val since = when {
+            samePeriod -> usage!!.countingSinceMillis
+            usage == null -> now
+            else -> start
+        }
+        val counting = !settings.meteredOnly || metered != false
+        val counters = LinkedHashMap<String, Long>()
+        observed.forEach { t ->
+            val total = (t.payloadDownloadedBytes.coerceAtLeast(0) + t.payloadUploadedBytes.coerceAtLeast(0))
+            counters[t.infoHash] = total
+            val prev = usage?.counters?.get(t.infoHash)
+            val last = usage?.lastObservedMillis
+            val delta = when {
+                prev == null -> if (last != null && t.addedAtEpochMillis != null && t.addedAtEpochMillis >= last) total else 0L
+                total >= prev -> total - prev
+                else -> total
+            }
+            if (counting && delta > 0) used = (used + delta).coerceAtMost(Long.MAX_VALUE / 2)
+        }
+        return Usage(start, used, counters, now, since)
+    }
+
+    /** Running and moving or able to move payload; a check-only or stopped job is left alone. */
+    private fun holdable(t: LocalTransferStatus) = !t.stopped && !t.stopsAfterCheck &&
+        (t.state == LocalTransferState.DOWNLOADING || t.state == LocalTransferState.SEEDING ||
+            t.state == LocalTransferState.FINISHED || t.state == LocalTransferState.DOWNLOADING_METADATA)
+
+    /**
+     * One decision from one complete observation. A held transfer seen running again was
+     * resumed by the person (override); a missing transfer leaves the journal. New holds only
+     * while the limit is reached and, when only metered data counts, only on a metered network.
+     */
+    fun plan(settings: Settings, usage: Usage?, marks: Map<String, Mark>, observed: List<LocalTransferStatus>,
+        metered: Boolean?): Plan {
+        val byHash = observed.associateBy { it.infoHash }
+        val next = LinkedHashMap<String, Mark>()
+        marks.forEach { (hash, mark) ->
+            val t = byHash[hash] ?: return@forEach
+            next[hash] = when (mark) {
+                Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else Mark.OVERRIDE
+                Mark.OVERRIDE -> Mark.OVERRIDE
+            }
+        }
+        val reached = usage != null && usage.usedBytes >= settings.limitBytes
+        val enforce = settings.enabled && reached && (!settings.meteredOnly || metered == true)
+        val hold = if (!enforce) emptyList() else observed.filter { holdable(it) && it.infoHash !in next }.map { it.infoHash }
+        return Plan(hold, next)
+    }
+}
+
+internal interface LocalDataBudgetJournal {
+    fun read(): LocalDataBudgetStore.State
+    /** Must return only after the state is durable; false means nothing may be dispatched. */
+    fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean
+}
+
+/** Device-private settings, the period's count and the at-most-once hold journal. */
+internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    data class State(
+        val settings: LocalDataBudgetPolicy.Settings,
+        val usage: LocalDataBudgetPolicy.Usage?,
+        val marks: Map<String, LocalDataBudgetPolicy.Mark>
+    ) {
+        val held get() = marks.count { it.value != LocalDataBudgetPolicy.Mark.OVERRIDE }
+        val unconfirmed get() = marks.count { it.value == LocalDataBudgetPolicy.Mark.ATTEMPT }
+    }
+
+    override fun read(): State = try {
+        val settings = LocalDataBudgetPolicy.Settings(
+            enabled = prefs.getBoolean(K_ENABLED, false),
+            limitBytes = prefs.getLong(K_LIMIT, LocalDataBudgetPolicy.DEFAULT_LIMIT).coerceIn(256L * 1024 * 1024, 10_000 * LocalDataBudgetPolicy.GIB),
+            resetDay = prefs.getInt(K_DAY, 1).coerceIn(1, 28),
+            meteredOnly = prefs.getBoolean(K_METERED, true))
+        val marksJson = JSONObject(prefs.getString(K_MARKS, "{}") ?: "{}")
+        val marks = marksJson.keys().asSequence().mapNotNull { hash ->
+            runCatching { hash to LocalDataBudgetPolicy.Mark.valueOf(marksJson.getString(hash)) }.getOrNull()
+        }.toMap()
+        val usage = prefs.getString(K_USAGE, null)?.let { text ->
+            val o = JSONObject(text)
+            val c = o.getJSONObject("counters")
+            LocalDataBudgetPolicy.Usage(o.getLong("start"), o.getLong("used"),
+                c.keys().asSequence().associateWith { c.getLong(it) },
+                o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"))
+        }
+        State(settings, usage, marks)
+    } catch (_: Exception) {
+        // An unreadable journal reports the limit off with no marks: nothing new is paused
+        // and nothing is resumed.
+        State(LocalDataBudgetPolicy.Settings(enabled = false), null, emptyMap())
+    }
+
+    /** Turning the limit on starts a fresh count; bytes from before consent are never charged. */
+    fun setSettings(settings: LocalDataBudgetPolicy.Settings): Boolean {
+        val wasEnabled = prefs.getBoolean(K_ENABLED, false)
+        val edit = prefs.edit().putBoolean(K_ENABLED, settings.enabled).putLong(K_LIMIT, settings.limitBytes)
+            .putInt(K_DAY, settings.resetDay.coerceIn(1, 28)).putBoolean(K_METERED, settings.meteredOnly)
+        if (settings.enabled != wasEnabled) edit.remove(K_USAGE)
+        return edit.commit()
+    }
+
+    override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
+        val m = JSONObject(); marks.forEach { (k, v) -> m.put(k, v.name) }
+        val edit = prefs.edit().putString(K_MARKS, m.toString())
+        if (usage == null) edit.remove(K_USAGE) else {
+            val c = JSONObject(); usage.counters.forEach { (k, v) -> c.put(k, v) }
+            edit.putString(K_USAGE, JSONObject().put("start", usage.periodStartMillis).put("used", usage.usedBytes)
+                .put("counters", c).put("last", usage.lastObservedMillis ?: -1).put("since", usage.countingSinceMillis).toString())
+        }
+        return edit.commit()
+    }
+
+    companion object {
+        const val PREFS = "chunks_local_data_budget_v1"
+        private const val K_ENABLED = "enabled"; private const val K_LIMIT = "limit_bytes"; private const val K_DAY = "reset_day"
+        private const val K_METERED = "metered_only"; private const val K_USAGE = "usage"; private const val K_MARKS = "marks"
+    }
+}
+
+internal object LocalDataBudget {
+    interface Port {
+        fun pause(infoHash: String): LocalCommandOutcome
+    }
+
+    const val PERSIST_EVERY_MS = 30_000L
+
+    data class TickResult(val newlyHeld: Int, val usage: LocalDataBudgetPolicy.Usage?, val limitBytes: Long)
+
+    /** Android's view of the default network: null when unknown. Off the main thread. */
+    fun metered(context: Context): Boolean? = try {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        cm?.getNetworkCapabilities(cm.activeNetwork)?.let {
+            !it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        }
+    } catch (_: Exception) { null }
+
+    /** One step from the foreground-service poll lane, after a complete inventory read. */
+    fun tick(
+        store: LocalDataBudgetJournal,
+        port: Port,
+        observed: List<LocalTransferStatus>,
+        now: Long,
+        metered: Boolean?,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): TickResult {
+        val state = store.read()
+        val settings = state.settings
+        if (!settings.enabled && state.marks.isEmpty()) return TickResult(0, state.usage, settings.limitBytes)
+        val usage = if (settings.enabled) LocalDataBudgetPolicy.account(settings, state.usage, observed, now, metered, zone)
+            else state.usage
+        // A new period forgets overrides and holds; held transfers stay paused until resumed.
+        val newPeriod = usage != null && state.usage != null && usage.periodStartMillis != state.usage.periodStartMillis
+        val priorMarks = if (newPeriod) emptyMap() else state.marks
+        val plan = LocalDataBudgetPolicy.plan(settings, usage, priorMarks, observed, metered)
+        val marks = LinkedHashMap(plan.marks)
+        if (plan.hold.isEmpty()) {
+            // Counters are cumulative and stored with the total, so a skipped write is simply
+            // recounted from the stored snapshot next time: nothing is lost or counted twice.
+            val stale = usage != null && (state.usage == null || newPeriod ||
+                now - (state.usage.lastObservedMillis ?: 0L) >= PERSIST_EVERY_MS || usage.counters.keys != state.usage.counters.keys)
+            if (marks != state.marks || stale || (usage == null) != (state.usage == null)) store.write(usage, marks.toMap())
+            return TickResult(0, usage, settings.limitBytes)
+        }
+        plan.hold.forEach { marks[it] = LocalDataBudgetPolicy.Mark.ATTEMPT }
+        // Record every attempt before dispatching any Pause; if that fails, send nothing.
+        if (!store.write(usage, marks.toMap())) return TickResult(0, usage, settings.limitBytes)
+        var held = 0
+        plan.hold.forEach { hash ->
+            val outcome = try { port.pause(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
+            when (outcome) {
+                LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalDataBudgetPolicy.Mark.HELD; held++ }
+                LocalCommandOutcome.NOT_FOUND, LocalCommandOutcome.REFUSED -> marks.remove(hash)
+                // Possibly paused: remains ATTEMPT and is never sent again; the next read decides.
+                LocalCommandOutcome.UNCERTAIN -> Unit
+            }
+        }
+        store.write(usage, marks.toMap())
+        return TickResult(held, usage, settings.limitBytes)
+    }
+}

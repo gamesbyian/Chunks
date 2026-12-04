@@ -349,7 +349,7 @@ internal fun DiscoverScreen(
                     modifier = Modifier.testTag("chunks.discover.filter_explained")) }
                 if (filter.invalid.isNotEmpty()) Text("Not understood, so ignored: " + filter.invalid.joinToString(", ") +
                     ". Release terms are min:, max: or res: with a resolution such as 1080p, codec: (x264, x265, av1, xvid), " +
-                    "source: (web, bluray, hdtv, dvd, cam), hdr:yes or hdr:no, and age: such as 24h, 7d or 2w.",
+                    "source: (web, bluray, hdtv, dvd, cam), hdr:yes or hdr:no, lang: (such as english, french or multi), and age: such as 24h, 7d or 2w.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.filter_invalid"))
                 SavedFiltersRow(savedFilters, filterText, allRows, now, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },

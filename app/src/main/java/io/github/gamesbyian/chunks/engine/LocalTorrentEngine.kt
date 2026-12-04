@@ -874,6 +874,61 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** The bound TCP listen port, or 0 if the session is not listening. */
     fun listenPort(): Int = session.swig()?.listen_port() ?: 0
 
+    /** F04.11: the exact addresses the session's IP filter blocks, as last applied and read back. */
+    @Volatile private var appliedPeerBlocks: Set<String> = emptySet()
+
+    fun blockedPeerAddresses(): Set<String> = appliedPeerBlocks
+
+    /**
+     * F04.11: replace the session IP filter with one exact single-address rule per entry (never a range), then
+     * read every entry back through libtorrent. The filter is owned by this method alone (the local-peer rate
+     * rule is the separate peer-class filter). libtorrent disconnects already-connected peers the new filter
+     * blocks. Each address must be a literal accepted by [LocalPeerAddress.canonical]. True only when every
+     * blocked address reads back blocked and every previously blocked, now-removed address reads back allowed.
+     */
+    @Synchronized
+    fun setBlockedPeerAddresses(addresses: Set<String>): Boolean {
+        if (!started) return false
+        val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
+        val swig = session.swig() ?: return false
+        val filter = ip_filter()
+        val parsed = canonical.associateWith { text ->
+            val error = error_code()
+            address.from_string(text, error).takeIf { error.value() == 0 } ?: return false
+        }
+        parsed.values.forEach { filter.add_rule(it, it, 1) }
+        // Every registered job consults the filter, whichever path or earlier version added it.
+        handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
+        swig.set_ip_filter(filter)
+        val readback = swig.get_ip_filter()
+        val blocked = parsed.values.all { readback.access(it) == 1L }
+        val released = (appliedPeerBlocks - canonical).all { text ->
+            val error = error_code()
+            val a = address.from_string(text, error)
+            error.value() == 0 && readback.access(a) == 0L
+        }
+        val verified = blocked && released
+        if (verified) appliedPeerBlocks = canonical
+        return verified
+    }
+
+    /**
+     * F04.11 read-only: this exact transfer's connected peers, on request. Null when the engine is not running or
+     * the transfer is not registered here. Sends nothing.
+     */
+    @Synchronized
+    fun connectedPeers(infoHash: String): List<LocalConnectedPeer>? {
+        if (!started) return null
+        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
+        val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
+        return handle.peerInfo().mapNotNull { peer ->
+            val (host, port) = LocalPeerAddress.split(peer.ip().orEmpty()) ?: return@mapNotNull null
+            LocalConnectedPeer(host, port, peer.client().orEmpty().take(64), peer.downSpeed(), peer.upSpeed(),
+                outgoing = peer.flags() and outgoing != 0)
+        }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond + it.upBytesPerSecond }
+            .thenBy { it.address })
+    }
+
     /**
      * F08.07: one read-only, user-requested reachability read for an exact registered transfer: its connected
      * peers' direction (libtorrent's outgoing_connection flag) and address kind, and has_incoming. No command, no
@@ -1005,7 +1060,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         params.setSavePath(saveDirectory.absolutePath)
         // Stopped and unmanaged: the auto-manager must not start it behind the user.
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.PAUSED)
-            .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR))
+            .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
+            // F04.11: consult the session IP filter (empty unless the person blocked an exact address).
+            .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         // libtorrent does not adopt a bdecoded torrent's BEP 19 url-list on its own;
         // Internet Archive torrents rely on these HTTP(S) sources.
         val seeds = webSeeds(torrentBytes)
@@ -1082,7 +1139,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
-            .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR))
+            .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
+            .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
         val error = error_code()
@@ -2840,6 +2898,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (info == null || !info.isValid || identity(info) != key) null
                 else {
                     params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
+                        .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
                         .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
                     val addError = error_code()
                     val handle = session.swig().add_torrent(params.swig(), addError)

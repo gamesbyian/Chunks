@@ -98,9 +98,8 @@ class DiscoverScreenTest {
         rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
         rule.onNodeWithTag("chunks.discover.save_feed").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.refresh", useUnmergedTree = true)
-            .fetchSemanticsNodes().isNotEmpty() || FeedSubscriptionStore(context, Keys()).list().isNotEmpty() }
-        list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
+        // The store can hold the feed before the screen has recomposed with its row: wait for the row itself.
+        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess }
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
