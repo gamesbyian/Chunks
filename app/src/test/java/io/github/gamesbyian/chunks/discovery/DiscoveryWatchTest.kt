@@ -187,6 +187,47 @@ class DiscoveryWatchTest {
         assertEquals(listOf(2), notified)
     }
 
+    @Test fun watchOnlyOffAndOnCannotReviveOlderPassWhileDiscoveryStaysOn() {
+        val gate = DiscoveryRuntime.gate(context)
+        gate.setEnabled(true)
+        val store = DiscoveryWatchStore(context)
+        val watching = DiscoveryWatchStore.Settings(enabled = true)
+        store.setSettings(watching)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+
+        assertEquals(0, DiscoveryWatch.runOnce(context, now = 0,
+            fetcher = {
+                DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ rss("New") }, requests) {
+                    store.setSettings(watching.copy(enabled = false))
+                    store.setSettings(watching)
+                }, { 0L })
+            }, subscriptions = { listOf(feed, other) }, savedFilters = { emptyList() }))
+
+        assertTrue(gate.enabled)
+        assertEquals(1, requests.size)
+        assertTrue(store.states().isEmpty())
+        assertTrue(DiscoveryResults.states.isEmpty())
+    }
+
+    @Test fun backgroundPublicationPreservesANewerOrPendingForegroundRead() {
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true))
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val newer = FeedRefreshState.Updated("Foreground", emptyList(), 5, false)
+        var publish: (() -> Unit)? = null
+        DiscoveryWatch.runOnce(context, now = 0,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ rss("Background") }, mutableListOf()), { 0L }) },
+            subscriptions = { listOf(feed, other) }, savedFilters = { emptyList() }, publishRows = { publish = it })
+
+        DiscoveryResults.states[feed.id] = newer
+        DiscoveryResults.states[other.id] = FeedRefreshState.Refreshing
+        requireNotNull(publish).invoke()
+
+        assertEquals(newer, DiscoveryResults.states[feed.id])
+        assertEquals(FeedRefreshState.Refreshing, DiscoveryResults.states[other.id])
+    }
+
     @Test fun theJobIsScheduledOnlyWhileBothSwitchesAreOn() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 180))
