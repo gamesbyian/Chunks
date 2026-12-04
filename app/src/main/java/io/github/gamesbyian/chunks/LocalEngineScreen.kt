@@ -3351,6 +3351,8 @@ internal fun LocalEngineScreen(
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
+        // After the existing panels, so their scroll targets keep their place.
+        LocalSpaceGuardOptions()
         // Intake from feeds: after the existing panels, so their scroll targets keep their place.
         if (onDiscover != null) OutlinedButton(onClick = onDiscover,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

@@ -1,0 +1,60 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalSpaceGuardOptionsTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val prefs get() = context.getSharedPreferences("chunks_local_space_guard_v1", 0)
+
+    @Before fun clean() { prefs.edit().clear().commit() }
+
+    @Test fun offByDefaultPersistsAndUnreadableJournalMeansOff() {
+        val store = LocalSpaceGuardStore(context)
+        assertFalse("no floor without consent", store.read().settings.enabled)
+        assertTrue(store.setSettings(LocalSpaceGuardPolicy.Settings(true, 5 * LocalSpaceGuardPolicy.GIB)))
+        assertTrue(store.writeMarks(mapOf("a".repeat(40) to LocalSpaceGuardPolicy.Mark.HELD), 123L))
+        val back = LocalSpaceGuardStore(context).read()
+        assertEquals(LocalSpaceGuardPolicy.Settings(true, 5 * LocalSpaceGuardPolicy.GIB), back.settings)
+        assertEquals(1, back.held); assertEquals(123L, back.lastFreeBytes)
+        prefs.edit().putString("marks", "{not json").commit()
+        val broken = LocalSpaceGuardStore(context).read()
+        assertFalse("an unreadable journal never starts new holds", broken.settings.enabled)
+    }
+
+    @Test fun switchFloorAndHeldStatusAreShownAndSaved() {
+        LocalSpaceGuardStore(context).writeMarks(mapOf(
+            "a".repeat(40) to LocalSpaceGuardPolicy.Mark.HELD,
+            "b".repeat(40) to LocalSpaceGuardPolicy.Mark.ATTEMPT,
+            "c".repeat(40) to LocalSpaceGuardPolicy.Mark.OVERRIDE), 512L * 1024 * 1024)
+        rule.setContent { LocalSpaceGuardOptions() }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
+        rule.onNodeWithText("2 downloads are paused for low storage (512 MiB free at last check)", substring = true).assertExists()
+        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithTag("chunks.options.space_guard").assertIsOff().performClick()
+        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enabled }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }
+        rule.onNodeWithText("5.0 GiB").performClick()
+        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.floorBytes == 5 * LocalSpaceGuardPolicy.GIB }
+        assertEquals("Chunks never resumes by itself",
+            "1 download was paused because only 1.5 GiB is free. Completed transfers keep sharing. Free some space, then resume them in Transfers.",
+            LocalSpaceGuardText.notice(1, 1536L * 1024 * 1024))
+    }
+}

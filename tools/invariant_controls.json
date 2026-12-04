@@ -1561,6 +1561,36 @@
       "tests": [
         "*DiscoveryFeedTest"
       ]
+    },
+    {
+      "id": "space-guard-pauses-seeding",
+      "invariant": "The low-storage hold never pauses a completed (seeding) transfer",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "    private fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&",
+      "new": "    private fun holdable(t: LocalTransferStatus) = !t.stopped || incomplete(t) &&",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
+    },
+    {
+      "id": "space-guard-dispatch-before-mark",
+      "invariant": "A low-storage Pause is sent only after its attempt is durably recorded",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "        if (!store.writeMarks(marks.toMap(), lowest)) return TickResult(0, lowest)\n",
+      "new": "        store.writeMarks(marks.toMap(), lowest)\n",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
+    },
+    {
+      "id": "space-guard-ignores-override",
+      "invariant": "A download the person resumed is not paused again while space stays low",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "                Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else Mark.OVERRIDE",
+      "new": "                Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else return@forEach",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
     }
   ]
 }
