@@ -1612,6 +1612,26 @@
       "tests": [
         "*LocalDetailsReachabilityTest"
       ]
+    },
+    {
+      "id": "discovery-watch-notifies-backlog",
+      "invariant": "A feed's first background check records a baseline and notifies no backlog",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "                    if (state != null) {\n                        val known = state.known.toHashSet()",
+      "new": "                    run {\n                        val known = state?.known.orEmpty().toHashSet()",
+      "tests": [
+        "*DiscoveryWatchTest"
+      ]
+    },
+    {
+      "id": "discovery-watch-scheduled-while-off",
+      "invariant": "Background feed checks are never scheduled while Discovery is off",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "        if (!gate.enabled || !settings.enabled) {\n            scheduler.cancel(JOB_ID)",
+      "new": "        if (!settings.enabled) {\n            scheduler.cancel(JOB_ID)",
+      "tests": [
+        "*DiscoveryWatchTest"
+      ]
     }
   ]
 }

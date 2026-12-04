@@ -1,0 +1,143 @@
+package io.github.gamesbyian.chunks.discovery
+
+import android.app.job.JobScheduler
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.TorrentLinkHop
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import java.io.ByteArrayInputStream
+import java.net.InetAddress
+import java.net.URI
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class DiscoveryWatchTest {
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val hour = 3_600_000L
+    private val feed = FeedSubscription("f1", "Feed", "https://feeds.example/rss", 0)
+    private val other = FeedSubscription("f2", "Other", "https://other.example/rss", 0)
+    private val indexer = FeedSubscription("i1", "Idx", "https://idx.example/api", 0, FeedSubscription.Kind.TORZNAB, "K")
+
+    private fun entry(key: String, title: String) = FeedEntry(key, title, "magnet:?xt=urn:btih:" + "a".repeat(40), null,
+        null, null, null, null, false, null, null)
+    private fun fetched(vararg e: FeedEntry) = FeedFetch.Fetched(FeedParse.Parsed("T", e.toList(), false), 0)
+
+    @Before fun reset() {
+        listOf("chunks_discovery_v1", DiscoveryWatchStore.PREFS, "chunks_discovery_seen_v1").forEach {
+            context.getSharedPreferences(it, 0).edit().clear().commit()
+        }
+        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+        context.getSystemService(JobScheduler::class.java).cancelAll()
+    }
+
+    @Test fun firstCheckIsABaselineThenOnlyNewUnreviewedMatchesCount() {
+        val first = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false },
+            { fetched(entry("a", "Distro 1.0"), entry("b", "Distro 1.1")) })
+        assertEquals("no backlog on the first check", 0, first.newMatches)
+        val state = first.states.getValue("f1")
+        assertEquals(hour, state.nextDueMillis)
+        assertTrue("digests only", state.known.none { it == "a" || it == "b" } && state.known.all { it.length == 16 })
+
+        var requests = 0
+        val notDue = DiscoveryWatchPolicy.run(listOf(feed), first.states, emptyList(), hour, hour - 1, { false },
+            { requests++; fetched() })
+        assertEquals("not due: no request", 0, requests); assertEquals(first.states, notDue.states)
+
+        val later = DiscoveryWatchPolicy.run(listOf(feed), first.states, listOf("distro -beta"), hour, hour, { it == "d" },
+            { fetched(entry("a", "Distro 1.0"), entry("c", "Distro 2.0"), entry("d", "Distro 2.1"), entry("e", "Distro 3 beta"), entry("f", "Other")) })
+        assertEquals("only c: d was reviewed, e and f do not match the filter", 1, later.newMatches)
+        val again = DiscoveryWatchPolicy.run(listOf(feed), later.states, emptyList(), hour, 2 * hour, { false },
+            { fetched(entry("c", "Distro 2.0"), entry("e", "Distro 3 beta")) })
+        assertEquals("an item is counted once", 0, again.newMatches)
+    }
+
+    @Test fun failuresBackOffKeepHistoryIndexersAreNeverReadAndRemovedFeedsArePruned() {
+        val base = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false }, { fetched(entry("a", "x")) })
+        val fetchedUrls = mutableListOf<String>()
+        val failed = DiscoveryWatchPolicy.run(listOf(feed, indexer), base.states, emptyList(), hour, hour, { false },
+            { fetchedUrls += it.url; FeedFetch.Refused("no") })
+        assertEquals(listOf(feed.url), fetchedUrls)
+        assertEquals(1, failed.states.getValue("f1").failures)
+        assertEquals(hour + 2 * hour, failed.states.getValue("f1").nextDueMillis)
+        assertEquals(base.states.getValue("f1").known, failed.states.getValue("f1").known)
+        assertEquals(DiscoveryWatchPolicy.MAX_BACKOFF_MS, DiscoveryWatchPolicy.backoff(hour, 9))
+        val pruned = DiscoveryWatchPolicy.run(listOf(other), failed.states, emptyList(), hour, 10 * hour, { false }, { fetched() })
+        assertEquals(setOf("f2"), pruned.states.keys)
+    }
+
+    @Test fun discoveryOffStopsThePassAtItsNextStep() {
+        val fetchedIds = mutableListOf<String>()
+        val outcome = DiscoveryWatchPolicy.run(listOf(feed, other), emptyMap(), emptyList(), hour, 0, { false },
+            { fetchedIds += it.id; FeedFetch.Stopped })
+        assertTrue(outcome.stopped); assertEquals(listOf("f1"), fetchedIds)
+    }
+
+    private fun transport(body: () -> String, requests: MutableList<URI>, onRequest: () -> Unit = {}) = TorrentLinkTransport { uri, _, _ ->
+        requests += uri; onRequest()
+        object : TorrentLinkHop {
+            override val status = 200
+            override val contentLength = -1L
+            override fun header(name: String): String? = null
+            override fun body() = ByteArrayInputStream(body().toByteArray())
+            override fun close() {}
+        }
+    }
+
+    private fun rss(vararg titles: String) = "<rss><channel><title>T</title>" + titles.joinToString("") {
+        "<item><title>$it</title><guid>$it</guid></item>" } + "</channel></rss>"
+
+    @Test fun realPassesNeedBothSwitchesNotifyOnlyNewItemsAndOffWins() {
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        var body = rss("Distro 1.0")
+        var onRequest: () -> Unit = {}
+        val notified = mutableListOf<Int>()
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) { onRequest() }, { now }) },
+            subscriptions = { listOf(feed, indexer) }, savedFilters = { emptyList() }, notifier = { notified += it })
+
+        assertEquals(0, pass(0)); assertTrue("Discovery off: nothing is read", requests.isEmpty())
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        assertEquals(0, pass(0)); assertTrue("background checks not chosen: nothing is read", requests.isEmpty())
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 60))
+
+        assertEquals(0, pass(0)); assertEquals(1, requests.size)
+        assertTrue("results also wait in Discover", DiscoveryResults.states["f1"] is FeedRefreshState.Updated)
+        assertTrue("baseline: no notification", notified.isEmpty())
+        assertEquals(0L, DiscoveryWatchStore(context).lastCheckMillis)
+
+        body = rss("Distro 1.0", "Distro 2.0")
+        assertEquals(1, pass(hour)); assertEquals(listOf(1), notified)
+        assertEquals(DiscoveryWatch.notice(1), "1 new feed item to review in Discover. Nothing was added.")
+
+        // Turned off while the request is in flight: the pass stops and nothing is notified.
+        body = rss("Distro 1.0", "Distro 2.0", "Distro 3.0")
+        onRequest = { DiscoveryRuntime.gate(context).setEnabled(false) }
+        assertEquals(0, pass(2 * hour)); assertEquals(listOf(1), notified)
+        assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
+    }
+
+    @Test fun theJobIsScheduledOnlyWhileBothSwitchesAreOn() {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 180))
+        DiscoveryWatch.sync(context)
+        assertNull("Discovery off: no job", scheduler.getPendingJob(DiscoveryWatch.JOB_ID))
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatch.sync(context)
+        assertEquals(180 * 60_000L, scheduler.getPendingJob(DiscoveryWatch.JOB_ID)!!.intervalMillis)
+        DiscoveryRuntime.gate(context).setEnabled(false)
+        DiscoveryWatch.sync(context)
+        assertNull(scheduler.getPendingJob(DiscoveryWatch.JOB_ID))
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = false))
+        DiscoveryWatch.sync(context)
+        assertNull(scheduler.getPendingJob(DiscoveryWatch.JOB_ID))
+    }
+}

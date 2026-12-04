@@ -61,7 +61,8 @@ internal fun DiscoverScreen(
     fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
     storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
     filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
-    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) }
+    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
+    syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -80,6 +81,8 @@ internal fun DiscoverScreen(
     var savedFilters by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
     var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
+    var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
+    var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
     val jobs = remember { mutableStateMapOf<String, Job>() }
 
     LaunchedEffect(Unit) {
@@ -95,6 +98,22 @@ internal fun DiscoverScreen(
         filterStore = filters.first; savedFilters = filters.second
         val searches = withContext(Dispatchers.IO) { searchStoreFactory(context).let { it to it.list() } }
         searchStore = searches.first; savedSearches = searches.second
+        withContext(Dispatchers.IO) {
+            val w = DiscoveryWatchStore(context)
+            // Background checks are not kept across a phone restart; opening Discover schedules them again.
+            runCatching { syncWatch(context) }
+            w.settings() to w.lastCheckMillis
+        }.let { watch = it.first; lastWatchCheck = it.second }
+    }
+
+    fun saveWatch(next: DiscoveryWatchStore.Settings) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                DiscoveryWatchStore(context).setSettings(next).also { runCatching { syncWatch(context) } }
+            }
+            watch = withContext(Dispatchers.IO) { DiscoveryWatchStore(context).settings() }
+            notice = if (ok) null else "The background check setting could not be saved."
+        }
     }
 
     fun changeSavedSearch(add: Boolean, text: String) {
@@ -134,6 +153,8 @@ internal fun DiscoverScreen(
         scope.launch {
             val saved = withContext(Dispatchers.IO) { g.setEnabled(on) }
             enabled = g.enabled
+            // Discovery-off cancels scheduled background checks; on re-schedules only if they were chosen.
+            withContext(Dispatchers.IO) { runCatching { syncWatch(context) } }
             if (!on) {
                 // Off stops new refreshes at their next step; fetched results are forgotten.
                 jobs.values.forEach { it.cancel() }; jobs.clear()
@@ -262,6 +283,10 @@ internal fun DiscoverScreen(
             })
         }
         if (!enabled) return@LazyColumn
+        val currentWatch = watch
+        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item {
+            BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
+        }
         if (indexers.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -342,6 +367,43 @@ internal fun DiscoverScreen(
                 onReviewAdd(source)
             })
         }
+    }
+}
+
+/** The separate consent for background feed checks, with Android's limits stated plainly. */
+@Composable
+private fun BackgroundChecksSection(
+    settings: DiscoveryWatchStore.Settings,
+    lastCheck: Long?,
+    onChange: (DiscoveryWatchStore.Settings) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Background checks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+            value = settings.enabled, role = Role.Switch, onValueChange = { onChange(settings.copy(enabled = it)) }
+        ).testTag("chunks.discover.watch"), verticalAlignment = Alignment.CenterVertically) {
+            Text("Check my feeds in the background", Modifier.weight(1f))
+            Switch(checked = settings.enabled, onCheckedChange = null)
+        }
+        Text("Chunks asks Android to read your RSS/Atom feeds about this often, when a network is available. Android " +
+            "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
+            "you open Discover. The first check of a feed only notes what is already there. Later, new items that " +
+            "match your saved filters (or any new item if you have none) are counted in one notification. Nothing is " +
+            "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
+            style = MaterialTheme.typography.bodySmall)
+        if (settings.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiscoveryWatchPolicy.INTERVALS_MINUTES.forEach { minutes ->
+                androidx.compose.material3.FilterChip(selected = settings.intervalMinutes == minutes,
+                    onClick = { onChange(settings.copy(intervalMinutes = minutes)) },
+                    label = { Text(if (minutes < 60) "Every $minutes min" else if (minutes == 60) "Every hour" else "Every ${minutes / 60} hours") },
+                    modifier = Modifier.heightIn(min = 48.dp))
+            }
+        }
+        if (settings.enabled) Text(lastCheck?.let {
+            "Last background check: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                java.text.DateFormat.SHORT).format(java.util.Date(it))
+        } ?: "No background check has run yet.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("chunks.discover.watch_status"))
     }
 }
 

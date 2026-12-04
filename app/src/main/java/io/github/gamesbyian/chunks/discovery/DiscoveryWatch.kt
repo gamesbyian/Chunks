@@ -1,0 +1,240 @@
+package io.github.gamesbyian.chunks.discovery
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+
+/**
+ * Optional background feed checks (D-DISCOVERY-20261029; INTAKE-QUEUE-AND-POLICIES "Subscriptions").
+ * Their own consent, separate from Enable Discovery, and Discovery-off always prevails: no check
+ * starts, and one in flight stops at its next step. Android decides when a check actually runs;
+ * nothing here promises continuous scanning. A first check of a feed only records what is
+ * already there (no backlog). Later new items that match the saved filters (or any new item when
+ * none are saved), and that were not already reviewed, are counted for one count-only
+ * notification. Nothing is ever added or started. RSS/Atom feeds only: indexers are searched
+ * only when the person searches.
+ */
+internal object DiscoveryWatchPolicy {
+    val INTERVALS_MINUTES = listOf(30, 60, 180, 720)
+    const val DEFAULT_INTERVAL_MINUTES = 60
+    const val MAX_BACKOFF_MS = 24L * 60 * 60 * 1000
+    const val MAX_KNOWN = 1000
+
+    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>)
+
+    data class Outcome(val states: Map<String, FeedState>, val newMatches: Int, val checked: Int, val stopped: Boolean)
+
+    /** A truncated digest of an item key, so the store does not list item addresses or hashes. */
+    fun digest(key: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(key.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
+
+    fun backoff(intervalMs: Long, failures: Int): Long =
+        minOf(MAX_BACKOFF_MS, intervalMs shl minOf(failures, 10)).coerceAtLeast(intervalMs)
+
+    /**
+     * One pass over the due feeds. [fetch] performs the gate-checked request and returns
+     * [FeedFetch.Stopped] once Discovery is off, which ends the pass at once.
+     */
+    fun run(
+        subs: List<FeedSubscription>,
+        previous: Map<String, FeedState>,
+        filters: List<String>,
+        intervalMs: Long,
+        now: Long,
+        isSeen: (String) -> Boolean,
+        fetch: (FeedSubscription) -> FeedFetch,
+        onFetched: (FeedSubscription, FeedFetch.Fetched) -> Unit = { _, _ -> }
+    ): Outcome {
+        val feeds = subs.filter { it.kind == FeedSubscription.Kind.FEED }
+        // Removed feeds leave no state behind.
+        val states = previous.filterKeys { id -> feeds.any { it.id == id } }.toMutableMap()
+        val parsedFilters = filters.map(DiscoveryFilter::parse)
+        var fresh = 0
+        var checked = 0
+        for (sub in feeds) {
+            val state = states[sub.id]
+            if (state != null && now < state.nextDueMillis) continue
+            when (val result = fetch(sub)) {
+                FeedFetch.Stopped -> return Outcome(states, fresh, checked, stopped = true)
+                is FeedFetch.Refused -> {
+                    val failures = (state?.failures ?: 0) + 1
+                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty())
+                }
+                is FeedFetch.Fetched -> {
+                    checked++
+                    onFetched(sub, result)
+                    val entries = result.parse.entries
+                    val current = entries.map { digest(it.key) }
+                    if (state != null) {
+                        val known = state.known.toHashSet()
+                        fresh += entries.count { entry ->
+                            digest(entry.key) !in known && !isSeen(entry.key) &&
+                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry.title) })
+                        }
+                    }
+                    // Newest observation first; older digests are dropped beyond the bound.
+                    val known = (current + state?.known.orEmpty()).distinct().take(MAX_KNOWN)
+                    states[sub.id] = FeedState(now + intervalMs, 0, known)
+                }
+            }
+        }
+        return Outcome(states, fresh, checked, stopped = false)
+    }
+}
+
+/** Device-private watch settings and per-feed check state (digests only). */
+internal class DiscoveryWatchStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+
+    fun settings(): Settings = try {
+        Settings(prefs.getBoolean(K_ENABLED, false),
+            prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+                .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+    } catch (_: RuntimeException) { Settings() }
+
+    fun setSettings(settings: Settings): Boolean =
+        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes).commit()
+
+    /** An unreadable state reads as no state: every feed's next check is a fresh baseline. */
+    fun states(): Map<String, DiscoveryWatchPolicy.FeedState> = try {
+        val json = JSONObject(prefs.getString(K_STATES, "{}") ?: "{}")
+        json.keys().asSequence().associateWith { id ->
+            val o = json.getJSONObject(id)
+            val known = o.getJSONArray("known")
+            DiscoveryWatchPolicy.FeedState(o.getLong("next"), o.getInt("fails"),
+                (0 until known.length()).map { known.getString(it) }.filter { it.length == 16 })
+        }
+    } catch (_: Exception) { emptyMap() }
+
+    fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean {
+        val json = JSONObject()
+        states.forEach { (id, s) ->
+            json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures).put("known", JSONArray(s.known)))
+        }
+        return prefs.edit().putString(K_STATES, json.toString())
+            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+    }
+
+    val lastCheckMillis: Long? get() = prefs.getLong(K_LAST, -1).takeIf { it >= 0 }
+
+    internal companion object {
+        const val PREFS = "chunks_discovery_watch_v1"
+        const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
+        const val K_STATES = "states"; const val K_LAST = "last_check"
+    }
+}
+
+internal object DiscoveryWatch {
+    const val JOB_ID = 4110
+    const val NOTIFICATION_ID = 4111
+    const val CHANNEL_ID = "chunks_discovery"
+    const val TITLE = "New items in your feeds"
+
+    fun notice(count: Int): String = (if (count == 1) "1 new feed item" else "$count new feed items") +
+        " to review in Discover. Nothing was added."
+
+    /**
+     * Schedule or cancel the periodic check to match the saved switches. Not persisted across
+     * a restart of the phone: Discover schedules it again when it is next opened.
+     */
+    fun sync(context: Context): Boolean {
+        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
+        val gate = DiscoveryRuntime.gate(context)
+        val settings = DiscoveryWatchStore(context).settings()
+        if (!gate.enabled || !settings.enabled) {
+            scheduler.cancel(JOB_ID)
+            return false
+        }
+        val interval = settings.intervalMinutes * 60_000L
+        val existing = scheduler.getPendingJob(JOB_ID)
+        if (existing != null && existing.intervalMillis == interval) return true
+        val job = JobInfo.Builder(JOB_ID, ComponentName(context, DiscoveryWatchJobService::class.java))
+            .setPeriodic(interval)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .build()
+        return scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+    }
+
+    /** One background pass with production dependencies; returns the number of new matching items. */
+    fun runOnce(context: Context, cancelled: () -> Boolean = { false }, now: Long = System.currentTimeMillis(),
+        fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
+        subscriptions: () -> List<FeedSubscription> = { FeedSubscriptionStore(context).list() },
+        savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
+        notifier: (Int) -> Unit = { notify(context, it) }): Int {
+        val gate = DiscoveryRuntime.gate(context)
+        val store = DiscoveryWatchStore(context)
+        val settings = store.settings()
+        // Discovery-off prevails over the saved background switch.
+        if (!gate.enabled || !settings.enabled || cancelled()) return 0
+        val seen = DiscoverySeenStore(context)
+        val f = fetcher(gate)
+        val outcome = DiscoveryWatchPolicy.run(
+            subs = subscriptions(),
+            previous = store.states(),
+            filters = savedFilters(),
+            intervalMs = settings.intervalMinutes * 60_000L,
+            now = now,
+            isSeen = seen::isSeen,
+            fetch = { sub -> if (cancelled()) FeedFetch.Stopped else f.refresh(sub.url) },
+            onFetched = { sub, fetched -> DiscoveryResults.states[sub.id] = FeedRefreshState.Updated(
+                fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated) })
+        store.write(outcome.states, if (outcome.checked > 0) now else null)
+        // A check that Discovery-off stopped never notifies.
+        if (outcome.newMatches > 0 && !outcome.stopped && gate.enabled) notifier(outcome.newMatches)
+        return outcome.newMatches
+    }
+
+    private fun notify(context: Context, count: Int) {
+        try {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Discovery",
+                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "New items in feeds you chose to check" })
+            val open = PendingIntent.getActivity(context, 0,
+                Intent(context, io.github.gamesbyian.chunks.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setContentTitle(TITLE)
+                .setContentText(notice(count))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build())
+        } catch (_: RuntimeException) {
+            // Without notification permission the results still wait in Discover.
+        }
+    }
+}
+
+/** Android-scheduled background feed check; does nothing unless both switches are on. */
+class DiscoveryWatchJobService : JobService() {
+    @Volatile private var stopped = false
+    private var worker: Thread? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        stopped = false
+        worker = Thread {
+            try { DiscoveryWatch.runOnce(applicationContext, cancelled = { stopped }) } catch (_: Exception) {}
+            jobFinished(params, false)
+        }.apply { name = "chunks-discovery-watch"; start() }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        stopped = true
+        return false
+    }
+}

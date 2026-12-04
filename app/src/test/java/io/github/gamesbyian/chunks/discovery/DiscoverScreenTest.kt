@@ -61,7 +61,7 @@ class DiscoverScreenTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS).forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -143,10 +143,21 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.remove_filter").assertExists()
         assertEquals("filters make no request", 1, requests.size)
 
+        // Background checks are their own consent; choosing them schedules Android's job and reads nothing now.
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        list.performScrollToNode(hasTestTag("chunks.discover.watch"))
+        rule.onNodeWithTag("chunks.discover.watch").assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) != null }
+        assertEquals(60 * 60_000L, scheduler.getPendingJob(DiscoveryWatch.JOB_ID)!!.intervalMillis)
+        rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
+        assertEquals("choosing background checks sends nothing now", 1, requests.size)
+
         // Off forgets fetched results and disables refresh.
         list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
         rule.onNodeWithTag("chunks.discover.enabled").performClick()
         rule.waitUntil(5_000) { !DiscoveryRuntime.gate(context).enabled && DiscoveryResults.states.isEmpty() }
+        rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) == null }
+        assertTrue("the background choice stays saved while off", DiscoveryWatchStore(context).settings().enabled)
         rule.waitForIdle()
         rule.onAllNodesWithTag("chunks.discover.result").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
         assertEquals(1, requests.size)
@@ -167,7 +178,7 @@ class DiscoverSearchTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS).forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
