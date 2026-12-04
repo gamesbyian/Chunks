@@ -180,6 +180,14 @@ data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesP
 /** Native lifecycle outcomes: verified state, explicit preflight refusal, uncertain mutation, or absence. */
 enum class LocalCommandOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
 
+/** Outcome of pointing a stopped job at the folder its files were moved to. */
+internal sealed interface LocalMovedFolderRebind {
+    /** [persisted]: the new folder was written to resume data; [untouched]: found files unchanged. */
+    data class Rebound(val saveFolder: File, val persisted: Boolean, val untouched: Boolean) : LocalMovedFolderRebind
+    data class Refused(val reason: String) : LocalMovedFolderRebind
+    data class Uncertain(val reason: String) : LocalMovedFolderRebind
+}
+
 data class LocalCommandResult(val outcome: LocalCommandOutcome, val status: LocalTransferStatus?)
 
 /** Exact v1 identity-gated, stopped-only repair of a legacy transfer with no trackers. */
@@ -1288,6 +1296,84 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             adoption
         }
+    }
+
+    /** Declared non-pad files with their lengths, and the save folder, of a STOPPED job with metadata. */
+    private fun movedFolderLayout(key: String): Pair<File, List<LocalMovedFolderFinder.Entry>>? {
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        val status = handle.status(TorrentHandle.QUERY_NAME)
+        if (!status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        val info = handle.torrentFile() ?: return null
+        val files = info.files()
+        val count = files.numFiles()
+        if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
+        return File(handle.savePath()) to (0 until count).filterNot { files.padFileAt(it) }
+            .map { LocalMovedFolderFinder.Entry(files.filePath(it), files.fileSize(it)) }
+    }
+
+    /**
+     * Read-only (TRANSFER-FILE-RECOVERY "Find"): where a STOPPED job's whole folder may have been
+     * moved to, inside [searchRoots]. Null when the job is not stopped with known files.
+     */
+    internal fun findMovedFolder(
+        infoHash: String, searchRoots: List<File>, cancelled: () -> Boolean = { false }
+    ): LocalMovedFolderFinder.Result? {
+        val layout = try {
+            synchronized(this) { synchronized(handles) { movedFolderLayout(normal(infoHash)) } }
+        } catch (_: Exception) { null } ?: return null
+        return LocalMovedFolderFinder.find(layout.first, layout.second, searchRoots, cancelled)
+    }
+
+    /**
+     * Explicit approval (TRANSFER-FILE-RECOVERY "Apply"): point a STOPPED job at the folder its
+     * files were moved to. libtorrent's `reset_save_path` changes only the save folder; it moves,
+     * renames, creates and deletes no file. The reviewed scan is revalidated first: if any file
+     * reappeared in the original folder or changed in the found one, nothing happens. The job
+     * stays stopped; the caller's recheck is what verifies pieces. Never retried automatically.
+     */
+    internal fun rebindMovedFolder(
+        infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long = 5_000
+    ): LocalMovedFolderRebind {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val target = try { reviewed.saveFolder.canonicalFile } catch (_: Exception) {
+            return LocalMovedFolderRebind.Refused("The found folder can no longer be read")
+        }
+        val handle = synchronized(this) {
+            synchronized(handles) {
+                val layout = try { movedFolderLayout(key) } catch (_: Exception) { null }
+                    ?: return LocalMovedFolderRebind.Refused("The transfer is not stopped with known files")
+                val (original, entries) = layout
+                if (entries.any { File(original, it.path).exists() })
+                    return LocalMovedFolderRebind.Refused("Files are back in the original folder; scan again")
+                val fresh = LocalMovedFolderFinder.evaluate(target, entries)
+                if (fresh == null || fresh.seen != reviewed.seen)
+                    return LocalMovedFolderRebind.Refused("The found files changed since the scan; scan again")
+                val exact = handles[key] ?: return LocalMovedFolderRebind.Refused("The transfer is no longer listed")
+                try {
+                    exact.moveStorage(target.path, org.libtorrent4j.MoveFlags.RESET_SAVE_PATH)
+                } catch (_: Exception) {
+                    return LocalMovedFolderRebind.Uncertain("The folder change was requested but not confirmed")
+                }
+                exact
+            }
+        }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000
+        while (true) {
+            val current = synchronized(handles) { handles[key] }
+            if (current != handle) return LocalMovedFolderRebind.Uncertain("The transfer changed while its folder was changing")
+            val now = try { File(handle.savePath()).canonicalFile } catch (_: Exception) { null }
+            if (now == target) break
+            if (System.nanoTime() >= deadline)
+                return LocalMovedFolderRebind.Uncertain("The new folder was not confirmed in time; nothing will be retried")
+            Thread.sleep(25)
+        }
+        val persisted = saveResumeDataFor(key)
+        // Independent proof that the change touched no file in the found folder.
+        val untouched = try {
+            reviewed.seen.all { seen -> File(target, seen.path).let { it.length() == seen.length && it.lastModified() == seen.modified } }
+        } catch (_: Exception) { false }
+        return LocalMovedFolderRebind.Rebound(target, persisted, untouched)
     }
 
     /**

@@ -1652,6 +1652,36 @@
       "tests": [
         "*PlexNameAnalyzerTest"
       ]
+    },
+    {
+      "id": "moved-folder-rebind-skips-revalidation",
+      "invariant": "A moved-folder rebind is refused when the found files changed after the reviewed scan",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (fresh == null || fresh.seen != reviewed.seen)\n",
+      "new": "                if (fresh == null)\n",
+      "tests": [
+        "*LocalMovedFolderRebindEngineTest"
+      ]
+    },
+    {
+      "id": "moved-folder-finder-follows-link-out",
+      "invariant": "The moved-folder finder never accepts a file that links outside its candidate folder",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalMovedFolderFinder.kt",
+      "old": "            if (!inside.startsWith(\"$base/\")) return null\n",
+      "new": "",
+      "tests": [
+        "*LocalMovedFolderFinderTest"
+      ]
+    },
+    {
+      "id": "moved-folder-uncertain-then-checked",
+      "invariant": "An uncertain moved-folder rebind is never followed by a recheck or a retry",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalMovedFolderRecovery.kt",
+      "old": "                                        is LocalMovedFolderRebind.Uncertain -> done.reason +\n                                            \". Reopen Details to see which folder the transfer uses.\"",
+      "new": "                                        is LocalMovedFolderRebind.Uncertain -> done.reason +\n                                            \". Reopen Details to see which folder the transfer uses.\" + recheckOutcomeText(true, recheck())",
+      "tests": [
+        "*LocalMovedFolderRecoveryTest"
+      ]
     }
   ]
 }
