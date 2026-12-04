@@ -10,13 +10,15 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 internal sealed class LocalServicePoll {
     object Idle : LocalServicePoll()
     object Unavailable : LocalServicePoll()
+    /** F12.11: nothing runs, but a watched transfer has a retry due, so the service stays to send it. */
+    data class Waiting(val count: Int) : LocalServicePoll()
     data class Active(val count: Int, val averagePercent: Long) : LocalServicePoll()
 
     companion object {
-        fun classify(transfers: List<LocalTransferStatus>?): LocalServicePoll {
+        fun classify(transfers: List<LocalTransferStatus>?, retriesWaiting: Int = 0): LocalServicePoll {
             if (transfers == null) return Unavailable
             val running = transfers.filterNot { it.stopped }
-            if (running.isEmpty()) return Idle
+            if (running.isEmpty()) return if (retriesWaiting > 0) Waiting(retriesWaiting) else Idle
             return Active(
                 count = running.size,
                 // A native status can be temporarily malformed during teardown or

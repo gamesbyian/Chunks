@@ -283,7 +283,16 @@ class LocalEngineService : Service() {
                 }
             } catch (_: Exception) {}
         }
-        val poll = LocalServicePoll.classify(observed)
+        // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
+        var retriesWaiting = 0
+        if (observed != null) try {
+            LocalEngineHolder.current()?.let { engine ->
+                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
+                    engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
+                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)).waiting
+            }
+        } catch (_: Exception) {}
+        val poll = LocalServicePoll.classify(observed, retriesWaiting)
         handler.post {
             if (stopping) return@post
             when (poll) {
@@ -291,6 +300,9 @@ class LocalEngineService : Service() {
                     stopping = true
                     finish()
                 }
+                is LocalServicePoll.Waiting -> getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID, notification("Waiting to retry " + poll.count +
+                        (if (poll.count == 1) " transfer" else " transfers") + " after an error"))
                 LocalServicePoll.Unavailable ->
                     getSystemService(NotificationManager::class.java).notify(
                         NOTIFICATION_ID, notification("Transfer status unavailable; checking again")

@@ -30,7 +30,9 @@ import org.robolectric.annotation.GraphicsMode
 /** Secondary 320dp / 200% text check: every local Details action stays 48dp, unclipped and reachable. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w320dp-h2400dp-xhdpi")
+// Details is not scrolled here, so the window is tall enough for every panel above Remove at 200% (the real
+// screen scrolls); the width stays 320dp because horizontal clipping is what this test guards.
+@Config(sdk = [35], qualifiers = "w320dp-h3200dp-xhdpi")
 class LocalDetailsOperationsLargeTextTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "cd".repeat(20)

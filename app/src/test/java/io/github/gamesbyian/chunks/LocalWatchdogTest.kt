@@ -1,0 +1,134 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.LocalWatchdogPolicy.Ended
+import io.github.gamesbyian.chunks.LocalWatchdogPolicy.Watch
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * F12.11 policy: a Start is sent only after a verified engine or disk error on a transfer seen running, at most
+ * three times and ten minutes apart, while online. A safety refusal, a Pause, an unconfirmed Start or a lost result
+ * never leads to another one.
+ */
+class LocalWatchdogTest {
+    private val hash = "a".repeat(40)
+    private val min = 60_000L
+
+    private fun status(stopped: Boolean, error: String? = null, retryable: Boolean = error != null, uploadOnly: Boolean = false) =
+        LocalTransferStatus(infoHash = hash, name = "fixture", state = LocalTransferState.DOWNLOADING, stopped = stopped,
+            progressPpm = 100_000, wantedBytes = 100, doneBytes = 10, payloadDownloadedBytes = 10, payloadUploadedBytes = 0,
+            peers = 1, savePath = "/data", error = error, uploadOnly = uploadOnly, retryableError = retryable)
+
+    private class Journal(var saved: Map<String, Watch> = emptyMap(), var failWrites: Int = 0) : LocalWatchdogJournal {
+        val writes = ArrayList<Map<String, Watch>>()
+        override fun read() = saved
+        override fun write(watches: Map<String, Watch>): Boolean {
+            if (failWrites > 0) { failWrites--; return false }
+            saved = watches; writes += watches; return true
+        }
+    }
+
+    private val running = status(stopped = false)
+    private val failed = status(stopped = true, error = "Not a directory")
+
+    @Test fun aWatchArmsOnlyWhenSeenRunningAndWaitsTheCooldown() {
+        var w = LocalWatchdogPolicy.plan(mapOf(hash to Watch()), listOf(failed), 0, true)
+        assertTrue("never retried before it was seen running", w.start.isEmpty())
+        assertFalse(w.next.getValue(hash).armed)
+        w = LocalWatchdogPolicy.plan(mapOf(hash to Watch()), listOf(running), 0, true)
+        assertTrue(w.next.getValue(hash).armed)
+        w = LocalWatchdogPolicy.plan(w.next, listOf(failed), 1_000, true)
+        assertEquals(1_000L, w.next.getValue(hash).failingSince)
+        assertTrue(w.start.isEmpty())
+        assertTrue(LocalWatchdogPolicy.plan(w.next, listOf(failed), 1_000 + 9 * min, true).start.isEmpty())
+        assertTrue("offline waits", LocalWatchdogPolicy.plan(w.next, listOf(failed), 1_000 + 11 * min, false).start.isEmpty())
+        assertEquals(listOf(hash), LocalWatchdogPolicy.plan(w.next, listOf(failed), 1_000 + 10 * min, true).start)
+    }
+
+    @Test fun aSafetyRefusalOrAPauseIsNeverUndone() {
+        val armed = mapOf(hash to Watch(armed = true))
+        val refusal = status(stopped = true, error = "Restored path admission: changed", retryable = false)
+        var plan = LocalWatchdogPolicy.plan(armed, listOf(refusal), 0, true)
+        assertFalse(plan.next.getValue(hash).armed)
+        assertTrue(LocalWatchdogPolicy.plan(plan.next, listOf(refusal), 60 * min, true).start.isEmpty())
+        // A person's Pause (no error) disarms.
+        plan = LocalWatchdogPolicy.plan(armed, listOf(status(stopped = true)), 0, true)
+        assertFalse(plan.next.getValue(hash).armed)
+        // A disk-full write error leaves the job upload-only; a Pause after that is someone's choice.
+        val uploadOnly = status(stopped = false, error = "No space left on device", uploadOnly = true)
+        plan = LocalWatchdogPolicy.plan(armed, listOf(uploadOnly), 0, true)
+        assertEquals(false, plan.next.getValue(hash).failedStopped)
+        val pausedLater = status(stopped = true, error = "No space left on device", uploadOnly = true)
+        plan = LocalWatchdogPolicy.plan(plan.next, listOf(pausedLater), 20 * min, true)
+        assertTrue(plan.start.isEmpty())
+        assertFalse(plan.next.getValue(hash).armed)
+    }
+
+    @Test fun theTickJournalsBeforeSendingAndEndsOnAnythingButAVerifiedStart() {
+        val failing = Watch(armed = true, failingSince = 0, failedStopped = true)
+        for ((outcome, ended) in listOf(LocalCommandOutcome.UNCERTAIN to Ended.UNCERTAIN, LocalCommandOutcome.REFUSED to Ended.REFUSED)) {
+            val journal = Journal(mapOf(hash to failing))
+            var sent = 0
+            LocalWatchdog.tick(journal, { sent++; assertTrue("journaled first", journal.saved.getValue(hash).pending); outcome },
+                listOf(failed), 11 * min, true)
+            assertEquals(1, sent)
+            assertEquals(ended, journal.saved.getValue(hash).ended)
+            LocalWatchdog.tick(journal, { sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), 60 * min, true)
+            assertEquals("an ended watch sends nothing", 1, sent)
+        }
+        val unwritable = Journal(mapOf(hash to failing), failWrites = 1)
+        var sent = 0
+        LocalWatchdog.tick(unwritable, { sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), 11 * min, true)
+        assertEquals("nothing is sent without a durable mark", 0, sent)
+        // A pending mark left by process death is never sent again; only what is seen settles it.
+        val lost = Journal(mapOf(hash to failing.copy(pending = true, attempts = 1, lastAttemptAt = 11 * min)))
+        LocalWatchdog.tick(lost, { sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), 30 * min, true)
+        assertEquals(0, sent)
+        assertEquals(Ended.UNCERTAIN, lost.saved.getValue(hash).ended)
+        val recovered = Journal(mapOf(hash to failing.copy(pending = true, attempts = 1, lastAttemptAt = 11 * min)))
+        LocalWatchdog.tick(recovered, { sent++; LocalCommandOutcome.VERIFIED }, listOf(running), 30 * min, true)
+        assertNull(recovered.saved.getValue(hash).ended)
+        assertFalse(recovered.saved.getValue(hash).pending)
+    }
+
+    @Test fun attemptsAreCappedThenResetAfterAStableHour() {
+        val journal = Journal(mapOf(hash to Watch(armed = true)))
+        var now = 0L
+        var sent = 0
+        repeat(LocalWatchdogPolicy.MAX_ATTEMPTS) {
+            LocalWatchdog.tick(journal, { LocalCommandOutcome.VERIFIED }, listOf(running), now, true)
+            now += min
+            LocalWatchdog.tick(journal, { LocalCommandOutcome.VERIFIED }, listOf(failed), now, true)
+            now += 11 * min
+            LocalWatchdog.tick(journal, { sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now, true)
+        }
+        assertEquals(3, sent)
+        LocalWatchdog.tick(journal, { LocalCommandOutcome.VERIFIED }, listOf(running), now, true)
+        LocalWatchdog.tick(journal, { LocalCommandOutcome.VERIFIED }, listOf(failed), now + min, true)
+        val result = LocalWatchdog.tick(journal, { sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now + 30 * min, true)
+        assertEquals("capped", 3, sent)
+        assertEquals(Ended.GAVE_UP, journal.saved.getValue(hash).ended)
+        assertEquals(0, result.waiting)
+
+        val stable = Journal(mapOf(hash to Watch(armed = true, attempts = 3, lastAttemptAt = 0)))
+        LocalWatchdog.tick(stable, { LocalCommandOutcome.VERIFIED }, listOf(running), LocalWatchdogPolicy.STABLE_MS, true)
+        assertEquals("an hour running counts as recovered", 0, stable.saved.getValue(hash).attempts)
+    }
+
+    @Test fun aRemovedTransferTakesItsWatchAndAWaitingRetryKeepsTheServiceUp() {
+        val journal = Journal(mapOf(hash to Watch(armed = true)))
+        LocalWatchdog.tick(journal, { LocalCommandOutcome.VERIFIED }, emptyList(), 0, true)
+        assertEquals(emptyMap<String, Watch>(), journal.saved)
+        val waiting = Journal(mapOf(hash to Watch(armed = true)))
+        val result = LocalWatchdog.tick(waiting, { LocalCommandOutcome.VERIFIED }, listOf(failed), 0, true)
+        assertEquals(1, result.waiting)
+        assertEquals(LocalServicePoll.Waiting(1), LocalServicePoll.classify(listOf(failed), result.waiting))
+        assertEquals(LocalServicePoll.Idle, LocalServicePoll.classify(listOf(failed), 0))
+    }
+}

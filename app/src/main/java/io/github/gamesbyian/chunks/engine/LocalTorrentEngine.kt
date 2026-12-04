@@ -147,7 +147,12 @@ data class LocalTransferStatus(
      * will stop the job by itself when the check ends (stop_when_ready), before
      * any peer download or upload. Not a payload Start.
      */
-    val stopsAfterCheck: Boolean = false
+    val stopsAfterCheck: Boolean = false,
+    /**
+     * F12.11: [error] is an engine or disk error (libtorrent's own error, or a failed payload write), not one of
+     * Chunks' own safety refusals (path admission, collision checks), which a retry must never override.
+     */
+    val retryableError: Boolean = false
 )
 
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
@@ -3202,6 +3207,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             savePath = handle.savePath(),
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
+            retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
+                (error != null || storageFileErrors[hash]?.first == handle),
             trackers = trackerSummary(handle),
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),

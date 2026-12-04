@@ -1902,6 +1902,46 @@
       "tests": [
         "*LocalPreviewReaderTest"
       ]
+    },
+    {
+      "id": "watchdog-retries-safety-refusal",
+      "invariant": "The watchdog acts only on an engine or disk error, never on a Chunks safety refusal",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "    fun failed(t: LocalTransferStatus) = t.retryableError && (t.stopped || t.uploadOnly)\n",
+      "new": "    fun failed(t: LocalTransferStatus) = t.error != null && (t.stopped || t.uploadOnly)\n",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-resends-lost-start",
+      "invariant": "A Start whose result was never recorded is never sent again; only a fresh observation settles it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "                    else w.copy(pending = false, ended = Ended.UNCERTAIN)\n",
+      "new": "                    else w.copy(pending = false)\n",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-undoes-pause-after-error",
+      "invariant": "A Pause after a failure (by the person or a rule) disarms the watch instead of being undone",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "                    t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)\n",
+      "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-sends-before-journal",
+      "invariant": "A watchdog Start is sent only after its attempt mark is durable",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "            if (!store.write(next)) { next[hash] = w; break }\n",
+      "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
     }
   ]
 }

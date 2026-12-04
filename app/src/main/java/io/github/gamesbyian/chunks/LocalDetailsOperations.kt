@@ -211,6 +211,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             LocalDetailsReachability(infoHash, engine)
             LocalDetailsPeers(infoHash)
+            LocalDetailsWatchdog(infoHash)
             LocalDetailsMetainfoReview(infoHash, engine)
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
