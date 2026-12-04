@@ -64,7 +64,8 @@ internal fun DiscoverScreen(
     filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
     searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
     syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) },
-    clock: () -> Long = System::currentTimeMillis
+    clock: () -> Long = System::currentTimeMillis,
+    prowlarrFactory: (DiscoveryGate) -> ProwlarrClient = { ProwlarrClient(it) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -303,6 +304,17 @@ internal fun DiscoverScreen(
                     subscriptions = withContext(Dispatchers.IO) { s.list() }
                 }
             })
+        }
+        item {
+            ProwlarrConnectSection(enabled = enabled && gate != null,
+                check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
+                import = { base, key, picked ->
+                    val s = store ?: return@ProwlarrConnectSection "The indexers could not be added."
+                    val root = ProwlarrClient.normalBase(base) ?: return@ProwlarrConnectSection ProwlarrClient.NOT_HTTPS
+                    val outcome = ProwlarrImport.add(s, root, key.trim(), picked, clock())
+                    scope.launch { subscriptions = withContext(Dispatchers.IO) { s.list() } }
+                    ProwlarrImport.describe(outcome)
+                })
         }
         if (!enabled) return@LazyColumn
         val currentWatch = watch

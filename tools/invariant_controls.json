@@ -2072,6 +2072,46 @@
       "tests": [
         "*DownloadSignInsTest"
       ]
+    },
+    {
+      "id": "prowlarr-ignores-discovery-switch-midway",
+      "invariant": "Turning Discovery off stops Prowlarr requests not yet sent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "prowlarr-imports-unsupported-indexer",
+      "invariant": "Only enabled torrent indexers from Prowlarr can be added",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        chosen.filter { it.unsupported == null }.forEach { ix ->\n",
+      "new": "        chosen.forEach { ix ->\n",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "prowlarr-trusts-non-prowlarr",
+      "invariant": "An address that does not answer as Prowlarr is never asked for indexers",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (identity.optString(\"appName\") != \"Prowlarr\") return ProwlarrCheck.Refused(NOT_PROWLARR)\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "service-http-reaches-private-address",
+      "invariant": "The service transport refuses private and loopback addresses before any request",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) throw IOException(ProwlarrClient.LOCAL_NETWORK)\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
     }
   ]
 }
