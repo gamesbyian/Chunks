@@ -63,6 +63,8 @@ class RemoteDetailsPeersTest {
         waitText("Studio no longer bans 203.0.113.9.")
         assertEquals(setOf("198.51.100.4"), client.bans)
         client.applyBan = false; client.loseReply = true
+        // The unban is followed by a fresh read of peers and bans; the ban action returns only with that read.
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.ban").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$tag.ban").performClick()
         rule.onNodeWithTag("$tag.confirm").performClick()
         waitText("it is not known whether the change was made")
