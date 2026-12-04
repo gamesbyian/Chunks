@@ -71,6 +71,9 @@ internal interface LocalDetailsPort {
         LocalRarDownloadsExtraction.Outcome.Refused
     fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean): LocalPayloadAccess.Prepared? = null
+    /** F09.02: a preview of one wanted, unfinished file of a running transfer; null when not possible. */
+    fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile):
+        LocalPreviewAccess.Prepared? = null
     fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit): LocalFileInspection.Outcome =
         LocalFileInspection.Outcome.Refused("Independent inspection is unavailable for this client.")
@@ -113,6 +116,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =
         LocalPayloadAccess.prepare(context, engine, review, file, cancelled)
+    override fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile) =
+        LocalPreviewAccess.prepare(context, engine, infoHash, file)
     override fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome {
         if (!LocalRarAndroidWorker.packaged(context)) return LocalRarDownloadsExtraction.Outcome.Refused
@@ -271,6 +276,7 @@ private fun LocalDetailsFiles(
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         LocalArchiveInventoryPanel(infoHash, engine)
         LocalPayloadAccessPanel(infoHash, engine)
+        LocalPreviewPanel(infoHash, engine)
         LocalFileInspectionPanel(infoHash, engine)
     }
     // Same read-only file tools as the device screen's Files section.

@@ -2651,6 +2651,128 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (piece !in 0 until pieces) null else handle.havePiece(piece)
     } catch (_: Exception) { null }
 
+    /** F09.02 preview demands: per preview id, the pieces it hurried and each piece's priority before. */
+    private class PreviewDemand(val key: String, val handle: TorrentHandle, val token: String) {
+        val priorities = LinkedHashMap<Int, Priority>()
+    }
+    private val previewDemands = LinkedHashMap<Long, PreviewDemand>()
+    private var nextPreviewId = 1L
+
+    /**
+     * F09.02: the exact layout for previewing one wanted file of a running, pure-v1 transfer, or null. A stopped
+     * or paused-for-check transfer, a skipped file, a hybrid or v2 torrent, or an inconsistent layout is refused,
+     * so a preview never starts a download or reaches into a skipped file.
+     */
+    @Synchronized
+    internal fun previewSource(infoHash: String, fileIndex: Int): LocalPreviewSource? = try {
+        synchronized(handles) {
+            val key = normal(infoHash)
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val inventory = readVerifiedFileInventory(key) ?: return null
+            if (inventory.status.stopped) return null
+            val file = inventory.files.singleOrNull { it.index == fileIndex }?.takeIf { it.wanted && it.priority > 0 }
+                ?: return null
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+            val hashes = info.infoHashes()
+            if (identity(info) != key || !hashes.hasV1() || hashes.hasV2()) return null
+            val storage = info.files()
+            val byIndex = inventory.files.associateBy { it.index }
+            // BEP 47 pad files hold no bytes on disk: they become zero-filled virtual spans (negative index).
+            val spans = (0 until storage.numFiles()).map { native ->
+                if (storage.padFileAt(native)) LocalArchivePiecePlan.Span(LocalTransferFile(-1 - native, "",
+                    storage.fileSize(native), storage.fileSize(native), wanted = true), storage.fileOffset(native))
+                else LocalArchivePiecePlan.Span(byIndex[native] ?: return null, storage.fileOffset(native))
+            }
+            if (spans.count { it.file.index >= 0 } != inventory.files.size) return null
+            if (!LocalPreviewSource.valid(info.totalSize(), info.pieceLength(), info.numPieces(), spans)) return null
+            val count = info.numPieces()
+            LocalPreviewSource(inventory.status.nativeReviewToken, file, info.totalSize(), info.pieceLength(), count, spans) { piece ->
+                if (piece !in 0 until count) null else try {
+                    info.hashForPiece(piece).toHex().lowercase(Locale.ROOT).takeIf { it.length == 40 }
+                } catch (_: Exception) { null }
+            }
+        }
+    } catch (_: Exception) { null }
+
+    /** F09.02: a preview id that owns its own piece demand until [releasePreview]. */
+    @Synchronized
+    internal fun openPreview(infoHash: String, token: String): Long? = try {
+        val key = normal(infoHash)
+        val handle = synchronized(handles) { handles[key] }?.takeIf { started && it.isValid } ?: return null
+        val id = nextPreviewId++
+        previewDemands[id] = PreviewDemand(key, handle, token)
+        id
+    } catch (_: Exception) { null }
+
+    /**
+     * F09.02: hurry the missing pieces of [needed] (soonest first) and then [ahead], each by a piece deadline, and
+     * return the pieces of [needed] still missing. Pieces already verified are never touched, and nothing is asked
+     * of a piece libtorrent would not download anyway (priority 0). Null when the preview was released, the
+     * transfer changed or stopped.
+     */
+    @Synchronized
+    internal fun previewDemand(id: Long, needed: List<Int>, ahead: List<Int>): Set<Int>? = try {
+        val demand = previewDemands[id] ?: return null
+        synchronized(handles) {
+            val handle = handles[demand.key]?.takeIf { started && it.isValid && it === demand.handle } ?: return null
+            val status = snapshot(demand.key, handle) ?: return null
+            if (status.stopped || status.nativeReviewToken != demand.token || status.error != null) return null
+            val count = handle.torrentFile()?.numPieces() ?: return null
+            val missing = LinkedHashSet<Int>()
+            (needed + ahead).forEachIndexed { order, piece ->
+                if (piece !in 0 until count) return null
+                if (handle.havePiece(piece)) return@forEachIndexed
+                if (order < needed.size) missing += piece
+                if (piece in demand.priorities) return@forEachIndexed
+                // Another open preview may already have changed this piece: keep the priority read before it.
+                val priority = previewDemands.values.firstNotNullOfOrNull { if (it.key == demand.key) it.priorities[piece] else null }
+                    ?: handle.piecePriority(piece)
+                if (priority == Priority.IGNORE) return@forEachIndexed
+                demand.priorities[piece] = priority
+                handle.setPieceDeadline(piece, PREVIEW_FIRST_DEADLINE_MS + order * PREVIEW_DEADLINE_STEP_MS)
+            }
+            missing
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * F09.02: end one preview's demand. Its own deadlines are reset, and any piece priority that changed while it
+     * ran is put back to the value read before its first deadline. True only when a fresh read of every touched
+     * piece shows its recorded priority again.
+     */
+    @Synchronized
+    internal fun releasePreview(id: Long): Boolean {
+        val demand = previewDemands.remove(id) ?: return true
+        return try {
+            synchronized(handles) {
+                val handle = handles[demand.key]?.takeIf { it.isValid && it === demand.handle } ?: return true
+                val stillHeld = previewDemands.values.filter { it.key == demand.key }.flatMap { it.priorities.keys }.toSet()
+                var restored = true
+                for ((piece, before) in demand.priorities) {
+                    if (piece in stillHeld) continue
+                    handle.resetPieceDeadline(piece)
+                    if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)
+                    if (handle.piecePriority(piece) != before) restored = false
+                }
+                restored
+            }
+        } catch (_: Exception) { false }
+    }
+
+    /** F09.02 read-only diagnostic: libtorrent's current priority for every piece, or null. */
+    @Synchronized
+    internal fun piecePriorityValues(infoHash: String): List<Int>? = try {
+        val handle = synchronized(handles) { handles[normal(infoHash)] }?.takeIf { started && it.isValid } ?: return null
+        handle.piecePriorities().map { it.swig().toInt() }
+    } catch (_: Exception) { null }
+
+    /** F09.02 diagnostic: pieces some open preview is hurrying now. */
+    @Synchronized
+    internal fun previewDemandedPieces(infoHash: String): Set<Int> {
+        val key = normal(infoHash)
+        return previewDemands.values.filter { it.key == key }.flatMap { it.priorities.keys }.toSet()
+    }
+
     /**
      * F04.14 initial Local verified-piece diagnostic. One bounded native
      * QUERY_PIECES snapshot, exact reviewed registration and Place on both
@@ -3078,6 +3200,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val PREVIEW_FIRST_DEADLINE_MS = 1_000
+        const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")
         const val MAX_RESUME_BYTES = 16L * 1024 * 1024
         /** Durable changes only; upload/download counters alone never wear storage. */

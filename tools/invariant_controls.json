@@ -1802,6 +1802,36 @@
       "tests": [
         "*LocalDataBudgetOptionsTest"
       ]
+    },
+    {
+      "id": "preview-serves-unverified-piece",
+      "invariant": "A preview read never serves bytes of a piece whose SHA-1 does not match the metainfo",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (sha1Hex(bytes) != expected) return null\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
+    },
+    {
+      "id": "preview-reaches-skipped-file",
+      "invariant": "A preview is refused for a skipped file, so it never fetches content the person deselected",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "?.takeIf { it.wanted && it.priority > 0 }",
+      "new": "",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "preview-release-keeps-piece-priority",
+      "invariant": "Closing a preview puts back every piece priority its deadlines changed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
     }
   ]
 }
