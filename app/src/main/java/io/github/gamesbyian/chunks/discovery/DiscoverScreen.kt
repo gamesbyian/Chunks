@@ -71,6 +71,8 @@ internal fun DiscoverScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var filterText by rememberSaveable { mutableStateOf("") }
     var hideSeen by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
+    var queryText by rememberSaveable { mutableStateOf("") }
     var seenRevision by remember { mutableStateOf(0) }
     val jobs = remember { mutableStateMapOf<String, Job>() }
 
@@ -130,8 +132,38 @@ internal fun DiscoverScreen(
         }
     }
 
+    fun search(query: String) {
+        val g = gate ?: return
+        val indexers = subscriptions.orEmpty().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
+        DiscoveryResults.clearSearch()
+        DiscoveryResults.searchQuery.value = query.trim()
+        indexers.forEach { sub ->
+            val url = sub.searchUrl(query) ?: return@forEach
+            DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Refreshing
+            jobs[SEARCH + sub.id] = scope.launch {
+                try {
+                    when (val result = withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url) }) {
+                        is FeedFetch.Fetched -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Updated(
+                            result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
+                        is FeedFetch.Refused -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Failed(result.message, null)
+                        FeedFetch.Stopped -> DiscoveryResults.searchStates.remove(sub.id)
+                    }
+                } finally {
+                    if (DiscoveryResults.searchStates[sub.id] == FeedRefreshState.Refreshing) DiscoveryResults.searchStates.remove(sub.id)
+                    jobs.remove(SEARCH + sub.id)
+                }
+            }
+        }
+    }
+
     val subs = subscriptions.orEmpty()
-    val allRows = remember(subs, DiscoveryResults.states.toMap()) { DiscoveryResults.rows(subs, DiscoveryResults.states) }
+    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
+    val activeQuery = DiscoveryResults.searchQuery.value
+    val allRows = remember(subs, activeQuery, sort, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates, sort)
+        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
+    }
     val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
     val seenStore = seen
     val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
@@ -172,10 +204,10 @@ internal fun DiscoverScreen(
                     subscriptions = withContext(Dispatchers.IO) { s.list() }
                     notice = if (removed) null else "The feed could not be removed."
                 }
-            }, onAdd = { label, url, done ->
+            }, onAdd = { label, url, kind, apiKey, done ->
                 val s = store ?: return@FeedsSection
                 scope.launch {
-                    val saved = withContext(Dispatchers.IO) { s.add(label, url) }
+                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey) }
                     notice = when (saved) {
                         is FeedSubscriptionStore.Saved.Persisted -> null
                         is FeedSubscriptionStore.Saved.MemoryOnly ->
@@ -188,9 +220,40 @@ internal fun DiscoverScreen(
             })
         }
         if (!enabled) return@LazyColumn
+        if (indexers.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                OutlinedTextField(value = queryText, onValueChange = { queryText = it.take(FeedSubscription.MAX_QUERY) },
+                    label = { Text("Search ${indexers.size} indexer" + if (indexers.size == 1) "" else "s") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("chunks.discover.query"))
+                Text("Your search words are sent to " + indexers.joinToString(", ") { it.host } + ".",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank(),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
+                    if (activeQuery != null) OutlinedButton(onClick = {
+                        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
+                        DiscoveryResults.clearSearch()
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                }
+                if (activeQuery != null) indexers.forEach { sub ->
+                    Text(sub.label + ": " + searchStatus(DiscoveryResults.searchStates[sub.id]), style = MaterialTheme.typography.bodySmall,
+                        color = if (DiscoveryResults.searchStates[sub.id] is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Results", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DiscoverSort.entries.forEach { option ->
+                        androidx.compose.material3.FilterChip(selected = sort == option, onClick = { sort = option },
+                            label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
                     label = { Text("Filter titles (use -word to exclude)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
@@ -202,6 +265,7 @@ internal fun DiscoverScreen(
                 }
                 val hidden = allRows.size - shownRows.size
                 Text(when {
+                    allRows.isEmpty() && activeQuery != null -> "No results for this search yet."
                     allRows.isEmpty() -> "No results yet. Refresh a feed to see its items."
                     hidden == 0 -> "${allRows.size} items from your feeds"
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
@@ -228,11 +292,13 @@ private fun FeedsSection(
     refreshing: Set<String>,
     onRefresh: (FeedSubscription) -> Unit,
     onRemove: (FeedSubscription) -> Unit,
-    onAdd: (String, String, () -> Unit) -> Unit
+    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit
 ) {
     var label by rememberSaveable { mutableStateOf("") }
-    // The address may contain a private key: kept in memory only, never in saved state.
+    var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
+    // The address and key may be private: kept in memory only, never in saved state.
     var url by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -241,13 +307,17 @@ private fun FeedsSection(
             val state = DiscoveryResults.states[sub.id]
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val indexer = sub.kind == FeedSubscription.Kind.TORZNAB
                     Text(sub.label, fontWeight = FontWeight.Bold)
-                    Text("Contacts ${sub.host}", style = MaterialTheme.typography.bodySmall)
-                    Text(feedStatus(state, enabled), style = MaterialTheme.typography.bodySmall,
+                    Text((if (indexer) "Torznab indexer · " else "RSS/Atom feed · ") + "contacts ${sub.host}",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!indexer) Text(feedStatus(state, enabled), style = MaterialTheme.typography.bodySmall,
                         color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    else Text(if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off.",
+                        style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
+                        if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
                             Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
                         }
@@ -263,16 +333,33 @@ private fun FeedsSection(
                 }
             }
         }
-        Text("Add a feed", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("Add a feed or indexer", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilterChip(selected = kind == FeedSubscription.Kind.FEED,
+                onClick = { kind = FeedSubscription.Kind.FEED }, label = { Text("RSS/Atom feed") },
+                modifier = Modifier.heightIn(min = 48.dp))
+            androidx.compose.material3.FilterChip(selected = kind == FeedSubscription.Kind.TORZNAB,
+                onClick = { kind = FeedSubscription.Kind.TORZNAB }, label = { Text("Torznab indexer") },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.kind_torznab"))
+        }
         OutlinedTextField(value = label, onValueChange = { label = it.take(80) }, label = { Text("Name (optional)") },
             singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = url, onValueChange = { url = it.take(4096) }, label = { Text("Feed address (https://…)") },
+        val indexerForm = kind == FeedSubscription.Kind.TORZNAB
+        OutlinedTextField(value = url, onValueChange = { url = it.take(4096) },
+            label = { Text(if (indexerForm) "Torznab API address (https://…/api)" else "Feed address (https://…)") },
             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_url"))
+        if (indexerForm) OutlinedTextField(value = apiKey, onValueChange = { apiKey = it.take(200) },
+            label = { Text("API key") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))
         val check = remember(url) { TorrentLinkCheck.inspect(url) }
         when (check) {
             is TorrentLinkCheck.Fetchable -> Text(
-                "Chunks will contact ${check.uri.host} only when you tap Refresh while Discovery is on. " +
-                    "The address, including any key in it, is stored encrypted on this device and never shown in full.",
+                "Chunks will contact ${check.uri.host} only when you tap " + (if (indexerForm) "Search" else "Refresh") +
+                    " while Discovery is on. The address" + (if (indexerForm) " and API key are" else ", including any key in it, is") +
+                    " stored encrypted on this device, used only for this source and never shown in full.",
                 style = MaterialTheme.typography.bodySmall)
             is TorrentLinkCheck.Problem -> Text(
                 if (check.message == TorrentLinkCheck.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS else DiscoveryFeedFetcher.NOT_HTTPS,
@@ -280,9 +367,21 @@ private fun FeedsSection(
             TorrentLinkCheck.NotALink -> if (url.isNotBlank()) Text(DiscoveryFeedFetcher.NOT_HTTPS,
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = { onAdd(label, url) { label = ""; url = "" } }, enabled = check is TorrentLinkCheck.Fetchable,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.discover.save_feed")) { Text("Save feed") }
+        Button(onClick = { onAdd(label, url, kind, apiKey.takeIf { indexerForm }) { label = ""; url = ""; apiKey = "" } },
+            enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.discover.save_feed")) {
+            Text(if (indexerForm) "Save indexer" else "Save feed")
+        }
     }
+}
+
+private const val SEARCH = "search:"
+
+private fun searchStatus(state: FeedRefreshState?): String = when (state) {
+    null -> "not searched"
+    FeedRefreshState.Refreshing -> "searching…"
+    is FeedRefreshState.Updated -> "${state.entries.size} results" + if (state.truncated) " (first ${FeedParser.MAX_ENTRIES} only)" else ""
+    is FeedRefreshState.Failed -> state.message
 }
 
 private fun feedStatus(state: FeedRefreshState?, enabled: Boolean): String = when (state) {
@@ -304,6 +403,7 @@ private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSo
                 e.sizeBytes?.let(::sizeText),
                 e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
                 e.category,
+                e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
                 if (seen) "Reviewed before" else "New")
             Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }

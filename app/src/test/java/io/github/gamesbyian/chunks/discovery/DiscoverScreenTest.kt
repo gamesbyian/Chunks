@@ -115,7 +115,7 @@ class DiscoverScreenTest {
         rule.waitForIdle()
         assertEquals("only the Add review is opened, with the exact magnet",
             listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash&dn=distro")), reviewed)
-        assertTrue(DiscoverySeenStore(context).isSeen("btih:$hash"))
+        rule.waitUntil(5_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
 
         // Filter explains what it hides.
         list.performScrollToNode(hasTestTag("chunks.discover.filter"))
@@ -129,6 +129,76 @@ class DiscoverScreenTest {
         rule.waitForIdle()
         rule.onAllNodesWithTag("chunks.discover.result").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
         assertEquals(1, requests.size)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class DiscoverSearchTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+    private class Keys : SealingKeys {
+        private val k = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun encryptionKey(): SecretKey = k
+        override fun decryptionKey(): SecretKey = k
+        override fun erase() {}
+    }
+
+    @Before fun reset() {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1").forEach {
+            context.getSharedPreferences(it, 0).edit().clear().commit()
+        }
+        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        val store = FeedSubscriptionStore(context, Keys())
+        store.add("Good", "https://good.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "GOODKEY")
+        store.add("Expired", "https://expired.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "OLDKEY")
+        store.add("A feed", "https://feed.example/rss")
+    }
+
+    @Test fun searchQueriesOnlyIndexersAttributesResultsAndNamesAuthFailures() {
+        val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            val body = if (uri.host == "good.example") """<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+                <item><title>Distro 1.0</title><guid>1</guid><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:$hash"/>
+                <torznab:attr name="seeders" value="12"/></item></channel></rss>"""
+                else """<error code="100" description="bad key"/>"""
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(body.toByteArray())
+                override fun close() {}
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val reviewed = mutableListOf<ExternalAddSource>()
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) })
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||
+            run { list.performScrollToNode(hasTestTag("chunks.discover.query")); true } }
+        list.performScrollToNode(hasTestTag("chunks.discover.query"))
+        rule.onNodeWithTag("chunks.discover.query").performTextInput("distro 1.0")
+        rule.onNodeWithTag("chunks.discover.search").performClick()
+        rule.waitUntil(5_000) { DiscoveryResults.searchStates.size == 2 &&
+            DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
+        assertEquals("one request per indexer, none to the feed", setOf("good.example", "expired.example"),
+            requests.map { it.host }.toSet())
+        assertEquals(2, requests.size)
+        assertTrue(requests.single { it.host == "good.example" }.rawQuery.contains("q=distro%201.0"))
+        rule.onNodeWithText("Expired: " + FeedParser.INDEXER_AUTH).assertExists()
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onNodeWithText("12 seeders (reported by indexer)", substring = true).assertExists()
+        rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash")), reviewed)
+        assertEquals("reviewing makes no further request", 2, requests.size)
     }
 }
 

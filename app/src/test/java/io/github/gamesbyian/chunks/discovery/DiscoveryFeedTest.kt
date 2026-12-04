@@ -103,6 +103,46 @@ class DiscoveryFeedTest {
         assertNull(FeedParser.parseSize("large"))
     }
 
+    private val torznab = """<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Prowlarr</title>
+          <item><title>Distro 1.0 x64</title><guid>p-1</guid>
+            <link>https://prowlarr.example/1/download?apikey=KEY&amp;link=abc</link>
+            <enclosure url="https://prowlarr.example/1/download?apikey=KEY&amp;link=abc" length="2000" type="application/x-bittorrent"/>
+            <torznab:attr name="seeders" value="42"/><torznab:attr name="peers" value="50"/>
+            <torznab:attr name="infohash" value="$hashA"/><torznab:attr name="size" value="3000"/></item>
+          <item><title>Distro 1.0 mirror</title><guid>p-2</guid>
+            <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:$hashB&amp;dn=m"/>
+            <torznab:attr name="seeders" value="7"/></item>
+        </channel></rss>"""
+
+    @Test fun torznabAttributesGiveSwarmCountsHashesAndMagnets() {
+        val entries = (FeedParser.parse(torznab.toByteArray()) as FeedParse.Parsed).entries
+        val a = entries[0]
+        assertEquals("btih:$hashA", a.key); assertEquals(42, a.seeders); assertEquals(50, a.peers)
+        assertEquals(3000L, a.sizeBytes); assertEquals("https://prowlarr.example/1/download?apikey=KEY&link=abc", a.torrentLink)
+        val b = entries[1]
+        assertEquals("magnet:?xt=urn:btih:$hashB&dn=m", b.magnet); assertEquals("btih:$hashB", b.key); assertEquals(7, b.seeders)
+        // Indexer error documents: the untrusted description is never shown, the code picks the message.
+        assertEquals(FeedParse.Refused(FeedParser.INDEXER_AUTH),
+            FeedParser.parse("""<error code="100" description="Incorrect user credentials &lt;script&gt;"/>""".toByteArray()))
+        assertEquals(FeedParse.Refused(FeedParser.INDEXER_ERROR), FeedParser.parse("""<error code="900" description="x"/>""".toByteArray()))
+        val rows = DiscoveryResults.rows(listOf(FeedSubscription("i", "Prowlarr", "https://p.example/api", 0)),
+            mapOf("i" to FeedRefreshState.Updated(null, entries, 0, false)), DiscoverSort.SEEDERS)
+        assertEquals(listOf(42, 7), rows.map { it.entry.seeders })
+    }
+
+    @Test fun torznabSearchAddressEncodesTheQueryAndKeepsTheKeyScoped() {
+        val feed = FeedSubscription("f", "Feed", "https://a.example/rss", 0)
+        assertNull("a feed is never searched", feed.searchUrl("x"))
+        val indexer = FeedSubscription("i", "Idx", "https://p.example/1/api", 0, FeedSubscription.Kind.TORZNAB, "k/+ey")
+        assertEquals("https://p.example/1/api?t=search&q=distro%201.0%20%26%20more&apikey=k%2F%2Bey", indexer.searchUrl(" distro 1.0 & more "))
+        assertEquals("https://p.example/api?x=1&t=search&q=a&apikey=k",
+            indexer.copy(url = "https://p.example/api?x=1", apiKey = "k").searchUrl("a"))
+        assertNull(indexer.searchUrl("   ")); assertNull(indexer.searchUrl("q".repeat(FeedSubscription.MAX_QUERY + 1)))
+        assertFalse(indexer.toString().contains("k/+ey"))
+        assertFalse(FeedSubscription.validApiKey("has space")); assertTrue(FeedSubscription.validApiKey("abc123"))
+    }
+
     // ---- gated fetch ----
 
     private val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
@@ -200,6 +240,22 @@ class DiscoveryFeedTest {
         // A lost key reads as nothing, never as a guess.
         store.add("ISOs", "https://feeds.example/rss")
         keys.erase(); assertTrue(FeedSubscriptionStore(context, keys).list().isEmpty())
+    }
+
+    @Test fun indexerKeysAreSealedAndRequired() {
+        val keys = TestKeys()
+        val store = FeedSubscriptionStore(context, keys)
+        assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.API_KEY),
+            store.add("P", "https://p.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = " "))
+        val saved = store.add("P", "https://p.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "SECRETKEY")
+            as FeedSubscriptionStore.Saved.Persisted
+        val raw = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0).all.values.joinToString()
+        assertFalse(raw.contains("SECRETKEY"))
+        val back = FeedSubscriptionStore(context, keys).list().single()
+        assertEquals(saved.subscription, back); assertEquals(FeedSubscription.Kind.TORZNAB, back.kind); assertEquals("SECRETKEY", back.apiKey)
+        // A feed never carries an API key, even if one is passed.
+        val feed = store.add("F", "https://f.example/rss", apiKey = "ignored") as FeedSubscriptionStore.Saved.Persisted
+        assertNull(feed.subscription.apiKey)
     }
 
     @Test fun unavailableKeystoreKeepsTheFeedOnlyInMemory() {

@@ -32,7 +32,10 @@ data class FeedEntry(
     val publishedAtMillis: Long?,
     val category: String?,
     /** The item offered only an http:// torrent link, which Chunks will not fetch. */
-    val insecureLinkOnly: Boolean = false
+    val insecureLinkOnly: Boolean = false,
+    /** Indexer-reported (Torznab) swarm counts at search time; not a live observation. */
+    val seeders: Int? = null,
+    val peers: Int? = null
 ) {
     val addable: Boolean get() = magnet != null || torrentLink != null
     override fun toString(): String = "FeedEntry(key=${key.take(48)}, title=${title.take(40)}, private links)"
@@ -58,8 +61,11 @@ object FeedParser {
     const val DOCTYPE = "This feed declares a document type, which Chunks does not process for safety."
     const val TOO_LARGE = "This feed is larger than 2 MiB. Chunks did not read it."
     const val MALFORMED = "This feed could not be read: its XML is malformed."
+    const val INDEXER_AUTH = "The indexer refused its API key. Check the key in the indexer's settings, then save it again here."
+    const val INDEXER_ERROR = "The indexer reported an error and returned no results."
 
     private const val NS_TORRENT = "http://xmlns.ezrss.it/0.1/"
+    private val NS_INDEXER = setOf("http://torznab.com/schemas/2015/feed", "http://www.newznab.com/DTD/2010/feeds/attributes/")
 
     fun parse(bytes: ByteArray): FeedParse {
         if (bytes.size > MAX_BYTES) return FeedParse.Refused(TOO_LARGE)
@@ -86,6 +92,8 @@ object FeedParser {
         var size: Long? = null
         var published: Long? = null
         var category: String? = null
+        var seeders: Int? = null
+        var peers: Int? = null
     }
 
     private fun read(p: XmlPullParser): FeedParse {
@@ -101,6 +109,10 @@ object FeedParser {
                 val ns = p.namespace.orEmpty()
                 if (root == null) {
                     root = name
+                    // Torznab/Newznab report failures as a root <error code=".." description=".."/>.
+                    // The description is untrusted text and is not shown; the code selects a message.
+                    if (name == "error") return FeedParse.Refused(
+                        if (p.getAttributeValue(null, "code")?.toIntOrNull() in 100..102) INDEXER_AUTH else INDEXER_ERROR)
                     if (name != "rss" && name != "feed" && name != "rdf") return FeedParse.Refused(NOT_A_FEED)
                 }
                 val inEntry = draft != null
@@ -151,6 +163,16 @@ object FeedParser {
                 clean(p.getAttributeValue(null, "term") ?: text(p), 80).takeIf { it.isNotBlank() }
         }
         if (ns == NS_TORRENT && name == "filename" && d.title == null) d.title = clean(text(p), MAX_TITLE)
+        if (name == "attr" && ns in NS_INDEXER) {
+            val value = p.getAttributeValue(null, "value")?.trim().orEmpty()
+            when (p.getAttributeValue(null, "name")?.lowercase(Locale.ROOT)) {
+                "seeders" -> d.seeders = value.toIntOrNull()?.takeIf { it >= 0 }
+                "peers" -> d.peers = value.toIntOrNull()?.takeIf { it >= 0 }
+                "infohash" -> if (d.infoHash == null) d.infoHash = value
+                "magneturl" -> if (d.magnetUri == null) d.magnetUri = value
+                "size" -> value.toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
+            }
+        }
     }
 
     /** Text of the current element; nested markup is skipped, never interpreted. */
@@ -193,7 +215,7 @@ object FeedParser {
             ?: (link ?: d.links.firstOrNull()?.first)?.let { "link:" + it.take(512) }
             ?: ("title:" + title)
         return FeedEntry(key, title, magnet, link, hash, d.size, d.published, d.category,
-            insecureLinkOnly = magnet == null && link == null && insecure)
+            insecureLinkOnly = magnet == null && link == null && insecure, seeders = d.seeders, peers = d.peers)
     }
 
     private fun clean(value: String, max: Int): String =

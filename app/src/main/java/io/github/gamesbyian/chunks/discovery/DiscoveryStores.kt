@@ -11,11 +11,33 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
-/** One user-added RSS/Atom feed. [url] may hold a private passkey and is never displayed or logged whole. */
-data class FeedSubscription(val id: String, val label: String, val url: String, val addedAtMillis: Long) {
+/**
+ * One user-added source: an RSS/Atom feed, or a Torznab-compatible indexer (Prowlarr, Jackett
+ * and similar) searched on request. [url] may hold a private passkey and [apiKey] is a
+ * credential scoped to this source alone (F06.08); neither is displayed or logged whole.
+ */
+data class FeedSubscription(
+    val id: String, val label: String, val url: String, val addedAtMillis: Long,
+    val kind: Kind = Kind.FEED, val apiKey: String? = null
+) {
+    enum class Kind { FEED, TORZNAB }
     /** Host only: what the person sees as the outgoing endpoint (F06.08). */
     val host: String get() = runCatching { java.net.URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
-    override fun toString(): String = "FeedSubscription(id=$id, host=$host, private url)"
+    override fun toString(): String = "FeedSubscription(id=$id, kind=$kind, host=$host, private url)"
+
+    /** Torznab `t=search` request for [query]; null for a feed or an empty or overlong query. */
+    fun searchUrl(query: String): String? {
+        if (kind != Kind.TORZNAB) return null
+        val q = query.filterNot { it.isISOControl() }.trim().takeIf { it.isNotEmpty() && it.length <= MAX_QUERY } ?: return null
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        val separator = if ('?' in url) "&" else "?"
+        return url + separator + "t=search&q=" + enc(q) + (apiKey?.let { "&apikey=" + enc(it) } ?: "")
+    }
+
+    companion object {
+        const val MAX_QUERY = 200
+        fun validApiKey(key: String) = key.length in 1..200 && key.all { it in '!'..'~' }
+    }
 }
 
 /**
@@ -39,7 +61,9 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
             val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
             (0 until minOf(json.length(), MAX)).map { i ->
                 val o = json.getJSONObject(i)
-                FeedSubscription(o.getString("id"), o.getString("label"), o.getString("url"), o.optLong("added", 0))
+                FeedSubscription(o.getString("id"), o.getString("label"), o.getString("url"), o.optLong("added", 0),
+                    if (o.optString("kind") == "torznab") FeedSubscription.Kind.TORZNAB else FeedSubscription.Kind.FEED,
+                    o.optString("key").takeIf { it.isNotEmpty() })
             }
         }.getOrDefault(emptyList())
     }
@@ -50,7 +74,13 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         data class Refused(val message: String) : Saved()
     }
 
-    @Synchronized fun add(label: String, url: String, now: Long = System.currentTimeMillis()): Saved {
+    @Synchronized fun add(
+        label: String, url: String, now: Long = System.currentTimeMillis(),
+        kind: FeedSubscription.Kind = FeedSubscription.Kind.FEED, apiKey: String? = null
+    ): Saved {
+        val key = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (kind == FeedSubscription.Kind.TORZNAB && (key == null || !FeedSubscription.validApiKey(key)))
+            return Saved.Refused(API_KEY)
         val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(url)
         if (check !is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable) return Saved.Refused(when (check) {
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Problem ->
@@ -63,7 +93,8 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         if (current.any { it.url == exact }) return Saved.Refused(DUPLICATE)
         if (current.size >= MAX) return Saved.Refused(FULL)
         val name = label.filterNot { it.isISOControl() }.trim().take(80).ifEmpty { check.uri.host.orEmpty() }
-        val created = FeedSubscription(UUID.randomUUID().toString(), name, exact, now)
+        val created = FeedSubscription(UUID.randomUUID().toString(), name, exact, now, kind,
+            key.takeIf { kind == FeedSubscription.Kind.TORZNAB })
         return if (persist(current + created)) Saved.Persisted(created) else Saved.MemoryOnly(created)
     }
 
@@ -76,7 +107,11 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
     private fun persist(all: List<FeedSubscription>): Boolean {
         if (volatileOnly != null) { volatileOnly = all; return false }
         val json = JSONArray()
-        all.forEach { json.put(JSONObject().put("id", it.id).put("label", it.label).put("url", it.url).put("added", it.addedAtMillis)) }
+        all.forEach {
+            json.put(JSONObject().put("id", it.id).put("label", it.label).put("url", it.url).put("added", it.addedAtMillis)
+                .put("kind", if (it.kind == FeedSubscription.Kind.TORZNAB) "torznab" else "feed")
+                .apply { it.apiKey?.let { key -> put("key", key) } })
+        }
         return runCatching {
             val sealed = SealedBlob.seal(keys.encryptionKey(), json.toString().toByteArray(Charsets.UTF_8))
             check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
@@ -96,6 +131,7 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         const val K_RECORD = "sealed_subscriptions"
         const val MAX = 50
         const val DUPLICATE = "This feed is already saved."
+        const val API_KEY = "Enter the indexer's API key (letters, digits and symbols, no spaces)."
         const val FULL = "Chunks keeps up to 50 feeds. Remove one to add another."
     }
 }

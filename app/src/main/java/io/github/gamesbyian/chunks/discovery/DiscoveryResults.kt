@@ -37,17 +37,26 @@ data class DiscoveryFilter(val include: List<String>, val exclude: List<String>)
     }
 }
 
-object DiscoveryResults {
-    /** Subscription id → last state. Process memory only; turning Discovery off clears it. */
-    val states = mutableStateMapOf<String, FeedRefreshState>()
+enum class DiscoverSort(val label: String) { NEWEST("Newest"), SEEDERS("Most seeders") }
 
-    fun clear() = states.clear()
+object DiscoveryResults {
+    /** Subscription id → last feed refresh. Process memory only; turning Discovery off clears it. */
+    val states = mutableStateMapOf<String, FeedRefreshState>()
+    /** Indexer id → result of the current search ([searchQuery]); cleared with the search. */
+    val searchStates = mutableStateMapOf<String, FeedRefreshState>()
+    val searchQuery = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    fun clear() { states.clear(); clearSearch() }
+    fun clearSearch() { searchStates.clear(); searchQuery.value = null }
 
     /**
      * Merge feeds in subscription order; an item seen in several feeds appears once, newest
      * first, listing every feed that carried it. A failed refresh keeps its older list.
      */
-    fun rows(subscriptions: List<FeedSubscription>, states: Map<String, FeedRefreshState>): List<DiscoverRow> {
+    fun rows(
+        subscriptions: List<FeedSubscription>, states: Map<String, FeedRefreshState>,
+        sort: DiscoverSort = DiscoverSort.NEWEST
+    ): List<DiscoverRow> {
         val byKey = LinkedHashMap<String, Pair<FeedEntry, MutableList<String>>>()
         subscriptions.forEach { sub ->
             val updated = when (val s = states[sub.id]) {
@@ -61,12 +70,20 @@ object DiscoveryResults {
                 else {
                     if (sub.label !in existing.second) existing.second += sub.label
                     // Prefer the copy that can actually be added (magnet over link over neither).
-                    if (rank(entry) > rank(existing.first)) byKey[entry.key] = entry to existing.second
+                    // Different indexers report different swarm counts; show the highest reported.
+                    val best = if (rank(entry) > rank(existing.first)) entry else existing.first
+                    val seeders = listOfNotNull(entry.seeders, existing.first.seeders).maxOrNull()
+                    val peers = listOfNotNull(entry.peers, existing.first.peers).maxOrNull()
+                    byKey[entry.key] = best.copy(seeders = seeders, peers = peers) to existing.second
                 }
             }
         }
-        return byKey.values.map { DiscoverRow(it.first, it.second.toList()) }
-            .sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
+        val rows = byKey.values.map { DiscoverRow(it.first, it.second.toList()) }
+        return when (sort) {
+            DiscoverSort.NEWEST -> rows.sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
+            DiscoverSort.SEEDERS -> rows.sortedWith(compareByDescending<DiscoverRow> { it.entry.seeders ?: -1 }
+                .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })
+        }
     }
 
     private fun rank(e: FeedEntry) = when { e.magnet != null -> 2; e.torrentLink != null -> 1; else -> 0 }
