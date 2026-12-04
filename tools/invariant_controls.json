@@ -1862,6 +1862,26 @@
       "tests": [
         "*LocalPeerBlocklistEngineTest"
       ]
+    },
+    {
+      "id": "peer-override-lifts-exact-block",
+      "invariant": "An allow override lifts only the chosen blocklist for one address; an exact block always wins over it in the engine's filter",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        allowed.values.forEach { filter.add_rule(it, it, 0) }\n        parsed.values.forEach { filter.add_rule(it, it, 1) }\n",
+      "new": "        parsed.values.forEach { filter.add_rule(it, it, 1) }\n        allowed.values.forEach { filter.add_rule(it, it, 0) }\n",
+      "tests": [
+        "*LocalPeerBlocklistEngineTest"
+      ]
+    },
+    {
+      "id": "peer-override-accepted-for-exact-block",
+      "invariant": "An allow override is refused for an address the person blocked exactly",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerOverrides.kt",
+      "old": "        if (exact in blocks.active(now)) return LocalPeerBlocks.Result.Refused(\n",
+      "new": "        if (false) return LocalPeerBlocks.Result.Refused(\n",
+      "tests": [
+        "*LocalPeerOverridesTest"
+      ]
     }
   ]
 }

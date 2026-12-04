@@ -27,6 +27,21 @@ internal class LocalPeerBlocklist private constructor(
     /** Whether any IPv4 range overlaps private, loopback or link-local space (a list may block your own network). */
     val coversPrivate: Boolean get() = PRIVATE.any { (s, e) -> (0 until v4.size / 2).any { v4[2 * it] <= e && v4[2 * it + 1] >= s } }
 
+    /** Whether one literal IPv4 or IPv6 address falls inside a range of this list. */
+    fun covers(text: String): Boolean {
+        val n = parseV4(text)
+        if (n == null) {
+            val a = parseV6(text) ?: return false
+            return v6.any { (s, e) -> compare(s, a) <= 0 && compare(a, e) <= 0 }
+        }
+        var lo = 0; var hi = v4.size / 2 - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            when { n < v4[2 * mid] -> hi = mid - 1; n > v4[2 * mid + 1] -> lo = mid + 1; else -> return true }
+        }
+        return false
+    }
+
     fun write(out: OutputStream) {
         val data = DataOutputStream(out)
         data.writeInt(MAGIC); data.writeInt(v4.size / 2); data.writeInt(v6.size)
@@ -68,7 +83,7 @@ internal class LocalPeerBlocklist private constructor(
             return value
         }
 
-        private fun parseV6(text: String): ByteArray? {
+        fun parseV6(text: String): ByteArray? {
             val t = text.trim()
             if (':' !in t || t.length > 45 || !t.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) return null
             val a = try { InetAddress.getByName(t) } catch (_: Exception) { return null }

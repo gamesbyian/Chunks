@@ -2995,7 +2995,11 @@ internal fun LocalEngineScreen(
             }
         }
         // F04.12: an opt-in blocklist from a file the person chooses.
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester)) { LocalPeerBlocklistOptions() }
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LocalPeerBlocklistOptions()
+            LocalPeerFilterOverrides()
+        }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits() }

@@ -894,7 +894,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setBlockedPeerAddresses(addresses: Set<String>): Boolean {
         val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
-        return applyPeerFilter(canonical, appliedBlocklist)
+        return applyPeerFilter(canonical, appliedBlocklist, appliedPeerAllows)
+    }
+
+    /** F13.09: exact addresses the person allows even though the chosen blocklist covers them, as read back. */
+    @Volatile private var appliedPeerAllows: Set<String> = emptySet()
+
+    fun allowedPeerAddresses(): Set<String> = appliedPeerAllows
+
+    /**
+     * F13.09: replace the exact allow overrides. An override lifts the chosen blocklist for one literal address and
+     * never an exact block, which always wins. Read back like the blocks.
+     */
+    @Synchronized
+    fun setAllowedPeerAddresses(addresses: Set<String>): Boolean {
+        val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
+        return applyPeerFilter(appliedPeerBlocks, appliedBlocklist, canonical)
+    }
+
+    /**
+     * F13.09 read-only: whether the session's live IP filter refuses one literal address now (true), allows it
+     * (false), or null when the engine is not running or the text is not an exact address.
+     */
+    @Synchronized
+    fun peerFilterBlocks(address: String): Boolean? {
+        if (!started) return null
+        val exact = LocalPeerAddress.canonical(address) ?: return null
+        val swig = session.swig() ?: return null
+        val error = error_code()
+        val parsed = org.libtorrent4j.swig.address.from_string(exact, error).takeIf { error.value() == 0 } ?: return null
+        return swig.get_ip_filter().access(parsed) == 1L
     }
 
     /**
@@ -903,9 +932,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * were removed.
      */
     @Synchronized
-    internal fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list)
+    internal fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list, appliedPeerAllows)
 
-    private fun applyPeerFilter(canonical: Set<String>, list: LocalPeerBlocklist?): Boolean {
+    private fun applyPeerFilter(canonical: Set<String>, list: LocalPeerBlocklist?, allows: Set<String>): Boolean {
         if (!started) return false
         val swig = session.swig() ?: return false
         val filter = ip_filter()
@@ -921,41 +950,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 parse(LocalPeerBlocklist.v4Text(v4[2 * i + 1])) ?: return false, 1)
         }
         list?.v6?.forEach { (s, e) -> filter.add_rule(parse(v6Text(s)) ?: return false, parse(v6Text(e)) ?: return false, 1) }
+        val allowed = allows.associateWith { parse(it) ?: return false }
+        // A later rule replaces the interval it covers: overrides lift the list, then exact blocks win over both.
+        allowed.values.forEach { filter.add_rule(it, it, 0) }
         parsed.values.forEach { filter.add_rule(it, it, 1) }
         // Every registered job consults the filter, whichever path or earlier version added it.
         handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
         swig.set_ip_filter(filter)
         val readback = swig.get_ip_filter()
         fun blocked(text: String) = parse(text)?.let { readback.access(it) == 1L }
-        fun covered(text: String): Boolean {
-            if (text in canonical) return true
-            val n = LocalPeerBlocklist.parseV4(text) ?: return list?.v6?.any { (s, e) ->
-                val a = java.net.InetAddress.getByName(text).address
-                LocalPeerBlocklist.compare(s, a) <= 0 && LocalPeerBlocklist.compare(a, e) <= 0 } == true
-            var lo = 0; var hi = v4.size / 2 - 1
-            while (lo <= hi) {
-                val mid = (lo + hi) ushr 1
-                when { n < v4[2 * mid] -> hi = mid - 1; n > v4[2 * mid + 1] -> lo = mid + 1; else -> return true }
-            }
-            return false
-        }
+        fun listed(text: String) = list?.covers(text) == true
         val samples = ArrayList<String>()
         val ranges = v4.size / 2
         val step = maxOf(1, ranges / READBACK_SAMPLES)
         for (i in 0 until ranges step step) { samples += LocalPeerBlocklist.v4Text(v4[2 * i]); samples += LocalPeerBlocklist.v4Text(v4[2 * i + 1]) }
         if (ranges > 0) samples += LocalPeerBlocklist.v4Text(v4[v4.size - 1])
         list?.v6?.take(READBACK_SAMPLES)?.forEach { (s, e) -> samples += v6Text(s); samples += v6Text(e) }
-        val nowBlocked = parsed.keys.all { blocked(it) == true } && samples.all { blocked(it) == true }
+        /** What the new filter must say for one address: exact blocks win, then overrides, then the list. */
+        fun expected(text: String): Boolean {
+            val exact = LocalPeerAddress.canonical(text) ?: text
+            return exact in canonical || (exact !in allows && listed(text))
+        }
+        val nowBlocked = parsed.keys.all { blocked(it) == true } && samples.all { blocked(it) == expected(it) } &&
+            allows.all { blocked(it) == expected(it) }
         val previous = ArrayList<String>(appliedPeerBlocks - canonical)
+        previous += appliedPeerAllows - allows
         appliedBlocklist?.takeIf { it !== list }?.let { old ->
             val oldRanges = old.v4.size / 2
             val oldStep = maxOf(1, oldRanges / READBACK_SAMPLES)
             for (i in 0 until oldRanges step oldStep) previous += LocalPeerBlocklist.v4Text(old.v4[2 * i])
             old.v6.take(READBACK_SAMPLES).forEach { (s, _) -> previous += v6Text(s) }
         }
-        val released = previous.all { text -> blocked(text) == covered(text) }
+        val released = previous.all { text -> blocked(text) == expected(text) }
         val verified = nowBlocked && released
-        if (verified) { appliedPeerBlocks = canonical; appliedBlocklist = list }
+        if (verified) { appliedPeerBlocks = canonical; appliedBlocklist = list; appliedPeerAllows = allows }
         return verified
     }
 
