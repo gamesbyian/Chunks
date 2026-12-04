@@ -315,7 +315,6 @@ internal fun optionsDestinationMatches(section: Section, rawQuery: String): Bool
         Section.ARCHIVES -> "zip archives compressed inspect"
         Section.CREATE -> "create torrent publish share new"
         Section.MEDIA -> "artwork art poster cover image media metadata identify match provider tmdb lookup"
-        Section.DISCOVER -> "discover discovery rss atom feed feeds subscription subscriptions search indexer"
         else -> ""
     }
     val haystack = (section.label + " " + aliases).lowercase(java.util.Locale.ROOT)
@@ -2613,7 +2612,10 @@ internal fun ChunksApp(
             val optionsDestinations = Section.entries.filter {
                 it != Section.NAMES && it != Section.SNAPSHOT &&
                     it != Section.SEEDING && it != Section.SNAPSHOT_INSPECT &&
-                    it != Section.COMBINED
+                    it != Section.COMBINED &&
+                    // Discover is reached from Options → Downloads & storage and Options search,
+                    // not as another top-level destination chip.
+                    it != Section.DISCOVER
             }
             val visibleDestinations = if (section == Section.TRANSFERS && optionsOpen)
                 optionsDestinations.filter { optionsDestinationMatches(it, optionsSearch) }
@@ -2687,7 +2689,7 @@ internal fun ChunksApp(
                             onClick = {
                                 optionsSearch = ""
                                 if (tab == Section.LOCAL) localFromCombined = false
-                                if (tab == Section.MEDIA || tab == Section.DISCOVER) openTool(tab, Section.TRANSFERS) else
+                                if (tab == Section.MEDIA) openTool(Section.MEDIA, Section.TRANSFERS) else
                                 section = tab
                             },
                             label = { Text(tab.label) },
