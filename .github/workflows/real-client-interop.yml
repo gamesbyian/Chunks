@@ -27,6 +27,10 @@ on:
       - "tools/interop/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePathMappingInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/TestTreeProvider.kt"
       - "!tools/interop/disposable_snapshot_folder_listing.py"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/LocalClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/SharedAddFileChoicesInteropTest.kt"
@@ -62,6 +66,10 @@ on:
       - "tools/interop/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePathMappingInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/TestTreeProvider.kt"
       - "!tools/interop/disposable_snapshot_folder_listing.py"
   workflow_dispatch:
 
@@ -138,7 +146,8 @@ jobs:
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
-            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest
+            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest \
+            --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
           status=$?
           set -e
           python3 - "$status" <<'PY'
@@ -249,6 +258,17 @@ jobs:
           ran = root is not None and int(root.get("tests", 0)) == 1 and int(root.get("skipped", 0)) == 0 \
               and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
           print("CHUNKS_PROWLARR_INTEROP_REQUIRED", "ran" if ran else "missing-or-skipped")
+          sys.exit(0 if ran else 1)
+          PY
+      - name: Require the real remote path mapping journey to have run
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.RemotePathMappingInteropTest.xml")
+          root = ET.parse(path).getroot() if path.is_file() else None
+          ran = root is not None and int(root.get("tests", 0)) == 1 and int(root.get("skipped", 0)) == 0 \
+              and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
+          print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
           sys.exit(0 if ran else 1)
           PY
       - name: Daemon logs on failure

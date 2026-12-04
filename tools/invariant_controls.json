@@ -2112,6 +2112,77 @@
       "tests": [
         "*ProwlarrConnectTest"
       ]
+    },
+    {
+      "id": "path-map-prefix-not-segment",
+      "invariant": "A remote root covers a path only on whole segments, never a name prefix",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "parts.subList(0, rootParts.size) != rootParts",
+      "new": "!parts.subList(0, rootParts.size).zip(rootParts).all { (a, b) -> a.startsWith(b) }",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-case-insensitive",
+      "invariant": "Mapped names match exactly; a differently-cased name is refused, not used",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "val exact = list.filter { it.name == part }",
+      "new": "val exact = list.filter { it.name.equals(part, ignoreCase = true) }",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-names-not-bytes",
+      "invariant": "Same-named files are accepted only when the torrent's piece hashes match",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "            if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))\n                return refuse(MappingCheck.Reason.HASH_DIFFERS)\n",
+      "new": "            sha.digest()\n",
+      "tests": [
+        "*RemotePathMappingTest",
+        "*RemoteFilesOnThisDeviceTest"
+      ]
+    },
+    {
+      "id": "path-map-samples-not-each-file",
+      "invariant": "The test-read checks a piece inside each file, not only a fixed first/middle/last sample",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()",
+      "new": "val chosen = listOf(0, count / 2, count - 1).distinct()",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-incomplete-transfer",
+      "invariant": "Only a transfer complete on its client can prove a mapping",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "            torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
+      "new": "            false) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-without-kept-grant",
+      "invariant": "A folder whose read grant was removed maps nothing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
+      "old": "        if (!granted) return null\n",
+      "new": "",
+      "tests": [
+        "*RemotePathMappingAndroidTest"
+      ]
+    },
+    {
+      "id": "path-map-overlapping-rules",
+      "invariant": "Two rules for one client never cover the same path",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
+      "old": "if (current.size >= MAX_RULES || current.any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false",
+      "new": "if (current.size >= MAX_RULES) return false",
+      "tests": [
+        "*RemotePathMappingAndroidTest"
+      ]
     }
   ]
 }

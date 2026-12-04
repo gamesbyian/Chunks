@@ -92,6 +92,7 @@ internal object OfflineHelp {
             "An optional SOCKS5 peer proxy for this device in Privacy & network. Nothing goes direct while it is set.",
             "Download sign-ins in Privacy & network: a token or cookie for sites whose .torrent links need you signed in, sent only to that site.",
             "Connect Prowlarr in Discover: add the torrent indexers you already run there as search sources.",
+            "Files on this device in a qBittorrent transfer's Details: find its finished files in a shared folder here, checked by their pieces.",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",
