@@ -102,9 +102,9 @@ internal fun rememberCombinedTransferSearch(
             }
         }
     }
-    val matches = rememberTransferInventorySearch(query.search, candidates.size, candidates) { checkActive ->
+    val matches = rememberTransferInventorySearch<Set<UnifiedTransferKey>>(query.search, candidates.size, candidates) { checkActive ->
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
-        buildSet {
+        buildSet<UnifiedTransferKey> {
             candidates.forEach { row ->
                 checkActive()
                 if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName) { row.mediaTitle }) add(row.key)
