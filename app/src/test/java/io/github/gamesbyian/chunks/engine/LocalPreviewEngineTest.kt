@@ -44,7 +44,10 @@ class LocalPreviewEngineTest {
         val big = ByteArray(24 * 1024 * 1024 + 13).also { Random(12).nextBytes(it) }
         File(src, "a.bin").writeBytes(small)
         File(src, "b.bin").writeBytes(big)
-        val torrent = TorrentBuilder().path(src).pieceSize(64 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        // Canonical files: name order and pad files, so b.bin's last piece is the torrent's last on every filesystem
+        // (directory listing order differs; a piece shared with skipped a.bin is refused, see LocalPreviewReaderTest).
+        val torrent = TorrentBuilder().path(src).pieceSize(64 * 1024)
+            .flags(TorrentBuilder.V1_ONLY.or_(TorrentBuilder.CANONICAL_FILES)).generate().entry().bencode()
         val seeder = engine("127.0.0.2")
         seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 384 * 1024))
         val seedHash = (seeder.addStopped(torrent, src.parentFile) as LocalAddResult.AddedStopped).status.infoHash
@@ -85,10 +88,12 @@ class LocalPreviewEngineTest {
         assertArrayEquals("the last bytes, ending at the file end",
             big.copyOfRange(big.size - 100, big.size), (tail as LocalPreviewReader.Read.Bytes).bytes)
         val demanded = device.previewDemandedPieces(hash)
-        assertEquals("a seek moves the demand: only the tail is still hurried", setOf(lastPiece), demanded)
+        val tailPieces = requireNotNull(requireNotNull(device.previewSource(hash, bigFile.index)).pieces(bigFile.sizeBytes - 100, 100)).toSet()
+        assertTrue("the tail ends at the last piece: $tailPieces", lastPiece in tailPieces)
+        assertEquals("a seek moves the demand: only the tail is still hurried", tailPieces, demanded)
         val now = requireNotNull(device.piecePriorityValues(hash))
         assertEquals("the earlier read-ahead has its priorities back already",
-            prioritiesBefore.filterIndexed { i, _ -> i != lastPiece }, now.filterIndexed { i, _ -> i != lastPiece })
+            prioritiesBefore.filterIndexed { i, _ -> i !in tailPieces }, now.filterIndexed { i, _ -> i !in tailPieces })
 
         reader.close()
         assertEquals("no deadline outlives the preview", emptySet<Int>(), device.previewDemandedPieces(hash))

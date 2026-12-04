@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +95,16 @@ class LocalPreviewReaderTest {
         assertTrue("piece 2 (bytes 32..47) is b only", r.read(8, 16, 0) is LocalPreviewReader.Read.Bytes)
         assertNull("piece 3 also holds skipped c", source(cWanted = false).slices(3))
         assertTrue(r.read(37, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        val port = Port(source(cWanted = false))
+        val waiting = reader(port)
+        val before = now
+        assertEquals("refused at once with the reason, not after the whole wait",
+            LocalPreviewReader.Read.Unavailable(LocalPreviewReader.SHARED_WITH_SKIPPED), waiting.read(30, 8, waitMs = 60_000))
+        assertEquals(before, now)
+        assertTrue("and nothing is hurried for it", port.asked.isEmpty())
+        assertTrue(source(cWanted = false).sharesSkippedFile(3))
+        assertFalse(source(cWanted = false).sharesSkippedFile(2))
+        assertFalse(source().sharesSkippedFile(3))
     }
 
     @Test fun readAheadIsBoundedToThisFileAndCloseReleasesOnce() {

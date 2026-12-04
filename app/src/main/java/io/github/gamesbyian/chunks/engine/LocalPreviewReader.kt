@@ -28,6 +28,17 @@ internal class LocalPreviewSource(
     /** Every piece of [file]. */
     val filePieces: IntRange? get() = if (file.sizeBytes <= 0) null else pieces(0, file.sizeBytes)
 
+    /**
+     * True when part of [piece] lies in a skipped file. libtorrent keeps a skipped file's bytes in its own part file,
+     * whose slot table is written only on a flush, so such a piece cannot be rebuilt and checked here.
+     */
+    fun sharesSkippedFile(piece: Int): Boolean {
+        if (piece !in 0 until pieceCount) return false
+        val start = piece.toLong() * pieceLength
+        val end = minOf(start + pieceLength, total)
+        return spans.any { s -> !s.file.wanted && maxOf(start, s.offset) < minOf(end, s.offset + s.file.sizeBytes) }
+    }
+
     /** The file slices making up one whole piece, or null when part of it lies in a skipped file. */
     fun slices(piece: Int): List<LocalArchivePiecePlan.Slice>? {
         if (piece !in 0 until pieceCount) return null
@@ -106,6 +117,8 @@ internal class LocalPreviewReader(
         if (offset >= source.file.sizeBytes) return Read.Bytes(ByteArray(0))
         val wanted = minOf(length.toLong(), source.file.sizeBytes - offset)
         val range = source.pieces(offset, wanted) ?: return Read.Unavailable("Invalid read range.")
+        // Say so at once rather than wait: these bytes can be checked only once the neighbouring file is selected.
+        if (range.any(source::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)
         val filePieces = source.filePieces ?: return Read.Unavailable(UNAVAILABLE)
         val aheadEnd = minOf(filePieces.last, range.last + maxOf(1, READ_AHEAD_BYTES / source.pieceLength))
         val ahead = ((range.last + 1)..aheadEnd).toList()
@@ -177,6 +190,8 @@ internal class LocalPreviewReader(
         private const val CHUNK_BYTES = 256 * 1024
         private const val CACHED_PIECES = 2
         const val UNAVAILABLE = "Preview is available only while this transfer runs with this file selected."
+        const val SHARED_WITH_SKIPPED = "This part of the file shares a piece with a file you skipped, so Chunks " +
+            "cannot check it. Select the neighbouring file to preview this part."
 
         fun sha1Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }

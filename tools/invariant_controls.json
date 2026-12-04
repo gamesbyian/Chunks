@@ -1892,6 +1892,16 @@
       "tests": [
         "*LocalPreviewEngineTest"
       ]
+    },
+    {
+      "id": "preview-shared-skipped-waits",
+      "invariant": "A preview read touching a piece shared with a skipped file is refused at once with its reason, never waited out or hurried",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (range.any(source::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)\n",
+      "new": "",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
     }
   ]
 }
