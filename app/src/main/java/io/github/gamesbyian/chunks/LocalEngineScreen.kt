@@ -2874,7 +2874,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
-                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY -> scope.launch {
+                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
@@ -3007,6 +3007,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
+            DownloadSignInOptions()
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {

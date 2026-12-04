@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -140,6 +143,16 @@ internal sealed class TorrentLinkResult {
         const val TOO_LARGE = "This link returned more than 2 MiB, which is too large for a .torrent file. Nothing was added."
         const val NOT_TORRENT = "The link did not return a supported BitTorrent v1 .torrent file. Nothing was added."
         const val UNEXPECTED = "The site returned an unexpected response. Nothing was added."
+
+        private const val WHERE = "Options → Privacy & network → Download sign-ins"
+        fun signInExpired(host: String) = "Your saved sign-in for $host has expired, so Chunks did not use the link. " +
+            "Update it in $WHERE. Nothing was added."
+        fun signInUnreadable(host: String) = "Your saved sign-in for $host cannot be read on this device, so Chunks did " +
+            "not use the link. Enter it again in $WHERE. Nothing was added."
+        fun signInRefused(host: String) = "$host refused your saved sign-in. It may have expired or been revoked; " +
+            "update or remove it in $WHERE. Nothing was added."
+        fun signInCrossSite(host: String) = "$host sent this link on to another site, so Chunks stopped without " +
+            "sending your sign-in there. Nothing was added."
     }
 }
 
@@ -155,10 +168,22 @@ internal class TorrentLinkFetcher(
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
     private val maxBytes: Int = MAX_BYTES,
     private val maxRedirects: Int = 5,
-    private val timeoutMs: Int = 15_000
+    private val timeoutMs: Int = 15_000,
+    private val signIns: DownloadSignInSource = DownloadSignInSource.current,
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     fun fetch(start: TorrentLinkCheck.Fetchable): TorrentLinkResult {
         var uri = start.uri
+        // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
+        // request: never a silent fetch without it.
+        val origin = DownloadSignIn.origin(start.uri)
+        val signIn = when (val found = if (origin == null) DownloadSignInLookup.None else
+            try { signIns.lookup(origin, clock()) } catch (_: Exception) { DownloadSignInLookup.Unreadable(origin) }) {
+            DownloadSignInLookup.None -> null
+            is DownloadSignInLookup.Usable -> found.signIn
+            is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))
+            is DownloadSignInLookup.Unreadable -> return TorrentLinkResult.Refused(TorrentLinkResult.signInUnreadable(start.uri.host.orEmpty()))
+        }
         repeat(maxRedirects + 1) {
             if (!uri.scheme.equals("https", ignoreCase = true))
                 return TorrentLinkResult.Refused(TorrentLinkResult.DOWNGRADE)
@@ -178,8 +203,13 @@ internal class TorrentLinkFetcher(
             }
             if (addresses.isEmpty()) return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
             if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK)
+            // A signed fetch stays on its own site: a redirect elsewhere stops, so the sign-in is never sent there and
+            // the link is never quietly fetched without it.
+            if (signIn != null && DownloadSignIn.origin(uri) != signIn.origin)
+                return TorrentLinkResult.Refused(TorrentLinkResult.signInCrossSite(start.uri.host.orEmpty()))
+            val headers = signIn?.let { mapOf(it.header()) } ?: emptyMap()
             try {
-                transport.get(uri, addresses, timeoutMs).use { response ->
+                transport.getSigned(uri, addresses, timeoutMs, headers).use { response ->
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location")
@@ -189,7 +219,8 @@ internal class TorrentLinkFetcher(
                             }
                             return@use
                         }
-                        401, 403 -> return TorrentLinkResult.Refused(TorrentLinkResult.REFUSED)
+                        401, 403 -> return TorrentLinkResult.Refused(
+                            if (signIn != null) TorrentLinkResult.signInRefused(start.uri.host.orEmpty()) else TorrentLinkResult.REFUSED)
                         404, 410 -> return TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND)
                         429, in 500..599 -> return TorrentLinkResult.Refused(TorrentLinkResult.BUSY)
                         200 -> return read(response, start.display)
@@ -256,9 +287,18 @@ internal fun TorrentLinkPanel(
     check: TorrentLinkCheck,
     fetching: Boolean,
     enabled: Boolean,
-    onFetch: (TorrentLinkCheck.Fetchable) -> Unit
+    onFetch: (TorrentLinkCheck.Fetchable) -> Unit,
+    signIns: DownloadSignInSource = DownloadSignInSource.current
 ) {
     val small = androidx.compose.material3.MaterialTheme.typography.bodySmall
+    // F01.18: whether this link's site has a saved sign-in, read on the IO lane.
+    var signInNote by androidx.compose.runtime.remember(check) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(check, signIns) {
+        signInNote = (check as? TorrentLinkCheck.Fetchable)?.let { link ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                describeLinkSignIn(signIns, link.uri, System.currentTimeMillis()) }
+        }
+    }
     when (check) {
         TorrentLinkCheck.NotALink -> Unit
         is TorrentLinkCheck.Problem -> androidx.compose.material3.Text(check.message,
@@ -271,6 +311,8 @@ internal fun TorrentLinkPanel(
             androidx.compose.material3.Text(
                 "Chunks downloads only the .torrent file from this site when you tap below, then shows it for review. " +
                     "Nothing is added until you confirm.", style = small)
+            signInNote?.let { androidx.compose.material3.Text(it, style = small,
+                modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.signin")) }
             androidx.compose.material3.Button(
                 onClick = { onFetch(check) }, enabled = enabled && !fetching,
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)

@@ -2032,6 +2032,46 @@
       "tests": [
         "*LocalPeerProxySettingsTest"
       ]
+    },
+    {
+      "id": "signin-follows-cross-site-redirect",
+      "invariant": "A download sign-in is never sent to, and a signed fetch never continues on, another site",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/TorrentLinkImport.kt",
+      "old": "            if (signIn != null && DownloadSignIn.origin(uri) != signIn.origin)\n",
+      "new": "            if (false)\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-expired-fetches-anonymously",
+      "invariant": "An expired download sign-in stops the fetch instead of fetching without it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/TorrentLinkImport.kt",
+      "old": "            is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))\n",
+      "new": "            is DownloadSignInLookup.Expired -> null\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-unreadable-fetches-anonymously",
+      "invariant": "An unreadable download sign-in fails closed for its site",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DownloadSignIns.kt",
+      "old": "        val signIn = open(record) ?: return DownloadSignInLookup.Unreadable(origin)\n",
+      "new": "        val signIn = open(record) ?: return DownloadSignInLookup.None\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-header-injection",
+      "invariant": "A download sign-in cannot set Host, Cookie or connection headers, nor inject a header line",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DownloadSignIns.kt",
+      "old": "            kind == Kind.HEADER && (!TOKEN.matches(name) || name.lowercase(Locale.ROOT) in FORBIDDEN) ->\n",
+      "new": "            kind == Kind.HEADER && name.isEmpty() ->\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
     }
   ]
 }

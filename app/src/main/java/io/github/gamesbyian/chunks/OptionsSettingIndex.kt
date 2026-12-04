@@ -75,6 +75,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "blocklist block list ban banned ip filter ipfilter peers peer p2p dat emule level1 range ranges"),
     PEER_PROXY("Peer proxy", "SOCKS5 proxy for peers and trackers on this device · in Privacy & network",
         "proxy socks socks5 vpn tunnel route routing peers peer tracker trackers anonymous ip hide"),
+    DOWNLOAD_SIGNINS("Download sign-ins", "Token or cookie for sites whose torrent links need sign-in · in Privacy & network",
+        "sign in signin login log account cookie token header authorization api key private tracker passkey download link"),
     DOWNLOAD_LOCATION("Download location", "Where new downloads are saved on this device · in Add",
         "download location place folder storage save path directory downloads"),
     SEEDING_RULES("Seeding rules", "Ratio and seeding-time rules · opens Seeding rules",
