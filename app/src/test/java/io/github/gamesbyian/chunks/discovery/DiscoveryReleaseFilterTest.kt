@@ -76,4 +76,16 @@ class DiscoveryReleaseFilterTest {
             DiscoveryFilter.parse("-age:1h").explain(entry(now - 60_000), now))
         assertEquals(listOf("age:0d", "age:400w", "age:7y"), DiscoveryFilter.parse("age:0d age:400w age:7y").invalid)
     }
+
+    @Test fun languageTermsUseOnlyLanguagesTheTitleNames() {
+        val fr = "Open.Film.2023.MULTi.TRUEFRENCH.1080p.WEB.x264"
+        assertEquals(setOf(ReleaseTags.Language.FRENCH, ReleaseTags.Language.MULTI), ReleaseTags.of(fr).languages)
+        assertTrue(DiscoveryFilter.parse("lang:french").matches(fr))
+        assertEquals("not language German", DiscoveryFilter.parse("lang:german").explain(fr))
+        assertEquals("the title does not state its language", DiscoveryFilter.parse("lang:english").explain(fhd))
+        assertTrue("an unnamed language is not excluded", DiscoveryFilter.parse("-lang:french").matches(fhd))
+        assertFalse(DiscoveryFilter.parse("-lang:french").matches(fr))
+        assertEquals(listOf("lang:klingon"), DiscoveryFilter.parse("lang:klingon").invalid)
+        assertTrue(ReleaseTags.of(fr).summary()!!.endsWith("French, Multiple languages"))
+    }
 }

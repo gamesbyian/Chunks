@@ -20,9 +20,27 @@ data class DiscoverRow(val entry: FeedEntry, val feedLabels: List<String>)
  * property of the bytes: a title can be wrong, and an attribute the title omits is unknown.
  */
 object ReleaseTags {
-    data class Tags(val resolution: Int?, val codec: Codec?, val source: Source?, val hdr: Boolean) {
+    data class Tags(val resolution: Int?, val codec: Codec?, val source: Source?, val hdr: Boolean,
+        val languages: Set<Language> = emptySet()) {
         fun summary(): String? = listOfNotNull(resolution?.let { if (it == 2160) "2160p (4K)" else "${it}p" },
-            codec?.label, source?.label, if (hdr) "HDR" else null).joinToString(" · ").ifEmpty { null }
+            codec?.label, source?.label, if (hdr) "HDR" else null,
+            languages.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label }).joinToString(" · ").ifEmpty { null }
+    }
+
+    /** Languages a release title names; "multi" means several audio tracks, not which ones. */
+    enum class Language(val label: String, val words: Set<String>) {
+        ENGLISH("English", setOf("english", "eng")),
+        FRENCH("French", setOf("french", "vff", "vfq", "truefrench")),
+        GERMAN("German", setOf("german", "ger")),
+        SPANISH("Spanish", setOf("spanish", "castellano", "latino")),
+        ITALIAN("Italian", setOf("italian", "ita")),
+        PORTUGUESE("Portuguese", setOf("portuguese")),
+        RUSSIAN("Russian", setOf("russian", "rus")),
+        JAPANESE("Japanese", setOf("japanese", "jpn")),
+        KOREAN("Korean", setOf("korean", "kor")),
+        CHINESE("Chinese", setOf("chinese", "mandarin", "cantonese")),
+        HINDI("Hindi", setOf("hindi")),
+        MULTI("Multiple languages", setOf("multi", "multilang", "dual"))
     }
 
     enum class Codec(val label: String, val words: Set<String>) {
@@ -71,7 +89,8 @@ object ReleaseTags {
             resolution = w.mapNotNull(::resolution).maxOrNull(),
             codec = Codec.values().firstOrNull { c -> w.any { it in c.words } },
             source = Source.values().firstOrNull { s -> w.any { it in s.words } },
-            hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" })
+            hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" },
+            languages = Language.values().filter { l -> w.any { it in l.words } }.toSet())
     }
 }
 
@@ -79,7 +98,7 @@ object ReleaseTags {
  * Explainable result filter for voluntarily configured feeds (F06.14): every plain word must
  * appear in the title (case-insensitive) and a word starting with `-` excludes titles containing
  * it. Release terms read the title's stated attributes: `min:720p`, `max:1080p`, `res:1080p`,
- * `codec:hevc`, `source:web`, `hdr:yes` / `hdr:no` and the feed-stated `age:7d` (also `h`, `w`),
+ * `codec:hevc`, `source:web`, `hdr:yes` / `hdr:no`, `lang:french` and the feed-stated `age:7d` (also `h`, `w`),
  * each negatable as `-codec:x264`. An attribute that is not stated never satisfies a required term. Filtering never changes,
  * renames or adds anything.
  */
@@ -97,6 +116,7 @@ data class DiscoveryFilter(
         class CodecIs(val codec: ReleaseTags.Codec, negated: Boolean) : Term(negated)
         class SourceIs(val source: ReleaseTags.Source, negated: Boolean) : Term(negated)
         class Hdr(val wanted: Boolean, negated: Boolean) : Term(negated)
+        class LanguageIs(val language: ReleaseTags.Language, negated: Boolean) : Term(negated)
         /** Published within [millis] of now, by the feed's own date. */
         class Age(val millis: Long, val text: String, negated: Boolean) : Term(negated)
 
@@ -109,6 +129,8 @@ data class DiscoveryFilter(
             is SourceIs -> t.source?.let { it == source }
             // HDR is only ever stated, never denied, by a title.
             is Hdr -> t.hdr == wanted
+            // Most titles name no language; that is unknown, not "not this language".
+            is LanguageIs -> if (t.languages.isEmpty()) null else language in t.languages
             // A date in the future (clock skew) counts as just published.
             is Age -> if (publishedAtMillis == null || now == null) null else now - publishedAtMillis <= millis
         }
@@ -120,6 +142,7 @@ data class DiscoveryFilter(
             is CodecIs -> "codec ${codec.label}"
             is SourceIs -> "source ${source.label}"
             is Hdr -> if (wanted) "HDR" else "no HDR"
+            is LanguageIs -> "language ${language.label}"
             is Age -> "published in the last $text"
         }
 
@@ -141,6 +164,7 @@ data class DiscoveryFilter(
             is CodecIs -> "codec"
             is SourceIs -> "source"
             is Hdr -> "HDR"
+            is LanguageIs -> "language"
             is Age -> "date"
         }
     }
@@ -174,7 +198,7 @@ data class DiscoveryFilter(
     }
 
     companion object {
-        private val KEYS = setOf("min", "max", "res", "codec", "source", "hdr", "age")
+        private val KEYS = setOf("min", "max", "res", "codec", "source", "hdr", "age", "lang")
         private const val HOUR = 3_600_000L
 
         fun parse(text: String): DiscoveryFilter {
@@ -206,6 +230,8 @@ data class DiscoveryFilter(
                 val (unit, name) = when (m.groupValues[2]) { "h" -> HOUR to "hour"; "d" -> 24 * HOUR to "day"; else -> 168 * HOUR to "week" }
                 (n * unit).takeIf { it <= 366 * 24 * HOUR }?.let { Term.Age(it, if (n == 1L) name else "$n ${name}s", negated) }
             }
+            "lang" -> ReleaseTags.Language.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+                ?.let { Term.LanguageIs(it, negated) }
             "hdr" -> when (value) { "yes", "on" -> Term.Hdr(true, negated); "no", "off" -> Term.Hdr(false, negated); else -> null }
             else -> null
         }
