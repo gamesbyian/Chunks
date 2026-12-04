@@ -17,6 +17,8 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.LocalReachability
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -209,5 +211,44 @@ class LocalDetailsReachabilityTest {
         offerIdentityMagnet(context, "magnet:?xt=urn:btih:" + "a".repeat(40), copy = true)
         val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
         assertEquals("magnet:?xt=urn:btih:" + "a".repeat(40), clip?.getItemAt(0)?.text?.toString())
+    }
+
+    /** The full definition, trackers included, is shared only after a separate passkey warning, byte for byte. */
+    @Test fun theFullTorrentNeedsItsOwnConfirmationAndIsSharedUnchanged() {
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val port = Port(null, torrent)
+        val shared = mutableListOf<Pair<String, ByteArray>>()
+        rule.setContent { ChunksTheme {
+            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, n, b -> shared += n to b }, magnetAction = { _, _, _ -> })
+        } }
+        val full = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full"
+        val confirm = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full_confirm"
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(full).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(confirm).assertDoesNotExist()
+        rule.onNodeWithTag(full).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("usually contain your personal passkey", substring = true).assertExists()
+        rule.onNodeWithText("1 tracker address on tracker.example.org", substring = true).assertExists()
+        assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag(confirm).assertDoesNotExist()
+        assertTrue("cancel shares nothing", shared.isEmpty())
+        rule.onNodeWithTag(full).performClick()
+        rule.onNodeWithTag(confirm).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { shared.isNotEmpty() }
+        assertEquals("chunks-$exact.torrent", shared.single().first)
+        assertArrayEquals("the exact definition, unchanged", torrent, shared.single().second)
+        assertEquals("shared from a fresh read", 2, port.metainfoReads.get())
+    }
+
+    @Test fun aTrackerlessDefinitionOffersNoFullShare() {
+        val torrent = "d4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee".toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        rule.setContent { ChunksTheme { LocalDetailsMetainfoReview(exact, engine = { Port(null, torrent) }, shareCopy = { _, _, _ -> }) } }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full").assertDoesNotExist()
     }
 }
