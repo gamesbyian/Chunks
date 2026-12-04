@@ -32,12 +32,12 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current: Boolean, client: TorrentClient) {
-    var request by remember(hash, client) { mutableIntStateOf(0) }
-    var reading by remember(hash, client) { mutableStateOf(false) }
-    var facts by remember(hash, client) { mutableStateOf<TrackerFacts?>(null) }
-    var problem by remember(hash, client) { mutableStateOf<String?>(null) }
-    LaunchedEffect(hash, client, request) {
-        if (request == 0) return@LaunchedEffect
+    var request by remember(hash, client, current) { mutableIntStateOf(0) }
+    var reading by remember(hash, client, current) { mutableStateOf(false) }
+    var facts by remember(hash, client, current) { mutableStateOf<TrackerFacts?>(null) }
+    var problem by remember(hash, client, current) { mutableStateOf<String?>(null) }
+    LaunchedEffect(hash, client, current, request) {
+        if (!current || request == 0) return@LaunchedEffect
         reading = true
         var failure: String? = null
         val read = withContext(Dispatchers.IO) {
