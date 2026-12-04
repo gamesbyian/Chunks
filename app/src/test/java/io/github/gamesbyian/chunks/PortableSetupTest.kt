@@ -1,0 +1,107 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import io.github.gamesbyian.chunks.PortableSetup.Entry
+import io.github.gamesbyian.chunks.PortableSetup.Parsed
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class PortableSetupTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun addressesKeepOnlyTheHttpsOriginAndPath() {
+        assertEquals("https://seed.example.net:8443/rutorrent/plugins/httprpc/action.php",
+            PortableSetup.address("https://alice:pw@Seed.Example.NET:8443/rutorrent/plugins/httprpc/action.php?token=SECRET#x"))
+        assertNull("plain HTTP is never exported", PortableSetup.address("http://seed.example.net/RPC2"))
+        assertNull(PortableSetup.address("not a url"))
+    }
+
+    @Test fun exportCarriesNoSecretAndRoundTrips() {
+        val entries = listOf(Entry(RemoteBackendKind.RTORRENT, "Seedbox", "https://seed.example.net/RPC2"),
+            Entry(RemoteBackendKind.QBITTORRENT, "Home qB", "https://nas.example.org:8080/"))
+        val text = PortableSetup.export(entries)
+        listOf("password", "username", "alice", "token", "SECRET").forEach { assertFalse(it, text.contains(it)) }
+        assertEquals(Parsed.Ok(entries, 0), PortableSetup.parse(text))
+    }
+
+    @Test fun importRefusesForeignOrNewerDocumentsAndSkipsUnsafeEntries() {
+        assertTrue(PortableSetup.parse("hello") is Parsed.Refused)
+        assertTrue(PortableSetup.parse("""{"format":"other","version":1,"profiles":[]}""") is Parsed.Refused)
+        assertTrue(PortableSetup.parse("""{"format":"chunks-setup","version":2,"profiles":[]}""") is Parsed.Refused)
+        assertTrue(PortableSetup.parse("x".repeat(PortableSetup.MAX_TEXT + 1)) is Parsed.Refused)
+        val parsed = PortableSetup.parse("""{"format":"chunks-setup","version":1,"profiles":[
+            {"client":"deluge","label":"Deluge","address":"https://d.example.com/json"},
+            {"client":"deluge","label":"Again","address":"https://d.example.com/json"},
+            {"client":"rtorrent","label":"Creds","address":"https://u:p@r.example.com/RPC2"},
+            {"client":"rtorrent","label":"Query","address":"https://r.example.com/RPC2?key=1"},
+            {"client":"rtorrent","label":"Plain","address":"http://r.example.com/RPC2"},
+            {"client":"utorrent","label":"Unknown","address":"https://u.example.com/"},
+            {"client":"rtorrent","label":"","address":"https://r.example.com/RPC2"},
+            {"client":"rtorrent","label":"Ok","address":"https://r.example.com/RPC2","password":"ignored"}]}""") as Parsed.Ok
+        assertEquals(listOf(Entry(RemoteBackendKind.DELUGE, "Deluge", "https://d.example.com/json"),
+            Entry(RemoteBackendKind.RTORRENT, "Ok", "https://r.example.com/RPC2")), parsed.entries)
+        assertEquals(6, parsed.skipped)
+    }
+
+    @Test fun importingOnlyPrefillsTheConnectionFormAndNeverConnects() {
+        var attempts = 0
+        var kind = RemoteBackendKind.RTORRENT
+        var endpointSeen = ""
+        var nameSeen = ""
+        rule.setContent {
+            var chosen by remember { mutableStateOf(RemoteBackendKind.RTORRENT) }
+            var endpoint by remember { mutableStateOf("") }
+            var name by remember { mutableStateOf("") }
+            ChunksTheme {
+                ConnectionScreen(
+                    endpoint = endpoint, username = "", password = "", error = null, loading = false,
+                    rememberLogin = true, savedLoginPresent = false, savedProfiles = emptyList(), credentialNotice = null,
+                    onRememberLogin = {}, onForgetLogin = {}, onSelectProfile = {},
+                    onRenameProfile = { _, _ -> false }, onForgetProfile = {},
+                    onLocalZipReview = {}, onInspectSnapshot = {}, onLocalEngine = {},
+                    onEndpoint = { endpoint = it; endpointSeen = it }, onUsername = {}, onPassword = {},
+                    onConnect = { attempts++ },
+                    connectionName = name, onConnectionName = { name = it; nameSeen = it },
+                    onAddConnection = { chosen = RemoteBackendKind.RTORRENT; endpoint = ""; name = "" },
+                    enableAdditionalProtocols = true, chosenBackend = chosen,
+                    onChosenBackend = { chosen = it; kind = it },
+                    onConnectReadOnlyBackend = { attempts++ })
+            }
+        }
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More offline tools"))
+        rule.onNodeWithText("More offline tools").performClick()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.import"))
+        rule.onNodeWithTag("chunks.connections.portable_setup.export").assertIsNotEnabled()
+        rule.onNodeWithTag("chunks.connections.portable_setup.import").performClick()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.text"))
+        rule.onNodeWithTag("chunks.connections.portable_setup.text").performTextInput(PortableSetup.export(listOf(
+            Entry(RemoteBackendKind.TRANSMISSION, "Box", "https://box.example.com/transmission/rpc"))))
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.review"))
+        rule.onNodeWithTag("chunks.connections.portable_setup.review").performClick()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.use"))
+        rule.onNodeWithTag("chunks.connections.portable_setup.use").performClick()
+        rule.waitForIdle()
+        assertEquals(RemoteBackendKind.TRANSMISSION, kind)
+        assertEquals("https://box.example.com/transmission/rpc", endpointSeen)
+        assertEquals("Box", nameSeen)
+        rule.onNodeWithText("Transmission RPC URL").assertExists()
+        assertEquals("nothing connects or signs in by itself", 0, attempts)
+    }
+}

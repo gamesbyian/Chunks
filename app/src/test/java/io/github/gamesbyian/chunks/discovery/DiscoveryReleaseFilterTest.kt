@@ -1,0 +1,79 @@
+package io.github.gamesbyian.chunks.discovery
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** F06.14 release/quality filters: title-stated attributes, positive and negative preview. */
+class DiscoveryReleaseFilterTest {
+    private val uhd = "Open.Film.2023.2160p.WEB-DL.DDP5.1.HDR.H.265-GRP"
+    private val fhd = "Open Film 2023 1080p BluRay x264"
+    private val hd = "Open.Film.2023.720p.HDTV.XviD"
+    private val cam = "Open Film 2023 HDCAM x264"
+    private val bare = "Open Film 2023"
+
+    @Test fun titlesStateTheirAttributesAndOmittedOnesAreUnknown() {
+        val a = ReleaseTags.of(uhd)
+        assertEquals(2160, a.resolution); assertEquals(ReleaseTags.Codec.HEVC, a.codec)
+        assertEquals(ReleaseTags.Source.WEB, a.source); assertTrue(a.hdr)
+        assertEquals("2160p (4K) · H.265/HEVC · WEB · HDR", a.summary())
+        val b = ReleaseTags.of(fhd)
+        assertEquals(1080, b.resolution); assertEquals(ReleaseTags.Codec.H264, b.codec); assertEquals(ReleaseTags.Source.BLURAY, b.source)
+        assertEquals(ReleaseTags.Source.CAM, ReleaseTags.of(cam).source)
+        val none = ReleaseTags.of(bare)
+        assertNull(none.resolution); assertNull(none.codec); assertNull(none.source); assertNull(none.summary())
+        // Words inside other words are not attributes: "2023" is not a resolution, "webcam" not a source.
+        assertNull(ReleaseTags.of("Webcam tips 1080").resolution)
+        assertNull(ReleaseTags.of("Webcam tips 1080").source)
+    }
+
+    @Test fun releaseTermsKeepAndHideWithAReasonForEveryHiddenTitle() {
+        val f = DiscoveryFilter.parse("open min:1080p -source:cam")
+        assertTrue(f.matches(uhd)); assertTrue(f.matches(fhd))
+        assertEquals("not resolution 1080p or higher", f.explain(hd))
+        assertEquals("the title does not state its resolution", f.explain(bare))
+        assertEquals("the title does not state its resolution", f.explain(cam))
+        assertEquals("excluded: source CAM/telesync", DiscoveryFilter.parse("-source:cam").explain(cam))
+        assertEquals("missing \"open\"", f.explain("Other 2160p WEB"))
+        assertEquals("Showing titles with \"open\", resolution 1080p or higher; hiding source CAM/telesync. " +
+            "A title that does not state a required attribute is hidden.", f.describe())
+
+        val codec = DiscoveryFilter.parse("codec:x265")
+        assertTrue(codec.matches(uhd)); assertFalse(codec.matches(fhd)); assertFalse(codec.matches(bare))
+        assertTrue("an unstated codec is not excluded", DiscoveryFilter.parse("-codec:x264").matches(bare))
+        assertTrue(DiscoveryFilter.parse("max:720p").matches(hd)); assertFalse(DiscoveryFilter.parse("max:720p").matches(fhd))
+        assertTrue(DiscoveryFilter.parse("res:1080p").matches(fhd)); assertFalse(DiscoveryFilter.parse("res:1080p").matches(uhd))
+        assertTrue(DiscoveryFilter.parse("hdr:no").matches(fhd)); assertFalse(DiscoveryFilter.parse("hdr:no").matches(uhd))
+        assertFalse(DiscoveryFilter.parse("-hdr:yes").matches(uhd))
+    }
+
+    @Test fun termsThatAreNotUnderstoodAreShownAndIgnoredAndOldFiltersAreUnchanged() {
+        val f = DiscoveryFilter.parse("min:999p codec:mpeg2 hdr:maybe open")
+        assertEquals(listOf("min:999p", "codec:mpeg2", "hdr:maybe"), f.invalid)
+        assertTrue(f.terms.isEmpty())
+        assertTrue(f.matches(bare))
+        // Unknown keys stay plain words, as before release terms existed.
+        val word = DiscoveryFilter.parse("s01:e02 -beta")
+        assertEquals(listOf("s01:e02"), word.include); assertEquals(listOf("beta"), word.exclude)
+        assertTrue(word.invalid.isEmpty())
+        assertTrue(DiscoveryFilter.parse(" - ").isEmpty)
+        assertNull(DiscoveryFilter.parse("").describe())
+    }
+
+    @Test fun ageTermsUseTheFeedDateAndAnUndatedItemIsHidden() {
+        val now = 1_000L * 86_400_000
+        fun entry(published: Long?) = FeedEntry("k$published", "Open Film 1080p", "magnet:?xt=urn:btih:" + "a".repeat(40),
+            null, null, null, published, null)
+        val week = DiscoveryFilter.parse("age:7d")
+        assertTrue(week.matches(entry(now - 6 * 86_400_000), now))
+        assertTrue("a future date counts as just published", week.matches(entry(now + 60_000), now))
+        assertEquals("not published in the last 7 days", week.explain(entry(now - 8 * 86_400_000), now))
+        assertEquals("the feed does not state when it was published", week.explain(entry(null), now))
+        assertTrue(DiscoveryFilter.parse("-age:24h").matches(entry(now - 2 * 86_400_000), now))
+        assertEquals("excluded: published in the last hour",
+            DiscoveryFilter.parse("-age:1h").explain(entry(now - 60_000), now))
+        assertEquals(listOf("age:0d", "age:400w", "age:7y"), DiscoveryFilter.parse("age:0d age:400w age:7y").invalid)
+    }
+}

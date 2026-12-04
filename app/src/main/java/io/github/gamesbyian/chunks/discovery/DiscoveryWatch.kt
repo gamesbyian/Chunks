@@ -80,7 +80,7 @@ internal object DiscoveryWatchPolicy {
                         val known = state.known.toHashSet()
                         fresh += entries.count { entry ->
                             digest(entry.key) !in known && !isSeen(entry.key) &&
-                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry.title) })
+                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })
                         }
                     }
                     // Newest observation first; older digests are dropped beyond the bound.

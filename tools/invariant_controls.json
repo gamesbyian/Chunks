@@ -1682,6 +1682,46 @@
       "tests": [
         "*LocalMovedFolderRecoveryTest"
       ]
+    },
+    {
+      "id": "diagnostic-summary-copied-on-review",
+      "invariant": "Reviewing the diagnostic summary copies nothing; only the explicit Copy does",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DiagnosticSummary.kt",
+      "old": "                    } finally { busy = false }\n                }\n            },\n            enabled = !busy,",
+      "new": "                    } finally { busy = false }\n                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(\"x\", summary ?: \"\"))\n                }\n            },\n            enabled = !busy,",
+      "tests": [
+        "*DiagnosticSummaryTest"
+      ]
+    },
+    {
+      "id": "portable-setup-exports-userinfo-or-query",
+      "invariant": "An exported setup address never carries user info, a query or a fragment",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/PortableSetup.kt",
+      "old": "            (\"https://\" + host.lowercase(Locale.ROOT) + port + path).takeIf { it.length <= 512 }",
+      "new": "            uri.toString().takeIf { it.length <= 512 }",
+      "tests": [
+        "*PortableSetupTest"
+      ]
+    },
+    {
+      "id": "portable-setup-imports-hidden-address-parts",
+      "invariant": "An imported setup address with user info or a query is skipped, never prefilled",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/PortableSetup.kt",
+      "old": "            val address = address(raw)?.takeIf { it == raw }",
+      "new": "            val address = address(raw)",
+      "tests": [
+        "*PortableSetupTest"
+      ]
+    },
+    {
+      "id": "discovery-unstated-attribute-satisfies-required-term",
+      "invariant": "A title that does not state a required release attribute is hidden, never treated as matching",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryResults.kt",
+      "old": "                !negated && holds == null -> \"the title does not state its ${attribute()}\"",
+      "new": "                !negated && holds == null -> null",
+      "tests": [
+        "*DiscoveryReleaseFilterTest"
+      ]
     }
   ]
 }

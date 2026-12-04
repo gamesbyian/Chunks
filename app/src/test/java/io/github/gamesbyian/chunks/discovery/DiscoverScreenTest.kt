@@ -126,6 +126,11 @@ class DiscoverScreenTest {
         list.performScrollToNode(hasTestTag("chunks.discover.filter"))
         rule.onNodeWithTag("chunks.discover.filter").performTextInput("-beta")
         rule.onNodeWithText("1 of 2 items shown", substring = true).assertExists()
+        rule.onNodeWithTag("chunks.discover.filter_explained").assertExists()
+        list.performScrollToNode(hasTestTag("chunks.discover.why_hidden"))
+        rule.onNodeWithTag("chunks.discover.why_hidden").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Distro 0.9 beta — hidden: contains \"beta\"").assertExists()
+        rule.onNodeWithTag("chunks.discover.why_hidden").performClick()
 
         // A saved filter is sealed, counts unreviewed matches and only narrows the list.
         list.performScrollToNode(hasTestTag("chunks.discover.save_filter"))

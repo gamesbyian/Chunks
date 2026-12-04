@@ -55,7 +55,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F05.10 — bandwidth isolation | P | P4 | Exact profile isolation, caps and temporary override with bystander readback. |
 | F05.11 — adaptive liveness | P | P4 | Counter-delta stall recovery, opt-in slot/requeue with cooldown. |
 | F06.08 — search-source proxy/credentials | U | P5 | Scoped index/feed auth and proxy, revocation and zero cross-credential disclosure. |
-| F06.14 — release/quality filters | U | P5 | Explainable quality/language/codec/date filters; positive/negative preview. |
+| F06.14 — release/quality filters | P | P5 | Explainable quality/language/codec/date filters; positive/negative preview. 2026-12-04 (JVM tier): Discover filters accept title-stated release terms `min:`/`max:`/`res:` resolution, `codec:`, `source:` and `hdr:yes|no`, plus the feed-dated `age:7d` (h/d/w), each negatable. An item that does not state a required attribute is hidden. Terms that are not understood are shown and ignored. The filter is described in plain words, **Why N are hidden** lists each hidden title with its reason, and result cards show what the title says (`DiscoveryReleaseFilterTest`, `DiscoverScreenTest`; control `discovery-unstated-attribute-satisfies-required-term` KILLED). Attributes come from titles and feed dates, never from bytes. Language filters remain open. |
 | F07.08 — notes/metadata | P | P3 | Editable private notes and typed annotations, safe export. 2026-12-03 ledger correction (the U status predated #2226): canonical Details has a private, device-local note per exact account scope + verified infohash (`TransferNotesStore`, `TransferNotesSection`). Notes are saved compare-and-set with explicit commit and readback; a conflicting edit or a corrupt store is refused, never silently overwritten or cleared; the privacy lock disposes an unsaved draft. A note is never a display alias, backend field, tracker value or file authority. `TransferNotesTest` (4 cases). Not done: typed annotations, export, per-environment privacy settings. |
 | F07.10 — favorites and recents | P | P3 | Exact-job/Place/view pins and recents, lock/removal and clearing tests. |
 
@@ -95,7 +95,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 
 | Requirement | Initial disposition | Queue cohort | Next evidence / missing boundary |
 | --- | --- | --- | --- |
-| F10.13 — portable remote profiles | P | P7 | Portable nonsecret profiles and independently approved encrypted recovery. |
+| F10.13 — portable remote profiles | P | P7 | Portable nonsecret profiles and independently approved encrypted recovery. 2026-12-04: nonsecret **Export setup / Import setup** in Connections → More offline tools (`PortableSetup` v1: client type, label and HTTPS origin+path only; no username, password, token, query, fragment or daemon ID; strict versioned parse; import only prefills the ordinary form, never saves, signs in or connects). Encrypted recovery backup, duplicate reconciliation beyond exact client+address, and settings templates remain open. |
 | F10.14 — pairing and certificate trust | V | P7 | Secure pairing/cert trust per endpoint, no TLS bypass. |
 | F10.16 — access through tunnels/VPN | V | P4 | Existing VPN/tunnel access and precise auth/DNS/TLS failure diagnostics. |
 | F10.17 — remote role and privileged operations | P | P6 | Exact tenant roles and separately authorized service controls. |
@@ -104,7 +104,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F14.03 — expert presentation | P | P7 | Expert layouts and saved visible fields; accessible at large text. |
 | F14.10 — refresh and background sync | P | P4 | Adaptive/manual/interval polling, stale/backoff and no mutation retry. |
 | F14.11 — preferences import/export | P | P7 | Separate preferences/templates/secrets import/export with diff and versioning. |
-| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. |
+| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. 2026-12-04: Options → About **Review diagnostic summary**: counts and switches only by construction (no names, hashes, paths, trackers, addresses or accounts), exact preview, copied only on explicit Copy, never sent (`DiagnosticSummaryTest`; control `diagnostic-summary-copied-on-review` KILLED). **Help on this device**: bundled offline topics for implemented behaviour, no request (`OfflineHelpTest`). **What's new**: bundled dated changelog beside the version, newest first (`OfflineHelpTest`). All three parts are JVM-tier only; installed proof remains open. |
 
 ## Scope and closure
 

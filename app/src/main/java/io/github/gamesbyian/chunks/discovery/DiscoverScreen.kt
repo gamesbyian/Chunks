@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ExternalAddSource
@@ -62,7 +63,8 @@ internal fun DiscoverScreen(
     storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
     filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
     searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
-    syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) }
+    syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) },
+    clock: () -> Long = System::currentTimeMillis
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -73,6 +75,7 @@ internal fun DiscoverScreen(
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var filterText by rememberSaveable { mutableStateOf("") }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
     var hideSeen by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
     var queryText by rememberSaveable { mutableStateOf("") }
@@ -228,9 +231,11 @@ internal fun DiscoverScreen(
         else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
     }
     val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
+    // "Now" for age: terms, re-read whenever the results or the filter change.
+    val now = remember(allRows, filter) { clock() }
     val seenStore = seen
     val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
-        allRows.filter { filter.matches(it.entry.title) && !(hideSeen && seenStore?.isSeen(it.entry.key) == true) }
+        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.entry.key) == true) }
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -338,9 +343,16 @@ internal fun DiscoverScreen(
                     }
                 }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
-                    label = { Text("Filter titles (use -word to exclude)") }, singleLine = true,
+                    label = { Text("Filter titles (-word excludes; min:1080p, codec:x265…)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
-                SavedFiltersRow(savedFilters, filterText, allRows, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
+                filter.describe()?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("chunks.discover.filter_explained")) }
+                if (filter.invalid.isNotEmpty()) Text("Not understood, so ignored: " + filter.invalid.joinToString(", ") +
+                    ". Release terms are min:, max: or res: with a resolution such as 1080p, codec: (x264, x265, av1, xvid), " +
+                    "source: (web, bluray, hdtv, dvd, cam), hdr:yes or hdr:no, and age: such as 24h, 7d or 2w.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.filter_invalid"))
+                SavedFiltersRow(savedFilters, filterText, allRows, now, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
                     onApply = { filterText = it }, onSave = { changeSavedFilter(true, it) }, onRemove = { changeSavedFilter(false, it) })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                     value = hideSeen, role = Role.Switch, onValueChange = { hideSeen = it }
@@ -356,6 +368,22 @@ internal fun DiscoverScreen(
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
                 }, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
+                val filteredOut = remember(allRows, filter) {
+                    if (filter.isEmpty) emptyList() else allRows.mapNotNull { r -> filter.explain(r.entry, now)?.let { r to it } }
+                }
+                if (filteredOut.isNotEmpty()) {
+                    OutlinedButton(onClick = { showHidden = !showHidden },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.why_hidden")
+                            .semantics { stateDescription = if (showHidden) "Expanded" else "Collapsed" }) {
+                        Text(if (showHidden) "Hide the reasons" else "Why ${filteredOut.size} " + (if (filteredOut.size == 1) "is" else "are") + " hidden by the filter")
+                    }
+                    if (showHidden) filteredOut.take(MAX_EXPLAINED).forEach { (r, reason) ->
+                        Text("${r.entry.title} — hidden: $reason", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("chunks.discover.hidden_reason"))
+                    }
+                    if (showHidden && filteredOut.size > MAX_EXPLAINED) Text("and ${filteredOut.size - MAX_EXPLAINED} more",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (seenStore != null && seenStore.size > 0) OutlinedButton(onClick = {
                     scope.launch { withContext(Dispatchers.IO) { seenStore.clear() }; seenRevision++ }
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
@@ -416,6 +444,7 @@ private fun SavedFiltersRow(
     saved: List<String>,
     filterText: String,
     rows: List<DiscoverRow>,
+    now: Long,
     isSeen: (String) -> Boolean,
     onApply: (String) -> Unit,
     onSave: (String) -> Unit,
@@ -425,7 +454,7 @@ private fun SavedFiltersRow(
     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         saved.forEach { text ->
             val filter = DiscoveryFilter.parse(text)
-            val fresh = rows.count { filter.matches(it.entry.title) && !isSeen(it.entry.key) }
+            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.entry.key) }
             androidx.compose.material3.FilterChip(selected = current == text,
                 onClick = { onApply(if (current == text) "" else text) },
                 label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
@@ -561,6 +590,10 @@ private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSo
                 e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
                 if (seen) "Reviewed before" else "New")
             Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            ReleaseTags.of(e.title).summary()?.let {
+                Text("Title says: $it", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("chunks.discover.release_tags"))
+            }
             val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
             if (source != null) {
                 Text(if (e.magnet != null) "Magnet link" else "Torrent file link from " +
@@ -574,6 +607,8 @@ private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSo
         }
     }
 }
+
+private const val MAX_EXPLAINED = 50
 
 private fun sizeText(bytes: Long): String {
     val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
