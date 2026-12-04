@@ -179,4 +179,35 @@ class LocalDetailsReachabilityTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("did not match this transfer's info hash", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, shared)
     }
+
+    /** TRANSFER-SHARING phase 1: Share/Copy magnet only after review, from the exact identity, with no tracker. */
+    @Test fun theMagnetIsOfferedOnlyAfterReviewAndCarriesNoTracker() {
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name9:Film & Co12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val port = Port(null, torrent)
+        val handed = mutableListOf<Pair<String, Boolean>>()
+        rule.setContent { ChunksTheme {
+            LocalDetailsMetainfoReview(exact, engine = { port }, shareCopy = { _, _, _ -> }, magnetAction = { _, m, copy -> handed += m to copy })
+        } }
+        val share = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".magnet"
+        val copy = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".copy_magnet"
+        rule.onNodeWithTag(share).assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(share).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("without its tracker, a magnet link usually finds no peers", substring = true).assertExists()
+        rule.onNodeWithTag(share).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(copy).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Copied a magnet link without trackers. Nothing was added, started or changed.").assertExists()
+        val expected = "magnet:?xt=urn:btih:$exact&dn=Film%20%26%20Co"
+        assertEquals(listOf(expected to false, expected to true), handed)
+        assertEquals("the magnet needs no further engine read", 1, port.metainfoReads.get())
+    }
+
+    @Test fun copyMagnetPutsTheExactTrackerlessLinkOnTheClipboard() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        offerIdentityMagnet(context, "magnet:?xt=urn:btih:" + "a".repeat(40), copy = true)
+        val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
+        assertEquals("magnet:?xt=urn:btih:" + "a".repeat(40), clip?.getItemAt(0)?.text?.toString())
+    }
 }

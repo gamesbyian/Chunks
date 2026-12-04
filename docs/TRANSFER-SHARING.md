@@ -11,7 +11,9 @@
 **Priority:** downstream of [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md), [SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS](SHARED-MEDIA-IDENTITY-AND-SIMILAR-TRANSFERS.md), and ordinary magnet/.torrent export above. Planned only, not a present P0 or independent release gate.
 
 
-Status: planned, not implemented. Owner requirement 2026-11-01.
+Status: partially implemented. Owner requirement 2026-11-01.
+
+2026-12-04: canonical Details (Local Device, and the qBittorrent/Transmission/Deluge/rTorrent sections that already offer **Review .torrent definition**) gains **Share magnet link** and **Copy magnet link** next to the existing **Share copy without trackers** (an info-only .torrent). Both appear only after the person reviews the definition and its v1 identity matches the exact transfer. The magnet is built from that identity and the definition's name only (`TorrentIdentityHandoff`): no tracker address or passkey. A private transfer is told that a trackerless magnet usually finds no peers. Share uses the Android share sheet; Copy uses the clipboard; nothing is added, started or changed, and no further engine read is made. `LocalDetailsReachabilityTest` (offered only after review, exact link, 48dp, clipboard holds the exact link) and real-libtorrent `LocalShareMagnetEngineTest` (a seeding Local transfer's Details magnet has no tracker, and a second engine that adds it resolves the exact metadata and downloads identical bytes from the device). Not done: magnets with trackers behind a passkey confirmation, web seeds, v2/hybrid identities, a full .torrent with trackers, installed/TalkBack evidence.
 
 ## Product behavior
 From the same Transfer Details > Share menu for local and rTorrent, provide Share magnet, Copy magnet, and Share .torrent when verified complete metadata is retrievable. The original magnet/.torrent need not exist. Source transfer is never modified, redownloaded or restarted. Export retains the same swarm identity, not any guarantee of identical live peer connections or successful downloads. This is native rTorrent integration, not ruTorrent remote control.

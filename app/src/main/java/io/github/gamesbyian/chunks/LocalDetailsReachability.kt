@@ -93,10 +93,11 @@ internal fun LocalDetailsReachability(
 @Composable
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
 ) = MetainfoReviewSection(infoHash, read = { engine()?.metainfo(infoHash) }, enabled = true,
     reviewTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW, shareTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE,
-    explainFailure = null, shareCopy = shareCopy)
+    explainFailure = null, shareCopy = shareCopy, magnetAction = magnetAction)
 
 /**
  * The shared review-and-share-copy section. [read] runs on Dispatchers.IO and returns the exact definition, or null
@@ -107,7 +108,8 @@ internal fun LocalDetailsMetainfoReview(
 internal fun MetainfoReviewSection(
     infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String,
     explainFailure: ((Exception) -> String)?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -180,11 +182,47 @@ internal fun MetainfoReviewSection(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(shareTag)) {
                 Text("Share copy without trackers")
             }
+            // TRANSFER-SHARING phase 1: a magnet from the reviewed exact identity, never with a tracker address.
+            val reviewed = (review as MetainfoReview.Reviewed).preview
+            val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.prepare(reviewed.infoHashV1, reviewed.name)
+            if (magnet != null && reviewed.infoHashV1.equals(infoHash, ignoreCase = true)) {
+                Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
+                    "the receiving app finds the files and peers itself." + if (reviewed.isPrivate) " This is a private " +
+                    "transfer: without its tracker, a magnet link usually finds no peers." else "",
+                    style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = {
+                        magnetAction(context, magnet, false)
+                        shareLines = listOf("Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
+                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.magnet")) {
+                        Text("Share magnet link")
+                    }
+                    OutlinedButton(onClick = {
+                        magnetAction(context, magnet, true)
+                        shareLines = listOf("Copied a magnet link without trackers. Nothing was added, started or changed.")
+                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.copy_magnet")) {
+                        Text("Copy magnet link")
+                    }
+                }
+            }
         }
         if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             shareLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+/** Hands a trackerless identity magnet to Android's share sheet, or copies it. Sends nothing by itself. */
+internal fun offerIdentityMagnet(context: android.content.Context, magnet: String, copy: Boolean) {
+    if (copy) {
+        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Magnet link", magnet))
+    } else {
+        context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, magnet), "Share magnet link")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
