@@ -105,8 +105,37 @@ data class LocalEngineConfig(
      * need_save_resume_data). Independent of any screen or service poll so a
      * background download killed by Android keeps its progress. 0 disables.
      */
-    val resumeCheckpointIntervalMs: Long = 60_000L
+    val resumeCheckpointIntervalMs: Long = 60_000L,
+    /**
+     * F13.01: when set, the session starts with every peer and tracker connection going through this SOCKS5
+     * proxy, its listen socket closed and DHT off, so nothing runs directly even for a moment.
+     */
+    val peerProxy: LocalPeerProxy? = null
 )
+
+/**
+ * F13.01: one SOCKS5 proxy for this device's peer and tracker connections. [host] is a literal address or a DNS
+ * name (resolved by the engine to reach the proxy itself). Never printed with its password.
+ */
+class LocalPeerProxy(val host: String, val port: Int, val username: String? = null, val password: String? = null) {
+    init {
+        require(valid(host, port)) { "invalid proxy address" }
+        require((username == null) == (password == null)) { "username and password go together" }
+        require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { "credential length" }
+    }
+    override fun equals(other: Any?) = other is LocalPeerProxy && other.host == host && other.port == port &&
+        other.username == username && other.password == password
+    override fun hashCode() = host.hashCode() * 31 + port
+    override fun toString() = "LocalPeerProxy($host:$port${if (username != null) ", with sign-in" else ""})"
+
+    companion object {
+        /** An endpoint nothing listens on: a saved proxy that cannot be configured fails closed through it. */
+        val UNREACHABLE = LocalPeerProxy("127.0.0.1", 1)
+        private val NAME = Regex("^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+        fun valid(host: String, port: Int) = port in 1..65_535 &&
+            (LocalPeerAddress.canonical(host) != null || NAME.matches(host.lowercase(java.util.Locale.ROOT)))
+    }
+}
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
@@ -744,10 +773,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
         val pack = SettingsPack().listenInterfaces(config.listenInterfaces)
-        pack.setEnableDht(config.enableDht)
+        pack.setEnableDht(config.enableDht && config.peerProxy == null)
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        // Last, so nothing above re-enables a direct path.
+        config.peerProxy?.let { proxyPack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         config.minReconnectSeconds?.let {
@@ -767,6 +798,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.swig().set_peer_class_filter(filter)
         }
         started = true
+        config.peerProxy?.let { wanted ->
+            appliedPeerProxy = wanted
+            if (!proxyReadsBack(wanted)) {
+                // A start-time proxy that did not read back is replaced by one nothing answers: never direct.
+                session.applySettings(proxyPack(SettingsPack(), LocalPeerProxy.UNREACHABLE))
+                appliedPeerProxy = LocalPeerProxy.UNREACHABLE
+            }
+        }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer
@@ -853,6 +892,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setDhtEnabled(enabled: Boolean, readbackTimeoutMs: Long = 5_000): Boolean {
         check(started) { "Engine not started" }
+        // F13.01: DHT is not sent through the peer proxy, so it stays off while one is set.
+        if (enabled && appliedPeerProxy != null) return session.isDhtRunning
         val pack = SettingsPack()
         pack.setEnableDht(enabled)
         session.applySettings(pack)
@@ -902,6 +943,80 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), limits.unchokeSlots)
         session.applySettings(pack)
         return connectionLimits()
+    }
+
+    /** F13.01: the proxy every peer and tracker connection uses now, as read back; null for direct. */
+    @Volatile private var appliedPeerProxy: LocalPeerProxy? = null
+
+    fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
+
+    private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
+        val type = when {
+            proxy == null -> settings_pack.proxy_type_t.none
+            proxy.username != null -> settings_pack.proxy_type_t.socks5_pw
+            else -> settings_pack.proxy_type_t.socks5
+        }
+        pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), type.swigValue())
+        pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), proxy?.host ?: "")
+        pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), proxy?.port ?: 0)
+        pack.setString(settings_pack.string_types.proxy_username.swigValue(), proxy?.username ?: "")
+        pack.setString(settings_pack.string_types.proxy_password.swigValue(), proxy?.password ?: "")
+        pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), true)
+        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
+        pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
+        // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
+        pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), proxy == null)
+        pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), proxy == null)
+        // Local discovery multicasts info-hashes on the network and port mapping talks to the router: both direct.
+        pack.setEnableLsd(proxy == null && config.enableLsd)
+        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), proxy == null && config.enablePortMapping)
+        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), proxy == null && config.enablePortMapping)
+        if (proxy != null) pack.setEnableDht(false)
+        return pack
+    }
+
+    /** Every proxy setting reads back, DHT and uTP are off and the listen socket is closed (no direct incoming). */
+    private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (true) {
+            val s = session.settings()
+            val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
+            val ok = type == (if (proxy.username != null) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5).swigValue() &&
+                s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
+                s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
+                s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
+                s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) &&
+                s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
+                !session.isDhtRunning && listenPort() == 0
+            if (ok) return true
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+    }
+
+    /**
+     * F13.01: set or clear the peer proxy, with readback. Setting one is refused (false) while any transfer here is
+     * running, because connections already open would continue directly. Clearing it reads back proxy type none.
+     */
+    @Synchronized
+    fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
+        check(started) { "Engine not started" }
+        if (proxy != null && list().any { !it.stopped }) return false
+        session.applySettings(proxyPack(SettingsPack(), proxy))
+        if (proxy == null) {
+            val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
+            val cleared = type == settings_pack.proxy_type_t.none.swigValue()
+            if (cleared) appliedPeerProxy = null
+            return cleared
+        }
+        // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
+        appliedPeerProxy = proxy
+        return proxyReadsBack(proxy)
     }
 
     /** The bound TCP listen port, or 0 if the session is not listening. */

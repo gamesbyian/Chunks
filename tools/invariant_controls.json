@@ -1982,6 +1982,56 @@
       "tests": [
         "*DiscoveryFeedTest"
       ]
+    },
+    {
+      "id": "peer-proxy-allows-dht",
+      "invariant": "DHT stays off while a peer proxy is set (DHT cannot go through it)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (enabled && appliedPeerProxy != null) return session.isDhtRunning\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxyEngineTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-set-while-running",
+      "invariant": "A peer proxy is refused while a transfer runs, because open connections would continue direct",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (proxy != null && list().any { !it.stopped }) return false\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxyEngineTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-unreadable-goes-direct",
+      "invariant": "A saved proxy whose sign-in cannot be read fails closed, never direct",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "old": "        is SavedPeerProxy.Unreadable -> LocalPeerProxy.UNREACHABLE\n",
+      "new": "        is SavedPeerProxy.Unreadable -> null\n",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-saved-without-readback",
+      "invariant": "A peer proxy is saved only after the engine reads it back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "old": "        if (!engine.set(proxy)) {\n",
+      "new": "        if (!engine.set(proxy) && false) {\n",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-dht-preference-allowed",
+      "invariant": "The DHT preference cannot be turned on while a peer proxy is saved",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineHolder.kt",
+      "old": "        if (enabled && peerProxySaved(context)) return false\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
     }
   ]
 }

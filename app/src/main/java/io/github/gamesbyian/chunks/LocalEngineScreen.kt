@@ -614,6 +614,12 @@ internal fun LocalEngineScreen(
         dhtSaving = true
         dhtError = null
         scope.launch {
+            if (wanted && withContext(Dispatchers.IO) { LocalEngineHolder.peerProxySaved(context) }) {
+                dhtError = "DHT stays off while a peer proxy is set, because DHT cannot go through the proxy. " +
+                    "Stop using the proxy first."
+                dhtSaving = false
+                return@launch
+            }
             val confirmed = withContext(Dispatchers.IO) {
                 try { LocalEngineHolder.setDhtPreferred(context, wanted) }
                 catch (_: Exception) { false }
@@ -2868,7 +2874,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
-                    LocalOptionsShortcut.PEER_BLOCKLIST -> scope.launch {
+                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
@@ -3000,6 +3006,7 @@ internal fun LocalEngineScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
+            LocalPeerProxyOptions()
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
