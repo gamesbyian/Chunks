@@ -104,7 +104,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F14.03 — expert presentation | P | P7 | Expert layouts and saved visible fields; accessible at large text. |
 | F14.10 — refresh and background sync | P | P4 | Adaptive/manual/interval polling, stale/backoff and no mutation retry. |
 | F14.11 — preferences import/export | P | P7 | Separate preferences/templates/secrets import/export with diff and versioning. |
-| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. |
+| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. 2026-12-04: Options → About **Review diagnostic summary**: counts and switches only by construction (no names, hashes, paths, trackers, addresses or accounts), exact preview, copied only on explicit Copy, never sent (`DiagnosticSummaryTest`; control `diagnostic-summary-copied-on-review` KILLED). Offline help and changelog remain open. |
 
 ## Scope and closure
 

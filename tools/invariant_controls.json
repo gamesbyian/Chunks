@@ -1682,6 +1682,16 @@
       "tests": [
         "*LocalMovedFolderRecoveryTest"
       ]
+    },
+    {
+      "id": "diagnostic-summary-copied-on-review",
+      "invariant": "Reviewing the diagnostic summary copies nothing; only the explicit Copy does",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DiagnosticSummary.kt",
+      "old": "                    } finally { busy = false }\n                }\n            },\n            enabled = !busy,",
+      "new": "                    } finally { busy = false }\n                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(\"x\", summary ?: \"\"))\n                }\n            },\n            enabled = !busy,",
+      "tests": [
+        "*DiagnosticSummaryTest"
+      ]
     }
   ]
 }
