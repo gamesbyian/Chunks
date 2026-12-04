@@ -1,0 +1,583 @@
+package io.github.gamesbyian.chunks.discovery
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.TorrentLinkCheck
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * Discover (D-DISCOVERY-20261029): the Enable Discovery master switch, user-added
+ * RSS/Atom feeds refreshed only when the person taps Refresh, and deduplicated,
+ * attributed results. Choosing a result only opens the one existing Add review with
+ * that magnet or .torrent link, exactly like an Android share; reading a feed never
+ * adds or starts anything.
+ */
+@Composable
+internal fun DiscoverScreen(
+    onBack: () -> Unit,
+    onReviewAdd: (ExternalAddSource) -> Unit,
+    fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
+    storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
+    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
+    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
+    syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) }
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var gate by remember { mutableStateOf<DiscoveryGate?>(null) }
+    var enabled by remember { mutableStateOf(false) }
+    var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
+    var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
+    var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var filterText by rememberSaveable { mutableStateOf("") }
+    var hideSeen by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
+    var queryText by rememberSaveable { mutableStateOf("") }
+    var seenRevision by remember { mutableStateOf(0) }
+    var filterStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
+    var savedFilters by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
+    var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
+    var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
+    var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
+    val jobs = remember { mutableStateMapOf<String, Job>() }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            val g = DiscoveryRuntime.gate(context)
+            val s = storeFactory(context)
+            Triple(g, s, s.list()) to DiscoverySeenStore(context).also { it.size }
+        }
+        gate = loaded.first.first; enabled = loaded.first.first.enabled
+        store = loaded.first.second; subscriptions = loaded.first.third
+        seen = loaded.second
+        val filters = withContext(Dispatchers.IO) { filterStoreFactory(context).let { it to it.list() } }
+        filterStore = filters.first; savedFilters = filters.second
+        val searches = withContext(Dispatchers.IO) { searchStoreFactory(context).let { it to it.list() } }
+        searchStore = searches.first; savedSearches = searches.second
+        withContext(Dispatchers.IO) {
+            val w = DiscoveryWatchStore(context)
+            // Background checks are not kept across a phone restart; opening Discover schedules them again.
+            runCatching { syncWatch(context) }
+            w.settings() to w.lastCheckMillis
+        }.let { watch = it.first; lastWatchCheck = it.second }
+    }
+
+    fun saveWatch(next: DiscoveryWatchStore.Settings) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                DiscoveryWatchStore(context).setSettings(next).also { runCatching { syncWatch(context) } }
+            }
+            watch = withContext(Dispatchers.IO) { DiscoveryWatchStore(context).settings() }
+            notice = if (ok) null else "The background check setting could not be saved."
+        }
+    }
+
+    fun changeSavedSearch(add: Boolean, text: String) {
+        val s = searchStore ?: return
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                if (add) when (val saved = s.add(text)) {
+                    DiscoverySavedFilterStore.Saved.Persisted -> null
+                    DiscoverySavedFilterStore.Saved.MemoryOnly ->
+                        "This search could not be saved securely, so it is kept only until Chunks closes."
+                    is DiscoverySavedFilterStore.Saved.Refused -> saved.message
+                } else if (s.remove(text)) null else "The saved search could not be removed."
+            }
+            savedSearches = withContext(Dispatchers.IO) { s.list() }
+            notice = message
+        }
+    }
+
+    fun changeSavedFilter(add: Boolean, text: String) {
+        val s = filterStore ?: return
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                if (add) when (val saved = s.add(text)) {
+                    DiscoverySavedFilterStore.Saved.Persisted -> null
+                    DiscoverySavedFilterStore.Saved.MemoryOnly ->
+                        "This filter could not be saved securely, so it is kept only until Chunks closes."
+                    is DiscoverySavedFilterStore.Saved.Refused -> saved.message
+                } else if (s.remove(text)) null else "The saved filter could not be removed."
+            }
+            savedFilters = withContext(Dispatchers.IO) { s.list() }
+            notice = message
+        }
+    }
+
+    fun setEnabled(on: Boolean) {
+        val g = gate ?: return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { g.setEnabled(on) }
+            enabled = g.enabled
+            // Discovery-off cancels scheduled background checks; on re-schedules only if they were chosen.
+            withContext(Dispatchers.IO) { runCatching { syncWatch(context) } }
+            if (!on) {
+                // Off stops new refreshes at their next step; fetched results are forgotten.
+                jobs.values.forEach { it.cancel() }; jobs.clear()
+                DiscoveryResults.clear()
+            }
+            notice = when {
+                !saved && on -> "Discovery could not be turned on because the setting could not be saved."
+                !saved -> "Discovery is off now, but the setting could not be saved; it may be on again after a restart."
+                else -> null
+            }
+        }
+    }
+
+    fun refresh(sub: FeedSubscription) {
+        val g = gate ?: return
+        if (jobs[sub.id]?.isActive == true) return
+        val previous = when (val s = DiscoveryResults.states[sub.id]) {
+            is FeedRefreshState.Updated -> s
+            is FeedRefreshState.Failed -> s.previous
+            else -> null
+        }
+        DiscoveryResults.states[sub.id] = FeedRefreshState.Refreshing
+        jobs[sub.id] = scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { fetcherFactory(g).refresh(sub.url) }
+                when (result) {
+                    is FeedFetch.Fetched -> DiscoveryResults.states[sub.id] = FeedRefreshState.Updated(
+                        result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
+                    is FeedFetch.Refused -> DiscoveryResults.states[sub.id] = FeedRefreshState.Failed(result.message, previous)
+                    FeedFetch.Stopped -> DiscoveryResults.states.remove(sub.id)
+                }
+            } finally {
+                if (DiscoveryResults.states[sub.id] == FeedRefreshState.Refreshing) {
+                    if (previous != null) DiscoveryResults.states[sub.id] = previous else DiscoveryResults.states.remove(sub.id)
+                }
+                jobs.remove(sub.id)
+            }
+        }
+    }
+
+    fun search(query: String) {
+        val g = gate ?: return
+        val indexers = subscriptions.orEmpty().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
+        DiscoveryResults.clearSearch()
+        DiscoveryResults.searchQuery.value = query.trim()
+        indexers.forEach { sub ->
+            val url = sub.searchUrl(query) ?: return@forEach
+            DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Refreshing
+            jobs[SEARCH + sub.id] = scope.launch {
+                try {
+                    when (val result = withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url) }) {
+                        is FeedFetch.Fetched -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Updated(
+                            result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
+                        is FeedFetch.Refused -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Failed(result.message, null)
+                        FeedFetch.Stopped -> DiscoveryResults.searchStates.remove(sub.id)
+                    }
+                } finally {
+                    if (DiscoveryResults.searchStates[sub.id] == FeedRefreshState.Refreshing) DiscoveryResults.searchStates.remove(sub.id)
+                    jobs.remove(SEARCH + sub.id)
+                }
+            }
+        }
+    }
+
+    val subs = subscriptions.orEmpty()
+    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
+    val activeQuery = DiscoveryResults.searchQuery.value
+    val allRows = remember(subs, activeQuery, sort, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates, sort)
+        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
+    }
+    val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
+    val seenStore = seen
+    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
+        allRows.filter { filter.matches(it.entry.title) && !(hideSeen && seenStore?.isSeen(it.entry.key) == true) }
+    }
+
+    LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+                Text("Discover", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = enabled, enabled = gate != null, role = Role.Switch, onValueChange = ::setEnabled
+                ).testTag("chunks.discover.enabled"), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Enable Discovery", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Switch(checked = enabled, onCheckedChange = null)
+                }
+                Text(if (enabled)
+                    "Chunks reads your feeds only when you tap Refresh. Nothing is added or started from a feed: choosing a result opens the usual Add review."
+                else
+                    "Discovery is off. Chunks makes no feed or search requests. Saved feeds stay saved but are not read.",
+                    style = MaterialTheme.typography.bodyMedium)
+                notice?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        }
+        if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
+        item {
+            FeedsSection(subs, enabled, jobs.keys, onRefresh = ::refresh, onRemove = { sub ->
+                val s = store ?: return@FeedsSection
+                scope.launch {
+                    jobs.remove(sub.id)?.cancel()
+                    val removed = withContext(Dispatchers.IO) { s.remove(sub.id) }
+                    DiscoveryResults.states.remove(sub.id)
+                    subscriptions = withContext(Dispatchers.IO) { s.list() }
+                    notice = if (removed) null else "The feed could not be removed."
+                }
+            }, onAdd = { label, url, kind, apiKey, done ->
+                val s = store ?: return@FeedsSection
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey) }
+                    notice = when (saved) {
+                        is FeedSubscriptionStore.Saved.Persisted -> null
+                        is FeedSubscriptionStore.Saved.MemoryOnly ->
+                            "This feed could not be saved securely, so it is kept only until Chunks closes."
+                        is FeedSubscriptionStore.Saved.Refused -> saved.message
+                    }
+                    if (saved !is FeedSubscriptionStore.Saved.Refused) done()
+                    subscriptions = withContext(Dispatchers.IO) { s.list() }
+                }
+            })
+        }
+        if (!enabled) return@LazyColumn
+        val currentWatch = watch
+        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item {
+            BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
+        }
+        if (indexers.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                OutlinedTextField(value = queryText, onValueChange = { queryText = it.take(FeedSubscription.MAX_QUERY) },
+                    label = { Text("Search ${indexers.size} indexer" + if (indexers.size == 1) "" else "s") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("chunks.discover.query"))
+                Text("Your search words are sent to " + indexers.joinToString(", ") { it.host } + ".",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank(),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
+                    if (activeQuery != null) OutlinedButton(onClick = {
+                        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
+                        DiscoveryResults.clearSearch()
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                    val typed = DiscoverySavedFilterStore.normalize(queryText)
+                    if (typed != null && typed !in savedSearches) OutlinedButton(onClick = { changeSavedSearch(true, typed) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_search")) { Text("Save this search") }
+                    if (typed != null && typed in savedSearches) OutlinedButton(onClick = { changeSavedSearch(false, typed) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_search")) { Text("Remove saved search") }
+                }
+                if (savedSearches.isNotEmpty()) {
+                    Text("Saved searches run only when you tap one.", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        savedSearches.forEach { saved ->
+                            androidx.compose.material3.FilterChip(selected = activeQuery == saved,
+                                onClick = { queryText = saved; search(saved) },
+                                label = { Text("Search: $saved") },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_search"))
+                        }
+                    }
+                }
+                if (activeQuery != null) indexers.forEach { sub ->
+                    Text(sub.label + ": " + searchStatus(DiscoveryResults.searchStates[sub.id]), style = MaterialTheme.typography.bodySmall,
+                        color = if (DiscoveryResults.searchStates[sub.id] is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DiscoverSort.entries.forEach { option ->
+                        androidx.compose.material3.FilterChip(selected = sort == option, onClick = { sort = option },
+                            label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
+                    label = { Text("Filter titles (use -word to exclude)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
+                SavedFiltersRow(savedFilters, filterText, allRows, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
+                    onApply = { filterText = it }, onSave = { changeSavedFilter(true, it) }, onRemove = { changeSavedFilter(false, it) })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = hideSeen, role = Role.Switch, onValueChange = { hideSeen = it }
+                ), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Hide items already reviewed", Modifier.weight(1f))
+                    Switch(checked = hideSeen, onCheckedChange = null)
+                }
+                val hidden = allRows.size - shownRows.size
+                Text(when {
+                    allRows.isEmpty() && activeQuery != null -> "No results for this search yet."
+                    allRows.isEmpty() -> "No results yet. Refresh a feed to see its items."
+                    hidden == 0 -> "${allRows.size} items from your feeds"
+                    else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
+                }, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
+                if (seenStore != null && seenStore.size > 0) OutlinedButton(onClick = {
+                    scope.launch { withContext(Dispatchers.IO) { seenStore.clear() }; seenRevision++ }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
+            }
+        }
+        items(shownRows, key = { it.entry.key }) { row ->
+            ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = { source ->
+                seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
+                onReviewAdd(source)
+            })
+        }
+    }
+}
+
+/** The separate consent for background feed checks, with Android's limits stated plainly. */
+@Composable
+private fun BackgroundChecksSection(
+    settings: DiscoveryWatchStore.Settings,
+    lastCheck: Long?,
+    onChange: (DiscoveryWatchStore.Settings) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Background checks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+            value = settings.enabled, role = Role.Switch, onValueChange = { onChange(settings.copy(enabled = it)) }
+        ).testTag("chunks.discover.watch"), verticalAlignment = Alignment.CenterVertically) {
+            Text("Check my feeds in the background", Modifier.weight(1f))
+            Switch(checked = settings.enabled, onCheckedChange = null)
+        }
+        Text("Chunks asks Android to read your RSS/Atom feeds about this often, when a network is available. Android " +
+            "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
+            "you open Discover. The first check of a feed only notes what is already there. Later, new items that " +
+            "match your saved filters (or any new item if you have none) are counted in one notification. Nothing is " +
+            "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
+            style = MaterialTheme.typography.bodySmall)
+        if (settings.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiscoveryWatchPolicy.INTERVALS_MINUTES.forEach { minutes ->
+                androidx.compose.material3.FilterChip(selected = settings.intervalMinutes == minutes,
+                    onClick = { onChange(settings.copy(intervalMinutes = minutes)) },
+                    label = { Text(if (minutes < 60) "Every $minutes min" else if (minutes == 60) "Every hour" else "Every ${minutes / 60} hours") },
+                    modifier = Modifier.heightIn(min = 48.dp))
+            }
+        }
+        if (settings.enabled) Text(lastCheck?.let {
+            "Last background check: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                java.text.DateFormat.SHORT).format(java.util.Date(it))
+        } ?: "No background check has run yet.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("chunks.discover.watch_status"))
+    }
+}
+
+/**
+ * Saved filters as chips: each says how many current results it matches that the person has
+ * not reviewed yet. Applying one only narrows the list; nothing is fetched or added.
+ */
+@Composable
+private fun SavedFiltersRow(
+    saved: List<String>,
+    filterText: String,
+    rows: List<DiscoverRow>,
+    isSeen: (String) -> Boolean,
+    onApply: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onRemove: (String) -> Unit
+) {
+    val current = DiscoverySavedFilterStore.normalize(filterText)
+    if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        saved.forEach { text ->
+            val filter = DiscoveryFilter.parse(text)
+            val fresh = rows.count { filter.matches(it.entry.title) && !isSeen(it.entry.key) }
+            androidx.compose.material3.FilterChip(selected = current == text,
+                onClick = { onApply(if (current == text) "" else text) },
+                label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_filter"))
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (current != null && current !in saved) OutlinedButton(onClick = { onSave(current) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_filter")) { Text("Save this filter") }
+        if (current != null && current in saved) OutlinedButton(onClick = { onRemove(current) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_filter")) { Text("Remove saved filter") }
+    }
+}
+
+@Composable
+private fun FeedsSection(
+    subs: List<FeedSubscription>,
+    enabled: Boolean,
+    refreshing: Set<String>,
+    onRefresh: (FeedSubscription) -> Unit,
+    onRemove: (FeedSubscription) -> Unit,
+    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit
+) {
+    var label by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
+    // The address and key may be private: kept in memory only, never in saved state.
+    var url by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var confirmRemove by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        if (subs.isEmpty()) Text("No feeds yet. Add an RSS or Atom feed address below.", style = MaterialTheme.typography.bodySmall)
+        subs.forEach { sub ->
+            val state = DiscoveryResults.states[sub.id]
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val indexer = sub.kind == FeedSubscription.Kind.TORZNAB
+                    Text(sub.label, fontWeight = FontWeight.Bold)
+                    Text((if (indexer) "Torznab indexer · " else "RSS/Atom feed · ") + "contacts ${sub.host}",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!indexer) Text(feedStatus(state, enabled), style = MaterialTheme.typography.bodySmall,
+                        color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    else Text(if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off.",
+                        style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
+                            Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
+                        }
+                        if (confirmRemove == sub.id) {
+                            OutlinedButton(onClick = { confirmRemove = null; onRemove(sub) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Confirm remove feed")
+                            }
+                            OutlinedButton(onClick = { confirmRemove = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") }
+                        } else OutlinedButton(onClick = { confirmRemove = sub.id }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Remove feed")
+                        }
+                    }
+                }
+            }
+        }
+        Text("Add a feed or indexer", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilterChip(selected = kind == FeedSubscription.Kind.FEED,
+                onClick = { kind = FeedSubscription.Kind.FEED }, label = { Text("RSS/Atom feed") },
+                modifier = Modifier.heightIn(min = 48.dp))
+            androidx.compose.material3.FilterChip(selected = kind == FeedSubscription.Kind.TORZNAB,
+                onClick = { kind = FeedSubscription.Kind.TORZNAB }, label = { Text("Torznab indexer") },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.kind_torznab"))
+        }
+        OutlinedTextField(value = label, onValueChange = { label = it.take(80) }, label = { Text("Name (optional)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        val indexerForm = kind == FeedSubscription.Kind.TORZNAB
+        OutlinedTextField(value = url, onValueChange = { url = it.take(4096) },
+            label = { Text(if (indexerForm) "Torznab API address (https://…/api)" else "Feed address (https://…)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("chunks.discover.feed_url"))
+        if (indexerForm) OutlinedTextField(value = apiKey, onValueChange = { apiKey = it.take(200) },
+            label = { Text("API key") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))
+        val check = remember(url) { TorrentLinkCheck.inspect(url) }
+        when (check) {
+            is TorrentLinkCheck.Fetchable -> Text(
+                "Chunks will contact ${check.uri.host} only when you tap " + (if (indexerForm) "Search" else "Refresh") +
+                    " while Discovery is on. The address" + (if (indexerForm) " and API key are" else ", including any key in it, is") +
+                    " stored encrypted on this device, used only for this source and never shown in full.",
+                style = MaterialTheme.typography.bodySmall)
+            is TorrentLinkCheck.Problem -> Text(
+                if (check.message == TorrentLinkCheck.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS else DiscoveryFeedFetcher.NOT_HTTPS,
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            TorrentLinkCheck.NotALink -> if (url.isNotBlank()) Text(DiscoveryFeedFetcher.NOT_HTTPS,
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        Button(onClick = { onAdd(label, url, kind, apiKey.takeIf { indexerForm }) { label = ""; url = ""; apiKey = "" } },
+            enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.discover.save_feed")) {
+            Text(if (indexerForm) "Save indexer" else "Save feed")
+        }
+    }
+}
+
+private const val SEARCH = "search:"
+
+private fun searchStatus(state: FeedRefreshState?): String = when (state) {
+    null -> "not searched"
+    FeedRefreshState.Refreshing -> "searching…"
+    is FeedRefreshState.Updated -> "${state.entries.size} results" + if (state.truncated) " (first ${FeedParser.MAX_ENTRIES} only)" else ""
+    is FeedRefreshState.Failed -> state.message
+}
+
+private fun feedStatus(state: FeedRefreshState?, enabled: Boolean): String = when (state) {
+    null -> if (enabled) "Not refreshed yet" else "Not read while Discovery is off"
+    FeedRefreshState.Refreshing -> "Refreshing…"
+    is FeedRefreshState.Updated -> "Updated ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(state.atMillis))} · " +
+        "${state.entries.size} items" + if (state.truncated) " (first ${FeedParser.MAX_ENTRIES} only)" else ""
+    is FeedRefreshState.Failed -> state.message + (state.previous?.let { " Showing the earlier list." } ?: "")
+}
+
+@Composable
+private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSource) -> Unit) {
+    val e = row.entry
+    Card(Modifier.fillMaxWidth().testTag("chunks.discover.result")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(e.title, fontWeight = FontWeight.Bold)
+            val facts = listOfNotNull(
+                "From " + row.feedLabels.joinToString(", "),
+                e.sizeBytes?.let(::sizeText),
+                e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
+                e.category,
+                e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
+                if (seen) "Reviewed before" else "New")
+            Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
+            if (source != null) {
+                Text(if (e.magnet != null) "Magnet link" else "Torrent file link from " +
+                    (TorrentLinkCheck.inspect(e.torrentLink.orEmpty()) as? TorrentLinkCheck.Fetchable)?.uri?.host.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag("chunks.discover.review_add")) { Text("Review in Add") }
+            } else Text(if (e.insecureLinkOnly)
+                "This item only has an http:// torrent link. Chunks fetches HTTPS only."
+            else "This item has no magnet or HTTPS .torrent link.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun sizeText(bytes: Long): String {
+    val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
+    var v = bytes.toDouble(); var i = 0
+    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+    return if (i == 0) "$bytes B" else String.format(java.util.Locale.ROOT, "%.1f %s", v, units[i])
+}

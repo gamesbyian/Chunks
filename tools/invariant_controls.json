@@ -1521,6 +1521,117 @@
       "tests": [
         "*LocalDetailsRunsCancellationTest"
       ]
+    },
+    {
+      "id": "discovery-off-still-fetches",
+      "invariant": "With Discovery off, a feed refresh sends no request",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "    fun refresh(feedUrl: String): FeedFetch {\n",
+      "new": "    fun refresh(feedUrl: String): FeedFetch {\n        val gate = DiscoveryGate(object : DiscoveryGate.Store { override fun read() = DiscoveryGate.Settings(enabled = true); override fun write(settings: DiscoveryGate.Settings) = true })\n",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-late-reply-shown",
+      "invariant": "A feed reply that arrives after Discovery is turned off is discarded",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "                            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-redirect-downgrade",
+      "invariant": "A feed redirect to http:// is never followed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "            if (!uri.scheme.equals(\"https\", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)\n            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(\n                    if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))",
+      "new": "            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString().replaceFirst(\"http://\", \"https://\"))) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-feed-doctype-expanded",
+      "invariant": "A feed with a document type declaration is refused before parsing (no entity expansion)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeed.kt",
+      "old": "        if (\"<!DOCTYPE\" in head || \"<!ENTITY\" in head) return FeedParse.Refused(DOCTYPE)\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "space-guard-pauses-seeding",
+      "invariant": "The low-storage hold never pauses a completed (seeding) transfer",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "    private fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&",
+      "new": "    private fun holdable(t: LocalTransferStatus) = !t.stopped || incomplete(t) &&",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
+    },
+    {
+      "id": "space-guard-dispatch-before-mark",
+      "invariant": "A low-storage Pause is sent only after its attempt is durably recorded",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "        if (!store.writeMarks(marks.toMap(), lowest)) return TickResult(0, lowest)\n",
+      "new": "        store.writeMarks(marks.toMap(), lowest)\n",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
+    },
+    {
+      "id": "space-guard-ignores-override",
+      "invariant": "A download the person resumed is not paused again while space stays low",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
+      "old": "                Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else Mark.OVERRIDE",
+      "new": "                Mark.ATTEMPT, Mark.HELD -> if (t.stopped) Mark.HELD else return@forEach",
+      "tests": [
+        "*LocalSpaceGuardEngineTest"
+      ]
+    },
+    {
+      "id": "discovery-saved-filter-in-clear",
+      "invariant": "Saved Discovery filter words are sealed, never stored in clear",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
+      "old": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
+      "new": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).putString(\"plain\", all.joinToString()).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
+      "tests": [
+        "*DiscoveryFeedTest",
+        "*DiscoverScreenTest"
+      ]
+    },
+    {
+      "id": "share-full-torrent-without-confirmation",
+      "invariant": "A .torrent with tracker addresses is shared only after its own passkey warning and confirmation",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsReachability.kt",
+      "old": "                if (!confirmFull) OutlinedButton(onClick = { confirmFull = true }",
+      "new": "                if (false) OutlinedButton(onClick = { confirmFull = true }",
+      "tests": [
+        "*LocalDetailsReachabilityTest"
+      ]
+    },
+    {
+      "id": "discovery-watch-notifies-backlog",
+      "invariant": "A feed's first background check records a baseline and notifies no backlog",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "                    if (state != null) {\n                        val known = state.known.toHashSet()",
+      "new": "                    run {\n                        val known = state?.known.orEmpty().toHashSet()",
+      "tests": [
+        "*DiscoveryWatchTest"
+      ]
+    },
+    {
+      "id": "discovery-watch-scheduled-while-off",
+      "invariant": "Background feed checks are never scheduled while Discovery is off",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "        if (!gate.enabled || !settings.enabled) {\n            scheduler.cancel(JOB_ID)",
+      "new": "        if (!settings.enabled) {\n            scheduler.cancel(JOB_ID)",
+      "tests": [
+        "*DiscoveryWatchTest"
+      ]
     }
   ]
 }

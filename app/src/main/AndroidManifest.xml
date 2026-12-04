@@ -27,6 +27,12 @@
             android:exported="false"
             android:isolatedProcess="true"
             android:process=":localArchiveWorker" />
+        <!-- Discover background feed checks: their own opt-in, scheduled by JobScheduler only while
+             Enable Discovery is on; never adds or starts a transfer. -->
+        <service
+            android:name=".discovery.DiscoveryWatchJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- #1786: one Chunks task. With singleTop, Open With/Share from another app
              created a second MainActivity inside the *source app's* task; its RAM-only
              Add handoff vanished with that task and the launcher icon showed a different

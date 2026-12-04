@@ -261,6 +261,15 @@ class LocalEngineService : Service() {
             // enabled; verified caps and pauses only, never removal.
             try { LocalEngineHolder.current()?.let { io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this, it) } }
             catch (_: Exception) {}
+            // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
+            try {
+                LocalEngineHolder.current()?.let { engine ->
+                    val held = LocalSpaceGuard.tick(LocalSpaceGuardStore(this), object : LocalSpaceGuard.Port {
+                        override fun pause(infoHash: String) = engine.pause(infoHash, readbackTimeoutMs = 2_000L).outcome
+                    }, observed)
+                    if (held.newlyHeld > 0) postSpaceHoldNotice(held)
+                }
+            } catch (_: Exception) {}
         }
         val poll = LocalServicePoll.classify(observed)
         handler.post {
@@ -327,6 +336,28 @@ class LocalEngineService : Service() {
                     .build())
         } catch (_: RuntimeException) {
             // Transfers are already paused; a notification failure must not undo that.
+        }
+    }
+
+    /** Counts and sizes only: no transfer names, whatever the privacy mode. */
+    private fun postSpaceHoldNotice(result: LocalSpaceGuard.TickResult) {
+        val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes)
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        try {
+            getSystemService(NotificationManager::class.java).notify(LocalSpaceGuardText.NOTIFICATION_ID,
+                Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setContentTitle(LocalSpaceGuardText.TITLE)
+                    .setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text))
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build())
+        } catch (_: RuntimeException) {
+            // The hold itself is already recorded and shown in Options.
         }
     }
 

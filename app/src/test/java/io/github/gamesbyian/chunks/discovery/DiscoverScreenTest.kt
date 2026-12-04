@@ -1,0 +1,270 @@
+package io.github.gamesbyian.chunks.discovery
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.ChunksSemantics
+import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.OptionsCategory
+import io.github.gamesbyian.chunks.SealingKeys
+import io.github.gamesbyian.chunks.TorrentLinkHop
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import java.io.ByteArrayInputStream
+import java.net.InetAddress
+import java.net.URI
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The Discover journey on its real composable with a fake HTTPS transport: no network, no engine. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class DiscoverScreenTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+    private val feed = """<rss><channel><title>ISOs</title>
+        <item><title>Distro 1.0</title><link>magnet:?xt=urn:btih:$hash&amp;dn=distro</link></item>
+        <item><title>Distro 0.9 beta</title><enclosure url="https://files.example/d.torrent" type="application/x-bittorrent"/></item>
+        </channel></rss>"""
+
+    private class Keys : SealingKeys {
+        private val k = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun encryptionKey(): SecretKey = k
+        override fun decryptionKey(): SecretKey = k
+        override fun erase() {}
+    }
+
+    @Before fun reset() {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
+            context.getSharedPreferences(it, 0).edit().clear().commit()
+        }
+        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+    }
+
+    @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {
+        val requests = mutableListOf<URI>()
+        val reviewed = mutableListOf<ExternalAddSource>()
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(feed.toByteArray())
+                override fun close() {}
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
+        rule.onNodeWithText("Discovery is off", substring = true).assertIsDisplayed()
+
+        // A feed can be saved while off; the outgoing host is disclosed before any request.
+        list.performScrollToNode(hasTestTag("chunks.discover.feed_url"))
+        rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
+        rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
+        list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
+        rule.onNodeWithTag("chunks.discover.save_feed").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.refresh", useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty() || FeedSubscriptionStore(context, Keys()).list().isNotEmpty() }
+        list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
+        rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
+        assertTrue("no request while Discovery is off", requests.isEmpty())
+
+        list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
+        rule.onNodeWithTag("chunks.discover.enabled").performClick()
+        rule.waitUntil(5_000) { DiscoveryRuntime.gate(context).enabled }
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOn()
+        assertTrue("enabling alone makes no request", requests.isEmpty())
+        list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
+        rule.onNodeWithTag("chunks.discover.refresh").performClick()
+        rule.waitUntil(5_000) { DiscoveryResults.states.values.any { it is FeedRefreshState.Updated } }
+        assertEquals(1, requests.size)
+        list.performScrollToNode(hasTestTag("chunks.discover.count"))
+        rule.onNodeWithText("2 items from your feeds").assertExists()
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
+        rule.waitForIdle()
+        assertEquals("only the Add review is opened, with the exact magnet",
+            listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash&dn=distro")), reviewed)
+        rule.waitUntil(5_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
+
+        // Filter explains what it hides.
+        list.performScrollToNode(hasTestTag("chunks.discover.filter"))
+        rule.onNodeWithTag("chunks.discover.filter").performTextInput("-beta")
+        rule.onNodeWithText("1 of 2 items shown", substring = true).assertExists()
+
+        // A saved filter is sealed, counts unreviewed matches and only narrows the list.
+        list.performScrollToNode(hasTestTag("chunks.discover.save_filter"))
+        rule.onNodeWithTag("chunks.discover.save_filter").performClick()
+        rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys()).list() == listOf("-beta") }
+        assertTrue("filter words are not stored in clear", context.getSharedPreferences(DiscoverySavedFilterStore.PREFS, 0)
+            .all.values.none { it.toString().contains("beta") })
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_filter").fetchSemanticsNodes().isNotEmpty() }
+        list.performScrollToNode(hasTestTag("chunks.discover.saved_filter"))
+        rule.onNodeWithText("-beta · 0 new").assertExists()
+        rule.onNodeWithTag("chunks.discover.saved_filter").performClick()
+        rule.onNodeWithText("2 items from your feeds").assertExists()
+        rule.onNodeWithTag("chunks.discover.saved_filter").performClick()
+        rule.onNodeWithText("1 of 2 items shown", substring = true).assertExists()
+        rule.onNodeWithTag("chunks.discover.remove_filter").assertExists()
+        assertEquals("filters make no request", 1, requests.size)
+
+        // Background checks are their own consent; choosing them schedules Android's job and reads nothing now.
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        list.performScrollToNode(hasTestTag("chunks.discover.watch"))
+        rule.onNodeWithTag("chunks.discover.watch").assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) != null }
+        assertEquals(60 * 60_000L, scheduler.getPendingJob(DiscoveryWatch.JOB_ID)!!.intervalMillis)
+        rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
+        assertEquals("choosing background checks sends nothing now", 1, requests.size)
+
+        // Off forgets fetched results and disables refresh.
+        list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
+        rule.onNodeWithTag("chunks.discover.enabled").performClick()
+        rule.waitUntil(5_000) { !DiscoveryRuntime.gate(context).enabled && DiscoveryResults.states.isEmpty() }
+        rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) == null }
+        assertTrue("the background choice stays saved while off", DiscoveryWatchStore(context).settings().enabled)
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("chunks.discover.result").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        assertEquals(1, requests.size)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class DiscoverSearchTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+    private class Keys : SealingKeys {
+        private val k = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun encryptionKey(): SecretKey = k
+        override fun decryptionKey(): SecretKey = k
+        override fun erase() {}
+    }
+
+    @Before fun reset() {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
+            context.getSharedPreferences(it, 0).edit().clear().commit()
+        }
+        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        val store = FeedSubscriptionStore(context, Keys())
+        store.add("Good", "https://good.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "GOODKEY")
+        store.add("Expired", "https://expired.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "OLDKEY")
+        store.add("A feed", "https://feed.example/rss")
+    }
+
+    @Test fun searchQueriesOnlyIndexersAttributesResultsAndNamesAuthFailures() {
+        val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            val body = if (uri.host == "good.example") """<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+                <item><title>Distro 1.0</title><guid>1</guid><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:$hash"/>
+                <torznab:attr name="seeders" value="12"/></item></channel></rss>"""
+                else """<error code="100" description="bad key"/>"""
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(body.toByteArray())
+                override fun close() {}
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val reviewed = mutableListOf<ExternalAddSource>()
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||
+            run { list.performScrollToNode(hasTestTag("chunks.discover.query")); true } }
+        list.performScrollToNode(hasTestTag("chunks.discover.query"))
+        rule.onNodeWithTag("chunks.discover.query").performTextInput("distro 1.0")
+        rule.onNodeWithTag("chunks.discover.search").performClick()
+        rule.waitUntil(5_000) { DiscoveryResults.searchStates.size == 2 &&
+            DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
+        assertEquals("one request per indexer, none to the feed", setOf("good.example", "expired.example"),
+            requests.map { it.host }.toSet())
+        assertEquals(2, requests.size)
+        assertTrue(requests.single { it.host == "good.example" }.rawQuery.contains("q=distro%201.0"))
+        rule.onNodeWithText("Expired: " + FeedParser.INDEXER_AUTH).assertExists()
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onNodeWithText("12 seeders (reported by indexer)", substring = true).assertExists()
+        rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash")), reviewed)
+        assertEquals("reviewing makes no further request", 2, requests.size)
+
+        // A saved search is sealed and sends nothing until the person taps it.
+        list.performScrollToNode(hasTestTag("chunks.discover.save_search"))
+        rule.onNodeWithTag("chunks.discover.save_search").performClick()
+        rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS).list() == listOf("distro 1.0") }
+        assertTrue(context.getSharedPreferences(DiscoverySavedFilterStore.SEARCH_PREFS, 0).all.values.none { it.toString().contains("distro") })
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_search").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("saving a search sends nothing", 2, requests.size)
+        list.performScrollToNode(hasTestTag("chunks.discover.saved_search"))
+        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
+        assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
+    }
+}
+
+/** Real app routing: Options → Downloads & storage → Discover, with no request made. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class DiscoverRouteTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun discoverIsReachableFromOptionsAndStartsOff() {
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        rule.onNodeWithTag(OptionsCategory.DOWNLOADS.tag).performScrollTo().performClick()
+        // Options panels above the button finish loading off the main thread and can move it after a
+        // scroll; wait for the Low storage panel to load before scrolling to and pressing the button.
+        rule.waitUntil(10_000) { runCatching {
+            rule.onNodeWithTag("chunks.options.space_guard").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithTag("chunks.options.discover").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.enabled").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
+        rule.onNodeWithText("Back").performClick()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).assertExists()
+    }
+}

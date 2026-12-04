@@ -39,7 +39,7 @@ internal enum class OptionsCategory(
     CONNECTIONS("Connections", "Remote clients, Smart Connect, saved profiles", Color(0xFF653184),
         R.drawable.chunks_ic_server, "clients clients connection connections server remote account login endpoint profile password authentication"),
     DOWNLOADS("Downloads & storage", "Save to, archive extraction and snapshot recovery", Color(0xFF765A00),
-        R.drawable.chunks_ic_folder, "files place folder storage save path directory downloads zip extract snapshot restore collection original torrent archive keep delete source"),
+        R.drawable.chunks_ic_folder, "files place folder storage save path directory downloads discover rss feed zip extract snapshot restore collection original torrent archive keep delete source"),
     SEEDING("Seeding & limits", "Ratio rules, seeding time and speed limits", Color(0xFF006C80),
         R.drawable.chunks_ic_play, "automation seed ratio rules bandwidth throttle upload tracker priority"),
     ARTWORK("Artwork & metadata", "Automatic identification, posters and providers", Color(0xFF376E0C),
@@ -96,7 +96,7 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.MEDIA -> OptionsCategory.ARTWORK
     LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PRIVACY -> OptionsCategory.PRIVACY
     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SNAPSHOT_RESTORE,
-    LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.COLLECTION_NAMES,
+    LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES,
     LocalOptionsShortcut.SERVER_PLACES, LocalOptionsShortcut.SERVER_ORGANIZE -> OptionsCategory.DOWNLOADS
     LocalOptionsShortcut.SERVER_NAMES -> OptionsCategory.APPEARANCE

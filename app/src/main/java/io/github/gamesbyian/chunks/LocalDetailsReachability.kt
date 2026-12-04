@@ -93,10 +93,11 @@ internal fun LocalDetailsReachability(
 @Composable
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
 ) = MetainfoReviewSection(infoHash, read = { engine()?.metainfo(infoHash) }, enabled = true,
     reviewTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW, shareTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE,
-    explainFailure = null, shareCopy = shareCopy)
+    explainFailure = null, shareCopy = shareCopy, magnetAction = magnetAction)
 
 /**
  * The shared review-and-share-copy section. [read] runs on Dispatchers.IO and returns the exact definition, or null
@@ -107,7 +108,8 @@ internal fun LocalDetailsMetainfoReview(
 internal fun MetainfoReviewSection(
     infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String,
     explainFailure: ((Exception) -> String)?,
-    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy
+    shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -115,11 +117,13 @@ internal fun MetainfoReviewSection(
     var reading by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
     var sharing by remember(infoHash) { mutableStateOf(false) }
+    var confirmFull by remember(infoHash) { mutableStateOf(false) }
     var shareLines by remember(infoHash) { mutableStateOf<List<String>>(emptyList()) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
     LaunchedEffect(infoHash, request) {
         if (request == 0) return@LaunchedEffect
         reading = true
+        confirmFull = false
         shareLines = emptyList()
         problem = null
         var failure: String? = null
@@ -180,11 +184,96 @@ internal fun MetainfoReviewSection(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(shareTag)) {
                 Text("Share copy without trackers")
             }
+            val reviewed = (review as MetainfoReview.Reviewed).preview
+            // TRANSFER-SHARING: the full definition, trackers included, only after a separate confirmation that
+            // names the tracker hosts and the passkey risk. Shared byte-for-byte from a fresh, identity-checked read.
+            if (reviewed.trackerCount > 0) {
+                if (!confirmFull) OutlinedButton(onClick = { confirmFull = true }, enabled = enabled && !sharing,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$shareTag.full")) {
+                    Text("Share with trackers…")
+                } else {
+                    Text("The full .torrent includes ${reviewed.trackerCount} tracker " +
+                        (if (reviewed.trackerCount == 1) "address" else "addresses") + " on " +
+                        reviewed.trackerHosts.take(MetainfoReview.MAX_HOSTS_SHOWN).joinToString(", ") + ". " +
+                        (if (reviewed.isPrivate) "This is a private transfer: its tracker addresses usually contain your " +
+                            "personal passkey, and anyone who gets the file can use your account. " else
+                            "A tracker address can contain a personal passkey; anyone who gets the file can use it. ") +
+                        "Share it only with someone you trust.", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = {
+                            confirmFull = false
+                            sharing = true
+                            shareLines = listOf("Reading this transfer's definition again…")
+                            scope.launch {
+                                shareLines = try {
+                                    val bytes = withContext(Dispatchers.IO) { read() }
+                                    when (val fresh = MetainfoReview.of(bytes, infoHash)) {
+                                        is MetainfoReview.Reviewed -> {
+                                            shareCopy(context, "chunks-${fresh.preview.infoHashV1.lowercase()}.torrent", requireNotNull(bytes))
+                                            listOf("Prepared a read-only copy of the full .torrent, trackers included, with the same " +
+                                                "info hash (${fresh.preview.infoHashV1}). Nothing was added, started or changed.")
+                                        }
+                                        MetainfoReview.IdentityMismatch -> listOf("The definition read back did not match this " +
+                                            "transfer's info hash, so nothing was shared.")
+                                        else -> listOf("No complete definition is held for this transfer now, so nothing was shared.")
+                                    }
+                                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                    shareLines = listOf("Sharing was interrupted. No external document was changed.")
+                                    throw cancel
+                                } catch (failure: Exception) {
+                                    listOf("Could not prepare the file. No external document was changed.")
+                                } finally { sharing = false }
+                            }
+                        }, enabled = enabled && !sharing,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.full_confirm")) {
+                            Text("Share including trackers")
+                        }
+                        OutlinedButton(onClick = { confirmFull = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                    }
+                }
+            }
+            // TRANSFER-SHARING phase 1: a magnet from the reviewed exact identity, never with a tracker address.
+            val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.prepare(reviewed.infoHashV1, reviewed.name)
+            if (magnet != null && reviewed.infoHashV1.equals(infoHash, ignoreCase = true)) {
+                Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
+                    "the receiving app finds the files and peers itself." + if (reviewed.isPrivate) " This is a private " +
+                    "transfer: without its tracker, a magnet link usually finds no peers." else "",
+                    style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = {
+                        magnetAction(context, magnet, false)
+                        shareLines = listOf("Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
+                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.magnet")) {
+                        Text("Share magnet link")
+                    }
+                    OutlinedButton(onClick = {
+                        magnetAction(context, magnet, true)
+                        shareLines = listOf("Copied a magnet link without trackers. Nothing was added, started or changed.")
+                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.copy_magnet")) {
+                        Text("Copy magnet link")
+                    }
+                }
+            }
         }
         if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             shareLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+/** Hands a trackerless identity magnet to Android's share sheet, or copies it. Sends nothing by itself. */
+internal fun offerIdentityMagnet(context: android.content.Context, magnet: String, copy: Boolean) {
+    if (copy) {
+        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Magnet link", magnet))
+    } else {
+        context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, magnet), "Share magnet link")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
