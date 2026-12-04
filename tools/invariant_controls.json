@@ -1591,6 +1591,17 @@
       "tests": [
         "*LocalSpaceGuardEngineTest"
       ]
+    },
+    {
+      "id": "discovery-saved-filter-in-clear",
+      "invariant": "Saved Discovery filter words are sealed, never stored in clear",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
+      "old": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
+      "new": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).putString(\"plain\", all.joinToString()).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
+      "tests": [
+        "*DiscoveryFeedTest",
+        "*DiscoverScreenTest"
+      ]
     }
   ]
 }

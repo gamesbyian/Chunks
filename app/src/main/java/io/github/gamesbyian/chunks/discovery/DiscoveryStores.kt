@@ -177,3 +177,73 @@ object DiscoveryRuntime {
     /** Test seam only. */
     internal fun resetForTest() { gate = null }
 }
+
+/**
+ * Saved Discovery title filters (P5 saved filters). Filter words can reveal what a person
+ * looks for, so they are sealed with the Discovery key like feed addresses. A filter only
+ * narrows what is shown; it never fetches, adds or starts anything.
+ */
+class DiscoverySavedFilterStore internal constructor(context: Context, private val keys: SealingKeys) {
+    constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(FeedSubscriptionStore.ALIAS))
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    @Volatile private var volatileOnly: List<String>? = null
+
+    /** Unreadable or tampered records read as no saved filters. */
+    @Synchronized fun list(): List<String> {
+        volatileOnly?.let { return it }
+        val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
+        return runCatching {
+            val key = checkNotNull(keys.decryptionKey())
+            val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
+            (0 until minOf(json.length(), MAX)).map { json.getString(it) }.mapNotNull(::normalize).distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    sealed class Saved {
+        object Persisted : Saved()
+        object MemoryOnly : Saved()
+        data class Refused(val message: String) : Saved()
+    }
+
+    @Synchronized fun add(text: String): Saved {
+        val filter = normalize(text) ?: return Saved.Refused(EMPTY)
+        val current = list()
+        if (filter in current) return Saved.Refused(DUPLICATE)
+        if (current.size >= MAX) return Saved.Refused(FULL)
+        return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
+    }
+
+    @Synchronized fun remove(text: String): Boolean {
+        persist(list().filterNot { it == text })
+        return text !in list()
+    }
+
+    private fun persist(all: List<String>): Boolean {
+        if (volatileOnly != null) { volatileOnly = all; return false }
+        return runCatching {
+            val sealed = SealedBlob.seal(keys.encryptionKey(), JSONArray(all).toString().toByteArray(Charsets.UTF_8))
+            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
+            true
+        }.getOrElse {
+            prefs.edit().remove(K_RECORD).commit()
+            volatileOnly = all
+            false
+        }
+    }
+
+    internal companion object {
+        const val PREFS = "chunks_discovery_filters_v1"
+        const val K_RECORD = "sealed_filters"
+        const val MAX = 20
+        const val MAX_LENGTH = 200
+        const val EMPTY = "Type the words to filter by before saving."
+        const val DUPLICATE = "This filter is already saved."
+        const val FULL = "Chunks keeps up to 20 saved filters. Remove one to save another."
+
+        /** One canonical spelling per filter: control characters dropped, spaces collapsed. */
+        fun normalize(text: String): String? = text.filterNot { it.isISOControl() }.trim()
+            .split(Regex("\\s+")).filter { it.isNotEmpty() && it != "-" }.joinToString(" ")
+            .takeIf { it.isNotEmpty() && it.length <= MAX_LENGTH }
+    }
+}

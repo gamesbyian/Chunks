@@ -59,7 +59,8 @@ internal fun DiscoverScreen(
     onBack: () -> Unit,
     onReviewAdd: (ExternalAddSource) -> Unit,
     fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
-    storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) }
+    storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
+    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -74,6 +75,8 @@ internal fun DiscoverScreen(
     var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
     var queryText by rememberSaveable { mutableStateOf("") }
     var seenRevision by remember { mutableStateOf(0) }
+    var filterStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
+    var savedFilters by remember { mutableStateOf<List<String>>(emptyList()) }
     val jobs = remember { mutableStateMapOf<String, Job>() }
 
     LaunchedEffect(Unit) {
@@ -85,6 +88,24 @@ internal fun DiscoverScreen(
         gate = loaded.first.first; enabled = loaded.first.first.enabled
         store = loaded.first.second; subscriptions = loaded.first.third
         seen = loaded.second
+        val filters = withContext(Dispatchers.IO) { filterStoreFactory(context).let { it to it.list() } }
+        filterStore = filters.first; savedFilters = filters.second
+    }
+
+    fun changeSavedFilter(add: Boolean, text: String) {
+        val s = filterStore ?: return
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                if (add) when (val saved = s.add(text)) {
+                    DiscoverySavedFilterStore.Saved.Persisted -> null
+                    DiscoverySavedFilterStore.Saved.MemoryOnly ->
+                        "This filter could not be saved securely, so it is kept only until Chunks closes."
+                    is DiscoverySavedFilterStore.Saved.Refused -> saved.message
+                } else if (s.remove(text)) null else "The saved filter could not be removed."
+            }
+            savedFilters = withContext(Dispatchers.IO) { s.list() }
+            notice = message
+        }
     }
 
     fun setEnabled(on: Boolean) {
@@ -257,6 +278,8 @@ internal fun DiscoverScreen(
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
                     label = { Text("Filter titles (use -word to exclude)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
+                SavedFiltersRow(savedFilters, filterText, allRows, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
+                    onApply = { filterText = it }, onSave = { changeSavedFilter(true, it) }, onRemove = { changeSavedFilter(false, it) })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                     value = hideSeen, role = Role.Switch, onValueChange = { hideSeen = it }
                 ), verticalAlignment = Alignment.CenterVertically) {
@@ -282,6 +305,39 @@ internal fun DiscoverScreen(
                 onReviewAdd(source)
             })
         }
+    }
+}
+
+/**
+ * Saved filters as chips: each says how many current results it matches that the person has
+ * not reviewed yet. Applying one only narrows the list; nothing is fetched or added.
+ */
+@Composable
+private fun SavedFiltersRow(
+    saved: List<String>,
+    filterText: String,
+    rows: List<DiscoverRow>,
+    isSeen: (String) -> Boolean,
+    onApply: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onRemove: (String) -> Unit
+) {
+    val current = DiscoverySavedFilterStore.normalize(filterText)
+    if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        saved.forEach { text ->
+            val filter = DiscoveryFilter.parse(text)
+            val fresh = rows.count { filter.matches(it.entry.title) && !isSeen(it.entry.key) }
+            androidx.compose.material3.FilterChip(selected = current == text,
+                onClick = { onApply(if (current == text) "" else text) },
+                label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_filter"))
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (current != null && current !in saved) OutlinedButton(onClick = { onSave(current) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_filter")) { Text("Save this filter") }
+        if (current != null && current in saved) OutlinedButton(onClick = { onRemove(current) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_filter")) { Text("Remove saved filter") }
     }
 }
 

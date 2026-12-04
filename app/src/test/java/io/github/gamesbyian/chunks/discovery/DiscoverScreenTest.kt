@@ -58,7 +58,7 @@ class DiscoverScreenTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1").forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -81,7 +81,8 @@ class DiscoverScreenTest {
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
-                storeFactory = { FeedSubscriptionStore(it, Keys()) })
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) })
         }
         val list = rule.onNodeWithTag("chunks.discover")
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
@@ -122,6 +123,22 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.filter").performTextInput("-beta")
         rule.onNodeWithText("1 of 2 items shown", substring = true).assertExists()
 
+        // A saved filter is sealed, counts unreviewed matches and only narrows the list.
+        list.performScrollToNode(hasTestTag("chunks.discover.save_filter"))
+        rule.onNodeWithTag("chunks.discover.save_filter").performClick()
+        rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys()).list() == listOf("-beta") }
+        assertTrue("filter words are not stored in clear", context.getSharedPreferences(DiscoverySavedFilterStore.PREFS, 0)
+            .all.values.none { it.toString().contains("beta") })
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_filter").fetchSemanticsNodes().isNotEmpty() }
+        list.performScrollToNode(hasTestTag("chunks.discover.saved_filter"))
+        rule.onNodeWithText("-beta · 0 new").assertExists()
+        rule.onNodeWithTag("chunks.discover.saved_filter").performClick()
+        rule.onNodeWithText("2 items from your feeds").assertExists()
+        rule.onNodeWithTag("chunks.discover.saved_filter").performClick()
+        rule.onNodeWithText("1 of 2 items shown", substring = true).assertExists()
+        rule.onNodeWithTag("chunks.discover.remove_filter").assertExists()
+        assertEquals("filters make no request", 1, requests.size)
+
         // Off forgets fetched results and disables refresh.
         list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
         rule.onNodeWithTag("chunks.discover.enabled").performClick()
@@ -146,7 +163,7 @@ class DiscoverSearchTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1").forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -178,7 +195,8 @@ class DiscoverSearchTest {
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
-                storeFactory = { FeedSubscriptionStore(it, Keys()) })
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) })
         }
         val list = rule.onNodeWithTag("chunks.discover")
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||

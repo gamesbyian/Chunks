@@ -294,4 +294,29 @@ class DiscoveryFeedTest {
         assertEquals(listOf("btih:$hashA"), rows.filter { f.matches(it.entry.title) }.map { it.entry.key })
         assertTrue(DiscoveryFilter.parse("  ").isEmpty)
     }
+
+    @Test fun savedFiltersAreSealedNormalizedBoundedAndTamperReadsEmpty() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ctx.getSharedPreferences(DiscoverySavedFilterStore.PREFS, 0).edit().clear().commit()
+        val keys = object : io.github.gamesbyian.chunks.SealingKeys {
+            private val k = javax.crypto.spec.SecretKeySpec(ByteArray(32) { (it * 3).toByte() }, "AES")
+            override fun encryptionKey(): javax.crypto.SecretKey = k
+            override fun decryptionKey(): javax.crypto.SecretKey = k
+            override fun erase() {}
+        }
+        val store = DiscoverySavedFilterStore(ctx, keys)
+        assertEquals(DiscoverySavedFilterStore.Saved.Persisted, store.add("  ubuntu\t  -beta \u0000 "))
+        assertEquals(listOf("ubuntu -beta"), DiscoverySavedFilterStore(ctx, keys).list())
+        assertTrue(store.add("ubuntu   -beta") is DiscoverySavedFilterStore.Saved.Refused)
+        assertTrue(store.add("  - ") is DiscoverySavedFilterStore.Saved.Refused)
+        assertTrue(store.add("x".repeat(201)) is DiscoverySavedFilterStore.Saved.Refused)
+        (1..19).forEach { assertEquals(DiscoverySavedFilterStore.Saved.Persisted, store.add("f$it")) }
+        assertEquals(DiscoverySavedFilterStore.Saved.Refused(DiscoverySavedFilterStore.FULL), store.add("one more"))
+        assertTrue(store.remove("f3")); assertEquals(19, store.list().size)
+        val prefs = ctx.getSharedPreferences(DiscoverySavedFilterStore.PREFS, 0)
+        assertTrue(prefs.all.values.none { it.toString().contains("ubuntu") })
+        val packed = prefs.getString(DiscoverySavedFilterStore.K_RECORD, null)!!
+        prefs.edit().putString(DiscoverySavedFilterStore.K_RECORD, packed.reversed()).commit()
+        assertEquals(emptyList<String>(), DiscoverySavedFilterStore(ctx, keys).list())
+    }
 }
