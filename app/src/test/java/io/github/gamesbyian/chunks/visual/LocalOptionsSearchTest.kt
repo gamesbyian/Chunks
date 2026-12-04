@@ -85,6 +85,8 @@ class LocalOptionsSearchTest {
         assertTrue(LocalOptionsShortcut.CLIPBOARD_PREFILL in LocalOptionsShortcut.search("clipboard"))
         assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("blocklist"))
         assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("ip filter"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("connections"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("unchoke"))
         search("clipboard")
         rule.onNodeWithText("Fill an empty Add source from the clipboard · in Options")
             .performScrollTo().performClick()

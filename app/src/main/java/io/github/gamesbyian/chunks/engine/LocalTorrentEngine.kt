@@ -175,6 +175,14 @@ internal data class LocalVerifiedFileInventory(
     val files: List<LocalTransferFile>
 )
 
+/** F05.09: session-wide peer connections and upload (unchoke) slots, both bounded to sane values. */
+data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int) {
+    init {
+        require(connections in 2..2_000) { "connections out of range" }
+        require(unchokeSlots in 1..200) { "unchoke slots out of range" }
+    }
+}
+
 /** Bytes per second; 0 is unlimited. */
 data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesPerSecond: Int = 0) {
     init {
@@ -874,6 +882,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         val current = session.settings()
         return LocalRateLimits(current.downloadRateLimit(), current.uploadRateLimit())
+    }
+
+    /**
+     * F05.09: the session's peer connection and upload slot limits, as libtorrent reports them now.
+     */
+    fun connectionLimits(): LocalConnectionLimits {
+        check(started) { "Engine not started" }
+        val current = session.settings()
+        return LocalConnectionLimits(current.connectionsLimit(),
+            current.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue()))
+    }
+
+    /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
+    fun setConnectionLimits(limits: LocalConnectionLimits): LocalConnectionLimits {
+        check(started) { "Engine not started" }
+        val pack = SettingsPack()
+        pack.connectionsLimit(limits.connections)
+        pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), limits.unchokeSlots)
+        session.applySettings(pack)
+        return connectionLimits()
     }
 
     /** The bound TCP listen port, or 0 if the session is not listening. */

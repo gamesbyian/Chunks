@@ -88,6 +88,7 @@ internal object OfflineHelp {
                 "address and an allowed list for addresses a list blocks by mistake.",
             "Details on this device: an optional Retry after errors, which starts a transfer again after an " +
                 "engine or disk error, up to three times.",
+            "A Connections preset for this device in Seeding & limits, with a way back to the previous one.",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",

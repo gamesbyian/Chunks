@@ -41,6 +41,9 @@ internal object LocalEngineHolder {
         // place before any transfer can run.
         try { LocalPeerOverrides.apply(verified, LocalPeerAllowStore(context)) }
         catch (_: Exception) {}
+        // F05.09: only a connection preset the engine already read back once is applied again.
+        try { LocalConnectionTuning.apply(verified, LocalConnectionPresetStore(context)) }
+        catch (_: Exception) {}
         try { LocalPeerBlocklists.apply(verified, LocalBlocklistStore(context)) }
         catch (_: Exception) {}
         try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }

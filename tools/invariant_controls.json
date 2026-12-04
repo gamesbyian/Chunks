@@ -1942,6 +1942,26 @@
       "tests": [
         "*LocalWatchdogTest"
       ]
+    },
+    {
+      "id": "connection-preset-saved-without-readback",
+      "invariant": "A connection preset is saved only when the engine reads back exactly its limits",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalConnectionTuning.kt",
+      "old": "        if (after != preset.limits) {\n",
+      "new": "        if (false) {\n",
+      "tests": [
+        "*LocalConnectionTuningTest"
+      ]
+    },
+    {
+      "id": "connection-preset-changed-while-checking",
+      "invariant": "Connection limits are never changed while a transfer is checking its files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalConnectionTuning.kt",
+      "old": "        if (observed.any { it.state == LocalTransferState.CHECKING })\n",
+      "new": "        if (false)\n",
+      "tests": [
+        "*LocalConnectionTuningTest"
+      ]
     }
   ]
 }

@@ -65,6 +65,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "remote client connection server snapshot backup export inventory"),
     SPEED_LIMITS("Speed limits", "Download and upload limits for this device · in Options",
         "speed limit limits bandwidth throttle rate download upload kib mib unlimited"),
+    CONNECTION_PRESET("Connection preset", "Connection preset for this device · in Seeding & limits",
+        "connection connections peers peer slots unchoke upload slots preset tuning tune optimize battery performance"),
     DHT("DHT peer discovery", "Find peers without trackers · in Options",
         "dht peer peers discovery trackerless magnet distributed hash table"),
     CLIPBOARD_PREFILL("Clipboard prefill", "Fill an empty Add source from the clipboard · in Options",
