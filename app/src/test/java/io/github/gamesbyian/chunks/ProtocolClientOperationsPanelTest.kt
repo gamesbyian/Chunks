@@ -362,14 +362,14 @@ class ProtocolClientOperationsPanelTest {
         assertEquals(1, destination.adds)
     }
 
-    private fun render(fake: Fake, current: Boolean = true, reportedDirectory: String? = fake.dir) {
+    private fun render(fake: Fake, current: Boolean = true, reportedDirectory: String? = fake.dir, name: String? = null) {
         rule.setContent {
             ChunksTheme {
                 ProtocolClientOperationsPanel(
                     hash = hash, clientLabel = "Seedbox qB", sourceClientId = "source-qb", observedStarted = false,
                     current = current, sourceGeneration = "fixture-generation", receiptOwner = testReceipts,
                     createOperations = { ClientOperations(fake, 3, 1) },
-                    onChanged = {}, observedDownloadDirectory = reportedDirectory
+                    onChanged = {}, observedDownloadDirectory = reportedDirectory, transferName = name
                 )
             }
         }
@@ -652,6 +652,24 @@ class ProtocolClientOperationsPanelTest {
         render(fake, current = false)
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_REVIEW).assertIsNotEnabled()
         assertEquals(0, fake.metainfoReads)
+    }
+
+    /** TRANSFER-SHARING: a client with no definition export still shares the exact identity, never a tracker. */
+    @Test fun aClientWithoutADefinitionExportSharesATrackerlessMagnetAndReadsNothing() {
+        val fake = Fake()
+        render(fake, name = "Film & Co")
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_SHARE + ".copy_magnet").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("magnet:?xt=urn:btih:$hash&dn=Film%20%26%20Co", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        rule.onNodeWithText("For a private transfer, a magnet link without its tracker usually finds no peers", substring = true).assertExists()
+        rule.onNodeWithText("Copied a magnet link without trackers. Nothing was added, started or changed.").assertExists()
+        assertEquals("sharing an identity reads and writes nothing", 0, fake.writes + fake.metainfoReads)
+    }
+
+    @Test fun aStaleListCannotShareAMagnet() {
+        render(Fake(), current = false, name = "Film")
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_METAINFO_SHARE + ".magnet").assertIsNotEnabled()
     }
 
     @Test fun metainfoReviewIsNotOfferedWhereTheClientCannotExportIt() {

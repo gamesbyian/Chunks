@@ -112,6 +112,8 @@ internal fun ProtocolClientOperationsPanel(
     moveConnections: Map<String, Any> = moveTargets.associate { it.id to it.connectionWitness },
     /** The rTorrent Details surface already owns its verified lifecycle/file controls. */
     moveOnly: Boolean = false,
+    /** The client-reported original name, for a trackerless magnet when the client exports no definition. */
+    transferName: String? = null,
     /** Smart Routing's advisory Move suggestion (target id to "why"); never acts by itself. */
     suggestedTarget: Pair<String, String>? = null,
     routingMetadataPending: Boolean? = null,
@@ -709,6 +711,10 @@ internal fun ProtocolClientOperationsPanel(
             MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
                 reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
                 explainFailure = RemoteProtocolConnect::explain)
+        } else if (!moveOnly && transferName != null) {
+            // Clients that export no definition still share the exact identity as a trackerless magnet.
+            TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
+                tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
         }
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
             retained.description() else notice ?: retained?.description()
