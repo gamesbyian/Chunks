@@ -879,36 +879,83 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     fun blockedPeerAddresses(): Set<String> = appliedPeerBlocks
 
+    /** F04.12: the person's chosen blocklist, as last read back from the engine's filter. */
+    @Volatile private var appliedBlocklist: LocalPeerBlocklist? = null
+
+    internal fun peerBlocklist(): LocalPeerBlocklist? = appliedBlocklist
+
     /**
-     * F04.11: replace the session IP filter with one exact single-address rule per entry (never a range), then
-     * read every entry back through libtorrent. The filter is owned by this method alone (the local-peer rate
-     * rule is the separate peer-class filter). libtorrent disconnects already-connected peers the new filter
-     * blocks. Each address must be a literal accepted by [LocalPeerAddress.canonical]. True only when every
-     * blocked address reads back blocked and every previously blocked, now-removed address reads back allowed.
+     * F04.11: replace the exact single-address rules (never a range), keeping the applied blocklist, then read every
+     * entry back through libtorrent. The filter is owned by these methods alone (the local-peer rate rule is the
+     * separate peer-class filter). libtorrent disconnects already-connected peers the new filter blocks. Each
+     * address must be a literal accepted by [LocalPeerAddress.canonical]. True only when every blocked address
+     * reads back blocked and every previously blocked, now-removed address reads back as the new filter says.
      */
     @Synchronized
     fun setBlockedPeerAddresses(addresses: Set<String>): Boolean {
-        if (!started) return false
         val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
+        return applyPeerFilter(canonical, appliedBlocklist)
+    }
+
+    /**
+     * F04.12: replace the blocklist ranges (null removes them), keeping the exact single-address blocks, with
+     * readback of each range's first and last address (sampled evenly for very long lists) and of the ranges that
+     * were removed.
+     */
+    @Synchronized
+    internal fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list)
+
+    private fun applyPeerFilter(canonical: Set<String>, list: LocalPeerBlocklist?): Boolean {
+        if (!started) return false
         val swig = session.swig() ?: return false
         val filter = ip_filter()
-        val parsed = canonical.associateWith { text ->
+        fun parse(text: String): address? {
             val error = error_code()
-            address.from_string(text, error).takeIf { error.value() == 0 } ?: return false
+            return address.from_string(text, error).takeIf { error.value() == 0 }
         }
+        fun v6Text(bytes: ByteArray) = java.net.InetAddress.getByAddress(bytes).hostAddress ?: ""
+        val parsed = canonical.associateWith { parse(it) ?: return false }
+        val v4 = list?.v4 ?: LongArray(0)
+        for (i in 0 until v4.size / 2) {
+            filter.add_rule(parse(LocalPeerBlocklist.v4Text(v4[2 * i])) ?: return false,
+                parse(LocalPeerBlocklist.v4Text(v4[2 * i + 1])) ?: return false, 1)
+        }
+        list?.v6?.forEach { (s, e) -> filter.add_rule(parse(v6Text(s)) ?: return false, parse(v6Text(e)) ?: return false, 1) }
         parsed.values.forEach { filter.add_rule(it, it, 1) }
         // Every registered job consults the filter, whichever path or earlier version added it.
         handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
         swig.set_ip_filter(filter)
         val readback = swig.get_ip_filter()
-        val blocked = parsed.values.all { readback.access(it) == 1L }
-        val released = (appliedPeerBlocks - canonical).all { text ->
-            val error = error_code()
-            val a = address.from_string(text, error)
-            error.value() == 0 && readback.access(a) == 0L
+        fun blocked(text: String) = parse(text)?.let { readback.access(it) == 1L }
+        fun covered(text: String): Boolean {
+            if (text in canonical) return true
+            val n = LocalPeerBlocklist.parseV4(text) ?: return list?.v6?.any { (s, e) ->
+                val a = java.net.InetAddress.getByName(text).address
+                LocalPeerBlocklist.compare(s, a) <= 0 && LocalPeerBlocklist.compare(a, e) <= 0 } == true
+            var lo = 0; var hi = v4.size / 2 - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                when { n < v4[2 * mid] -> hi = mid - 1; n > v4[2 * mid + 1] -> lo = mid + 1; else -> return true }
+            }
+            return false
         }
-        val verified = blocked && released
-        if (verified) appliedPeerBlocks = canonical
+        val samples = ArrayList<String>()
+        val ranges = v4.size / 2
+        val step = maxOf(1, ranges / READBACK_SAMPLES)
+        for (i in 0 until ranges step step) { samples += LocalPeerBlocklist.v4Text(v4[2 * i]); samples += LocalPeerBlocklist.v4Text(v4[2 * i + 1]) }
+        if (ranges > 0) samples += LocalPeerBlocklist.v4Text(v4[v4.size - 1])
+        list?.v6?.take(READBACK_SAMPLES)?.forEach { (s, e) -> samples += v6Text(s); samples += v6Text(e) }
+        val nowBlocked = parsed.keys.all { blocked(it) == true } && samples.all { blocked(it) == true }
+        val previous = ArrayList<String>(appliedPeerBlocks - canonical)
+        appliedBlocklist?.takeIf { it !== list }?.let { old ->
+            val oldRanges = old.v4.size / 2
+            val oldStep = maxOf(1, oldRanges / READBACK_SAMPLES)
+            for (i in 0 until oldRanges step oldStep) previous += LocalPeerBlocklist.v4Text(old.v4[2 * i])
+            old.v6.take(READBACK_SAMPLES).forEach { (s, _) -> previous += v6Text(s) }
+        }
+        val released = previous.all { text -> blocked(text) == covered(text) }
+        val verified = nowBlocked && released
+        if (verified) { appliedPeerBlocks = canonical; appliedBlocklist = list }
         return verified
     }
 
@@ -3200,6 +3247,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val READBACK_SAMPLES = 20_000
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
         const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")

@@ -82,6 +82,9 @@ internal object OfflineHelp {
             "An optional monthly data limit for transfers on this device, and release filters in Discover " +
                 "(resolution, codec, source, HDR, language and age).",
             "Details on this device: show connected peers and block one exact address.",
+            "Details on a qBittorrent remote client: show connected peers and ban one exact address.",
+            "Preview a file on this device while it downloads: the app you choose gets only parts that match the torrent.",
+            "An optional peer blocklist from a file you choose, in Privacy & network.",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",

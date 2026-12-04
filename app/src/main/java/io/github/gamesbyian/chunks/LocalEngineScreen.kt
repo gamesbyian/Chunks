@@ -2868,6 +2868,9 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.PEER_BLOCKLIST -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
                         // These controls still live with the existing Add workflow.
                         // Navigating cannot authorize or submit a transfer.
@@ -2991,6 +2994,8 @@ internal fun LocalEngineScreen(
                     style = MaterialTheme.typography.bodySmall)
             }
         }
+        // F04.12: an opt-in blocklist from a file the person chooses.
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester)) { LocalPeerBlocklistOptions() }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits() }
@@ -3606,6 +3611,7 @@ private class LocalScrollTargets {
     val speedRequester = BringIntoViewRequester()
     val dhtRequester = BringIntoViewRequester()
     val clipboardRequester = BringIntoViewRequester()
+    val blocklistRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()
