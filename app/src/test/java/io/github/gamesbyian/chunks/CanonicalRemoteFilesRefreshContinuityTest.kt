@@ -154,4 +154,24 @@ class CanonicalRemoteFilesRefreshContinuityTest {
         rule.onNodeWithText("Waiting for a current remote inventory", substring = true).assertExists()
         assertEquals(listOf("f.multicall"), methods.toList())
     }
+
+    @Test fun plexNameCheckUsesTheListAlreadyReadAndSendsNothing() {
+        val listening = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        socket = listening
+        serve(listening)
+        val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${listening.localPort}/RPC2", "", ""))
+        val transfer = RemoteTransfer("a".repeat(40), "Season", 100, 30, false, "/shows", 0, 0)
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
+            CanonicalRemoteFilesControls(remote, transfer, remote.addAccountScope(), snapshotStale = false,
+                mainView = true, snapshotRevision = 1L,
+                onMutationStarted = { error("A name check never writes") }, onSettled = {})
+        } } } }
+        rule.onNodeWithText("Files & priorities…").performClick()
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("90 client-reported files").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Check names for Plex (preview only)").performScrollTo().performClick()
+        // "Season 1/Episode N.mkv" carries no season/episode marker or year: nothing is invented.
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Needs review: 90").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onAllNodesWithText("Suggested:", substring = true).fetchSemanticsNodes().isEmpty())
+        assertEquals("The check reads no file and sends no request", listOf("f.multicall"), methods.toList())
+    }
 }

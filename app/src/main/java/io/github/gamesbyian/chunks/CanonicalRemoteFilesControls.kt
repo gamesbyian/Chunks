@@ -169,6 +169,9 @@ internal fun CanonicalRemoteFilesControls(
                         remote = remote, transfer = transfer, scope = aliasScope,
                         files = currentFiles, stale = readOnly,
                         onMutationStarted = onMutationStarted, onSettled = onSettled)
+                    // Names only, from the exact-job list already read; nothing is renamed or re-read.
+                    io.github.gamesbyian.chunks.media.ui.PlexNameCheck(aliasScope + "|" + transfer.hash,
+                        remember(currentFiles) { currentFiles.map { it.path } })
                 }
                 if (!loading && permitted) OutlinedButton(
                     onClick = { refreshRevision++ },

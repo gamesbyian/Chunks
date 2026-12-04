@@ -276,6 +276,7 @@ private fun LocalDetailsFiles(
     val shownFiles = files ?: return
     val savePath = savePathOf(infoHash, engine) ?: return
     LocalFilesOnDiskCheck(infoHash, savePath, shownFiles)
+    io.github.gamesbyian.chunks.media.ui.PlexNameCheck(infoHash, remember(shownFiles) { shownFiles.map { it.path } })
     val inspectable = remember(savePath, shownFiles) { LocalCompletedMediaFiles(savePath, shownFiles) }
     inspectable.primaryInspectable?.let { hint ->
         io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails(
