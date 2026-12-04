@@ -601,6 +601,7 @@ internal fun LocalTransferCard(
                     "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. Keeping data remains available."
                     else "This removes the transfer and deletes its exact torrent files in this folder, including matching files that were already there before Add. Unrelated files are kept. This cannot be undone. The result is independently checked; an interrupted or partial cleanup will not be described as successful.",
                     style = MaterialTheme.typography.bodySmall)
+                if (onRemoveData != null) LocalDeleteLinksNote(transfer.infoHash) { LocalEngineHolder.current()?.deleteDataLinks(it) }
             }
         }
     }

@@ -110,7 +110,9 @@ data class LocalEngineConfig(
      * F13.01: when set, the session starts with every peer and tracker connection going through this SOCKS5
      * proxy, its listen socket closed and DHT off, so nothing runs directly even for a moment.
      */
-    val peerProxy: LocalPeerProxy? = null
+    val peerProxy: LocalPeerProxy? = null,
+    /** F03.20: how payload paths are lstat-ed for shared-link review; the app passes an android.system.Os adapter. */
+    val linkStat: LocalLinkStat = NioLinkStat
 )
 
 /**
@@ -3006,6 +3008,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun previewDemandedPieces(infoHash: String): Set<Int> {
         val key = normal(infoHash)
         return previewDemands.values.filter { it.key == key }.flatMap { it.priorities.keys }.toSet()
+    }
+
+    /**
+     * F03.20: read-only hard-link review of this job's own files before delete-data, compared with every other
+     * registered job's files. Null when the job is not registered or its file list cannot be read.
+     */
+    @Synchronized
+    fun deleteDataLinks(infoHash: String): LocalPayloadLinks.Review? {
+        val key = normal(infoHash)
+        val handle = handles[key] ?: return null
+        return try {
+            val storage = handle.torrentFile()?.takeIf { it.isValid }?.files() ?: return null
+            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles())) return null
+            val save = handle.savePath() ?: return null
+            val relatives = (0 until storage.numFiles()).filterNot { storage.padFileAt(it) }.map { storage.filePath(it) }
+            val others = ArrayList<LocalPayloadLinks.Other>()
+            for ((otherKey, otherHandle) in synchronized(handles) { handles.toList() }) {
+                if (otherKey == key) continue
+                val otherInfo = otherHandle.torrentFile()
+                val files = otherInfo?.files()
+                val otherSave = otherHandle.savePath()
+                if (otherInfo == null || files == null || otherSave == null || !LocalPayloadCollisionSurvey.supportsNativeFileCount(files.numFiles()))
+                    return LocalPayloadLinks.Review.Unknown("Another transfer's file list is unavailable")
+                others += LocalPayloadLinks.Other(otherInfo.name(),
+                    (0 until files.numFiles()).filterNot { files.padFileAt(it) }.map { File(otherSave, files.filePath(it)).path })
+            }
+            LocalPayloadLinks.review(save, relatives, others, config.linkStat)
+        } catch (_: Exception) { LocalPayloadLinks.Review.Unknown("This transfer's files could not be listed") }
     }
 
     /**

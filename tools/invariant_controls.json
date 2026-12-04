@@ -2203,6 +2203,26 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "payload-links-own-names-count-as-elsewhere",
+      "invariant": "Two hard-link names that are both in the job being deleted are freed, not reported as kept elsewhere",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadLinks.kt",
+      "old": "if (entry.facts.links > entry.names.size) {",
+      "new": "if (entry.facts.links > 1) {",
+      "tests": [
+        "*LocalPayloadLinksTest"
+      ]
+    },
+    {
+      "id": "payload-links-unreadable-as-unshared",
+      "invariant": "A payload file whose links cannot be read makes the delete link review unknown, never unshared",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadLinks.kt",
+      "old": "catch (_: Exception) { return Review.Unknown(\"A file's links could not be read\") } ?: continue",
+      "new": "catch (_: Exception) { null } ?: continue",
+      "tests": [
+        "*LocalPayloadLinksTest"
+      ]
     }
   ]
 }

@@ -105,6 +105,7 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_METAINFO_SHARE = "chunks.details.local.metainfo-share"
     const val DETAILS_LOCAL_REMOVE = "chunks.details.local.remove"
     const val DETAILS_LOCAL_REMOVE_DATA = "chunks.details.local.remove-data"
+    const val DETAILS_LOCAL_REMOVE_DATA_LINKS = "chunks.details.local.remove-data.links"
     const val DETAILS_LOCAL_OUTCOME = "chunks.details.local.outcome"
     const val DETAILS_LOCAL_TRACKERS = "chunks.details.local.trackers"
     const val DETAILS_REMOTE_RECHECK = "chunks.details.remote.recheck"

@@ -93,6 +93,8 @@ internal object OfflineHelp {
             "Download sign-ins in Privacy & network: a token or cookie for sites whose .torrent links need you signed in, sent only to that site.",
             "Connect Prowlarr in Discover: add the torrent indexers you already run there as search sources.",
             "Files on this device in a qBittorrent or rTorrent transfer's Details: find its finished files in a shared folder here, checked by their pieces.",
+            "Details on this device: Files & priorities explains pieces shared with skipped files, and Remove " +
+                "says which files keep their bytes under another name (hard links).",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",

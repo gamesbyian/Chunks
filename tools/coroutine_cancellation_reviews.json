@@ -606,5 +606,13 @@
       "count": 1,
       "disposition": "SAFE-NONSUSPEND",
       "reason": "LocalDetailsPort.sharedPieces is a plain fun (one synchronized native read), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
+    },
+    {
+      "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
+      "kind": "runCatching",
+      "fingerprint": "cf8ec23e7857d1071b72180b",
+      "count": 1,
+      "disposition": "SAFE-NONSUSPEND",
+      "reason": "LocalDeleteLinksNote read is a plain (String) -> Review? function (one synchronized engine read plus lstat calls), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
     }
 ]

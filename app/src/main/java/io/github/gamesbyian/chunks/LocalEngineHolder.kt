@@ -29,7 +29,8 @@ internal object LocalEngineHolder {
         // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
         val proxy = LocalPeerProxySettings.startProxy(LocalPeerProxyStore(context))
         val candidate = LocalTorrentEngine(
-            LocalEngineConfig(stateDirectory = stateDirectory(context), diskIoMode = LocalDiskIoMode.POSIX, peerProxy = proxy)
+            LocalEngineConfig(stateDirectory = stateDirectory(context), diskIoMode = LocalDiskIoMode.POSIX, peerProxy = proxy,
+                linkStat = LocalOsLinkStat)
         )
         val verified = LocalEngineStartupSettings.open(
             candidate = candidate,

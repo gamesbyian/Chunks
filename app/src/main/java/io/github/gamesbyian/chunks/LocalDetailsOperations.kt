@@ -61,6 +61,8 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
     fun sharedPieces(infoHash: String): Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
+    /** F03.20: hard links of this job's files, for the delete-data review; null when it cannot be read. */
+    fun deleteDataLinks(infoHash: String): io.github.gamesbyian.chunks.engine.LocalPayloadLinks.Review? = null
     fun checksumReview(infoHash: String): LocalFileInspection.Review? = null
     fun archiveReview(infoHash: String): LocalArchiveInventory.Review? = null
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
@@ -100,6 +102,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
+    override fun deleteDataLinks(infoHash: String) = engine.deleteDataLinks(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
     override fun checksumReview(infoHash: String) = LocalFileInspection.review(engine, infoHash)
@@ -421,6 +424,25 @@ private fun LocalDetailsRemove(
             "files that were already there before Add. Unrelated files are kept. This cannot be undone. The result " +
             "is independently checked; an interrupted or partial cleanup will not be described as successful.",
         style = MaterialTheme.typography.bodySmall)
+    if (dataRemovable) LocalDeleteLinksNote(shown.infoHash) { engine()?.deleteDataLinks(it) }
+}
+
+/**
+ * F03.20: under a Local delete-data confirmation, which files keep their bytes under another name. Read once off the
+ * UI thread when the confirmation opens; a failed read is shown as unknown, never as unshared.
+ */
+@Composable
+internal fun LocalDeleteLinksNote(infoHash: String, read: (String) -> io.github.gamesbyian.chunks.engine.LocalPayloadLinks.Review?) {
+    var text by remember(infoHash) { mutableStateOf<String?>(null) }
+    LaunchedEffect(infoHash) {
+        text = withContext(Dispatchers.IO) {
+            val review = runCatching { read(infoHash) }.getOrNull()
+                ?: io.github.gamesbyian.chunks.engine.LocalPayloadLinks.Review.Unknown("This transfer's files could not be listed")
+            io.github.gamesbyian.chunks.engine.LocalPayloadLinks.describe(review, io.github.gamesbyian.chunks.model.Units::bytes)
+        }
+    }
+    Text(text ?: "Checking which files share their bytes with other names…", style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA_LINKS))
 }
 
 /** Bounded, suspending wait for the asynchronous native deletion's independent readback (never a retry). */

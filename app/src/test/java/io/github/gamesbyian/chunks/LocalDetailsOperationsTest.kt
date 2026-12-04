@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -49,6 +50,11 @@ class LocalDetailsOperationsTest {
         override fun files(infoHash: String) = fileList
         var notes: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
         override fun sharedPieces(infoHash: String) = notes
+        var links: io.github.gamesbyian.chunks.engine.LocalPayloadLinks.Review? = null
+        val linkReads = java.util.concurrent.atomic.AtomicInteger()
+        override fun deleteDataLinks(infoHash: String) = links.also {
+            linkReads.incrementAndGet(); check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+        }
         override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
             LocalCommandOutcome.VERIFIED.also { calls += "wanted:$index:$wanted" }
         override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
@@ -96,6 +102,26 @@ class LocalDetailsOperationsTest {
         waitText("Removed from this device. Downloaded files were kept.")
         assertEquals(listOf("remove:$hash:Show S01:/storage/Download/Chunks Downloads:gen-7"), port.calls.toList())
         settleFence()
+    }
+
+    /** F03.20: the delete review says which files keep their bytes under another name, and unknown is never "unshared". */
+    @Test fun removeWithDataReviewNamesHardLinkedFilesAndUnknownLinks() {
+        val port = FakePort(status)
+        port.links = io.github.gamesbyian.chunks.engine.LocalPayloadLinks.Review.Known(2, 2, 1, listOf("Show S01/e01.mkv"),
+            listOf("Show S01 (cross-seed)"), 5, 2048)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
+        waitText("Remove from this device: Show S01")
+        waitText("1 of 2 files also have another name on this storage, including in \"Show S01 (cross-seed)\": Show S01/e01.mkv.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA_LINKS).assertTextContains("so this frees about 5 B", substring = true)
+        rule.onNodeWithText("Cancel").performClick()
+        port.links = null
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
+        waitText("Remove from this device: Show S01")
+        waitText("so the space this frees is unknown")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA_LINKS).assertExists()
+        assertEquals(2, port.linkReads.get())
+        assertEquals("reviewing never removes", emptyList<String>(), port.calls.toList())
     }
 
     @Test fun removeWithDataReportsARefusalAndNeverRetries() {
