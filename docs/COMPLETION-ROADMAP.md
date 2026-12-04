@@ -56,6 +56,8 @@ Count outcomes as **implemented, acceptance-pending, failed, blocked, accepted, 
 
 ## Active product-contract priorities (confirm current code and PRs)
 
+Android v1 R5 P3 includes [typo-tolerant Options, file and transfer search](SEARCH-MATCHING.md) before assembled R4 acceptance. [WORK-QUEUE](WORK-QUEUE.md) controls priority.
+
 - **Artwork lookup:** New installs default ON; persisted OFF, privacy lock, network and source sanitization remain binding. #1662 merged the core default and installed checks; the installed public TVmaze/CDN online + cold-offline campaign passed on main `8bfb5f6` (run 43670007208). Owner-device acceptance remains separate.
 - **Partial data recovery (#1655):** #1663 established engine-tier exact-path piece-reuse evidence; #1748 passed installed API29/API35 process-death restore; visible checking/verified/missing progress and installed experience remain to prove. Authorized alternate suffix and auxiliary client formats follow later.
 - **Options (#1657) and artwork presentation (#1654):** Implement the approved filled-colour Options category cards and **category-specific natural-ratio artwork** in compact Transfers rows (2:3 video/books/comics, 1:1 music/audiobooks/software, 3:4 magazines, user artwork retains native aspect). The former universal square-video-row instruction is superseded by [current design](design/TRANSFER-ARTWORK-ASPECT-RATIOS.md); implemented artwork sizing is distinct from accepted Pixel visuals.

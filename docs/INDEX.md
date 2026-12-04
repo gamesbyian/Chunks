@@ -102,6 +102,8 @@
 
 ## Normative foundations
 
+- [Search matching](SEARCH-MATCHING.md): Android v1 typo-tolerant Options, file and transfer search; matching, identity, performance and acceptance contract.
+
 - [PRODUCT](PRODUCT.md): feature scope and user promises.
 - [UX](UX.md): navigation, interactions, states, accessibility.
 - [ARCHITECTURE](ARCHITECTURE.md): domain model, engine boundaries and execution design.

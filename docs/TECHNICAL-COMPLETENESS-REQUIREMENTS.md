@@ -6,6 +6,8 @@ Owner-authorized 2026-11-27 after the product specification review. This is the 
 
 ## Product and specialist outcomes
 
+**P3 search enhancement (planned):** [SEARCH-MATCHING](SEARCH-MATCHING.md) extends existing Options, files and transfer search with shared offline typo tolerance, independent words and normalized separators. Preserve exact identities and scope; functional and experience qualification pending.
+
 | Cohort | Outcome | Canonical contracts | Initial | Boundary to verify / deliver |
 | --- | --- | --- | --- | --- |
 | P1 | Safe physical relocation / backing rename / renamed library copies | [TRANSFER-FILE-RECOVERY.md](TRANSFER-FILE-RECOVERY.md); [USER-DIRECTED-FILE-OPERATIONS.md](USER-DIRECTED-FILE-OPERATIONS.md) | P | RelocationPlanner and bounded library publishing; prove before/during/after relocation, separate engine mapping/physical path/alias, exclusive destination, readback, crash recovery and source preservation. #2/#7/#809 |
