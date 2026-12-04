@@ -153,6 +153,28 @@ internal interface TorrentClient {
     val reportsPeerDirections: Boolean get() = false
 
     /**
+     * F04.11: this client bans exact single peer addresses for every transfer it runs, and Chunks can read the
+     * banned list back. When false, [connectedPeers], [bannedPeerAddresses], [banPeerAddress] and
+     * [unbanPeerAddress] are not offered.
+     */
+    val supportsPeerBans: Boolean get() = false
+
+    /** F04.11: the peers this client is connected to now for one exact transfer, or null when not reported. */
+    suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer>? = null
+
+    /**
+     * F04.11: every address this client bans now, as [io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical]
+     * literals; entries that are not one exact address are left out. Null when not reported.
+     */
+    suspend fun bannedPeerAddresses(): Set<String>? = null
+
+    /** F04.11: asks this client to ban one exact canonical address. Only a fresh [bannedPeerAddresses] proves it. */
+    suspend fun banPeerAddress(address: String): Unit = throw ClientRefusedException("This client does not ban peers")
+
+    /** F04.11: asks this client to lift one exact ban and keep every other. Only a fresh read proves it. */
+    suspend fun unbanPeerAddress(address: String): Unit = throw ClientRefusedException("This client does not ban peers")
+
+    /**
      * F08.12 read-only: the outcome of this client's own latest announces for one exact transfer, as counts, or null
      * when this client does not report them. No tracker address is returned and no announce is sent.
      */

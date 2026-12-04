@@ -1772,6 +1772,36 @@
       "tests": [
         "*LocalPeerBlockEngineTest"
       ]
+    },
+    {
+      "id": "remote-peer-ban-trusts-acknowledgment",
+      "invariant": "An answered remote ban missing from the client's fresh banned list is never reported as verified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt",
+      "old": "            exact in after -> Result.Verified\n            lost -> Result.Uncertain",
+      "new": "            !lost -> Result.Verified\n            exact in after -> Result.Verified",
+      "tests": [
+        "*RemotePeerBansTest"
+      ]
+    },
+    {
+      "id": "remote-peer-unban-ignores-lost-other-bans",
+      "invariant": "A remote unban that also removed another ban Chunks read just before is not reported as verified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt",
+      "old": "        val othersLost = (before - exact) - after",
+      "new": "        val othersLost = emptySet<String>()",
+      "tests": [
+        "*RemotePeerBansTest"
+      ]
+    },
+    {
+      "id": "data-budget-save-uses-stale-settings",
+      "invariant": "A data limit tap changes the freshly stored settings, never the copy the panel last displayed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudgetOptions.kt",
+      "old": "s.setSettings(change(s.read().settings))",
+      "new": "s.setSettings(change(state?.settings ?: LocalDataBudgetPolicy.Settings()))",
+      "tests": [
+        "*LocalDataBudgetOptionsTest"
+      ]
     }
   ]
 }

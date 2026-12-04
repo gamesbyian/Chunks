@@ -69,6 +69,21 @@ class LocalDataBudgetOptionsTest {
         rule.onNodeWithText("Counting starts with the next status check", substring = true).assertExists()
     }
 
+    @Test fun aTapChangesTheStoredSettingsNeverAStaleCopyOfThem() {
+        rule.setContent { LocalDataBudgetOptions() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.options.data_budget").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.all").fetchSemanticsNodes().isNotEmpty() }
+        // Another writer changes the limit; the panel has not reread it yet when the next tap lands.
+        val store = LocalDataBudgetStore(context)
+        assertTrue(store.setSettings(store.read().settings.copy(limitBytes = 10 * LocalDataBudgetPolicy.GIB)))
+        rule.onNodeWithTag("chunks.options.data_budget.all").performClick()
+        rule.waitUntil(5_000) { !LocalDataBudgetStore(context).read().settings.meteredOnly }
+        val saved = LocalDataBudgetStore(context).read().settings
+        assertEquals("the other writer's limit survives the tap", 10 * LocalDataBudgetPolicy.GIB, saved.limitBytes)
+        assertTrue(saved.enabled)
+    }
+
     @Test fun heldTransfersAreReportedWithoutPromisingAResume() {
         val store = LocalDataBudgetStore(context)
         store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = LocalDataBudgetPolicy.GIB))
