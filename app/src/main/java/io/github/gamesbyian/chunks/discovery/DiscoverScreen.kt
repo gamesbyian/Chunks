@@ -164,7 +164,7 @@ internal fun DiscoverScreen(
                 try {
                     val saved = withContext(Dispatchers.IO) { g.setEnabled(on) }
                     if (!on) DiscoveryResults.clear()
-                    withContext(Dispatchers.IO) { runCatching { syncWatch(context.applicationContext) } }
+                    withContext(Dispatchers.IO) { runCatching { syncWatch(context) } }
                     notice = when {
                         !saved && on -> "Discovery could not be turned on because the setting could not be saved."
                         !saved -> "Discovery is off now, but the setting could not be saved; it may be on again after a restart."
