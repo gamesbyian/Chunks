@@ -32,9 +32,12 @@ import org.robolectric.annotation.GraphicsMode
 class LocalOptionsSearchTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-    @Test fun indexAnswersOnlyTypedQuestionsByWordPrefix() {
+    @Test fun indexAnswersOnlyTypedQuestionsWithLiteralAndApproximateMatching() {
         assertTrue(LocalOptionsShortcut.search("").isEmpty())
         assertEquals(listOf(LocalOptionsShortcut.SPEED_LIMITS), LocalOptionsShortcut.search("throttle"))
+        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in LocalOptionsShortcut.search("throtle"))
+        assertTrue(LocalOptionsShortcut.SPEED_LIMITS in LocalOptionsShortcut.search("bandwdith"))
+        assertEquals(LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.search("speed limits").first())
         assertTrue(LocalOptionsShortcut.DHT in LocalOptionsShortcut.search("dht"))
         assertTrue(LocalOptionsShortcut.MEDIA in LocalOptionsShortcut.search("poster"))
         assertTrue(LocalOptionsShortcut.ZIP_REVIEW in LocalOptionsShortcut.search("unz"))

@@ -508,8 +508,10 @@ class LocalEngineScreenInstrumentedTest {
         assertEquals(listOf(40 to false, 84 to false), selected)
         // The filtered row still carries original file index 84.
         rule.onNodeWithText("Search this transfer's files").performScrollTo()
-            .performTextReplacement("File 084.txt")
-        rule.onNodeWithText("Showing 1 of 85 file paths · filtered").assertExists()
+            .performTextReplacement("Flie 084.txt")
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Showing 1 of 85 file paths · filtered").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithText("File 040.txt").assertDoesNotExist()
         rule.onNodeWithTag("local-file-toggle-84").performScrollTo().performClick()
         assertEquals(listOf(40 to false, 84 to false, 84 to false), selected)

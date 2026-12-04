@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
@@ -77,6 +78,7 @@ internal object SelectedFileSearch {
             query.any(Char::isISOControl) || targets.isEmpty() ||
             targets.size > MAX_TRANSFERS || targets.map { it.key }.distinct().size != targets.size
         ) return Outcome.InvalidRequest
+        val matcher = LocalSearchQuery(query, LocalSearchQuery.Domain.FILES)
         val matches = ArrayList<Match>()
         val sources = ArrayList<SourceResult>()
         var examined = 0
@@ -125,7 +127,7 @@ internal object SelectedFileSearch {
             // Potentially expensive Unicode matching and row validation are CPU work,
             // not UI work. Authorization checks remain on the caller dispatcher.
             val inspected = withContext(Dispatchers.Default) {
-                inspect(target, files, query, MAX_FILES_TOTAL - examined,
+                inspect(target, files, matcher, MAX_FILES_TOTAL - examined,
                     MAX_PATH_CHARS_TOTAL - examinedPathChars, clock())
             }
             if (!viewCurrent() || !target.authorized()) return Outcome.Revoked
@@ -149,7 +151,7 @@ internal object SelectedFileSearch {
     )
 
     private suspend fun inspect(
-        target: Target, files: List<ClientFile>, query: String,
+        target: Target, files: List<ClientFile>, query: LocalSearchQuery,
         remainingFiles: Int, remainingPathChars: Int, observedAt: Long
     ): Inspected {
         val limit = minOf(MAX_FILES_PER_TRANSFER, remainingFiles)
@@ -170,7 +172,7 @@ internal object SelectedFileSearch {
             ) return Inspected(Coverage.INVALID, 0, 0, emptyList())
             examined++
             pathChars += file.path.length
-            if (file.path.contains(query, ignoreCase = true)) {
+            if (query.cost(file.path) != null) {
                 matches += Match(target.key, target.clientLabel, target.transferName, file.index,
                     file.path, file.sizeBytes, file.completedBytes, observedAt)
             }

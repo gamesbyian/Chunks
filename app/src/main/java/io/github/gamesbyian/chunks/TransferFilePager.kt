@@ -8,8 +8,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteFile
@@ -65,7 +70,9 @@ internal fun TransferFilePager(
     var selectedIndex by rememberSaveable(remote, hash) { mutableStateOf(-1) }
     var selectedPath by rememberSaveable(remote, hash) { mutableStateOf<String?>(null) }
     val activeSelectedIndex = FilePages.selectedIndex(files, selectedIndex, selectedPath)
-    val matchedIndices = matchingFileIndices(files.map { it.path }, fileSearch)
+    val paths = remember(files) { files.map { it.path } }
+    val searchResult = rememberMatchingFileIndices(paths, fileSearch)
+    val matchedIndices = searchResult.orEmpty()
     val current = FilePages.select(matchedIndices.size, requestedPage)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${files.size} client-reported files", fontWeight = FontWeight.Bold)
@@ -75,14 +82,16 @@ internal fun TransferFilePager(
                 onValueChange = { fileSearch = it; requestedPage = 0 },
                 label = "Search this transfer's files"
             )
-            Text("Showing ${matchedIndices.size} of ${files.size} file paths" +
-                if (fileSearch.isNotBlank()) " · filtered" else "",
-                style = MaterialTheme.typography.bodySmall)
+            Text(if (searchResult == null) "Searching file paths…" else
+                "Showing ${matchedIndices.size} of ${files.size} file paths" +
+                    if (fileSearch.isNotBlank()) " · filtered" else "",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (files.isEmpty()) {
             Text("No files were reported for this transfer.",
                 style = MaterialTheme.typography.bodySmall)
-        } else {
+        } else if (searchResult != null) {
             RemoteFilePagerControls(
                 page = current,
                 totalFiles = matchedIndices.size,
@@ -93,7 +102,7 @@ internal fun TransferFilePager(
                 Text("Refresh the main client view before changing file priorities.",
                     style = MaterialTheme.typography.bodySmall)
             }
-            if (matchedIndices.isEmpty()) Text(
+            if (searchResult?.isEmpty() == true) Text(
                 "No files match this search. Clear it to see the full list.",
                 style = MaterialTheme.typography.bodySmall)
             for (pageIndex in current.firstIndex until current.endExclusive) {
