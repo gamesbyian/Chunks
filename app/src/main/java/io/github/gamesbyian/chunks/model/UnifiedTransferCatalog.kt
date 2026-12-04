@@ -203,27 +203,34 @@ object UnifiedTransferObservations {
  * environment/hash identity, not list position or a mutable display label.
  */
 object UnifiedTransferCatalog {
+    internal fun pending(snapshots: List<EnvironmentTransferSnapshot>, scope: EnvironmentViewScope):
+        UnifiedTransferQueryResult {
+        val selected = when (scope) {
+            EnvironmentViewScope.All -> snapshots
+            is EnvironmentViewScope.Only -> snapshots.filter { it.environment in scope.ids }
+        }
+        val missing = when (scope) {
+            EnvironmentViewScope.All -> emptySet()
+            is EnvironmentViewScope.Only -> scope.ids - selected.map { it.environment }.toSet()
+        }
+        return UnifiedTransferQueryResult(emptyList(), selected, emptyList(), missing)
+    }
+
     fun query(snapshots: List<EnvironmentTransferSnapshot>, query: UnifiedTransferQuery,
+              checkActive: () -> Unit = {},
               /** Confirmed media match title for an exact transfer, searchable like a name. */
               mediaTitle: (UnifiedTransferKey) -> String? = { null }):
         UnifiedTransferQueryResult {
         require(snapshots.map { it.environment }.toSet().size == snapshots.size) {
             "Duplicate environment snapshots cannot be merged by guessing"
         }
-        val selected = when (val scope = query.scope) {
-            EnvironmentViewScope.All -> snapshots
-            is EnvironmentViewScope.Only -> snapshots.filter { it.environment in scope.ids }
-        }
-        val missing = when (val scope = query.scope) {
-            EnvironmentViewScope.All -> emptySet()
-            is EnvironmentViewScope.Only -> scope.ids - selected.map { it.environment }.toSet()
-        }
-        val needle = query.search.trim()
+        val selection = pending(snapshots, query.scope)
+        val selected = selection.sources
+        val missing = selection.missingSelectedEnvironments
+        val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
-            (needle.isEmpty() || item.displayName.contains(needle, ignoreCase = true) ||
-                item.originalName.contains(needle, ignoreCase = true) ||
-                item.key.infoHash.contains(needle, ignoreCase = true) ||
-                mediaTitle(item.key)?.contains(needle, ignoreCase = true) == true) &&
+            checkActive()
+            matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName) { mediaTitle(item.key) } &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true
                     UnifiedTransferFilter.STARTED -> item.started == true
@@ -245,7 +252,11 @@ object UnifiedTransferCatalog {
                 }
             }
         } else emptyMap()
-        val comparator = comparator(query.sortKey, query.direction, nameKeys)
+        val order = comparator(query.sortKey, query.direction, nameKeys)
+        val comparator = Comparator<UnifiedTransferObservation> { left, right ->
+            checkActive()
+            order.compare(left, right)
+        }
         if (!query.groupByEnvironment) {
             return UnifiedTransferQueryResult(filtered.sortedWith(comparator), selected, emptyList(), missing)
         }

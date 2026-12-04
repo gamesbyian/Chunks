@@ -27,16 +27,18 @@ object TransferCatalog {
         filter: TransferFilter,
         order: TransferOrder,
         direction: UnifiedSortDirection = order.naturalDirection,
+        checkActive: () -> Unit = {},
         /** Confirmed media match title (local presentation data), searchable like a name. */
         mediaTitle: (RemoteTransfer) -> String? = { null },
         // Keep last: callers pass the display-name lambda as a trailing lambda.
         displayName: (RemoteTransfer) -> String = { it.name }
     ): List<RemoteTransfer> {
-        val needle = query.trim()
+        val search = LocalSearchQuery(query, LocalSearchQuery.Domain.TRANSFERS)
         // Resolve a potentially persisted alias exactly once per passing transfer.
         // Sorting a large remote queue must not rehash/read SharedPreferences on every
         // comparator invocation (O(N log N) alias lookups for ordinary name ordering).
         val subset = items.asSequence().filter { item ->
+            checkActive()
             when (filter) {
                 TransferFilter.ALL -> true
                 TransferFilter.ACTIVE -> item.started
@@ -55,13 +57,7 @@ object TransferCatalog {
                 TransferFilter.NEEDS_SORTING -> Classifier.suggest(item.name).category == "Unsorted"
             }
         }.map { item -> item to displayName(item) }.filter { (item, label) ->
-            needle.isEmpty() ||
-                label.contains(needle, ignoreCase = true) ||
-                item.name.contains(needle, ignoreCase = true) ||
-                item.directory.contains(needle, ignoreCase = true) ||
-                mediaTitle(item)?.contains(needle, ignoreCase = true) == true ||
-                // Exact identity search, used by "Open in its list" from All environments.
-                item.hash.contains(needle, ignoreCase = true)
+            search.matchesTransfer(item.hash, label, item.name, item.directory) { mediaTitle(item) }
         }.toList()
 
         // A zero-size (metadata-less) job has UNKNOWN size/progress and an
@@ -75,6 +71,7 @@ object TransferCatalog {
             TransferOrder.SPEED -> item.downBytesPerSecond?.takeIf { it >= 0 }
         }
         val ordered = subset.sortedWith(Comparator { x, y ->
+            checkActive()
             val primary = if (order == TransferOrder.NAME)
                 TransferSortOrdering.compareNames(x.second, y.second, direction)
             else TransferSortOrdering.compareKnown(known(x.first), known(y.first), direction)

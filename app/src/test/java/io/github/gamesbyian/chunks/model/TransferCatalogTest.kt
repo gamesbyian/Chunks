@@ -89,6 +89,18 @@ class TransferCatalogTest {
             TransferFilter.ALL, TransferOrder.NAME).map { it.hash })
     }
 
+    @Test fun readableFieldsMatchTyposWithoutChangingSortOrIdentityLookup() {
+        val target = RemoteTransfer("ab".repeat(20), "The.Office.S02E04", 10, 0, false, "/Archive")
+        val other = RemoteTransfer("cd".repeat(20), "The.Office.S02E04", 20, 0, false, "/Archive")
+        val rows = listOf(target, other)
+        fun search(query: String) = TransferCatalog.visible(rows, query, TransferFilter.ALL, TransferOrder.SIZE)
+        assertEquals(listOf(other, target), search("arhcive offcie"))
+        assertEquals(emptyList<RemoteTransfer>(), search("offcie S02E05"))
+        assertEquals(listOf(target), search("AB".repeat(20)))
+        assertEquals(emptyList<RemoteTransfer>(), search("ab".repeat(19) + "ac"))
+        assertEquals(listOf(target), search("ababab"))
+    }
+
     @Test fun progressSortDoesNotOverflowOnHugeTorrents() {
         val huge = 20_000_000_000_000L
         val almost = RemoteTransfer("1".repeat(40), "Almost", huge, huge - 1_000_000_000_000L, true, "/x")

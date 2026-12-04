@@ -43,6 +43,18 @@ class UnifiedTransferCatalogTest {
         assertFalse(result.hasIncompleteOrStaleSource)
     }
 
+    @Test fun typoSearchKeepsSameHashJobsDistinctAndRespectsTheSelectedClients() {
+        val device = item(local, 'a', "The.Office.S02E04", 10L)
+        val remote = item(server1, 'a', "The.Office.S02E04", 20L)
+        val sources = listOf(snapshot(local, device), snapshot(server1, remote))
+        val query = UnifiedTransferQuery(search = "S02E04 offcie", sortKey = UnifiedSortKey.SIZE,
+            direction = UnifiedSortDirection.DESCENDING)
+        assertEquals(listOf(remote.key, device.key), UnifiedTransferCatalog.query(sources, query).transfers.map { it.key })
+        assertEquals(listOf(device.key), UnifiedTransferCatalog.query(sources,
+            query.copy(scope = EnvironmentViewScope.Only(setOf(local)))).transfers.map { it.key })
+        assertTrue(UnifiedTransferCatalog.query(sources, query.copy(search = "S02E05 offcie")).transfers.isEmpty())
+    }
+
     @Test fun unreportedSaveFolderNeverBecomesAClaimAboutServerOrLocalFiles() {
         val remote = RemoteTransfer(hash('a'), "Server", 1000, 500, true, "")
         assertNull(UnifiedTransferObservations.fromRTorrent(server1, remote).reportedSaveFolder)

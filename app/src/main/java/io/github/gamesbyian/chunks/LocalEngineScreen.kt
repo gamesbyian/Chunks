@@ -97,7 +97,6 @@ import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
-import io.github.gamesbyian.chunks.model.LocalQueueCatalog
 import io.github.gamesbyian.chunks.model.LocalQueueFilter
 import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
@@ -371,15 +370,11 @@ internal fun LocalEngineScreen(
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
-    val displayedTransfers = remember(transfers, listSettings.query, listSettings.filter,
-        listSettings.order, listSettings.direction, aliasRevision, mediaTitles) {
-        LocalQueueCatalog.visible(transfers, listSettings.query, listSettings.filter, listSettings.order,
-            listSettings.direction,
-            displayName = { transfer -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                transfer.infoHash) ?: transfer.name },
-            mediaTitle = { transfer -> localTransferKey(transfer.infoHash)
-                ?.let { mediaTitles[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] } })
+    val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
+        listSettings.order, listSettings.direction, aliasRevision, mediaTitles) { transfer ->
+        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash) ?: transfer.name
     }
+    val displayedTransfers = searchedTransfers.orEmpty()
     // Changing the result set or its order always returns to page one. A new
     // engine observation does not change filter/search or silently select items.
     LaunchedEffect(listSettings.query, listSettings.filter, listSettings.order, listSettings.direction) { transferPage = 0 }
@@ -2421,14 +2416,15 @@ internal fun LocalEngineScreen(
                 LocalAddedVisibility.hiddenByView(lastAddedHash, transfers.map { it.infoHash },
                     displayedTransfers.map { it.infoHash })
         }
-        if (addedHidden) {
+        if (searchedTransfers != null && addedHidden) {
             LocalAddedHiddenNotice(onShowAll = {
                 listSettings.query = ""
                 listSettings.chooseFilter(LocalQueueFilter.ALL)
             })
         }
         // An empty local says so once, instead of "Showing 0 of 0" above it.
-        if (transfers.isNotEmpty())
+        if (searchedTransfers == null) TransferSearchPending()
+        else if (transfers.isNotEmpty())
             Text("Showing ${displayedTransfers.size} of ${transfers.size} transfers on this device",
                 style = MaterialTheme.typography.bodySmall)
         if (transfers.isEmpty()) {
@@ -2443,14 +2439,14 @@ internal fun LocalEngineScreen(
                 inventoryStale -> Text("The transfer list on this device is not current.", style = MaterialTheme.typography.bodySmall)
                 !firstRunVisible -> Text("No transfers on this device yet.", style = MaterialTheme.typography.bodySmall)
             }
-        } else if (displayedTransfers.isEmpty()) {
+        } else if (searchedTransfers?.isEmpty() == true) {
             Text("No transfers match this search or filter.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick = { listSettings.query = ""; listSettings.chooseFilter(LocalQueueFilter.ALL) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Clear search and filter") }
-        } else {
+        } else if (searchedTransfers != null) {
             // Only 20 heavy cards are composed at a time. Search, filtering and
             // sorting run against an immutable observed frame, never native JNI.
             LocalTransferPageControls(
