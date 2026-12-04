@@ -1,0 +1,59 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** F12.11 Details: off until chosen, says what it will and will not do, and reports an ended watch truthfully. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp-xxhdpi")
+class LocalDetailsWatchdogTest {
+    @get:Rule val rule = createComposeRule()
+    private val hash = "b".repeat(40)
+
+    private class Port(var current: LocalWatchdogPolicy.Watch? = null) : LocalWatchdogPort {
+        override fun watch(infoHash: String) = current
+        override fun setWatched(infoHash: String, watched: Boolean): Boolean {
+            current = if (watched) LocalWatchdogPolicy.Watch() else null; return true
+        }
+    }
+
+    private fun waitText(text: String) = rule.waitUntil(5_000) {
+        rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun watchingIsOptInAndEndedWatchesSayWhy() {
+        val port = Port()
+        rule.setContent { LocalDetailsWatchdog(hash, portFactory = { port }) }
+        waitText("Watch this transfer for errors")
+        waitText("Never used after you or a rule paused it")
+        rule.onNodeWithTag(WATCHDOG_TAG).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Chunks watches this transfer for errors.")
+        waitText("Watching starts the next time this transfer is running.")
+        assertEquals(LocalWatchdogPolicy.Watch(), port.current)
+        rule.onNodeWithTag(WATCHDOG_TAG).performClick()
+        waitText("Chunks no longer watches this transfer.")
+        assertNull(port.current)
+    }
+
+    @Test fun anUnconfirmedRetryEndsTheWatchVisibly() {
+        val port = Port(LocalWatchdogPolicy.Watch(armed = true, attempts = 1, lastAttemptAt = 0,
+            ended = LocalWatchdogPolicy.Ended.UNCERTAIN))
+        rule.setContent { LocalDetailsWatchdog(hash, portFactory = { port }) }
+        waitText("could not confirm its last retry")
+        waitText("Watch again")
+        rule.onNodeWithTag(WATCHDOG_TAG).performClick()
+        waitText("Chunks watches this transfer for errors.")
+        assertEquals("watching again starts a fresh count", 0, port.current?.attempts)
+    }
+}

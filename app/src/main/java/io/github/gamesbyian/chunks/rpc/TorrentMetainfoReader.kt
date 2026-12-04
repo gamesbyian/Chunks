@@ -81,6 +81,13 @@ object TorrentMetainfoReader {
     /** [bytes] is the share copy; [droppedKeys] the top-level entries left out; [namesSource] an info `source` field. */
     internal class InfoOnlyCopy(val bytes: ByteArray, val droppedKeys: List<String>, val namesSource: Boolean)
 
+    /** The v1 SHA-1 piece digests (20 bytes each) of metainfo that [preview] accepts. */
+    internal fun v1PieceHashes(bytes: ByteArray): ByteArray {
+        preview(bytes)
+        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
+        return (info["pieces"] as ByteArray).copyOf()
+    }
+
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
         val reader = Reader(bytes)

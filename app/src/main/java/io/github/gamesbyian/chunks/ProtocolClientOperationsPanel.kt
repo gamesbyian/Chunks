@@ -707,6 +707,9 @@ internal fun ProtocolClientOperationsPanel(
             RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client)
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
+        // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
+        if (!moveOnly && operations.client.reportsMetainfo)
+            RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client)
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val client = operations.client

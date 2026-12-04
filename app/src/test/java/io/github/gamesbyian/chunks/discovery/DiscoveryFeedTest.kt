@@ -258,6 +258,62 @@ class DiscoveryFeedTest {
         assertNull(feed.subscription.apiKey)
     }
 
+    @Test fun aKeyedSourceNeverFollowsARedirectToAnotherSite() {
+        val gate = DiscoveryGate(MemoryGateStore()).apply { setEnabled(true) }
+        val requests = mutableListOf<URI>()
+        // The redirect keeps the query, as many servers do: the key must not reach the other site.
+        val crossSite = fetcher(gate, requests) { uri ->
+            if (uri.host == "idx.example") Hop(302, headers = mapOf("Location" to "https://cdn.other.example/api?" + uri.rawQuery))
+            else Hop(200, rss.toByteArray())
+        }
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.CROSS_SITE),
+            crossSite.refresh("https://idx.example/api?t=search&q=x&apikey=SECRETKEY"))
+        assertEquals("nothing sent to the other site", listOf("idx.example"), requests.map { it.host })
+        assertFalse(DiscoveryFeedFetcher.CROSS_SITE.contains("SECRET"))
+        // Another port on the same host is another origin too.
+        requests.clear()
+        val otherPort = fetcher(gate, requests) { uri ->
+            if (uri.port == -1) Hop(301, headers = mapOf("Location" to "https://idx.example:8443/api?" + uri.rawQuery))
+            else Hop(200, rss.toByteArray())
+        }
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.CROSS_SITE), otherPort.refresh("https://idx.example/api?apikey=K"))
+        assertEquals(1, requests.size)
+        // Same origin is followed; a feed address without a query may move to a mirror.
+        requests.clear()
+        val sameSite = fetcher(gate, requests) { uri ->
+            if (uri.path == "/old") Hop(301, headers = mapOf("Location" to "/new?" + uri.rawQuery)) else Hop(200, rss.toByteArray())
+        }
+        assertTrue(sameSite.refresh("https://idx.example/old?passkey=P") is FeedFetch.Fetched)
+        requests.clear()
+        val mirror = fetcher(gate, requests) { uri ->
+            if (uri.host == "feeds.example") Hop(302, headers = mapOf("Location" to "https://mirror.example/rss")) else Hop(200, rss.toByteArray())
+        }
+        assertTrue(mirror.refresh("https://feeds.example/rss") is FeedFetch.Fetched)
+        assertEquals(listOf("feeds.example", "mirror.example"), requests.map { it.host })
+    }
+
+    @Test fun anIndexerKeyIsReplacedOnThatSourceOnly() {
+        val keys = TestKeys()
+        val store = FeedSubscriptionStore(context, keys)
+        val a = (store.add("A", "https://a.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "OLDKEY")
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        val b = (store.add("B", "https://b.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "BKEY")
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        val feed = (store.add("F", "https://f.example/rss") as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.API_KEY), store.replaceApiKey(a.id, "has space"))
+        assertEquals("a feed has no key to replace", FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.GONE),
+            store.replaceApiKey(feed.id, "NEWKEY"))
+        assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.GONE), store.replaceApiKey("missing", "NEWKEY"))
+        assertTrue(store.replaceApiKey(a.id, " NEWKEY ") is FeedSubscriptionStore.Saved.Persisted)
+        val back = FeedSubscriptionStore(context, keys).list().associateBy { it.id }
+        assertEquals("NEWKEY", back.getValue(a.id).apiKey)
+        assertEquals("the other indexer keeps its own key", "BKEY", back.getValue(b.id).apiKey)
+        assertNull(back.getValue(feed.id).apiKey)
+        assertEquals(a.copy(apiKey = "NEWKEY"), back.getValue(a.id))
+        val raw = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0).all.values.joinToString()
+        assertFalse(raw.contains("NEWKEY") || raw.contains("OLDKEY"))
+    }
+
     @Test fun unavailableKeystoreKeepsTheFeedOnlyInMemory() {
         val keys = TestKeys().apply { failSeal = true }
         val store = FeedSubscriptionStore(context, keys)
