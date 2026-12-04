@@ -1962,6 +1962,26 @@
       "tests": [
         "*LocalConnectionTuningTest"
       ]
+    },
+    {
+      "id": "keyed-source-follows-cross-site-redirect",
+      "invariant": "A source whose address carries a query (passkey or indexer key) is never redirected to another origin",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "                            if (keyed && origin(uri) != origin) return FeedFetch.Refused(CROSS_SITE)\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "indexer-key-replacement-touches-other-sources",
+      "invariant": "Replacing one indexer's key never changes another source's credential",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
+      "old": "        val persisted = persist(current.map { if (it.id == id) updated else it })\n",
+      "new": "        val persisted = persist(current.map { if (it.kind == FeedSubscription.Kind.TORZNAB) it.copy(apiKey = key) else it })\n",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
     }
   ]
 }

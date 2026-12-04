@@ -98,6 +98,22 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         return if (persist(current + created)) Saved.Persisted(created) else Saved.MemoryOnly(created)
     }
 
+    /**
+     * F06.08: replace one indexer's API key (after it was revoked or rotated) without touching any other source.
+     * True only when a fresh read shows the new key on exactly that source.
+     */
+    @Synchronized fun replaceApiKey(id: String, apiKey: String): Saved {
+        val key = apiKey.trim()
+        if (!FeedSubscription.validApiKey(key)) return Saved.Refused(API_KEY)
+        val current = list()
+        val target = current.firstOrNull { it.id == id && it.kind == FeedSubscription.Kind.TORZNAB }
+            ?: return Saved.Refused(GONE)
+        val updated = target.copy(apiKey = key)
+        val persisted = persist(current.map { if (it.id == id) updated else it })
+        if (list().firstOrNull { it.id == id }?.apiKey != key) return Saved.Refused(GONE)
+        return if (persisted) Saved.Persisted(updated) else Saved.MemoryOnly(updated)
+    }
+
     @Synchronized fun remove(id: String): Boolean {
         val next = list().filterNot { it.id == id }
         persist(next)
@@ -132,6 +148,7 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         const val MAX = 50
         const val DUPLICATE = "This feed is already saved."
         const val API_KEY = "Enter the indexer's API key (letters, digits and symbols, no spaces)."
+        const val GONE = "This indexer is no longer saved, so its key was not changed."
         const val FULL = "Chunks keeps up to 50 feeds. Remove one to add another."
     }
 }
@@ -239,6 +256,7 @@ class DiscoverySavedFilterStore internal constructor(
         const val K_RECORD = "sealed_filters"
         const val MAX = 20
         const val MAX_LENGTH = 200
+        const val GONE = "This indexer is no longer saved, so its key was not changed."
         const val FULL = "Chunks keeps up to 20 saved filters. Remove one to save another."
         /** Saved indexer searches: the same sealed list, kept apart from filters. */
         const val SEARCH_PREFS = "chunks_discovery_searches_v1"

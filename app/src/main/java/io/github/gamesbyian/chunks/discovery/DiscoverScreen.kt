@@ -285,6 +285,23 @@ internal fun DiscoverScreen(
                     if (saved !is FeedSubscriptionStore.Saved.Refused) done()
                     subscriptions = withContext(Dispatchers.IO) { s.list() }
                 }
+            }, onReplaceKey = { sub, key, done ->
+                val s = store ?: return@FeedsSection
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) { s.replaceApiKey(sub.id, key) }
+                    notice = when (saved) {
+                        is FeedSubscriptionStore.Saved.Persisted -> "The key for ${sub.label} was replaced."
+                        is FeedSubscriptionStore.Saved.MemoryOnly ->
+                            "The new key could not be saved securely, so it is kept only until Chunks closes."
+                        is FeedSubscriptionStore.Saved.Refused -> saved.message
+                    }
+                    if (saved !is FeedSubscriptionStore.Saved.Refused) {
+                        done()
+                        // Results from the old key no longer describe this source.
+                        DiscoveryResults.searchStates.remove(sub.id)
+                    }
+                    subscriptions = withContext(Dispatchers.IO) { s.list() }
+                }
             })
         }
         if (!enabled) return@LazyColumn
@@ -476,7 +493,8 @@ private fun FeedsSection(
     refreshing: Set<String>,
     onRefresh: (FeedSubscription) -> Unit,
     onRemove: (FeedSubscription) -> Unit,
-    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit
+    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit,
+    onReplaceKey: (FeedSubscription, String, () -> Unit) -> Unit = { _, _, _ -> }
 ) {
     var label by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
@@ -484,6 +502,9 @@ private fun FeedsSection(
     var url by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
+    // F06.08: a replacement key is typed here, kept in memory only and sent nowhere until a search.
+    var replacing by remember { mutableStateOf<String?>(null) }
+    var newKey by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (subs.isEmpty()) Text("No feeds yet. Add an RSS or Atom feed address below.", style = MaterialTheme.typography.bodySmall)
@@ -512,6 +533,24 @@ private fun FeedsSection(
                             OutlinedButton(onClick = { confirmRemove = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") }
                         } else OutlinedButton(onClick = { confirmRemove = sub.id }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Remove feed")
+                        }
+                        if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")) { Text("Replace key…") }
+                    }
+                    if (indexer && replacing == sub.id) {
+                        Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
+                            "to that site.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(value = newKey, onValueChange = { newKey = it.take(200) }, singleLine = true,
+                            label = { Text("New API key") },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth().testTag("chunks.discover.new_key"))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onReplaceKey(sub, newKey.trim()) { replacing = null; newKey = "" } },
+                                enabled = FeedSubscription.validApiKey(newKey.trim()),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_key")) { Text("Save new key") }
+                            OutlinedButton(onClick = { replacing = null; newKey = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Cancel")
+                            }
                         }
                     }
                 }
