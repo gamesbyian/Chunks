@@ -76,9 +76,19 @@ class LocalPreviewEngineTest {
             big.copyOfRange(offset.toInt(), offset.toInt() + 200 * 1024), (read as LocalPreviewReader.Read.Bytes).bytes)
         assertTrue("the read did not wait for the whole file: done=$done of ${big.size} in ${elapsed}ms", done < big.size / 2)
         assertTrue("the preview hurried pieces", device.previewDemandedPieces(hash).isNotEmpty())
+        val tailStarted = System.currentTimeMillis()
         val tail = reader.read(bigFile.sizeBytes - 100, 1024, waitMs = 60_000)
+        val lastPiece = requireNotNull(device.piecePriorityValues(hash)).size - 1
+        assertTrue("tail read after ${System.currentTimeMillis() - tailStarted}ms: $tail; done=" +
+            "${device.status(hash)!!.doneBytes} demanded=${device.previewDemandedPieces(hash).sorted().takeLast(5)} last=$lastPiece",
+            tail is LocalPreviewReader.Read.Bytes)
         assertArrayEquals("the last bytes, ending at the file end",
             big.copyOfRange(big.size - 100, big.size), (tail as LocalPreviewReader.Read.Bytes).bytes)
+        val demanded = device.previewDemandedPieces(hash)
+        assertEquals("a seek moves the demand: only the tail is still hurried", setOf(lastPiece), demanded)
+        val now = requireNotNull(device.piecePriorityValues(hash))
+        assertEquals("the earlier read-ahead has its priorities back already",
+            prioritiesBefore.filterIndexed { i, _ -> i != lastPiece }, now.filterIndexed { i, _ -> i != lastPiece })
 
         reader.close()
         assertEquals("no deadline outlives the preview", emptySet<Int>(), device.previewDemandedPieces(hash))

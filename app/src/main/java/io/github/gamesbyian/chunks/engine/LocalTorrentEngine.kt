@@ -2793,6 +2793,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val status = snapshot(demand.key, handle) ?: return null
             if (status.stopped || status.nativeReviewToken != demand.token || status.error != null) return null
             val count = handle.torrentFile()?.numPieces() ?: return null
+            // A seek moves the demand: pieces this reader hurried for an earlier read and no longer needs get their
+            // deadline reset and their priority back (unless another open preview still holds them), so an old
+            // read-ahead never outranks the place being read now, nor keeps downloading out of order.
+            val current = (needed + ahead).toSet()
+            val heldElsewhere = previewDemands.filter { (other, d) -> other != id && d.key == demand.key }
+                .flatMap { it.value.priorities.keys }.toSet()
+            demand.priorities.keys.filter { it !in current }.forEach { piece ->
+                val before = demand.priorities.remove(piece) ?: return@forEach
+                if (piece in heldElsewhere) return@forEach
+                handle.resetPieceDeadline(piece)
+                if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)
+            }
             val missing = LinkedHashSet<Int>()
             (needed + ahead).forEachIndexed { order, piece ->
                 if (piece !in 0 until count) return null

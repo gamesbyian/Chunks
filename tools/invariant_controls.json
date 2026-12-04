@@ -1882,6 +1882,16 @@
       "tests": [
         "*LocalPeerOverridesTest"
       ]
+    },
+    {
+      "id": "preview-seek-keeps-stale-demand",
+      "invariant": "A seek moves a preview's demand: pieces hurried for an earlier read are released (deadline reset, priority back) so an old read-ahead never outranks the current read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            demand.priorities.keys.filter { it !in current }.forEach { piece ->\n",
+      "new": "            emptyList<Int>().forEach { piece ->\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
     }
   ]
 }
