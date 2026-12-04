@@ -112,7 +112,7 @@ internal fun UnifiedTransferDetailPanel(
             TransferSpeedHistorySection(detail)
             TransferChangeRecordSection(detail)
             TransferSwarmHealthSection(detail)
-            SlowDownloadDiagnosisSection(detail)
+            SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)

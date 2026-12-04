@@ -21,7 +21,20 @@ object SlowDownloadDiagnosis {
         PEERS("Connected peers"),
         TRACKERS("Trackers"),
         AVAILABILITY("Piece availability"),
-        BYTES("Completed bytes")
+        BYTES("Completed bytes"),
+        STORAGE("Free space")
+    }
+
+    /**
+     * Free space where the transfer saves, read by the caller off the main thread from this device's own
+     * filesystem; never a remote request. [NotReported] when the client's free space is not read here.
+     */
+    sealed interface FreeSpace {
+        data object NotReported : FreeSpace
+        data object Unreadable : FreeSpace
+        data class Bytes(val available: Long) : FreeSpace {
+            init { require(available >= 0) }
+        }
     }
 
     data class Finding(val stage: Stage, val evidence: Evidence, val text: String, val nextAction: String? = null)
@@ -63,7 +76,36 @@ object SlowDownloadDiagnosis {
         complete(observation) || observation.hasError || observation.started == false ||
             observation.checkingExistingData == true
 
-    fun diagnose(latest: UnifiedTransferDetail, samples: List<Sample>): List<Finding> {
+    /** Bytes still to download; null when the size or progress is not reported. */
+    private fun remainingBytes(observation: UnifiedTransferObservation): Long? {
+        val size = observation.sizeBytes ?: return null
+        val done = completedBytes(observation) ?: return null
+        return (size - done).coerceAtLeast(0)
+    }
+
+    /** The storage stage, or null when the caller supplied no free-space reading. */
+    private fun storage(observation: UnifiedTransferObservation, freeSpace: FreeSpace?): Finding? = when (freeSpace) {
+        null -> null
+        FreeSpace.NotReported -> Finding(Stage.STORAGE, Evidence.UNKNOWN, "This client's free space is not reported here.")
+        FreeSpace.Unreadable -> Finding(Stage.STORAGE, Evidence.UNKNOWN,
+            "The free space where this transfer saves could not be read.")
+        is FreeSpace.Bytes -> {
+            val remaining = remainingBytes(observation)
+            when {
+                remaining != null && freeSpace.available < remaining -> Finding(Stage.STORAGE, Evidence.TESTED,
+                    "Only ${Units.bytes(freeSpace.available)} is free where this transfer saves, but " +
+                        "${Units.bytes(remaining)} is still to download. The download stops with an error when space runs out.",
+                    "Free up space on this device, or choose a Place with more room.")
+                remaining != null -> Finding(Stage.STORAGE, Evidence.TESTED,
+                    "${Units.bytes(freeSpace.available)} is free where this transfer saves; " +
+                        "${Units.bytes(remaining)} is still to download.")
+                else -> Finding(Stage.STORAGE, Evidence.TESTED,
+                    "${Units.bytes(freeSpace.available)} is free where this transfer saves.")
+            }
+        }
+    }
+
+    fun diagnose(latest: UnifiedTransferDetail, samples: List<Sample>, freeSpace: FreeSpace? = null): List<Finding> {
         val observation = latest.observation
         if (latest.readState != TransferDetailReadState.CURRENT || observation == null || samples.isEmpty())
             return listOf(Finding(Stage.READ, Evidence.UNKNOWN,
@@ -85,7 +127,9 @@ object SlowDownloadDiagnosis {
                 "Wait for the check to finish.")
             else -> null
         }
-        if (stop != null) return findings + stop
+        // An erroring transfer may have run out of space; the other stops are explained by their state alone.
+        if (stop != null) return findings + listOfNotNull(stop,
+            storage(observation, freeSpace).takeIf { observation.hasError && !complete(observation) })
         findings += when {
             observation.metadataPending == true -> Finding(Stage.STATE, Evidence.TESTED,
                 "Waiting for metadata. A magnet link needs a connected peer that has the torrent's metadata.")
@@ -155,6 +199,7 @@ object SlowDownloadDiagnosis {
                 "Completed bytes grew by ${Units.bytes(last - first)} in ${span}s.")
             else -> Finding(Stage.BYTES, Evidence.TESTED, "Completed bytes did not grow in ${span}s.")
         }
+        storage(observation, freeSpace)?.let { findings += it }
         return findings
     }
 }

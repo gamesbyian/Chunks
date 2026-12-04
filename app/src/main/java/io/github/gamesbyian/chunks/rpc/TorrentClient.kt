@@ -162,6 +162,15 @@ internal interface TorrentClient {
     val reportsTrackerStatus: Boolean get() = false
 
     /**
+     * F08.11 on request: swarm counts read for one exact transfer, for a client whose list read carries none
+     * (rTorrent). Null when nothing is reported. Read-only.
+     */
+    suspend fun swarmHealth(hash: String): io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
+
+    /** Whether [swarmHealth] is implemented for this client kind (so Details offers the check). */
+    val reportsSwarmHealth: Boolean get() = false
+
+    /**
      * Read-only seeding counters and tracker facts for Smart Seeding, or null
      * when this client does not provide them. Tracker URLs of a private (or
      * not-provably-public) transfer are never read: they carry passkeys.

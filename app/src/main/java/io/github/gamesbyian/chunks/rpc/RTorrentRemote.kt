@@ -2464,7 +2464,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         guardIdentity()
         val rows = try {
-            extractRows(call("p.multicall", listOf(hash, "", "p.is_incoming=", "p.address=")))
+            extractRows(call("p.multicall", listOf(hash, "") + PEER_DIRECTION_FIELDS))
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (fault: RpcFault) {
@@ -2482,6 +2482,65 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         guardIdentity()
         return builder.build()
+    }
+
+    /**
+     * F08.11 read-only, on request: rTorrent's own swarm counts for one freshly guarded infohash. Connected peers and
+     * connected seeds (`d.peers_connected`, `d.peers_complete`), known addresses (connected plus
+     * `d.peers_not_connected`), and the largest scrape among enabled, already-scraped, non-DHT trackers
+     * (`t.scrape_complete`, `t.scrape_incomplete` with `t.scrape_time_last` > 0; never `t.url`). rTorrent does not
+     * report piece availability. A missing getter is unknown, never zero; any other fault, a malformed value or a
+     * changed identity is an error. Null when nothing is reported.
+     */
+    suspend fun readSwarmHealth(hash: String): io.github.gamesbyian.chunks.model.SwarmHealthFacts? {
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        suspend fun guardIdentity() {
+            val returned = call("d.hash", listOf(hash)) as? String
+            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+        }
+        suspend fun optional(method: String): Long? = try {
+            nonNegativeNumber(call(method, listOf(hash)), method)
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+        guardIdentity()
+        val connected = optional("d.peers_connected")
+        val complete = optional("d.peers_complete")
+        val notConnected = optional("d.peers_not_connected")
+        val rows = try {
+            extractRows(call("t.multicall", listOf(hash, "") + SCRAPE_FIELDS))
+        } catch (fault: RpcFault) {
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            null
+        }
+        var seeds: Long? = null
+        var leechers: Long? = null
+        if (rows != null) {
+            require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { "Too many rTorrent trackers" }
+            for (raw in rows) {
+                val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
+                require(row.size == SCRAPE_FIELDS.size) { "Unsupported rTorrent tracker field layout" }
+                val type = number(row[0])
+                require(type in 1L..3L) { "Unrecognized rTorrent tracker type" }
+                val enabled = number(row[1])
+                require(enabled == 0L || enabled == 1L) { "Invalid rTorrent tracker enabled flag" }
+                val scrapedSeeds = nonNegativeNumber(row[2], "scrape seeds")
+                val scrapedLeechers = nonNegativeNumber(row[3], "scrape leechers")
+                val scrapedAt = nonNegativeNumber(row[4], "scrape time")
+                // DHT, a disabled tracker, or one never scraped: its zeros are not a measurement.
+                if (type == 3L || enabled == 0L || scrapedAt == 0L) continue
+                seeds = maxOf(seeds ?: 0L, scrapedSeeds)
+                leechers = maxOf(leechers ?: 0L, scrapedLeechers)
+            }
+        }
+        guardIdentity()
+        fun count(value: Long?): Int? = value?.takeIf { it <= 10_000_000L }?.toInt()
+        val peers = count(connected)
+        return io.github.gamesbyian.chunks.model.SwarmHealthFacts("rTorrent", peers,
+            count(complete)?.let { if (peers != null) minOf(it, peers) else it }, count(seeds), count(leechers),
+            if (connected != null && notConnected != null) count(connected + notConnected) else null, null)
+            .takeIf { it.reportsAnything }
     }
 
     /**
@@ -2748,16 +2807,25 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "d.timestamp.finished", "d.throttle_name", "d.tracker_size",
             // Explicit rTorrent read-only diagnostic getters. Never classify
             // methods by name prefix; .set variants remain write-only.
-            "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta"
+            "d.custom5", "d.message", "d.hashing", "d.hashing_failed", "d.is_hash_checking", "d.is_meta",
+            // F08.11 Check swarm: connected seeds and known-but-unconnected peers.
+            "d.peers_complete", "d.peers_not_connected"
         )
         private val FILE_READ_FIELDS = setOf(
             "f.path=", "f.size_bytes=", "f.priority=", "f.frozen_path=",
             "f.completed_chunks=", "f.size_chunks=",
             "f.range_first=", "f.range_second="
         )
+        private val PEER_DIRECTION_FIELDS = listOf("p.is_incoming=", "p.address=")
+        private val SCRAPE_FIELDS = listOf("t.type=", "t.is_enabled=", "t.scrape_complete=", "t.scrape_incomplete=",
+            "t.scrape_time_last=")
         private val TRACKER_READ_FIELDS = setOf(
             "t.url=", "t.is_enabled=", "t.success_counter=",
-            "t.failed_counter=", "t.latest_sum_peers="
+            "t.failed_counter=", "t.latest_sum_peers=",
+            // F08.12 Check trackers (readTrackerStatus): announce outcome getters only.
+            "t.type=", "t.is_busy=", "t.success_time_last=", "t.failed_time_last=",
+            // F08.11 Check swarm (readSwarmHealth): scrape counts and time.
+            "t.scrape_complete=", "t.scrape_incomplete=", "t.scrape_time_last="
         )
 
         private fun isReadOnlyRpcMethod(method: String, params: List<Any>): Boolean {
@@ -2767,6 +2835,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 return params.size in 3..(3 + EXTENDED_FIELDS.size) &&
                     params.drop(2).all { it is String && (it in EXTENDED_FIELDS || it == "d.is_meta=") }
             }
+            // F08.07 peer directions (readPeerDirections): exactly these two peer getters, nothing else.
+            if (method == "p.multicall")
+                return params.size == 4 && params[0] is String && params[1] == "" && params.drop(2) == PEER_DIRECTION_FIELDS
             if (method == "f.multicall" || method == "t.multicall") {
                 val allowed = if (method == "f.multicall") FILE_READ_FIELDS else TRACKER_READ_FIELDS
                 return params.size in 3..8 &&

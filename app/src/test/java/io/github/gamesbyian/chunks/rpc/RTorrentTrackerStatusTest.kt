@@ -63,6 +63,35 @@ class RTorrentTrackerStatusTest {
         assertTrue(RTorrentClientAdapter(remote).reportsTrackerStatus)
     }
 
+    @Test fun checkTrackersIsAReadNotAWriteBehindAnAuthenticatedGateway(): Unit = runBlocking {
+        // A read answers its own 401 challenge and retries; a write would first be preauthorized (an extra
+        // probe or HEAD) and pass the write-owner fence. Check trackers must take the read path.
+        val methods = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var heads = 0
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        server.createContext("/RPC2") { exchange ->
+            if (exchange.requestMethod == "HEAD") { heads++; exchange.sendResponseHeaders(405, -1); exchange.close(); return@createContext }
+            val request = exchange.requestBody.bufferedReader().use { it.readText() }
+            methods += Regex("<methodName>([^<]+)</methodName>").find(request)?.groupValues?.get(1).orEmpty()
+            if (exchange.requestHeaders.getFirst("Authorization") == null) {
+                exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"Fixture\"")
+                exchange.sendResponseHeaders(401, -1); exchange.close(); return@createContext
+            }
+            val raw = if (request.contains("<methodName>d.hash</methodName>")) str(hash)
+                else rows(tracker(1, 1, 0, 1_700_000_100, 1_700_000_000))
+            val body = "<methodResponse><params><param>$raw</param></params></methodResponse>".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${server.address.port}/RPC2", "alice", "secret"))
+            assertEquals(TrackerFacts(1, 1, 0, 0), remote.readTrackerStatus(hash))
+            assertEquals(listOf("d.hash", "d.hash", "t.multicall", "t.multicall", "d.hash", "d.hash"), methods.toList())
+            assertEquals("no write preauthorization", 0, heads)
+        } finally { server.stop(0) }
+    }
+
     @Test fun theLaterOfSuccessAndFailureDecides() {
         assertEquals(Outcome.NOT_CONTACTED, rTorrentTrackerOutcome(false, 0, 0))
         assertEquals(Outcome.WORKING, rTorrentTrackerOutcome(false, 20, 10))
