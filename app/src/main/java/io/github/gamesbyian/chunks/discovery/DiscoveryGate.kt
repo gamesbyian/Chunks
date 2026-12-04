@@ -47,6 +47,12 @@ class DiscoveryGate(private val store: Store) {
     fun stillAllowed(ticket: Ticket): Boolean =
         current.let { it.settings.enabled && ticket.authority === it.authority }
 
+    /** Serialize background publication with an explicit Discovery switch change. */
+    @Synchronized
+    internal fun publishIfAllowed(ticket: Ticket, publish: () -> Unit) {
+        if (stillAllowed(ticket)) publish()
+    }
+
     /**
      * Turn off live dispatch before attempting persistence. A failed write must
      * still leave the running gate off. Enabling requires a confirmed save.

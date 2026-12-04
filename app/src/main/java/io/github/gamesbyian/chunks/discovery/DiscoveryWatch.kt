@@ -11,6 +11,8 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -177,10 +179,12 @@ internal object DiscoveryWatch {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
         val settings = store.settings()
-        // Discovery-off prevails over the saved background switch.
-        if (!gate.enabled || !settings.enabled || cancelled()) return 0
+        val ticket = gate.begin() ?: return 0
+        fun active() = !cancelled() && store.settings().enabled && gate.stillAllowed(ticket)
+        if (!settings.enabled || !active()) return 0
         val seen = DiscoverySeenStore(context)
         val f = fetcher(gate)
+        val observations = mutableListOf<Pair<String, FeedRefreshState.Updated>>()
         val outcome = DiscoveryWatchPolicy.run(
             subs = subscriptions(),
             previous = store.states(),
@@ -188,13 +192,21 @@ internal object DiscoveryWatch {
             intervalMs = settings.intervalMinutes * 60_000L,
             now = now,
             isSeen = seen::isSeen,
-            fetch = { sub -> if (cancelled()) FeedFetch.Stopped else f.refresh(sub.url) },
-            onFetched = { sub, fetched -> DiscoveryResults.states[sub.id] = FeedRefreshState.Updated(
+            fetch = { sub -> f.refresh(sub.url, ticket, ::active) },
+            onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated) })
-        store.write(outcome.states, if (outcome.checked > 0) now else null)
-        // A check that Discovery-off stopped never notifies.
-        if (outcome.newMatches > 0 && !outcome.stopped && gate.enabled) notifier(outcome.newMatches)
-        return outcome.newMatches
+        if (outcome.stopped || !active()) return 0
+
+        var publishedCount = 0
+        gate.publishIfAllowed(ticket) {
+            if (!active()) return@publishIfAllowed
+            if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@publishIfAllowed
+            if (!active()) return@publishIfAllowed
+            observations.forEach { (id, update) -> DiscoveryResults.states[id] = update }
+            if (outcome.newMatches > 0) notifier(outcome.newMatches)
+            publishedCount = outcome.newMatches
+        }
+        return publishedCount
     }
 
     private fun notify(context: Context, count: Int) {
@@ -221,20 +233,30 @@ internal object DiscoveryWatch {
 
 /** Android-scheduled background feed check; does nothing unless both switches are on. */
 class DiscoveryWatchJobService : JobService() {
-    @Volatile private var stopped = false
-    private var worker: Thread? = null
+    @Volatile private var current: Any? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stopped = false
-        worker = Thread {
-            try { DiscoveryWatch.runOnce(applicationContext, cancelled = { stopped }) } catch (_: Exception) {}
-            jobFinished(params, false)
-        }.apply { name = "chunks-discovery-watch"; start() }
+        val run = Any()
+        current = run
+        Thread({
+            try {
+                DiscoveryWatch.runOnce(applicationContext, cancelled = { current !== run })
+            } catch (_: Exception) {
+                // An unavailable provider must not terminate the app process.
+            } finally {
+                Handler(Looper.getMainLooper()).post {
+                    if (current === run) {
+                        current = null
+                        jobFinished(params, false)
+                    }
+                }
+            }
+        }, "chunks-discovery-watch").start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        stopped = true
+        current = null
         return false
     }
 }

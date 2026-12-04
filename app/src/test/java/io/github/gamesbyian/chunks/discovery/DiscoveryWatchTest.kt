@@ -124,6 +124,69 @@ class DiscoveryWatchTest {
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
     }
 
+    @Test fun aPassRevokedWhileLoadingSubscriptionsMakesNoRequest() {
+        val gate = DiscoveryRuntime.gate(context)
+        gate.setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true))
+        var requests = 0
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+
+        assertEquals(0, DiscoveryWatch.runOnce(context,
+            subscriptions = {
+                gate.setEnabled(false)
+                gate.setEnabled(true)
+                listOf(feed)
+            },
+            savedFilters = { emptyList() },
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, TorrentLinkTransport { _, _, _ ->
+                requests++
+                throw java.io.IOException("Revoked fixture")
+            }, { 0L }) }))
+
+        assertEquals(0, requests)
+        assertTrue(DiscoveryWatchStore(context).states().isEmpty())
+    }
+
+    @Test fun reenablingDiscoveryCannotResumeAnOlderBackgroundPass() {
+        val gate = DiscoveryRuntime.gate(context)
+        gate.setEnabled(true)
+        val store = DiscoveryWatchStore(context)
+        store.setSettings(DiscoveryWatchStore.Settings(enabled = true))
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        var revokeOnNextRequest = false
+        var body = rss("Distro 1.0")
+        val notified = mutableListOf<Int>()
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = {
+                DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {
+                    if (revokeOnNextRequest) {
+                        revokeOnNextRequest = false
+                        gate.setEnabled(false)
+                        DiscoveryResults.clear()
+                        gate.setEnabled(true)
+                    }
+                }, { now })
+            }, subscriptions = { listOf(feed, other) }, savedFilters = { emptyList() }, notifier = { notified += it })
+
+        assertEquals(0, pass(0))
+        assertEquals(2, requests.size)
+        val baseline = store.states()
+        body = rss("Distro 1.0", "Distro 2.0")
+        revokeOnNextRequest = true
+
+        assertEquals(0, pass(hour))
+        assertEquals("the revoked pass never reaches its second feed", 3, requests.size)
+        assertEquals(baseline, store.states())
+        assertEquals(0L, store.lastCheckMillis)
+        assertTrue(DiscoveryResults.states.isEmpty())
+        assertTrue(notified.isEmpty())
+
+        assertEquals(2, pass(hour))
+        assertEquals(5, requests.size)
+        assertEquals(listOf(2), notified)
+    }
+
     @Test fun theJobIsScheduledOnlyWhileBothSwitchesAreOn() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 180))
