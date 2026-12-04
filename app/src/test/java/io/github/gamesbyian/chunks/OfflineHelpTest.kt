@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,5 +33,18 @@ class OfflineHelpTest {
         rule.onNodeWithText("Discovery is off until you enable it", substring = true).assertExists()
         // AGENTS terminology: a remote BitTorrent program is a remote client, never a "server".
         OfflineHelp.topics.forEach { assertFalse(it.title, (it.title + it.body).contains("server", ignoreCase = true)) }
+    }
+
+    @Test fun whatsNewIsNewestFirstDatedAndCollapsedUntilOpened() {
+        rule.setContent { ChunksTheme { WhatsNewPanel() } }
+        rule.onNodeWithText(OfflineHelp.whatsNew.first().date).assertDoesNotExist()
+        rule.onNodeWithTag("chunks.options.whats_new").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText(OfflineHelp.whatsNew.first().date).assertExists()
+        val dates = OfflineHelp.whatsNew.map { it.date }
+        assertEquals("newest first, no repeats", dates.distinct().sortedDescending(), dates)
+        OfflineHelp.whatsNew.forEach { r ->
+            assertTrue(r.date, Regex("\\d{4}-\\d{2}-\\d{2}").matches(r.date) && r.changes.isNotEmpty())
+            r.changes.forEach { assertFalse(it, it.contains("server", ignoreCase = true)) }
+        }
     }
 }

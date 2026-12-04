@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,27 @@ internal object OfflineHelp {
                 "them. The diagnostic summary in About contains only counts and switches, never transfer names, " +
                 "files, trackers or accounts, and is copied only when you tap Copy.")
     )
+
+    /** Bundled changelog, newest first; ships with the app like the help topics. */
+    data class Release(val date: String, val changes: List<String>)
+
+    val whatsNew = listOf(
+        Release("2026-12-04", listOf(
+            "Find moved files: a stopped transfer on this device whose folder was moved by another app can be " +
+                "pointed at the new folder and checked, without moving any file.",
+            "Export setup and Import setup move your list of remote clients to another phone without passwords.",
+            "About: help on this device and a reviewed diagnostic summary.")),
+        Release("2026-12-03", listOf(
+            "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",
+            "Details: speed history, swarm health, Diagnose slow download and Changes seen.",
+            "Details: check incoming connections, and see where a remote connection failed (DNS, refused, " +
+                "timeout or certificate).",
+            "Details: share a trackerless magnet or .torrent copy, and Check names for Plex as a preview.")),
+        Release("2026-12-02", listOf(
+            "Smart Seeding: Check current transfers, Try a change previews and an explicit Apply to existing " +
+                "transfers on one client.",
+            "Details explains which seeding limits govern a transfer."))
+    )
 }
 
 @Composable
@@ -83,4 +105,21 @@ internal fun OfflineHelpPanel() {
     }
 }
 
+@Composable
+internal fun WhatsNewPanel() {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = { open = !open },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(NEW_TAG)
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+        ) { Text(if (open) "Hide what's new" else "What's new") }
+        if (open) OfflineHelp.whatsNew.forEach { release ->
+            Text(release.date, style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() })
+            release.changes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
 private const val TAG = "chunks.options.offline_help"
+private const val NEW_TAG = "chunks.options.whats_new"

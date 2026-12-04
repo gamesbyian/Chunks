@@ -104,7 +104,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F14.03 — expert presentation | P | P7 | Expert layouts and saved visible fields; accessible at large text. |
 | F14.10 — refresh and background sync | P | P4 | Adaptive/manual/interval polling, stale/backoff and no mutation retry. |
 | F14.11 — preferences import/export | P | P7 | Separate preferences/templates/secrets import/export with diff and versioning. |
-| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. 2026-12-04: Options → About **Review diagnostic summary**: counts and switches only by construction (no names, hashes, paths, trackers, addresses or accounts), exact preview, copied only on explicit Copy, never sent (`DiagnosticSummaryTest`; control `diagnostic-summary-copied-on-review` KILLED). **Help on this device**: bundled offline topics for implemented behaviour, no request (`OfflineHelpTest`). Changelog remains open. |
+| F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. 2026-12-04: Options → About **Review diagnostic summary**: counts and switches only by construction (no names, hashes, paths, trackers, addresses or accounts), exact preview, copied only on explicit Copy, never sent (`DiagnosticSummaryTest`; control `diagnostic-summary-copied-on-review` KILLED). **Help on this device**: bundled offline topics for implemented behaviour, no request (`OfflineHelpTest`). **What's new**: bundled dated changelog beside the version, newest first (`OfflineHelpTest`). All three parts are JVM-tier only; installed proof remains open. |
 
 ## Scope and closure
 
