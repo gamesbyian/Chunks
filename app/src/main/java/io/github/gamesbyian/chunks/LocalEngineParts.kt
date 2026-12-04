@@ -562,6 +562,8 @@ internal fun LocalTransferCard(
                 finishInOrder = finishInOrder
             )
             if (filesShown && files != null) LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files)
+            if (filesShown && files != null) io.github.gamesbyian.chunks.media.ui.PlexNameCheck(
+                transfer.infoHash, remember(files) { files.map { it.path } })
             // On-demand container/track facts for the main completed media file; nothing is read
             // until "Inspect media" is tapped, and only through the verified completed-file gate.
             if (filesShown && files != null) {

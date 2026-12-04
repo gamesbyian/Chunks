@@ -1220,6 +1220,7 @@ internal fun CombinedTransfersScreen(
                     hash = focusedKey.infoHash,
                     clientLabel = profile.label,
                     sourceClientId = profile.id,
+                    transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
                     current = details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
@@ -1385,6 +1386,9 @@ internal fun CombinedTransfersScreen(
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             current = !operationsStale, client = peerClient)
+                        // TRANSFER-SHARING: rTorrent exports no definition; share the exact identity, no trackers.
+                        TransferMagnetShareSection(boundRow.hash, boundRow.name, isPrivate = null,
+                            enabled = !operationsStale, tag = "chunks.details.rtorrent.share")
                     }
                     // Use the exact same Copy/Move receipt controller as the
                     // other protocols. Existing rTorrent lifecycle/Remove/Files

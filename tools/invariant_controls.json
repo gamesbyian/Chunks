@@ -1632,6 +1632,26 @@
       "tests": [
         "*DiscoveryWatchTest"
       ]
+    },
+    {
+      "id": "plex-bare-year-promoted-to-safe",
+      "invariant": "A dotted movie year Plex may already read is only a reviewed suggestion, never a Safe minimal fix",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/media/PlexNameAnalyzer.kt",
+      "old": "        return Finding(raw, Kind.MOVIE, Bucket.REVIEW,\n            listOf(Edit(year.start, year.start, \"(\")",
+      "new": "        return Finding(raw, Kind.MOVIE, Bucket.SAFE,\n            listOf(Edit(year.start, year.start, \"(\")",
+      "tests": [
+        "*PlexNameAnalyzerTest"
+      ]
+    },
+    {
+      "id": "plex-season-mismatch-auto-resolved",
+      "invariant": "A season folder that disagrees with the file's season marker is never resolved without review",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/media/PlexNameAnalyzer.kt",
+      "old": "        if (folderSeason != null && folderSeason != hint.season) {\n            review = true",
+      "new": "        if (folderSeason != null && folderSeason != hint.season) {\n            review = false",
+      "tests": [
+        "*PlexNameAnalyzerTest"
+      ]
     }
   ]
 }

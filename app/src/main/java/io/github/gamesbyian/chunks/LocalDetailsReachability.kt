@@ -235,33 +235,56 @@ internal fun MetainfoReviewSection(
                 }
             }
             // TRANSFER-SHARING phase 1: a magnet from the reviewed exact identity, never with a tracker address.
-            val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.prepare(reviewed.infoHashV1, reviewed.name)
-            if (magnet != null && reviewed.infoHashV1.equals(infoHash, ignoreCase = true)) {
-                Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
-                    "the receiving app finds the files and peers itself." + if (reviewed.isPrivate) " This is a private " +
-                    "transfer: without its tracker, a magnet link usually finds no peers." else "",
-                    style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = {
-                        magnetAction(context, magnet, false)
-                        shareLines = listOf("Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
-                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.magnet")) {
-                        Text("Share magnet link")
-                    }
-                    OutlinedButton(onClick = {
-                        magnetAction(context, magnet, true)
-                        shareLines = listOf("Copied a magnet link without trackers. Nothing was added, started or changed.")
-                    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp).testTag("$shareTag.copy_magnet")) {
-                        Text("Copy magnet link")
-                    }
-                }
-            }
+            if (reviewed.infoHashV1.equals(infoHash, ignoreCase = true))
+                TransferMagnetShareSection(reviewed.infoHashV1, reviewed.name, reviewed.isPrivate,
+                    enabled = enabled && !sharing, tag = shareTag, magnetAction = magnetAction,
+                    onDone = { shareLines = listOf(it) })
         }
         if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             shareLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+/**
+ * TRANSFER-SHARING phase 1 for any client: Share or Copy a magnet built from the exact v1 info hash and name only,
+ * so no tracker address or passkey is ever included. [isPrivate] null means the client does not say. Sends nothing
+ * by itself and reads nothing from the client.
+ */
+@Composable
+internal fun TransferMagnetShareSection(
+    infoHash: String, name: String, isPrivate: Boolean?, enabled: Boolean, tag: String,
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    onDone: ((String) -> Unit)? = null
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val magnet = io.github.gamesbyian.chunks.model.TorrentIdentityHandoff.prepare(infoHash, name) ?: return
+    var done by remember(infoHash) { mutableStateOf<String?>(null) }
+    fun report(text: String) { if (onDone != null) onDone(text) else done = text }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
+            "the receiving app finds the files and peers itself." + when (isPrivate) {
+                true -> " This is a private transfer: without its tracker, a magnet link usually finds no peers."
+                null -> " For a private transfer, a magnet link without its tracker usually finds no peers."
+                false -> ""
+            }, style = MaterialTheme.typography.bodyMedium)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = {
+                magnetAction(context, magnet, false)
+                report("Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
+            }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.magnet")) {
+                Text("Share magnet link")
+            }
+            OutlinedButton(onClick = {
+                magnetAction(context, magnet, true)
+                report("Copied a magnet link without trackers. Nothing was added, started or changed.")
+            }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.copy_magnet")) {
+                Text("Copy magnet link")
+            }
+        }
+        done?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }
 
