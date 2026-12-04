@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.ExternalAddSource
@@ -58,7 +61,7 @@ class DiscoverScreenTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS).forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -82,7 +85,8 @@ class DiscoverScreenTest {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
                 storeFactory = { FeedSubscriptionStore(it, Keys()) },
-                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) })
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
@@ -163,7 +167,7 @@ class DiscoverSearchTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS).forEach {
+        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -196,7 +200,8 @@ class DiscoverSearchTest {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
                 storeFactory = { FeedSubscriptionStore(it, Keys()) },
-                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) })
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||
@@ -217,6 +222,18 @@ class DiscoverSearchTest {
         rule.waitForIdle()
         assertEquals(listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash")), reviewed)
         assertEquals("reviewing makes no further request", 2, requests.size)
+
+        // A saved search is sealed and sends nothing until the person taps it.
+        list.performScrollToNode(hasTestTag("chunks.discover.save_search"))
+        rule.onNodeWithTag("chunks.discover.save_search").performClick()
+        rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS).list() == listOf("distro 1.0") }
+        assertTrue(context.getSharedPreferences(DiscoverySavedFilterStore.SEARCH_PREFS, 0).all.values.none { it.toString().contains("distro") })
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_search").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("saving a search sends nothing", 2, requests.size)
+        list.performScrollToNode(hasTestTag("chunks.discover.saved_search"))
+        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
+        assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
     }
 }
 
@@ -229,6 +246,10 @@ class DiscoverRouteTest {
     @Test fun discoverIsReachableFromOptionsAndStartsOff() {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
         rule.onNodeWithTag(OptionsCategory.DOWNLOADS.tag).performScrollTo().performClick()
+        // Options panels above the button finish loading off the main thread and can move it after a
+        // scroll; wait for the Low storage panel to load before scrolling to and pressing the button.
+        rule.waitUntil(10_000) { runCatching {
+            rule.onNodeWithTag("chunks.options.space_guard").assertIsEnabled() }.isSuccess }
         rule.onNodeWithTag("chunks.options.discover").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.enabled").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()

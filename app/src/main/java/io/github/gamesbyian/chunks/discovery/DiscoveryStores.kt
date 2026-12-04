@@ -183,10 +183,12 @@ object DiscoveryRuntime {
  * looks for, so they are sealed with the Discovery key like feed addresses. A filter only
  * narrows what is shown; it never fetches, adds or starts anything.
  */
-class DiscoverySavedFilterStore internal constructor(context: Context, private val keys: SealingKeys) {
+class DiscoverySavedFilterStore internal constructor(
+    context: Context, private val keys: SealingKeys, prefsName: String = PREFS, private val noun: String = "filter"
+) {
     constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(FeedSubscriptionStore.ALIAS))
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     @Volatile private var volatileOnly: List<String>? = null
 
     /** Unreadable or tampered records read as no saved filters. */
@@ -207,10 +209,10 @@ class DiscoverySavedFilterStore internal constructor(context: Context, private v
     }
 
     @Synchronized fun add(text: String): Saved {
-        val filter = normalize(text) ?: return Saved.Refused(EMPTY)
+        val filter = normalize(text) ?: return Saved.Refused("Type the words to save first.")
         val current = list()
-        if (filter in current) return Saved.Refused(DUPLICATE)
-        if (current.size >= MAX) return Saved.Refused(FULL)
+        if (filter in current) return Saved.Refused("This $noun is already saved.")
+        if (current.size >= MAX) return Saved.Refused("Chunks keeps up to $MAX saved ${noun}s. Remove one to save another.")
         return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
     }
 
@@ -237,9 +239,11 @@ class DiscoverySavedFilterStore internal constructor(context: Context, private v
         const val K_RECORD = "sealed_filters"
         const val MAX = 20
         const val MAX_LENGTH = 200
-        const val EMPTY = "Type the words to filter by before saving."
-        const val DUPLICATE = "This filter is already saved."
         const val FULL = "Chunks keeps up to 20 saved filters. Remove one to save another."
+        /** Saved indexer searches: the same sealed list, kept apart from filters. */
+        const val SEARCH_PREFS = "chunks_discovery_searches_v1"
+        fun searches(context: Context) = DiscoverySavedFilterStore(context,
+            AndroidKeystoreSealingKeys(FeedSubscriptionStore.ALIAS), SEARCH_PREFS, "search")
 
         /** One canonical spelling per filter: control characters dropped, spaces collapsed. */
         fun normalize(text: String): String? = text.filterNot { it.isISOControl() }.trim()

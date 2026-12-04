@@ -60,7 +60,8 @@ internal fun DiscoverScreen(
     onReviewAdd: (ExternalAddSource) -> Unit,
     fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
     storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
-    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) }
+    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
+    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,6 +78,8 @@ internal fun DiscoverScreen(
     var seenRevision by remember { mutableStateOf(0) }
     var filterStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
     var savedFilters by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
+    var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
     val jobs = remember { mutableStateMapOf<String, Job>() }
 
     LaunchedEffect(Unit) {
@@ -90,6 +93,24 @@ internal fun DiscoverScreen(
         seen = loaded.second
         val filters = withContext(Dispatchers.IO) { filterStoreFactory(context).let { it to it.list() } }
         filterStore = filters.first; savedFilters = filters.second
+        val searches = withContext(Dispatchers.IO) { searchStoreFactory(context).let { it to it.list() } }
+        searchStore = searches.first; savedSearches = searches.second
+    }
+
+    fun changeSavedSearch(add: Boolean, text: String) {
+        val s = searchStore ?: return
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                if (add) when (val saved = s.add(text)) {
+                    DiscoverySavedFilterStore.Saved.Persisted -> null
+                    DiscoverySavedFilterStore.Saved.MemoryOnly ->
+                        "This search could not be saved securely, so it is kept only until Chunks closes."
+                    is DiscoverySavedFilterStore.Saved.Refused -> saved.message
+                } else if (s.remove(text)) null else "The saved search could not be removed."
+            }
+            savedSearches = withContext(Dispatchers.IO) { s.list() }
+            notice = message
+        }
     }
 
     fun changeSavedFilter(add: Boolean, text: String) {
@@ -256,6 +277,22 @@ internal fun DiscoverScreen(
                         jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
                         DiscoveryResults.clearSearch()
                     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                    val typed = DiscoverySavedFilterStore.normalize(queryText)
+                    if (typed != null && typed !in savedSearches) OutlinedButton(onClick = { changeSavedSearch(true, typed) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_search")) { Text("Save this search") }
+                    if (typed != null && typed in savedSearches) OutlinedButton(onClick = { changeSavedSearch(false, typed) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_search")) { Text("Remove saved search") }
+                }
+                if (savedSearches.isNotEmpty()) {
+                    Text("Saved searches run only when you tap one.", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        savedSearches.forEach { saved ->
+                            androidx.compose.material3.FilterChip(selected = activeQuery == saved,
+                                onClick = { queryText = saved; search(saved) },
+                                label = { Text("Search: $saved") },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_search"))
+                        }
+                    }
                 }
                 if (activeQuery != null) indexers.forEach { sub ->
                     Text(sub.label + ": " + searchStatus(DiscoveryResults.searchStates[sub.id]), style = MaterialTheme.typography.bodySmall,
