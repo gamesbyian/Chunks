@@ -26,7 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp")
+// The panel has no scroll of its own (Options scrolls it), so a short default window would clip its lower controls.
 class LocalDataBudgetOptionsTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
