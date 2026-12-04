@@ -83,6 +83,13 @@ class LocalOptionsSearchTest {
 
     @Test fun clipboardPrefillLivesInCentralOptionsAndIsAbsentFromAdd() {
         assertTrue(LocalOptionsShortcut.CLIPBOARD_PREFILL in LocalOptionsShortcut.search("clipboard"))
+        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("blocklist"))
+        assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("ip filter"))
+        assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("socks5"))
+        assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("proxy"))
+        assertTrue(LocalOptionsShortcut.DOWNLOAD_SIGNINS in LocalOptionsShortcut.search("cookie"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("connections"))
+        assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("unchoke"))
         search("clipboard")
         rule.onNodeWithText("Fill an empty Add source from the clipboard · in Options")
             .performScrollTo().performClick()

@@ -105,8 +105,37 @@ data class LocalEngineConfig(
      * need_save_resume_data). Independent of any screen or service poll so a
      * background download killed by Android keeps its progress. 0 disables.
      */
-    val resumeCheckpointIntervalMs: Long = 60_000L
+    val resumeCheckpointIntervalMs: Long = 60_000L,
+    /**
+     * F13.01: when set, the session starts with every peer and tracker connection going through this SOCKS5
+     * proxy, its listen socket closed and DHT off, so nothing runs directly even for a moment.
+     */
+    val peerProxy: LocalPeerProxy? = null
 )
+
+/**
+ * F13.01: one SOCKS5 proxy for this device's peer and tracker connections. [host] is a literal address or a DNS
+ * name (resolved by the engine to reach the proxy itself). Never printed with its password.
+ */
+class LocalPeerProxy(val host: String, val port: Int, val username: String? = null, val password: String? = null) {
+    init {
+        require(valid(host, port)) { "invalid proxy address" }
+        require((username == null) == (password == null)) { "username and password go together" }
+        require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { "credential length" }
+    }
+    override fun equals(other: Any?) = other is LocalPeerProxy && other.host == host && other.port == port &&
+        other.username == username && other.password == password
+    override fun hashCode() = host.hashCode() * 31 + port
+    override fun toString() = "LocalPeerProxy($host:$port${if (username != null) ", with sign-in" else ""})"
+
+    companion object {
+        /** An endpoint nothing listens on: a saved proxy that cannot be configured fails closed through it. */
+        val UNREACHABLE = LocalPeerProxy("127.0.0.1", 1)
+        private val NAME = Regex("^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+        fun valid(host: String, port: Int) = port in 1..65_535 &&
+            (LocalPeerAddress.canonical(host) != null || NAME.matches(host.lowercase(java.util.Locale.ROOT)))
+    }
+}
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
@@ -147,7 +176,12 @@ data class LocalTransferStatus(
      * will stop the job by itself when the check ends (stop_when_ready), before
      * any peer download or upload. Not a payload Start.
      */
-    val stopsAfterCheck: Boolean = false
+    val stopsAfterCheck: Boolean = false,
+    /**
+     * F12.11: [error] is an engine or disk error (libtorrent's own error, or a failed payload write), not one of
+     * Chunks' own safety refusals (path admission, collision checks), which a retry must never override.
+     */
+    val retryableError: Boolean = false
 )
 
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
@@ -169,6 +203,14 @@ internal data class LocalVerifiedFileInventory(
     val status: LocalTransferStatus,
     val files: List<LocalTransferFile>
 )
+
+/** F05.09: session-wide peer connections and upload (unchoke) slots, both bounded to sane values. */
+data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int) {
+    init {
+        require(connections in 2..2_000) { "connections out of range" }
+        require(unchokeSlots in 1..200) { "unchoke slots out of range" }
+    }
+}
 
 /** Bytes per second; 0 is unlimited. */
 data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesPerSecond: Int = 0) {
@@ -731,10 +773,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
         val pack = SettingsPack().listenInterfaces(config.listenInterfaces)
-        pack.setEnableDht(config.enableDht)
+        pack.setEnableDht(config.enableDht && config.peerProxy == null)
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        // Last, so nothing above re-enables a direct path.
+        config.peerProxy?.let { proxyPack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         config.minReconnectSeconds?.let {
@@ -754,6 +798,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.swig().set_peer_class_filter(filter)
         }
         started = true
+        config.peerProxy?.let { wanted ->
+            appliedPeerProxy = wanted
+            if (!proxyReadsBack(wanted)) {
+                // A start-time proxy that did not read back is replaced by one nothing answers: never direct.
+                session.applySettings(proxyPack(SettingsPack(), LocalPeerProxy.UNREACHABLE))
+                appliedPeerProxy = LocalPeerProxy.UNREACHABLE
+            }
+        }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer
@@ -840,6 +892,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setDhtEnabled(enabled: Boolean, readbackTimeoutMs: Long = 5_000): Boolean {
         check(started) { "Engine not started" }
+        // F13.01: DHT is not sent through the peer proxy, so it stays off while one is set.
+        if (enabled && appliedPeerProxy != null) return session.isDhtRunning
         val pack = SettingsPack()
         pack.setEnableDht(enabled)
         session.applySettings(pack)
@@ -871,6 +925,100 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalRateLimits(current.downloadRateLimit(), current.uploadRateLimit())
     }
 
+    /**
+     * F05.09: the session's peer connection and upload slot limits, as libtorrent reports them now.
+     */
+    fun connectionLimits(): LocalConnectionLimits {
+        check(started) { "Engine not started" }
+        val current = session.settings()
+        return LocalConnectionLimits(current.connectionsLimit(),
+            current.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue()))
+    }
+
+    /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
+    fun setConnectionLimits(limits: LocalConnectionLimits): LocalConnectionLimits {
+        check(started) { "Engine not started" }
+        val pack = SettingsPack()
+        pack.connectionsLimit(limits.connections)
+        pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), limits.unchokeSlots)
+        session.applySettings(pack)
+        return connectionLimits()
+    }
+
+    /** F13.01: the proxy every peer and tracker connection uses now, as read back; null for direct. */
+    @Volatile private var appliedPeerProxy: LocalPeerProxy? = null
+
+    fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
+
+    private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
+        val type = when {
+            proxy == null -> settings_pack.proxy_type_t.none
+            proxy.username != null -> settings_pack.proxy_type_t.socks5_pw
+            else -> settings_pack.proxy_type_t.socks5
+        }
+        pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), type.swigValue())
+        pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), proxy?.host ?: "")
+        pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), proxy?.port ?: 0)
+        pack.setString(settings_pack.string_types.proxy_username.swigValue(), proxy?.username ?: "")
+        pack.setString(settings_pack.string_types.proxy_password.swigValue(), proxy?.password ?: "")
+        pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), true)
+        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
+        pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
+        // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
+        pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), proxy == null)
+        pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), proxy == null)
+        // Local discovery multicasts info-hashes on the network and port mapping talks to the router: both direct.
+        pack.setEnableLsd(proxy == null && config.enableLsd)
+        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), proxy == null && config.enablePortMapping)
+        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), proxy == null && config.enablePortMapping)
+        if (proxy != null) pack.setEnableDht(false)
+        return pack
+    }
+
+    /** Every proxy setting reads back, DHT and uTP are off and the listen socket is closed (no direct incoming). */
+    private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (true) {
+            val s = session.settings()
+            val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
+            val ok = type == (if (proxy.username != null) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5).swigValue() &&
+                s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
+                s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
+                s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
+                s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) &&
+                s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
+                !session.isDhtRunning && listenPort() == 0
+            if (ok) return true
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+    }
+
+    /**
+     * F13.01: set or clear the peer proxy, with readback. Setting one is refused (false) while any transfer here is
+     * running, because connections already open would continue directly. Clearing it reads back proxy type none.
+     */
+    @Synchronized
+    fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
+        check(started) { "Engine not started" }
+        if (proxy != null && list().any { !it.stopped }) return false
+        session.applySettings(proxyPack(SettingsPack(), proxy))
+        if (proxy == null) {
+            val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
+            val cleared = type == settings_pack.proxy_type_t.none.swigValue()
+            if (cleared) appliedPeerProxy = null
+            return cleared
+        }
+        // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
+        appliedPeerProxy = proxy
+        return proxyReadsBack(proxy)
+    }
+
     /** The bound TCP listen port, or 0 if the session is not listening. */
     fun listenPort(): Int = session.swig()?.listen_port() ?: 0
 
@@ -879,36 +1027,111 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     fun blockedPeerAddresses(): Set<String> = appliedPeerBlocks
 
+    /** F04.12: the person's chosen blocklist, as last read back from the engine's filter. */
+    @Volatile private var appliedBlocklist: LocalPeerBlocklist? = null
+
+    internal fun peerBlocklist(): LocalPeerBlocklist? = appliedBlocklist
+
     /**
-     * F04.11: replace the session IP filter with one exact single-address rule per entry (never a range), then
-     * read every entry back through libtorrent. The filter is owned by this method alone (the local-peer rate
-     * rule is the separate peer-class filter). libtorrent disconnects already-connected peers the new filter
-     * blocks. Each address must be a literal accepted by [LocalPeerAddress.canonical]. True only when every
-     * blocked address reads back blocked and every previously blocked, now-removed address reads back allowed.
+     * F04.11: replace the exact single-address rules (never a range), keeping the applied blocklist, then read every
+     * entry back through libtorrent. The filter is owned by these methods alone (the local-peer rate rule is the
+     * separate peer-class filter). libtorrent disconnects already-connected peers the new filter blocks. Each
+     * address must be a literal accepted by [LocalPeerAddress.canonical]. True only when every blocked address
+     * reads back blocked and every previously blocked, now-removed address reads back as the new filter says.
      */
     @Synchronized
     fun setBlockedPeerAddresses(addresses: Set<String>): Boolean {
-        if (!started) return false
         val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
+        return applyPeerFilter(canonical, appliedBlocklist, appliedPeerAllows)
+    }
+
+    /** F13.09: exact addresses the person allows even though the chosen blocklist covers them, as read back. */
+    @Volatile private var appliedPeerAllows: Set<String> = emptySet()
+
+    fun allowedPeerAddresses(): Set<String> = appliedPeerAllows
+
+    /**
+     * F13.09: replace the exact allow overrides. An override lifts the chosen blocklist for one literal address and
+     * never an exact block, which always wins. Read back like the blocks.
+     */
+    @Synchronized
+    fun setAllowedPeerAddresses(addresses: Set<String>): Boolean {
+        val canonical = addresses.map { LocalPeerAddress.canonical(it) ?: return false }.toSet()
+        return applyPeerFilter(appliedPeerBlocks, appliedBlocklist, canonical)
+    }
+
+    /**
+     * F13.09 read-only: whether the session's live IP filter refuses one literal address now (true), allows it
+     * (false), or null when the engine is not running or the text is not an exact address.
+     */
+    @Synchronized
+    fun peerFilterBlocks(address: String): Boolean? {
+        if (!started) return null
+        val exact = LocalPeerAddress.canonical(address) ?: return null
+        val swig = session.swig() ?: return null
+        val error = error_code()
+        val parsed = org.libtorrent4j.swig.address.from_string(exact, error).takeIf { error.value() == 0 } ?: return null
+        return swig.get_ip_filter().access(parsed) == 1L
+    }
+
+    /**
+     * F04.12: replace the blocklist ranges (null removes them), keeping the exact single-address blocks, with
+     * readback of each range's first and last address (sampled evenly for very long lists) and of the ranges that
+     * were removed.
+     */
+    @Synchronized
+    internal fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list, appliedPeerAllows)
+
+    private fun applyPeerFilter(canonical: Set<String>, list: LocalPeerBlocklist?, allows: Set<String>): Boolean {
+        if (!started) return false
         val swig = session.swig() ?: return false
         val filter = ip_filter()
-        val parsed = canonical.associateWith { text ->
+        fun parse(text: String): address? {
             val error = error_code()
-            address.from_string(text, error).takeIf { error.value() == 0 } ?: return false
+            return address.from_string(text, error).takeIf { error.value() == 0 }
         }
+        fun v6Text(bytes: ByteArray) = java.net.InetAddress.getByAddress(bytes).hostAddress ?: ""
+        val parsed = canonical.associateWith { parse(it) ?: return false }
+        val v4 = list?.v4 ?: LongArray(0)
+        for (i in 0 until v4.size / 2) {
+            filter.add_rule(parse(LocalPeerBlocklist.v4Text(v4[2 * i])) ?: return false,
+                parse(LocalPeerBlocklist.v4Text(v4[2 * i + 1])) ?: return false, 1)
+        }
+        list?.v6?.forEach { (s, e) -> filter.add_rule(parse(v6Text(s)) ?: return false, parse(v6Text(e)) ?: return false, 1) }
+        val allowed = allows.associateWith { parse(it) ?: return false }
+        // A later rule replaces the interval it covers: overrides lift the list, then exact blocks win over both.
+        allowed.values.forEach { filter.add_rule(it, it, 0) }
         parsed.values.forEach { filter.add_rule(it, it, 1) }
         // Every registered job consults the filter, whichever path or earlier version added it.
         handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
         swig.set_ip_filter(filter)
         val readback = swig.get_ip_filter()
-        val blocked = parsed.values.all { readback.access(it) == 1L }
-        val released = (appliedPeerBlocks - canonical).all { text ->
-            val error = error_code()
-            val a = address.from_string(text, error)
-            error.value() == 0 && readback.access(a) == 0L
+        fun blocked(text: String) = parse(text)?.let { readback.access(it) == 1L }
+        fun listed(text: String) = list?.covers(text) == true
+        val samples = ArrayList<String>()
+        val ranges = v4.size / 2
+        val step = maxOf(1, ranges / READBACK_SAMPLES)
+        for (i in 0 until ranges step step) { samples += LocalPeerBlocklist.v4Text(v4[2 * i]); samples += LocalPeerBlocklist.v4Text(v4[2 * i + 1]) }
+        if (ranges > 0) samples += LocalPeerBlocklist.v4Text(v4[v4.size - 1])
+        list?.v6?.take(READBACK_SAMPLES)?.forEach { (s, e) -> samples += v6Text(s); samples += v6Text(e) }
+        /** What the new filter must say for one address: exact blocks win, then overrides, then the list. */
+        fun expected(text: String): Boolean {
+            val exact = LocalPeerAddress.canonical(text) ?: text
+            return exact in canonical || (exact !in allows && listed(text))
         }
-        val verified = blocked && released
-        if (verified) appliedPeerBlocks = canonical
+        val nowBlocked = parsed.keys.all { blocked(it) == true } && samples.all { blocked(it) == expected(it) } &&
+            allows.all { blocked(it) == expected(it) }
+        val previous = ArrayList<String>(appliedPeerBlocks - canonical)
+        previous += appliedPeerAllows - allows
+        appliedBlocklist?.takeIf { it !== list }?.let { old ->
+            val oldRanges = old.v4.size / 2
+            val oldStep = maxOf(1, oldRanges / READBACK_SAMPLES)
+            for (i in 0 until oldRanges step oldStep) previous += LocalPeerBlocklist.v4Text(old.v4[2 * i])
+            old.v6.take(READBACK_SAMPLES).forEach { (s, _) -> previous += v6Text(s) }
+        }
+        val released = previous.all { text -> blocked(text) == expected(text) }
+        val verified = nowBlocked && released
+        if (verified) { appliedPeerBlocks = canonical; appliedBlocklist = list; appliedPeerAllows = allows }
         return verified
     }
 
@@ -2651,6 +2874,170 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (piece !in 0 until pieces) null else handle.havePiece(piece)
     } catch (_: Exception) { null }
 
+    /** F09.02 preview demands: per preview id, the pieces it hurried and each piece's priority before. */
+    private class PreviewDemand(val key: String, val handle: TorrentHandle, val token: String) {
+        val priorities = LinkedHashMap<Int, Priority>()
+    }
+    private val previewDemands = LinkedHashMap<Long, PreviewDemand>()
+    private var nextPreviewId = 1L
+
+    /**
+     * F09.02: the exact layout for previewing one wanted file of a running, pure-v1 transfer, or null. A stopped
+     * or paused-for-check transfer, a skipped file, a hybrid or v2 torrent, or an inconsistent layout is refused,
+     * so a preview never starts a download or reaches into a skipped file.
+     */
+    @Synchronized
+    internal fun previewSource(infoHash: String, fileIndex: Int): LocalPreviewSource? = try {
+        synchronized(handles) {
+            val key = normal(infoHash)
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val inventory = readVerifiedFileInventory(key) ?: return null
+            if (inventory.status.stopped) return null
+            val file = inventory.files.singleOrNull { it.index == fileIndex }?.takeIf { it.wanted && it.priority > 0 }
+                ?: return null
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+            val hashes = info.infoHashes()
+            if (identity(info) != key || !hashes.hasV1() || hashes.hasV2()) return null
+            val storage = info.files()
+            val byIndex = inventory.files.associateBy { it.index }
+            // BEP 47 pad files hold no bytes on disk: they become zero-filled virtual spans (negative index).
+            val spans = (0 until storage.numFiles()).map { native ->
+                if (storage.padFileAt(native)) LocalArchivePiecePlan.Span(LocalTransferFile(-1 - native, "",
+                    storage.fileSize(native), storage.fileSize(native), wanted = true), storage.fileOffset(native))
+                else LocalArchivePiecePlan.Span(byIndex[native] ?: return null, storage.fileOffset(native))
+            }
+            if (spans.count { it.file.index >= 0 } != inventory.files.size) return null
+            if (!LocalPreviewSource.valid(info.totalSize(), info.pieceLength(), info.numPieces(), spans)) return null
+            val count = info.numPieces()
+            LocalPreviewSource(inventory.status.nativeReviewToken, file, info.totalSize(), info.pieceLength(), count, spans) { piece ->
+                if (piece !in 0 until count) null else try {
+                    info.hashForPiece(piece).toHex().lowercase(Locale.ROOT).takeIf { it.length == 40 }
+                } catch (_: Exception) { null }
+            }
+        }
+    } catch (_: Exception) { null }
+
+    /** F09.02: a preview id that owns its own piece demand until [releasePreview]. */
+    @Synchronized
+    internal fun openPreview(infoHash: String, token: String): Long? = try {
+        val key = normal(infoHash)
+        val handle = synchronized(handles) { handles[key] }?.takeIf { started && it.isValid } ?: return null
+        val id = nextPreviewId++
+        previewDemands[id] = PreviewDemand(key, handle, token)
+        id
+    } catch (_: Exception) { null }
+
+    /**
+     * F09.02: hurry the missing pieces of [needed] (soonest first) and then [ahead], each by a piece deadline, and
+     * return the pieces of [needed] still missing. Pieces already verified are never touched, and nothing is asked
+     * of a piece libtorrent would not download anyway (priority 0). Null when the preview was released, the
+     * transfer changed or stopped.
+     */
+    @Synchronized
+    internal fun previewDemand(id: Long, needed: List<Int>, ahead: List<Int>): Set<Int>? = try {
+        val demand = previewDemands[id] ?: return null
+        synchronized(handles) {
+            val handle = handles[demand.key]?.takeIf { started && it.isValid && it === demand.handle } ?: return null
+            val status = snapshot(demand.key, handle) ?: return null
+            if (status.stopped || status.nativeReviewToken != demand.token || status.error != null) return null
+            val count = handle.torrentFile()?.numPieces() ?: return null
+            // A seek moves the demand: pieces this reader hurried for an earlier read and no longer needs get their
+            // deadline reset and their priority back (unless another open preview still holds them), so an old
+            // read-ahead never outranks the place being read now, nor keeps downloading out of order.
+            val current = (needed + ahead).toSet()
+            val heldElsewhere = previewDemands.filter { (other, d) -> other != id && d.key == demand.key }
+                .flatMap { it.value.priorities.keys }.toSet()
+            demand.priorities.keys.filter { it !in current }.forEach { piece ->
+                val before = demand.priorities.remove(piece) ?: return@forEach
+                if (piece in heldElsewhere) return@forEach
+                handle.resetPieceDeadline(piece)
+                if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)
+            }
+            val missing = LinkedHashSet<Int>()
+            (needed + ahead).forEachIndexed { order, piece ->
+                if (piece !in 0 until count) return null
+                if (handle.havePiece(piece)) return@forEachIndexed
+                if (order < needed.size) missing += piece
+                if (piece in demand.priorities) return@forEachIndexed
+                // Another open preview may already have changed this piece: keep the priority read before it.
+                val priority = previewDemands.values.firstNotNullOfOrNull { if (it.key == demand.key) it.priorities[piece] else null }
+                    ?: handle.piecePriority(piece)
+                if (priority == Priority.IGNORE) return@forEachIndexed
+                demand.priorities[piece] = priority
+                handle.setPieceDeadline(piece, PREVIEW_FIRST_DEADLINE_MS + order * PREVIEW_DEADLINE_STEP_MS)
+            }
+            missing
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * F09.02: end one preview's demand. Its own deadlines are reset, and any piece priority that changed while it
+     * ran is put back to the value read before its first deadline. True only when a fresh read of every touched
+     * piece shows its recorded priority again.
+     */
+    @Synchronized
+    internal fun releasePreview(id: Long): Boolean {
+        val demand = previewDemands.remove(id) ?: return true
+        return try {
+            synchronized(handles) {
+                val handle = handles[demand.key]?.takeIf { it.isValid && it === demand.handle } ?: return true
+                val stillHeld = previewDemands.values.filter { it.key == demand.key }.flatMap { it.priorities.keys }.toSet()
+                var restored = true
+                for ((piece, before) in demand.priorities) {
+                    if (piece in stillHeld) continue
+                    handle.resetPieceDeadline(piece)
+                    if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)
+                    if (handle.piecePriority(piece) != before) restored = false
+                }
+                restored
+            }
+        } catch (_: Exception) { false }
+    }
+
+    /** F09.02 read-only diagnostic: libtorrent's current priority for every piece, or null. */
+    @Synchronized
+    internal fun piecePriorityValues(infoHash: String): List<Int>? = try {
+        val handle = synchronized(handles) { handles[normal(infoHash)] }?.takeIf { started && it.isValid } ?: return null
+        handle.piecePriorities().map { it.swig().toInt() }
+    } catch (_: Exception) { null }
+
+    /** F09.02 diagnostic: pieces some open preview is hurrying now. */
+    @Synchronized
+    internal fun previewDemandedPieces(infoHash: String): Set<Int> {
+        val key = normal(infoHash)
+        return previewDemands.values.filter { it.key == key }.flatMap { it.priorities.keys }.toSet()
+    }
+
+    /**
+     * F03.14: which real files share a boundary piece, read from the exact registered
+     * torrent's layout, its current file priorities and one QUERY_PIECES bitfield. Read
+     * only; null on any doubt (no metadata, changed handle, oversized vectors).
+     */
+    @Synchronized
+    internal fun readSharedPieces(infoHash: String): Map<Int, LocalSharedPieces.Note>? {
+        val key = normal(infoHash)
+        return try {
+            synchronized(handles) {
+                val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+                if (identity(info) != key) return null
+                val storage = info.files()
+                val count = storage.numFiles()
+                val pieces = info.numPieces()
+                if (count !in 1..20_000 || pieces !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+                val priorities = handle.filePriorities()
+                if (priorities.size != count) return null
+                val bits = handle.status(TorrentHandle.QUERY_PIECES).pieces()
+                if (bits.size() != pieces) return null
+                val layout = LocalSharedPieces.Layout(storage.pieceLength().toLong(), pieces,
+                    LongArray(count) { storage.fileOffset(it) }, LongArray(count) { storage.fileSize(it) },
+                    BooleanArray(count) { storage.padFileAt(it) })
+                val notes = LocalSharedPieces.notes(layout, { priorities[it] != org.libtorrent4j.Priority.IGNORE }, bits::getBit)
+                if (handles[key] !== handle) null else notes
+            }
+        } catch (_: Exception) { null }
+    }
+
     /**
      * F04.14 initial Local verified-piece diagnostic. One bounded native
      * QUERY_PIECES snapshot, exact reviewed registration and Place on both
@@ -2993,6 +3380,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             savePath = handle.savePath(),
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
+            retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
+                (error != null || storageFileErrors[hash]?.first == handle),
             trackers = trackerSummary(handle),
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),
@@ -3078,6 +3467,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val READBACK_SAMPLES = 20_000
+        const val PREVIEW_FIRST_DEADLINE_MS = 1_000
+        const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")
         const val MAX_RESUME_BYTES = 16L * 1024 * 1024
         /** Durable changes only; upload/download counters alone never wear storage. */

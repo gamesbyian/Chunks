@@ -29,6 +29,13 @@ internal interface TorrentLinkHop : AutoCloseable {
 
 internal fun interface TorrentLinkTransport {
     fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop
+
+    /**
+     * F01.18: the same request carrying one site's saved sign-in [headers]. A transport that cannot send them
+     * refuses rather than fetching without them.
+     */
+    fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
+        if (headers.isEmpty()) get(uri, addresses, timeoutMs) else throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
@@ -44,7 +51,9 @@ internal class PinnedTorrentLinkTransport(
     private val proxies: (URI) -> List<Proxy> = { uri ->
         ProxySelector.getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
     },
-    private val beforeConnect: (InetSocketAddress) -> Unit = {}
+    private val beforeConnect: (InetSocketAddress) -> Unit = {},
+    /** Test seam: sees each built request (headers included) just before it is sent. */
+    private val observe: (Request) -> Unit = {}
 ) : TorrentLinkTransport {
     private val base by lazy {
         OkHttpClient.Builder()
@@ -65,7 +74,9 @@ internal class PinnedTorrentLinkTransport(
             .build()
     }
 
-    override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop {
+    override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = getSigned(uri, addresses, timeoutMs, emptyMap())
+
+    override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop {
         val pins = addresses.toSet()
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
@@ -105,7 +116,9 @@ internal class PinnedTorrentLinkTransport(
         val request = Request.Builder().url(url)
             .header("Accept", "application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1")
             .header("User-Agent", "Chunks")
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
             .get().build()
+        observe(request)
         val response = try { client.newCall(request).execute() } catch (error: Exception) {
             pool.evictAll()
             throw error

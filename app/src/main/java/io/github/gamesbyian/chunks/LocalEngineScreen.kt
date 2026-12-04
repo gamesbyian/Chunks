@@ -614,6 +614,12 @@ internal fun LocalEngineScreen(
         dhtSaving = true
         dhtError = null
         scope.launch {
+            if (wanted && withContext(Dispatchers.IO) { LocalEngineHolder.peerProxySaved(context) }) {
+                dhtError = "DHT stays off while a peer proxy is set, because DHT cannot go through the proxy. " +
+                    "Stop using the proxy first."
+                dhtSaving = false
+                return@launch
+            }
             val confirmed = withContext(Dispatchers.IO) {
                 try { LocalEngineHolder.setDhtPreferred(context, wanted) }
                 catch (_: Exception) { false }
@@ -2868,13 +2874,17 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
                         // These controls still live with the existing Add workflow.
                         // Navigating cannot authorize or submit a transfer.
                         if (onOpenAdd != null) onOpenAdd.invoke()
                         else { addExpanded = true; addNavigationRevision++ }
                     }
-                    LocalOptionsShortcut.SPEED_LIMITS -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
+                    LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
+                        scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
                     LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
@@ -2991,9 +3001,17 @@ internal fun LocalEngineScreen(
                     style = MaterialTheme.typography.bodySmall)
             }
         }
+        // F04.12: an opt-in blocklist from a file the person chooses.
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LocalPeerBlocklistOptions()
+            LocalPeerFilterOverrides()
+            LocalPeerProxyOptions()
+            DownloadSignInOptions()
+        }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits() }
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits(); LocalConnectionPresetOptions() }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
             if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
@@ -3606,6 +3624,7 @@ private class LocalScrollTargets {
     val speedRequester = BringIntoViewRequester()
     val dhtRequester = BringIntoViewRequester()
     val clipboardRequester = BringIntoViewRequester()
+    val blocklistRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()

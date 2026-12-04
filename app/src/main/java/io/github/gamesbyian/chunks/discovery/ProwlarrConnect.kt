@@ -1,0 +1,290 @@
+package io.github.gamesbyian.chunks.discovery
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
+import io.github.gamesbyian.chunks.TorrentLinkCheck
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
+import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
+import java.net.UnknownHostException
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * P6 existing-service connection: one Prowlarr instance the person already runs. Chunks reads its status and indexer
+ * list with the person's API key (sent only as Prowlarr's `X-Api-Key` header, to that one origin), never changes
+ * anything in Prowlarr, and adds only the torrent indexers the person ticks, each as an ordinary Torznab source at
+ * Prowlarr's own per-indexer endpoint. Every request checks the Discovery switch when it is sent.
+ */
+data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, val enabled: Boolean, val privacy: String) {
+    /** Why Chunks cannot use this indexer, or null when it can. */
+    val unsupported: String? get() = when {
+        protocol != "torrent" -> "Usenet indexer: Chunks searches torrent indexers only."
+        !enabled -> "Turned off in Prowlarr."
+        else -> null
+    }
+    override fun toString() = "ProwlarrIndexer($id, ${name.take(40)}, $protocol)"
+}
+
+sealed class ProwlarrCheck {
+    data class Connected(val version: String, val indexers: List<ProwlarrIndexer>) : ProwlarrCheck()
+    data class Refused(val message: String) : ProwlarrCheck()
+    object Stopped : ProwlarrCheck()
+}
+
+/** One bounded GET with headers; no redirects are followed. */
+fun interface ServiceHttp {
+    /** Status and body, or throws [IOException] with a person-readable message. */
+    fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray>
+}
+
+/** The production [ServiceHttp]: public HTTPS only, DNS pinned and checked per request, the pinned transport. */
+internal class PinnedServiceHttp(
+    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
+    private val timeoutMs: Int = 15_000
+) : ServiceHttp {
+    override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+        val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
+            ?: throw IOException(ProwlarrClient.NOT_HTTPS)
+        val host = check.uri.host ?: throw IOException(ProwlarrClient.NOT_HTTPS)
+        val addresses = try { resolve(host) } catch (_: UnknownHostException) { throw IOException(ProwlarrClient.NO_HOST) }
+        if (addresses.isEmpty()) throw IOException(ProwlarrClient.NO_HOST)
+        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) throw IOException(ProwlarrClient.LOCAL_NETWORK)
+        try {
+            transport.getSigned(check.uri, addresses, timeoutMs, headers).use { hop ->
+                if (hop.contentLength > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
+                val out = java.io.ByteArrayOutputStream()
+                hop.body().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (out.size() + n > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
+                        out.write(buffer, 0, n)
+                    }
+                }
+                return hop.status to out.toByteArray()
+            }
+        } catch (refused: TorrentLinkTransportRefusal) { throw IOException(refused.reason) }
+    }
+}
+
+class ProwlarrClient internal constructor(
+    private val gate: DiscoveryGate,
+    private val http: ServiceHttp,
+    /** Loopback interop with a disposable Prowlarr only; the production transport refuses plain HTTP anyway. */
+    private val allowHttpForInterop: Boolean = false
+) {
+    internal constructor(gate: DiscoveryGate) : this(gate, PinnedServiceHttp())
+
+    /** Read Prowlarr's identity, then its indexers; nothing is written anywhere. */
+    fun check(base: String, apiKey: String): ProwlarrCheck {
+        val root = normalBase(base, allowHttpForInterop) ?: return ProwlarrCheck.Refused(NOT_HTTPS)
+        val key = apiKey.trim()
+        if (!FeedSubscription.validApiKey(key)) return ProwlarrCheck.Refused(FeedSubscriptionStore.API_KEY)
+        val headers = mapOf("X-Api-Key" to key, "Accept" to "application/json")
+        val ticket = gate.begin() ?: return ProwlarrCheck.Stopped
+        val status = call(URI("$root/api/v1/system/status"), headers)
+        if (status is ProwlarrCheck.Refused) return status
+        val identity = (status as Reply).json as? JSONObject ?: return ProwlarrCheck.Refused(NOT_PROWLARR)
+        if (identity.optString("appName") != "Prowlarr") return ProwlarrCheck.Refused(NOT_PROWLARR)
+        // The Discovery switch is checked again when the second request is sent.
+        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
+        val listed = call(URI("$root/api/v1/indexer"), headers)
+        if (listed is ProwlarrCheck.Refused) return listed
+        val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
+        val indexers = (0 until minOf(array.length(), MAX_INDEXERS)).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optInt("id", -1).takeIf { it > 0 } ?: return@mapNotNull null
+            ProwlarrIndexer(id, o.optString("name").filterNot { it.isISOControl() }.take(80).ifEmpty { "Indexer $id" },
+                o.optString("protocol").lowercase(Locale.ROOT), o.optBoolean("enable", false), o.optString("privacy"))
+        }
+        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers)
+    }
+
+    private class Reply(val json: Any?)
+
+    private fun call(uri: URI, headers: Map<String, String>): Any {
+        val (code, body) = try { http.get(uri, headers) } catch (e: IOException) {
+            return ProwlarrCheck.Refused(e.message?.takeIf { it in MESSAGES } ?: OFFLINE)
+        }
+        return when (code) {
+            200 -> Reply(runCatching { val text = String(body, Charsets.UTF_8).trim()
+                if (text.startsWith("[")) JSONArray(text) else JSONObject(text) }.getOrNull())
+            401, 403 -> ProwlarrCheck.Refused(KEY_REFUSED)
+            in 300..399 -> ProwlarrCheck.Refused(REDIRECTED)
+            404 -> ProwlarrCheck.Refused(NOT_PROWLARR)
+            else -> ProwlarrCheck.Refused(UNEXPECTED)
+        }
+    }
+
+    companion object {
+        const val MAX_BYTES = 1024 * 1024
+        const val MAX_INDEXERS = 200
+        const val NOT_HTTPS = "Enter the https:// address of your Prowlarr, as you open it in a browser."
+        const val NO_HOST = "That Prowlarr address could not be found."
+        const val LOCAL_NETWORK = "That Prowlarr is on this device or a private network. Chunks connects only to public HTTPS addresses for now."
+        const val TOO_LARGE = "Prowlarr's answer was larger than Chunks reads."
+        const val OFFLINE = "Prowlarr could not be reached. Check the address and your connection."
+        const val KEY_REFUSED = "Prowlarr refused this API key. Copy it again from Prowlarr → Settings → General."
+        const val REDIRECTED = "That address redirected elsewhere. Enter Prowlarr's own address, including any base path."
+        const val NOT_PROWLARR = "That address did not answer as Prowlarr."
+        const val UNEXPECTED = "Prowlarr gave an unexpected answer. Nothing was added."
+        private val MESSAGES = setOf(NOT_HTTPS, NO_HOST, LOCAL_NETWORK, TOO_LARGE)
+
+        /** `scheme://host[:port][/base]` without a trailing slash; no query, fragment or sign-in in the address. */
+        fun normalBase(raw: String, allowHttp: Boolean = false): String? {
+            val uri = try { URI(raw.trim()) } catch (_: Exception) { return null }
+            val scheme = uri.scheme?.lowercase(Locale.ROOT)
+            if (!(scheme == "https" || (allowHttp && scheme == "http")) || uri.host.isNullOrEmpty() ||
+                uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+            val path = uri.rawPath.orEmpty().trimEnd('/')
+            if (path.split('/').any { it == ".." || it == "." }) return null
+            return "$scheme://${uri.host.lowercase(Locale.ROOT)}" + (if (uri.port == -1) "" else ":${uri.port}") + path
+        }
+
+        /** Prowlarr's own Torznab endpoint for one indexer. */
+        fun torznabUrl(base: String, indexer: ProwlarrIndexer) = "$base/${indexer.id}/api"
+    }
+}
+
+/** Adds the ticked indexers as Torznab sources; an indexer already added is reported, never duplicated. */
+internal object ProwlarrImport {
+    data class Outcome(val added: List<String>, val alreadyThere: List<String>, val failed: List<String>, val memoryOnly: Boolean)
+
+    fun add(store: FeedSubscriptionStore, base: String, apiKey: String, chosen: List<ProwlarrIndexer>, now: Long): Outcome {
+        val added = ArrayList<String>(); val there = ArrayList<String>(); val failed = ArrayList<String>(); var memory = false
+        val existing = store.list().map { it.url }.toSet()
+        chosen.filter { it.unsupported == null }.forEach { ix ->
+            val url = ProwlarrClient.torznabUrl(base, ix)
+            if (url in existing) { there += ix.name; return@forEach }
+            when (val saved = store.add("${ix.name} · Prowlarr", url, now, FeedSubscription.Kind.TORZNAB, apiKey)) {
+                is FeedSubscriptionStore.Saved.Persisted -> added += ix.name
+                is FeedSubscriptionStore.Saved.MemoryOnly -> { added += ix.name; memory = true }
+                is FeedSubscriptionStore.Saved.Refused -> failed += ix.name
+            }
+        }
+        return Outcome(added, there, failed, memory)
+    }
+
+    fun describe(o: Outcome): String = buildList {
+        if (o.added.isNotEmpty()) add("Added ${o.added.size}: ${o.added.joinToString()}.")
+        if (o.alreadyThere.isNotEmpty()) add("Already added: ${o.alreadyThere.joinToString()}.")
+        if (o.failed.isNotEmpty()) add("Could not add: ${o.failed.joinToString()}.")
+        if (o.memoryOnly) add("They could not be saved securely, so they are kept only until Chunks closes.")
+        if (isEmpty()) add("Nothing was chosen.")
+    }.joinToString(" ")
+}
+
+internal const val PROWLARR_TAG = "chunks.discover.prowlarr"
+
+@Composable
+internal fun ProwlarrConnectSection(
+    enabled: Boolean,
+    check: (String, String) -> ProwlarrCheck,
+    import: (String, String, List<ProwlarrIndexer>) -> String
+) {
+    val scope = rememberCoroutineScope()
+    // The address and key are private: in memory only, never in saved state.
+    var base by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<ProwlarrCheck?>(null) }
+    var chosen by remember { mutableStateOf(setOf<Int>()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().testTag(PROWLARR_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Connect Prowlarr", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text("Optional, if you already run Prowlarr. Chunks reads its indexer list with your API key, sent only to that " +
+            "address, and never changes anything in Prowlarr. You choose which torrent indexers to add.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(base, { base = it.take(300) }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
+            enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
+        OutlinedTextField(key, { key = it.take(200) }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
+        Button(onClick = {
+            busy = true; message = null; result = null; chosen = emptySet()
+            scope.launch {
+                val read = withContext(Dispatchers.IO) {
+                    try { check(base, key) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED) } }
+                result = read
+                message = when (read) {
+                    is ProwlarrCheck.Refused -> read.message
+                    ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
+                    is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} has no indexers yet." else null
+                }
+                busy = false
+            }
+        }, enabled = enabled && !busy && base.isNotBlank() && key.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.check")) {
+            Text(if (busy) "Checking…" else "Show Prowlarr's indexers")
+        }
+        if (!enabled) Text("Turn on Discovery to connect.", style = MaterialTheme.typography.bodySmall)
+        (result as? ProwlarrCheck.Connected)?.takeIf { it.indexers.isNotEmpty() }?.let { connected ->
+            Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
+                style = MaterialTheme.typography.bodyMedium)
+            connected.indexers.forEach { ix ->
+                val reason = ix.unsupported
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ix.id in chosen, enabled = reason == null && !busy,
+                    role = Role.Checkbox, onValueChange = { on -> chosen = if (on) chosen + ix.id else chosen - ix.id })
+                    .testTag("$PROWLARR_TAG.indexer.${ix.id}"), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
+                    Column(Modifier.weight(1f)) {
+                        Text(ix.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(reason ?: (ix.privacy.replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { "Torrent" } + " torrent indexer"),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Button(onClick = {
+                val picked = connected.indexers.filter { it.id in chosen }
+                busy = true
+                scope.launch {
+                    message = withContext(Dispatchers.IO) {
+                        try { import(base, key, picked) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { "The indexers could not be added." } }
+                    if (picked.isNotEmpty()) { result = null; chosen = emptySet(); key = "" }
+                    busy = false
+                }
+            }, enabled = chosen.isNotEmpty() && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.add")) {
+                Text("Add ${chosen.size} indexer" + if (chosen.size == 1) "" else "s")
+            }
+        }
+        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PROWLARR_TAG.message")) }
+    }
+}

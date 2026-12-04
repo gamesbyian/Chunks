@@ -28,3 +28,7 @@ if [ -f "$_root/rt/rtorrent.rc" ]; then
   export CHUNKS_INTEROP_RTORRENT_PEER_PORT=51515
 fi
 export CHUNKS_INTEROP_TRACKER=http://127.0.0.1:16969/announce
+if [ -d "$_root/prowlarr" ]; then
+  export CHUNKS_INTEROP_PROWLARR_URL=http://127.0.0.1:19696
+  export CHUNKS_INTEROP_PROWLARR_KEY=0123456789abcdef0123456789abcdef
+fi

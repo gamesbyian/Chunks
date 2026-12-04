@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
+        // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.
+        DownloadSignInSource.install(applicationContext)
         // The near-black Compose surface extends behind the system status bar,
         // so the status bar icons must be light.
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false

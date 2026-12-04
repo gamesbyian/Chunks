@@ -47,6 +47,8 @@ class LocalDetailsOperationsTest {
             LocalTransferFile(1, "Show S01/e02.mkv", 5, 0, true))
         override fun status(infoHash: String) = current
         override fun files(infoHash: String) = fileList
+        var notes: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
+        override fun sharedPieces(infoHash: String) = notes
         override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
             LocalCommandOutcome.VERIFIED.also { calls += "wanted:$index:$wanted" }
         override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
@@ -165,6 +167,18 @@ class LocalDetailsOperationsTest {
         waitText("e02.mkv")
         rule.onNodeWithText("Hide files & priorities").assertExists()
         assertTrue("reading files writes nothing", port.calls.isEmpty())
+    }
+
+    @Test fun theFileListExplainsPiecesSharedAcrossAFileBoundary() {
+        val port = FakePort(status)
+        port.notes = mapOf(0 to io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note(1, emptyList(), 1, listOf(1)),
+            1 to io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note(1, emptyList(), 0, listOf(0)))
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performClick()
+        waitText("Waiting only on 1 piece it shares with e02.mkv.")
+        rule.onNodeWithTag("local-file-shared-0", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("local-file-shared-1", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue("explaining writes nothing", port.calls.isEmpty())
     }
 
     @Test fun anOutcomeOutlivesItsJobLeavingTheList() {

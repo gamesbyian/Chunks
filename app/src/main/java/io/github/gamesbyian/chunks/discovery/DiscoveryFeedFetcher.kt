@@ -49,6 +49,10 @@ class DiscoveryFeedFetcher internal constructor(
             TorrentLinkCheck.NotALink -> return FeedFetch.Refused(NOT_HTTPS)
         }
         var uri: URI = start
+        // F06.08: an address with a query may carry a passkey or an indexer key, and a server's redirect often
+        // keeps the query. Such a source is followed only within its own origin, never to another site.
+        val keyed = start.rawQuery != null
+        val origin = origin(start)
         repeat(maxRedirects + 1) {
             if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped
             if (!uri.scheme.equals("https", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)
@@ -73,6 +77,7 @@ class DiscoveryFeedFetcher internal constructor(
                             uri = try { uri.resolve(location.trim()) } catch (_: Exception) {
                                 return FeedFetch.Refused(UNEXPECTED)
                             }
+                            if (keyed && origin(uri) != origin) return FeedFetch.Refused(CROSS_SITE)
                             return@use
                         }
                         401, 403 -> return FeedFetch.Refused(REFUSED)
@@ -101,6 +106,13 @@ class DiscoveryFeedFetcher internal constructor(
             } catch (_: IOException) { return FeedFetch.Refused(OFFLINE) }
         }
         return FeedFetch.Refused(TOO_MANY_REDIRECTS)
+    }
+
+    private fun origin(u: URI): String? {
+        val scheme = u.scheme?.lowercase(java.util.Locale.ROOT) ?: return null
+        val host = u.host?.lowercase(java.util.Locale.ROOT) ?: return null
+        val port = if (u.port >= 0) u.port else if (scheme == "https") 443 else if (scheme == "http") 80 else -1
+        return "$scheme://$host:$port"
     }
 
     /** Null when the reply exceeds the feed bound. */
@@ -132,6 +144,8 @@ class DiscoveryFeedFetcher internal constructor(
         const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
         const val CREDENTIALS = "This feed address contains a username or password. Chunks does not send those."
         const val UNSUPPORTED = "This feed address cannot be used. Check that it is a complete https:// address."
+        const val CROSS_SITE = "This source redirected to a different site. Its address can hold a passkey or key, " +
+            "so Chunks does not send it anywhere else and stopped."
         const val DOWNGRADE = "The feed redirected to an insecure http:// address, so Chunks stopped."
         const val LOCAL_NETWORK = "This feed points to this device or a private network. Chunks only reads public HTTPS feeds."
         const val PROXY = "Chunks cannot verify the destination behind this network proxy, so the feed was not read."

@@ -26,7 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp")
+// The panel has no scroll of its own (Options scrolls it), so a short default window would clip its lower controls.
 class LocalDataBudgetOptionsTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -67,6 +68,21 @@ class LocalDataBudgetOptionsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Resets on day 2 of each month", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("chunks.options.data_budget.reset_day", useUnmergedTree = true).assertTextEquals("Resets on day 2 of each month")
         rule.onNodeWithText("Counting starts with the next status check", substring = true).assertExists()
+    }
+
+    @Test fun aTapChangesTheStoredSettingsNeverAStaleCopyOfThem() {
+        rule.setContent { LocalDataBudgetOptions() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("chunks.options.data_budget").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.all").fetchSemanticsNodes().isNotEmpty() }
+        // Another writer changes the limit; the panel has not reread it yet when the next tap lands.
+        val store = LocalDataBudgetStore(context)
+        assertTrue(store.setSettings(store.read().settings.copy(limitBytes = 10 * LocalDataBudgetPolicy.GIB)))
+        rule.onNodeWithTag("chunks.options.data_budget.all").performClick()
+        rule.waitUntil(5_000) { !LocalDataBudgetStore(context).read().settings.meteredOnly }
+        val saved = LocalDataBudgetStore(context).read().settings
+        assertEquals("the other writer's limit survives the tap", 10 * LocalDataBudgetPolicy.GIB, saved.limitBytes)
+        assertTrue(saved.enabled)
     }
 
     @Test fun heldTransfersAreReportedWithoutPromisingAResume() {

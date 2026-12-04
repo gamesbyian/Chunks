@@ -1772,6 +1772,437 @@
       "tests": [
         "*LocalPeerBlockEngineTest"
       ]
+    },
+    {
+      "id": "remote-peer-ban-trusts-acknowledgment",
+      "invariant": "An answered remote ban missing from the client's fresh banned list is never reported as verified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt",
+      "old": "            exact in after -> Result.Verified\n            lost -> Result.Uncertain",
+      "new": "            !lost -> Result.Verified\n            exact in after -> Result.Verified",
+      "tests": [
+        "*RemotePeerBansTest"
+      ]
+    },
+    {
+      "id": "remote-peer-unban-ignores-lost-other-bans",
+      "invariant": "A remote unban that also removed another ban Chunks read just before is not reported as verified",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt",
+      "old": "        val othersLost = (before - exact) - after",
+      "new": "        val othersLost = emptySet<String>()",
+      "tests": [
+        "*RemotePeerBansTest"
+      ]
+    },
+    {
+      "id": "data-budget-save-uses-stale-settings",
+      "invariant": "A data limit tap changes the freshly stored settings, never the copy the panel last displayed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudgetOptions.kt",
+      "old": "s.setSettings(change(s.read().settings))",
+      "new": "s.setSettings(change(state?.settings ?: LocalDataBudgetPolicy.Settings()))",
+      "tests": [
+        "*LocalDataBudgetOptionsTest"
+      ]
+    },
+    {
+      "id": "preview-serves-unverified-piece",
+      "invariant": "A preview read never serves bytes of a piece whose SHA-1 does not match the metainfo",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (sha1Hex(bytes) != expected) return null\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
+    },
+    {
+      "id": "preview-reaches-skipped-file",
+      "invariant": "A preview is refused for a skipped file, so it never fetches content the person deselected",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "?.takeIf { it.wanted && it.priority > 0 }",
+      "new": "",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "preview-release-keeps-piece-priority",
+      "invariant": "Closing a preview puts back every piece priority its deadlines changed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "blocklist-accepts-broad-range",
+      "invariant": "A blocklist with a range wider than a /8 of IPv4 is refused whole, never applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerBlocklist.kt",
+      "old": "                        if (entry.end - entry.start + 1 > MAX_V4_SPAN)\n                            return \"This list blocks more than 16 million addresses in one range, which looks like a mistake.\"\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerBlocklistParseTest"
+      ]
+    },
+    {
+      "id": "blocklist-applies-damaged-copy",
+      "invariant": "A saved blocklist copy that no longer matches its stored checksum is never read back or applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerBlocklists.kt",
+      "old": "            if (sha256(bytes) != meta.getString(\"stored_sha256\")) return null\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerBlocklistOptionsTest"
+      ]
+    },
+    {
+      "id": "blocklist-change-drops-exact-blocks",
+      "invariant": "Changing or removing the blocklist keeps the person's exact-address blocks applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list)",
+      "new": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(emptySet(), list)",
+      "tests": [
+        "*LocalPeerBlocklistEngineTest"
+      ]
+    },
+    {
+      "id": "peer-override-lifts-exact-block",
+      "invariant": "An allow override lifts only the chosen blocklist for one address; an exact block always wins over it in the engine's filter",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        allowed.values.forEach { filter.add_rule(it, it, 0) }\n        parsed.values.forEach { filter.add_rule(it, it, 1) }\n",
+      "new": "        parsed.values.forEach { filter.add_rule(it, it, 1) }\n        allowed.values.forEach { filter.add_rule(it, it, 0) }\n",
+      "tests": [
+        "*LocalPeerBlocklistEngineTest"
+      ]
+    },
+    {
+      "id": "peer-override-accepted-for-exact-block",
+      "invariant": "An allow override is refused for an address the person blocked exactly",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerOverrides.kt",
+      "old": "        if (exact in blocks.active(now)) return LocalPeerBlocks.Result.Refused(\n",
+      "new": "        if (false) return LocalPeerBlocks.Result.Refused(\n",
+      "tests": [
+        "*LocalPeerOverridesTest"
+      ]
+    },
+    {
+      "id": "preview-seek-keeps-stale-demand",
+      "invariant": "A seek moves a preview's demand: pieces hurried for an earlier read are released (deadline reset, priority back) so an old read-ahead never outranks the current read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            demand.priorities.keys.filter { it !in current }.forEach { piece ->\n",
+      "new": "            emptyList<Int>().forEach { piece ->\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "preview-shared-skipped-waits",
+      "invariant": "A preview read touching a piece shared with a skipped file is refused at once with its reason, never waited out or hurried",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (range.any(source::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)\n",
+      "new": "",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
+    },
+    {
+      "id": "watchdog-retries-safety-refusal",
+      "invariant": "The watchdog acts only on an engine or disk error, never on a Chunks safety refusal",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "    fun failed(t: LocalTransferStatus) = t.retryableError && (t.stopped || t.uploadOnly)\n",
+      "new": "    fun failed(t: LocalTransferStatus) = t.error != null && (t.stopped || t.uploadOnly)\n",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-resends-lost-start",
+      "invariant": "A Start whose result was never recorded is never sent again; only a fresh observation settles it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "                    else w.copy(pending = false, ended = Ended.UNCERTAIN)\n",
+      "new": "                    else w.copy(pending = false)\n",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-undoes-pause-after-error",
+      "invariant": "A Pause after a failure (by the person or a rule) disarms the watch instead of being undone",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "                    t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)\n",
+      "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-sends-before-journal",
+      "invariant": "A watchdog Start is sent only after its attempt mark is durable",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "            if (!store.write(next)) { next[hash] = w; break }\n",
+      "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "connection-preset-saved-without-readback",
+      "invariant": "A connection preset is saved only when the engine reads back exactly its limits",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalConnectionTuning.kt",
+      "old": "        if (after != preset.limits) {\n",
+      "new": "        if (false) {\n",
+      "tests": [
+        "*LocalConnectionTuningTest"
+      ]
+    },
+    {
+      "id": "connection-preset-changed-while-checking",
+      "invariant": "Connection limits are never changed while a transfer is checking its files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalConnectionTuning.kt",
+      "old": "        if (observed.any { it.state == LocalTransferState.CHECKING })\n",
+      "new": "        if (false)\n",
+      "tests": [
+        "*LocalConnectionTuningTest"
+      ]
+    },
+    {
+      "id": "keyed-source-follows-cross-site-redirect",
+      "invariant": "A source whose address carries a query (passkey or indexer key) is never redirected to another origin",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "                            if (keyed && origin(uri) != origin) return FeedFetch.Refused(CROSS_SITE)\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "indexer-key-replacement-touches-other-sources",
+      "invariant": "Replacing one indexer's key never changes another source's credential",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
+      "old": "        val persisted = persist(current.map { if (it.id == id) updated else it })\n",
+      "new": "        val persisted = persist(current.map { if (it.kind == FeedSubscription.Kind.TORZNAB) it.copy(apiKey = key) else it })\n",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-allows-dht",
+      "invariant": "DHT stays off while a peer proxy is set (DHT cannot go through it)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (enabled && appliedPeerProxy != null) return session.isDhtRunning\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxyEngineTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-set-while-running",
+      "invariant": "A peer proxy is refused while a transfer runs, because open connections would continue direct",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (proxy != null && list().any { !it.stopped }) return false\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxyEngineTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-unreadable-goes-direct",
+      "invariant": "A saved proxy whose sign-in cannot be read fails closed, never direct",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "old": "        is SavedPeerProxy.Unreadable -> LocalPeerProxy.UNREACHABLE\n",
+      "new": "        is SavedPeerProxy.Unreadable -> null\n",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-saved-without-readback",
+      "invariant": "A peer proxy is saved only after the engine reads it back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "old": "        if (!engine.set(proxy)) {\n",
+      "new": "        if (!engine.set(proxy) && false) {\n",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
+    },
+    {
+      "id": "peer-proxy-dht-preference-allowed",
+      "invariant": "The DHT preference cannot be turned on while a peer proxy is saved",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineHolder.kt",
+      "old": "        if (enabled && peerProxySaved(context)) return false\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerProxySettingsTest"
+      ]
+    },
+    {
+      "id": "signin-follows-cross-site-redirect",
+      "invariant": "A download sign-in is never sent to, and a signed fetch never continues on, another site",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/TorrentLinkImport.kt",
+      "old": "            if (signIn != null && DownloadSignIn.origin(uri) != signIn.origin)\n",
+      "new": "            if (false)\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-expired-fetches-anonymously",
+      "invariant": "An expired download sign-in stops the fetch instead of fetching without it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/TorrentLinkImport.kt",
+      "old": "            is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))\n",
+      "new": "            is DownloadSignInLookup.Expired -> null\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-unreadable-fetches-anonymously",
+      "invariant": "An unreadable download sign-in fails closed for its site",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DownloadSignIns.kt",
+      "old": "        val signIn = open(record) ?: return DownloadSignInLookup.Unreadable(origin)\n",
+      "new": "        val signIn = open(record) ?: return DownloadSignInLookup.None\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "signin-header-injection",
+      "invariant": "A download sign-in cannot set Host, Cookie or connection headers, nor inject a header line",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/DownloadSignIns.kt",
+      "old": "            kind == Kind.HEADER && (!TOKEN.matches(name) || name.lowercase(Locale.ROOT) in FORBIDDEN) ->\n",
+      "new": "            kind == Kind.HEADER && name.isEmpty() ->\n",
+      "tests": [
+        "*DownloadSignInsTest"
+      ]
+    },
+    {
+      "id": "prowlarr-ignores-discovery-switch-midway",
+      "invariant": "Turning Discovery off stops Prowlarr requests not yet sent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "prowlarr-imports-unsupported-indexer",
+      "invariant": "Only enabled torrent indexers from Prowlarr can be added",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        chosen.filter { it.unsupported == null }.forEach { ix ->\n",
+      "new": "        chosen.forEach { ix ->\n",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "prowlarr-trusts-non-prowlarr",
+      "invariant": "An address that does not answer as Prowlarr is never asked for indexers",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (identity.optString(\"appName\") != \"Prowlarr\") return ProwlarrCheck.Refused(NOT_PROWLARR)\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "service-http-reaches-private-address",
+      "invariant": "The service transport refuses private and loopback addresses before any request",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) throw IOException(ProwlarrClient.LOCAL_NETWORK)\n",
+      "new": "",
+      "tests": [
+        "*ProwlarrConnectTest"
+      ]
+    },
+    {
+      "id": "path-map-prefix-not-segment",
+      "invariant": "A remote root covers a path only on whole segments, never a name prefix",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "parts.subList(0, rootParts.size) != rootParts",
+      "new": "!parts.subList(0, rootParts.size).zip(rootParts).all { (a, b) -> a.startsWith(b) }",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-case-insensitive",
+      "invariant": "Mapped names match exactly; a differently-cased name is refused, not used",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "val exact = list.filter { it.name == part }",
+      "new": "val exact = list.filter { it.name.equals(part, ignoreCase = true) }",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-names-not-bytes",
+      "invariant": "Same-named files are accepted only when the torrent's piece hashes match",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "            if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))\n                return refuse(MappingCheck.Reason.HASH_DIFFERS)\n",
+      "new": "            sha.digest()\n",
+      "tests": [
+        "*RemotePathMappingTest",
+        "*RemoteFilesOnThisDeviceTest"
+      ]
+    },
+    {
+      "id": "path-map-samples-not-each-file",
+      "invariant": "The test-read checks a piece inside each file, not only a fixed first/middle/last sample",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()",
+      "new": "val chosen = listOf(0, count / 2, count - 1).distinct()",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-incomplete-transfer",
+      "invariant": "Only a transfer complete on its client can prove a mapping",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "            torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
+      "new": "            false) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
+      "tests": [
+        "*RemotePathMappingTest"
+      ]
+    },
+    {
+      "id": "path-map-without-kept-grant",
+      "invariant": "A folder whose read grant was removed maps nothing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
+      "old": "        if (!granted) return@provider null\n",
+      "new": "",
+      "tests": [
+        "*RemotePathMappingAndroidTest"
+      ]
+    },
+    {
+      "id": "path-map-overlapping-rules",
+      "invariant": "Two rules for one client never cover the same path",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
+      "old": "if (current.size >= MAX_RULES || current.any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false",
+      "new": "if (current.size >= MAX_RULES) return false",
+      "tests": [
+        "*RemotePathMappingAndroidTest"
+      ]
+    },
+    {
+      "id": "shared-pieces-pad-counts-as-content",
+      "invariant": "Padding files hold no content, so a file-aligned torrent shares no piece between files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
+      "old": "val real = (0 until count).filter { !layout.padFiles[it] && layout.fileSizes[it] > 0 }",
+      "new": "val real = (0 until count).filter { layout.fileSizes[it] > 0 }",
+      "tests": [
+        "*LocalSharedPiecesTest"
+      ]
+    },
+    {
+      "id": "shared-pieces-waiting-ignores-own-missing",
+      "invariant": "A file is 'waiting on shared pieces' only when none of its own unshared pieces is missing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
+      "old": "                if (unsharedMissing) waiting = 0\n",
+      "new": "",
+      "tests": [
+        "*LocalSharedPiecesTest"
+      ]
     }
   ]
 }

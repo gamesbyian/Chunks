@@ -1,0 +1,116 @@
+package io.github.gamesbyian.chunks
+
+import android.net.Uri
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** F04.12 Options: provenance is shown, using and removing are explicit, and a damaged copy is never applied. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w320dp-h1600dp-xxhdpi")
+class LocalPeerBlocklistOptionsTest {
+    @get:Rule val rule = createComposeRule()
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val tag = "chunks.options.peer_blocklist"
+
+    private class Port(val store: LocalBlocklistStore, val chosen: String = "") : LocalBlocklistPort {
+        var uses = 0; var removes = 0
+        override fun current() = store.read()?.second
+        override fun damaged() = store.damaged()
+        override fun review(uri: Uri) = LocalPeerBlocklists.review("chosen.dat", chosen.byteInputStream(), 1_700_000_000_000)
+        override fun use(review: LocalPeerBlocklists.Review.Ready): LocalPeerBlocklists.Result {
+            uses++; return LocalPeerBlocklists.use(null, store, review)
+        }
+        override fun remove(): LocalPeerBlocklists.Result { removes++; return LocalPeerBlocklists.remove(null, store) }
+    }
+
+    private fun waitText(text: String) = rule.waitUntil(5_000) {
+        rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun ready(text: String) =
+        LocalPeerBlocklists.review("level1.p2p", text.byteInputStream(), 1_700_000_000_000) as LocalPeerBlocklists.Review.Ready
+
+    @Test fun theStoreKeepsProvenanceAndNeverAppliesADamagedCopy() {
+        val store = LocalBlocklistStore(context)
+        store.clear()
+        assertNull(store.read())
+        val review = ready("Org:1.2.3.0-1.2.3.255\n4.4.4.4\n")
+        assertEquals(LocalPeerBlocklists.Result.SavedNotConfirmed, LocalPeerBlocklists.use(null, store, review))
+        val (list, provenance) = store.read()!!
+        assertEquals(2, list.rangeCount)
+        assertEquals("level1.p2p", provenance.name)
+        assertEquals(64, provenance.sourceSha256.length)
+        // Flip one byte inside a range: still a well-formed copy, so only its stored checksum can tell.
+        val stored = File(context.filesDir, "peer_blocklist_v1.bin")
+        stored.writeBytes(stored.readBytes().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        assertNull("a changed copy is not read back", store.read())
+        assertTrue(store.damaged())
+        assertTrue(store.clear())
+        assertFalse(store.damaged())
+    }
+
+    @Test fun showsTheListInUseAndRemovesItOnlyWhenAsked() {
+        val store = LocalBlocklistStore(context).also { it.clear() }
+        LocalPeerBlocklists.use(null, store, ready("Org:1.2.3.0-1.2.3.255\n"))
+        val port = Port(store)
+        rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }) } }
+        waitText("Using level1.p2p: 1 ranges, about 256 IPv4 addresses")
+        rule.onNodeWithText("SHA-256", substring = true).assertExists()
+        rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Replace with another file…").assertExists()
+        assertEquals("nothing changes until asked", 0, port.removes)
+        rule.onNodeWithTag("$tag.remove").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("The blocklist was forgotten, but the engine did not confirm it")
+        assertEquals(1, port.removes)
+        assertNull(store.read())
+        waitText("Choose a blocklist file…")
+        assertEquals(0, rule.onAllNodesWithTag("$tag.current").fetchSemanticsNodes().size)
+    }
+
+    @Test fun aChosenFileIsSummarisedAndUsedOnlyAfterItsOwnConfirmation() {
+        val store = LocalBlocklistStore(context).also { it.clear() }
+        val port = Port(store, chosen = "010.000.000.000 - 010.000.000.255 , 000 , LAN\n1.2.3.4\nnot an entry\n" +
+            (1..200).joinToString("\n") { "Org $it:5.6.$it.0-5.6.$it.255" })
+        rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }, chooseForTest = { Uri.parse("content://fixture/list") }) } }
+        waitText("Choose a blocklist file…")
+        rule.onNodeWithTag(tag).performClick()
+        waitText("Use chosen.dat?")
+        rule.onNodeWithText("1 lines were not entries and are ignored", substring = true).assertExists()
+        rule.onNodeWithTag("$tag.private").assertExists()
+        assertEquals("choosing a file changes nothing", 0, port.uses)
+        assertNull(store.read())
+        rule.onNodeWithTag("$tag.use").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("chosen.dat was saved, but the engine did not confirm it")
+        assertEquals(1, port.uses)
+        assertEquals("200 adjacent ranges merge into one", 3, store.read()!!.first.rangeCount)
+        waitText("Using chosen.dat")
+    }
+
+    @Test fun aRefusedFileChangesNothing() {
+        val store = LocalBlocklistStore(context).also { it.clear() }
+        val port = Port(store, chosen = "0.0.0.0-255.255.255.255\n")
+        rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }, chooseForTest = { Uri.parse("content://fixture/list") }) } }
+        waitText("Choose a blocklist file…")
+        rule.onNodeWithTag(tag).performClick()
+        waitText("looks like a mistake. Nothing was changed.")
+        assertEquals(0, rule.onAllNodesWithTag("$tag.use").fetchSemanticsNodes().size)
+        assertNull(store.read())
+    }
+}

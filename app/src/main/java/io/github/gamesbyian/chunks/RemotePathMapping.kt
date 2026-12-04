@@ -1,0 +1,251 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * F03.24: one remote client's own folder name ("/downloads" inside a container,
+ * "/home/me/files" on a seedbox) for a folder this device can read through the
+ * Android folder picker (an SMB, WebDAV or SFTP share, or a synced copy).
+ *
+ * A rule is per exact remote client and root. It is read-only and one-way, from
+ * the client's path to this device's folder, and is only saved after a test-read
+ * proves that a complete transfer's bytes there match that torrent's piece hashes.
+ * Two folders that share a name are never assumed to share bytes.
+ */
+internal data class RemotePathRule(
+    val remoteRoot: String,
+    /** The Android tree URI the person chose, with a persisted read grant. */
+    val treeUri: String,
+    val proof: Proof
+) {
+    /** What made the rule usable: the exact transfer and how many pieces matched. */
+    data class Proof(val infoHash: String, val pieces: Int, val files: Int, val atMillis: Long)
+}
+
+/** Path rules for remote folder names. Exact and case-sensitive, like the Linux filesystems remote clients run on. */
+internal object RemotePaths {
+    const val MAX_SEGMENTS = 128
+
+    /**
+     * The canonical form of a root a person typed, or null when it is not a plain
+     * absolute folder path: relative, `.`/`..`, empty segments, backslashes or
+     * control characters. A single trailing slash is dropped; "/" itself is refused,
+     * because it would map every path the client has.
+     */
+    fun normalRoot(value: String): String? {
+        val trimmed = if (value.length > 1 && value.endsWith('/')) value.dropLast(1) else value
+        val segments = segments(trimmed) ?: return null
+        return if (segments.isEmpty()) null else trimmed
+    }
+
+    /** The safe segments of an absolute path, or null. No normalization: the client's own bytes are kept. */
+    fun segments(path: String): List<String>? {
+        if (!path.startsWith('/') || path.length > 4096) return null
+        if (path == "/") return emptyList()
+        val parts = path.substring(1).split('/')
+        if (parts.size > MAX_SEGMENTS) return null
+        return parts.takeIf { it.all(::safeSegment) }
+    }
+
+    fun safeSegment(part: String): Boolean =
+        part.isNotEmpty() && part != "." && part != ".." && part.length <= 255 &&
+            part.none { it == '\\' || it.code < 32 || it.code == 127 }
+
+    /**
+     * The segments of [path] below [root], when [path] is the root or lies under it
+     * on a segment boundary ("/data" never covers "/database"). Null otherwise.
+     */
+    fun below(root: String, path: String): List<String>? {
+        val rootParts = segments(root)?.takeIf { it.isNotEmpty() } ?: return null
+        val parts = segments(path) ?: return null
+        if (parts.size < rootParts.size || parts.subList(0, rootParts.size) != rootParts) return null
+        return parts.drop(rootParts.size)
+    }
+
+    /** True when either root contains the other, so the two rules could disagree about one path. */
+    fun overlaps(a: String, b: String): Boolean = below(a, b) != null || below(b, a) != null
+}
+
+/** A folder this device can read; the Android adapter is [SafMappedTree]. */
+internal interface MappedTree {
+    /** The chosen folder itself, or null when it can no longer be read (access removed, share gone). */
+    fun root(): Node?
+    fun children(folder: Node): List<Node>
+    fun open(file: Node): InputStream
+
+    data class Node(val id: String, val name: String, val folder: Boolean, val size: Long?, val uri: String, val mime: String?)
+}
+
+/** Why a mapping test or lookup did not prove anything; each names what to check, never a secret. */
+internal sealed interface MappingCheck {
+    data class Verified(val pieces: Int, val files: List<Found>) : MappingCheck
+    data class Refused(val reason: Reason, val detail: String? = null) : MappingCheck
+
+    /** One file of the transfer, where it was found on this device. */
+    data class Found(val path: String, val node: MappedTree.Node)
+
+    enum class Reason {
+        BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
+        FOLDER_UNAVAILABLE, MISSING, ONLY_DIFFERENT_CASE, AMBIGUOUS, SIZE_DIFFERS, HASH_DIFFERS, READ_FAILED
+    }
+}
+
+internal object RemotePathMapper {
+    /** Pieces read per check: the first, the last, and the one holding each file's middle byte, up to this many. */
+    const val MAX_PIECES = 16
+
+    /**
+     * The test-read: [torrent] must be complete on its client, [metainfo] must be
+     * that exact transfer's, and each of its files must exist under the mapped
+     * folder at the client's own size; then the first and last pieces and the piece
+     * holding each file's middle byte (at most [MAX_PIECES]) are read from this
+     * device's copy and must match the torrent's SHA-1 digests, so every file of a
+     * smaller torrent is tested by its own bytes.
+     * Reads only; nothing on the remote client or in the folder is changed.
+     */
+    suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?): MappingCheck {
+        val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
+        if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
+            torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
+        val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)
+        val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)
+        val bytes = metainfo ?: return refuse(MappingCheck.Reason.NO_METAINFO)
+        val preview = try { TorrentMetainfoReader.preview(bytes) }
+            catch (_: IllegalArgumentException) { return refuse(MappingCheck.Reason.METAINFO_MISMATCH) }
+            catch (_: IllegalStateException) { return refuse(MappingCheck.Reason.METAINFO_MISMATCH) }
+        if (!preview.infoHashV1.equals(torrent.hash, ignoreCase = true) || preview.sizeBytes != torrent.totalBytes)
+            return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+        val digests = TorrentMetainfoReader.v1PieceHashes(bytes)
+        val layout = preview.files.ifEmpty { listOf(io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
+
+        val listing = HashMap<String, List<MappedTree.Node>>()
+        fun children(folder: MappedTree.Node) = listing.getOrPut(folder.id) { tree.children(folder) }
+        val start = try { tree.root() } catch (_: IOException) { null } catch (_: SecurityException) { null }
+            ?: return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
+
+        // Resolve every real file first, by exact name at each level, and compare sizes.
+        val found = ArrayList<MappingCheck.Found>()
+        val nodes = ArrayList<MappedTree.Node?>()
+        for (file in layout) {
+            if (file.padding) { nodes += null; continue }
+            currentCoroutineContext().ensureActive()
+            val parts = below + file.path.split('/')
+            if (!parts.all(RemotePaths::safeSegment)) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
+            var at = start
+            for ((i, part) in parts.withIndex()) {
+                val last = i == parts.lastIndex
+                val list = try { children(at) }
+                    catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED, describe(parts.take(i))) }
+                    catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
+                val exact = list.filter { it.name == part }
+                at = when {
+                    exact.size > 1 -> return refuse(MappingCheck.Reason.AMBIGUOUS, describe(parts.take(i + 1)))
+                    exact.size == 1 && exact[0].folder != last -> exact[0]
+                    exact.isEmpty() && list.any { it.name.equals(part, ignoreCase = true) } ->
+                        return refuse(MappingCheck.Reason.ONLY_DIFFERENT_CASE, describe(parts.take(i + 1)))
+                    else -> return refuse(MappingCheck.Reason.MISSING, describe(parts.take(i + 1)))
+                }
+            }
+            if (at.size != file.sizeBytes) return refuse(MappingCheck.Reason.SIZE_DIFFERS, file.path)
+            nodes += at
+            found += MappingCheck.Found(file.path, at)
+        }
+
+        // Then read the chosen pieces across file boundaries; padding files are zeros.
+        val count = digests.size / 20
+        val middles = ArrayList<Int>()
+        var start0 = 0L
+        for (file in layout) {
+            if (!file.padding && file.sizeBytes > 0) middles += ((start0 + file.sizeBytes / 2) / preview.pieceLength).toInt()
+            start0 += file.sizeBytes
+        }
+        val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()
+        val sha = MessageDigest.getInstance("SHA-1")
+        for (piece in chosen) {
+            currentCoroutineContext().ensureActive()
+            val offset = piece.toLong() * preview.pieceLength
+            val length = minOf(preview.pieceLength, preview.sizeBytes - offset)
+            sha.reset()
+            try { readRange(tree, layout, nodes, offset, length, sha) }
+            catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
+            catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
+            if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))
+                return refuse(MappingCheck.Reason.HASH_DIFFERS)
+        }
+        return MappingCheck.Verified(chosen.size, found)
+    }
+
+    private suspend fun readRange(
+        tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
+        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest
+    ) {
+        var fileStart = 0L
+        val buffer = ByteArray(64 * 1024)
+        for ((index, file) in layout.withIndex()) {
+            val fileEnd = fileStart + file.sizeBytes
+            val from = maxOf(offset, fileStart)
+            val to = minOf(offset + length, fileEnd)
+            if (from < to) {
+                val node = nodes[index]
+                if (node == null) {
+                    var left = to - from
+                    java.util.Arrays.fill(buffer, 0)
+                    while (left > 0) { val n = minOf(left, buffer.size.toLong()).toInt(); sha.update(buffer, 0, n); left -= n }
+                } else tree.open(node).use { input ->
+                    var skip = from - fileStart
+                    while (skip > 0) {
+                        val skipped = input.skip(skip)
+                        if (skipped <= 0) { if (input.read() < 0) throw IOException("short file") else skip-- } else skip -= skipped
+                    }
+                    var left = to - from
+                    while (left > 0) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                        if (n < 0) throw IOException("short file")
+                        sha.update(buffer, 0, n); left -= n
+                    }
+                }
+            }
+            fileStart = fileEnd
+            if (fileStart >= offset + length) break
+        }
+    }
+
+    /**
+     * Where a remote client's [path] is on this device under [rule], resolved by exact
+     * names. Null when the path is not under the rule's root or anything is missing.
+     */
+    fun locate(rule: RemotePathRule, tree: MappedTree, path: String): MappedTree.Node? {
+        val parts = RemotePaths.below(rule.remoteRoot, path) ?: return null
+        var at = tree.root() ?: return null
+        for (part in parts) at = tree.children(at).singleOrNull { it.name == part } ?: return null
+        return at
+    }
+
+    private fun describe(parts: List<String>) = parts.joinToString("/")
+    private fun refuse(reason: MappingCheck.Reason, detail: String? = null) = MappingCheck.Refused(reason, detail)
+
+    /** Plain words for a refusal. [detail] is a path the person's own client reported, never a secret. */
+    fun explain(check: MappingCheck.Refused): String = when (check.reason) {
+        MappingCheck.Reason.BAD_ROOT -> "Enter the client's folder as a full path, such as /downloads. \"/\" alone is too wide."
+        MappingCheck.Reason.NOT_UNDER_ROOT -> "This transfer is in ${check.detail}, which is not inside the client folder you entered."
+        MappingCheck.Reason.NOT_COMPLETE -> "Test with a transfer that is complete on the client, so every piece can be checked."
+        MappingCheck.Reason.NO_FOLDER_REPORTED -> "The client did not report a full folder for this transfer."
+        MappingCheck.Reason.NO_METAINFO -> "The client did not give Chunks this transfer's torrent, so its pieces cannot be checked."
+        MappingCheck.Reason.METAINFO_MISMATCH -> "The torrent the client gave does not match this transfer."
+        MappingCheck.Reason.FOLDER_UNAVAILABLE -> "Chunks can no longer read the folder you chose. Choose it again."
+        MappingCheck.Reason.MISSING -> "Nothing named ${check.detail} is in the folder you chose."
+        MappingCheck.Reason.ONLY_DIFFERENT_CASE -> "${check.detail} exists only with different capital letters. Chunks matches names exactly."
+        MappingCheck.Reason.AMBIGUOUS -> "The folder you chose lists ${check.detail} more than once."
+        MappingCheck.Reason.SIZE_DIFFERS -> "${check.detail} has a different size in the folder you chose."
+        MappingCheck.Reason.HASH_DIFFERS -> "The files in the folder you chose do not match this torrent. It may be a different folder with the same names."
+        MappingCheck.Reason.READ_FAILED -> "A file in the folder you chose could not be read."
+    }
+}

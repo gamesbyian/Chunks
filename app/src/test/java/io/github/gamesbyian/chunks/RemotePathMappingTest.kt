@@ -1,0 +1,179 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.Random
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** A plain directory as a [MappedTree], counting what was opened. */
+internal class FileMappedTree(private val root: File?) : MappedTree {
+    val opened = ArrayList<String>()
+    var listings = 0
+    override fun root() = root?.takeIf { it.isDirectory }?.let(::node)
+    override fun children(folder: MappedTree.Node): List<MappedTree.Node> {
+        listings++
+        return (File(folder.id).listFiles() ?: throw java.io.IOException("unlisted")).sortedBy { it.name }.map(::node)
+    }
+    override fun open(file: MappedTree.Node): InputStream { opened += file.name; return File(file.id).inputStream() }
+    private fun node(f: File) = MappedTree.Node(f.path, f.name, f.isDirectory, if (f.isDirectory) null else f.length(),
+        f.toURI().toString(), null)
+}
+
+class RemotePathMappingTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val random = Random(24)
+    private fun bytes(n: Int) = ByteArray(n).also(random::nextBytes)
+
+    /** Two files whose pieces cross the file boundary, built by the production torrent writer. */
+    private fun fixture(name: String = "Album"): Pair<TorrentMetainfoBuilder.Result, Map<String, ByteArray>> {
+        val files = linkedMapOf("disc 1/one.flac" to bytes(40_000), "two.flac" to bytes(33_333))
+        val result = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            files.map { (path, b) -> TorrentMetainfoBuilder.Entry(path.split('/'), b.size.toLong()) { b.inputStream() } },
+            pieceLength = 16 * 1024))
+        return result to files
+    }
+
+    private fun write(dir: File, name: String, files: Map<String, ByteArray>) =
+        files.forEach { (path, b) -> File(dir, "$name/$path").apply { parentFile!!.mkdirs() }.writeBytes(b) }
+
+    private fun torrent(hash: String, total: Long, dir: String?, done: Long = total, state: ClientRunState = ClientRunState.SEEDING) =
+        ClientTorrent(hash, "Album", state, total, done, 0, 0, dir)
+
+    @Test fun rootsMatchWholeSegmentsAndRefuseEscapes() {
+        assertEquals("/downloads", RemotePaths.normalRoot("/downloads/"))
+        assertNull("too wide", RemotePaths.normalRoot("/"))
+        listOf("downloads", "/a/../b", "/a/./b", "/a//b", "/a\\b", "/a\u0000b", "").forEach {
+            assertNull(it, RemotePaths.normalRoot(it))
+        }
+        assertEquals(listOf("tv", "show"), RemotePaths.below("/data", "/data/tv/show"))
+        assertEquals(emptyList<String>(), RemotePaths.below("/data", "/data"))
+        assertNull("a prefix of a name is not a parent", RemotePaths.below("/data", "/database/x"))
+        assertNull("an escape below the root is refused", RemotePaths.below("/data", "/data/../etc"))
+        assertTrue(RemotePaths.overlaps("/data", "/data/tv"))
+        assertTrue(!RemotePaths.overlaps("/data", "/database"))
+    }
+
+    @Test fun aMatchingFolderInAnotherNamespaceIsVerifiedByItsPieces() = runBlocking {
+        val (fx, files) = fixture()
+        // The client sees /downloads/music; this device reaches the same bytes under another name.
+        val device = temp.newFolder("share")
+        write(File(device, "music"), "Album", files)
+        val tree = FileMappedTree(device)
+        val check = RemotePathMapper.check("/downloads", tree, torrent(fx.infoHashV1, fx.totalBytes, "/downloads/music"), fx.torrent)
+        check as MappingCheck.Verified
+        assertEquals("first, last and each file's middle piece", 4, check.pieces)
+        assertEquals(listOf("Album/disc 1/one.flac", "Album/two.flac"), check.files.map { it.path })
+        assertEquals("the middle piece spans both files", setOf("one.flac", "two.flac"), tree.opened.toSet())
+    }
+
+    @Test fun theSameNamesWithOtherBytesAreNeverTheSameFolder() = runBlocking {
+        val (fx, files) = fixture()
+        val decoy = temp.newFolder("decoy")
+        write(decoy, "Album", files.mapValues { (_, b) -> b.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() } })
+        val check = RemotePathMapper.check("/downloads", FileMappedTree(decoy), torrent(fx.infoHashV1, fx.totalBytes, "/downloads"), fx.torrent)
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (check as MappingCheck.Refused).reason)
+        // Only the second file differs, everywhere but the pieces it shares with the first.
+        val half = temp.newFolder("half")
+        write(half, "Album", files + ("two.flac" to bytes(33_333)))
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (RemotePathMapper.check("/downloads", FileMappedTree(half),
+            torrent(fx.infoHashV1, fx.totalBytes, "/downloads"), fx.torrent) as MappingCheck.Refused).reason)
+    }
+
+    @Test fun eachRefusalNamesWhatToCheckAndReadsNothingItNeedNot() = runBlocking {
+        val (fx, files) = fixture()
+        val ok = temp.newFolder("ok"); write(ok, "Album", files)
+        fun reason(c: MappingCheck) = (c as MappingCheck.Refused).reason
+        val t = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+
+        val untouched = FileMappedTree(ok)
+        assertEquals(MappingCheck.Reason.NOT_UNDER_ROOT,
+            reason(RemotePathMapper.check("/downloads", untouched, torrent(fx.infoHashV1, fx.totalBytes, "/downloadsX"), fx.torrent)))
+        assertEquals(MappingCheck.Reason.NOT_COMPLETE,
+            reason(RemotePathMapper.check("/downloads", untouched, torrent(fx.infoHashV1, fx.totalBytes, "/downloads", done = 1), fx.torrent)))
+        assertEquals(MappingCheck.Reason.NOT_COMPLETE, reason(RemotePathMapper.check("/downloads", untouched,
+            torrent(fx.infoHashV1, fx.totalBytes, "/downloads", state = ClientRunState.CHECKING), fx.torrent)))
+        assertEquals(MappingCheck.Reason.NO_METAINFO, reason(RemotePathMapper.check("/downloads", untouched, t, null)))
+        val other = fixture("Other").first
+        assertEquals("another torrent's metainfo is not this transfer's", MappingCheck.Reason.METAINFO_MISMATCH,
+            reason(RemotePathMapper.check("/downloads", untouched, t, other.torrent)))
+        assertEquals(MappingCheck.Reason.BAD_ROOT, reason(RemotePathMapper.check("/", untouched, t, fx.torrent)))
+        assertEquals(MappingCheck.Reason.FOLDER_UNAVAILABLE,
+            reason(RemotePathMapper.check("/downloads", FileMappedTree(null), t, fx.torrent)))
+        assertEquals("nothing was listed or opened before the cheap checks passed", 0, untouched.listings)
+        assertTrue(untouched.opened.isEmpty())
+
+        val cased = temp.newFolder("cased"); write(cased, "album", files)
+        val casedCheck = RemotePathMapper.check("/downloads", FileMappedTree(cased), t, fx.torrent) as MappingCheck.Refused
+        assertEquals(MappingCheck.Reason.ONLY_DIFFERENT_CASE, casedCheck.reason)
+        assertEquals("Album", casedCheck.detail)
+
+        val short = temp.newFolder("short"); write(short, "Album", files)
+        File(short, "Album/two.flac").writeBytes(files.getValue("two.flac").copyOf(100))
+        val shortTree = FileMappedTree(short)
+        assertEquals(MappingCheck.Reason.SIZE_DIFFERS, reason(RemotePathMapper.check("/downloads", shortTree, t, fx.torrent)))
+        assertTrue("a size mismatch is found before any byte is read", shortTree.opened.isEmpty())
+
+        val missing = temp.newFolder("missing"); write(missing, "Album", files); File(missing, "Album/disc 1/one.flac").delete()
+        val gone = RemotePathMapper.check("/downloads", FileMappedTree(missing), t, fx.torrent) as MappingCheck.Refused
+        assertEquals(MappingCheck.Reason.MISSING, gone.reason); assertEquals("Album/disc 1/one.flac", gone.detail)
+
+        val wrongKind = temp.newFolder("kind"); write(wrongKind, "Album", files)
+        File(wrongKind, "Album/two.flac").delete(); File(wrongKind, "Album/two.flac").mkdirs()
+        assertEquals("a folder where a file belongs is not the file", MappingCheck.Reason.MISSING,
+            reason(RemotePathMapper.check("/downloads", FileMappedTree(wrongKind), t, fx.torrent)))
+    }
+
+    @Test fun paddingFilesAreZerosAndAreNeverLookedFor() = runBlocking {
+        val a = bytes(10_000); val b = bytes(9_000)
+        val pieceLength = 16 * 1024
+        val pad = pieceLength - a.size
+        val stream = a + ByteArray(pad) + b
+        val pieces = ByteArrayOutputStream()
+        var at = 0
+        while (at < stream.size) {
+            pieces.write(MessageDigest.getInstance("SHA-1").digest(stream.copyOfRange(at, minOf(stream.size, at + pieceLength))))
+            at += pieceLength
+        }
+        fun s(v: String) = "${v.toByteArray().size}:$v".toByteArray()
+        val info = ByteArrayOutputStream().apply {
+            write("d5:filesl".toByteArray())
+            write("d6:lengthi${a.size}e4:pathl".toByteArray()); write(s("a.bin")); write("ee".toByteArray())
+            write("d4:attr1:p6:lengthi${pad}e4:pathl".toByteArray()); write(s(".pad")); write(s("$pad")); write("ee".toByteArray())
+            write("d6:lengthi${b.size}e4:pathl".toByteArray()); write(s("b.bin")); write("ee".toByteArray())
+            write("e4:name".toByteArray()); write(s("Padded"))
+            write("12:piece lengthi${pieceLength}e6:pieces${pieces.size()}:".toByteArray()); write(pieces.toByteArray())
+            write("e".toByteArray())
+        }.toByteArray()
+        val metainfo = "d4:info".toByteArray() + info + "e".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-1").digest(info).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val dir = temp.newFolder("padded")
+        File(dir, "Padded").mkdirs(); File(dir, "Padded/a.bin").writeBytes(a); File(dir, "Padded/b.bin").writeBytes(b)
+        val tree = FileMappedTree(dir)
+        val check = RemotePathMapper.check("/srv", tree, torrent(hash, stream.size.toLong(), "/srv"), metainfo)
+        check as MappingCheck.Verified
+        assertEquals(listOf("Padded/a.bin", "Padded/b.bin"), check.files.map { it.path })
+        assertTrue(".pad" !in tree.opened)
+    }
+
+    @Test fun locateUsesExactNamesUnderTheRuleOnly() {
+        val dir = temp.newFolder("loc"); File(dir, "tv/Show").mkdirs(); File(dir, "tv/Show/e1.mkv").writeText("x")
+        val rule = RemotePathRule("/data", "content://x", RemotePathRule.Proof("a".repeat(40), 3, 1, 0))
+        val tree = FileMappedTree(dir)
+        assertEquals("e1.mkv", RemotePathMapper.locate(rule, tree, "/data/tv/Show/e1.mkv")?.name)
+        assertNull(RemotePathMapper.locate(rule, tree, "/data/tv/show/e1.mkv"))
+        assertNull(RemotePathMapper.locate(rule, tree, "/database/tv/Show/e1.mkv"))
+        assertNull(RemotePathMapper.locate(rule, tree, "/data/tv/../tv/Show/e1.mkv"))
+    }
+}

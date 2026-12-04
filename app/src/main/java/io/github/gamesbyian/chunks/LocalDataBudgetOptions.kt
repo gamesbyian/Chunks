@@ -38,6 +38,8 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal object LocalDataBudgetText {
@@ -84,18 +86,23 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
     var store by remember { mutableStateOf<LocalDataBudgetStore?>(null) }
     var state by remember { mutableStateOf<LocalDataBudgetStore.State?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // One lock for the periodic reread and every save: a reread that began before a save can never replace the
+    // saved state afterwards, and each save changes the freshly stored settings, never a stale copy of them.
+    val lock = remember { Mutex() }
     LaunchedEffect(Unit) {
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
         // The service counts on its own lane; reread while this panel is shown.
-        while (true) { state = withContext(Dispatchers.IO) { s.read() }; delay(5_000) }
+        while (true) { lock.withLock { state = withContext(Dispatchers.IO) { s.read() } }; delay(5_000) }
     }
-    fun save(next: LocalDataBudgetPolicy.Settings) {
+    fun save(change: (LocalDataBudgetPolicy.Settings) -> LocalDataBudgetPolicy.Settings) {
         val s = store ?: return
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
-            state = withContext(Dispatchers.IO) { s.read() }
-            notice = if (ok) null else "The data limit setting could not be saved."
+            lock.withLock {
+                val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
+                state = withContext(Dispatchers.IO) { s.read() }
+                notice = if (ok) null else "The data limit setting could not be saved."
+            }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,7 +112,7 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
         val settings = current?.settings ?: LocalDataBudgetPolicy.Settings()
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
             value = settings.enabled, enabled = current != null, role = Role.Switch,
-            onValueChange = { save(settings.copy(enabled = it)) }
+            onValueChange = { on -> save { it.copy(enabled = on) } }
         ).testTag(TAG), verticalAlignment = Alignment.CenterVertically) {
             Text("Pause transfers at a monthly data limit", Modifier.weight(1f))
             Switch(checked = settings.enabled, onCheckedChange = null)
@@ -119,29 +126,29 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
             Text("Limit per month:", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LocalDataBudgetPolicy.LIMITS.forEach { limit ->
-                    FilterChip(selected = settings.limitBytes == limit, onClick = { save(settings.copy(limitBytes = limit)) },
+                    FilterChip(selected = settings.limitBytes == limit, onClick = { save { it.copy(limitBytes = limit) } },
                         label = { Text(LocalDataBudgetText.size(limit)) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.limit"))
                 }
             }
             Text("Count:", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = settings.meteredOnly, onClick = { save(settings.copy(meteredOnly = true)) },
+                FilterChip(selected = settings.meteredOnly, onClick = { save { it.copy(meteredOnly = true) } },
                     label = { Text("Mobile and other metered data") },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.metered"))
-                FilterChip(selected = !settings.meteredOnly, onClick = { save(settings.copy(meteredOnly = false)) },
+                FilterChip(selected = !settings.meteredOnly, onClick = { save { it.copy(meteredOnly = false) } },
                     label = { Text("All networks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.all"))
             }
             if (settings.meteredOnly) Text("Android decides which networks are metered. If it cannot tell, the data is " +
                 "counted. Transfers are paused only while you are on a metered network.",
                 style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { save(settings.copy(resetDay = settings.resetDay - 1)) },
+                OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay - 1).coerceAtLeast(1)) } },
                     enabled = settings.resetDay > 1, modifier = Modifier.heightIn(min = 48.dp)
                         .semantics { contentDescription = "Earlier reset day" }) { Text("−") }
                 Text("Resets on day ${settings.resetDay} of each month", Modifier.weight(1f).testTag("$TAG.reset_day"),
                     style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = { save(settings.copy(resetDay = settings.resetDay + 1)) },
+                OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay + 1).coerceAtMost(28)) } },
                     enabled = settings.resetDay < 28, modifier = Modifier.heightIn(min = 48.dp)
                         .semantics { contentDescription = "Later reset day" }) { Text("+") }
             }

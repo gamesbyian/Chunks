@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -249,6 +250,49 @@ class DiscoverSearchTest {
         rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
+    }
+
+    @Test fun anExpiredIndexerKeyIsReplacedInPlaceAndUsedForTheNextSearch() {
+        val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream("<rss><channel></channel></rss>".toByteArray())
+                override fun close() {}
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = {},
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(hasTestTag("chunks.discover.replace_key")) }.isSuccess }
+        val expired = FeedSubscriptionStore(context, Keys()).list().single { it.label == "Expired" }
+        // Rows are in saved order: Good, Expired.
+        rule.onAllNodesWithTag("chunks.discover.replace_key")[1].assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag("chunks.discover.new_key").performTextInput("FRESHKEY")
+        rule.onNodeWithTag("chunks.discover.save_key").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("The key for Expired was replaced.").fetchSemanticsNodes().isNotEmpty() }
+        val saved = FeedSubscriptionStore(context, Keys()).list().associateBy { it.label }
+        assertEquals("FRESHKEY", saved.getValue("Expired").apiKey)
+        assertEquals("GOODKEY", saved.getValue("Good").apiKey)
+        assertEquals(expired.id, saved.getValue("Expired").id)
+        assertTrue("replacing a key sends nothing", requests.isEmpty())
+
+        list.performScrollToNode(hasTestTag("chunks.discover.query"))
+        rule.onNodeWithTag("chunks.discover.query").performTextInput("x")
+        rule.onNodeWithTag("chunks.discover.search").performClick()
+        rule.waitUntil(5_000) { requests.size == 2 }
+        val sent = requests.associate { it.host to it.rawQuery }
+        assertTrue(sent.getValue("expired.example").endsWith("apikey=FRESHKEY"))
+        assertTrue("each key goes only to its own indexer", sent.getValue("good.example").endsWith("apikey=GOODKEY"))
     }
 }
 

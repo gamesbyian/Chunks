@@ -59,6 +59,8 @@ internal interface LocalDetailsPort {
     fun metainfo(infoHash: String): ByteArray? = null
     fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
+    /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
+    fun sharedPieces(infoHash: String): Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
     fun checksumReview(infoHash: String): LocalFileInspection.Review? = null
     fun archiveReview(infoHash: String): LocalArchiveInventory.Review? = null
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
@@ -71,6 +73,9 @@ internal interface LocalDetailsPort {
         LocalRarDownloadsExtraction.Outcome.Refused
     fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean): LocalPayloadAccess.Prepared? = null
+    /** F09.02: a preview of one wanted, unfinished file of a running transfer; null when not possible. */
+    fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile):
+        LocalPreviewAccess.Prepared? = null
     fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit): LocalFileInspection.Outcome =
         LocalFileInspection.Outcome.Refused("Independent inspection is unavailable for this client.")
@@ -94,6 +99,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
+    override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
     override fun checksumReview(infoHash: String) = LocalFileInspection.review(engine, infoHash)
@@ -113,6 +119,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =
         LocalPayloadAccess.prepare(context, engine, review, file, cancelled)
+    override fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile) =
+        LocalPreviewAccess.prepare(context, engine, infoHash, file)
     override fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome {
         if (!LocalRarAndroidWorker.packaged(context)) return LocalRarDownloadsExtraction.Outcome.Refused
@@ -206,6 +214,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             LocalDetailsReachability(infoHash, engine)
             LocalDetailsPeers(infoHash)
+            LocalDetailsWatchdog(infoHash)
             LocalDetailsMetainfoReview(infoHash, engine)
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
@@ -226,6 +235,7 @@ private fun LocalDetailsFiles(
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var files by remember(infoHash) { mutableStateOf<List<LocalTransferFile>?>(null) }
+    var shared by remember(infoHash) { mutableStateOf<Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>?>(null) }
     var readProblem by remember(infoHash) { mutableStateOf<String?>(null) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
     // Reading writes nothing, so it is not gated on the write lock: the list stays
@@ -235,6 +245,8 @@ private fun LocalDetailsFiles(
         val port = withContext(Dispatchers.IO) { engine() }
         if (port == null) { readProblem = LocalDetailsRuns.ENGINE_UNAVAILABLE; return@LaunchedEffect }
         val read = withContext(Dispatchers.IO) { runCatching { port.files(infoHash) }.getOrNull() }
+        // An explanation only; a failed read shows no notes rather than a guess.
+        shared = if (read == null) null else withContext(Dispatchers.IO) { runCatching { port.sharedPieces(infoHash) }.getOrNull() }
         files = read
         readProblem = if (read == null) "This transfer's files could not be read yet." else null
     }
@@ -248,7 +260,7 @@ private fun LocalDetailsFiles(
     readProblem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (readProblem != null && files == null) return
     LocalFileSelection(
-        files, locked, transferKey = infoHash,
+        files, locked, transferKey = infoHash, sharedPieces = shared,
         onBatchFileWanted = { reviewed, want ->
             change { localFileBatchFeedback(it.setFilesWantedBatch(infoHash, reviewed, want)) }
         },
@@ -271,6 +283,7 @@ private fun LocalDetailsFiles(
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         LocalArchiveInventoryPanel(infoHash, engine)
         LocalPayloadAccessPanel(infoHash, engine)
+        LocalPreviewPanel(infoHash, engine)
         LocalFileInspectionPanel(infoHash, engine)
     }
     // Same read-only file tools as the device screen's Files section.

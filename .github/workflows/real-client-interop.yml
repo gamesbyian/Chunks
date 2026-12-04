@@ -15,6 +15,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
@@ -23,6 +25,12 @@ on:
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolReceiptCheck.kt"
       - "tools/interop/**"
+      - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePathMappingInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/TestTreeProvider.kt"
       - "!tools/interop/disposable_snapshot_folder_listing.py"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/LocalClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/SharedAddFileChoicesInteropTest.kt"
@@ -46,6 +54,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
@@ -54,6 +64,12 @@ on:
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolReceiptCheck.kt"
       - "tools/interop/**"
+      - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePathMappingInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/TestTreeProvider.kt"
       - "!tools/interop/disposable_snapshot_folder_listing.py"
   workflow_dispatch:
 
@@ -87,6 +103,8 @@ jobs:
           fi
       - name: Start loopback daemons
         run: SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Start disposable Prowlarr with a Torznab fixture
+        run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -125,8 +143,11 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
+            --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
-            --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest'
+            --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
+            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest \
+            --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
           status=$?
           set -e
           python3 - "$status" <<'PY'
@@ -198,6 +219,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
+                  # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
+                  ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
@@ -225,6 +248,28 @@ jobs:
           skipped_names = {c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None}
           ok_skips = skipped_names <= {"liveCrossClientJobMoveRegistersExactJob"}
           sys.exit(0 if int(sys.argv[1]) == 0 and tests - skipped == 5 and ok_skips and failed == 0 else 1)
+          PY
+      - name: Require the real Prowlarr journey to have run
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest.xml")
+          root = ET.parse(path).getroot() if path.is_file() else None
+          ran = root is not None and int(root.get("tests", 0)) == 1 and int(root.get("skipped", 0)) == 0 \
+              and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
+          print("CHUNKS_PROWLARR_INTEROP_REQUIRED", "ran" if ran else "missing-or-skipped")
+          sys.exit(0 if ran else 1)
+          PY
+      - name: Require the real remote path mapping journey to have run
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.RemotePathMappingInteropTest.xml")
+          root = ET.parse(path).getroot() if path.is_file() else None
+          ran = root is not None and int(root.get("tests", 0)) == 2 and int(root.get("skipped", 0)) == 0 \
+              and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
+          print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
+          sys.exit(0 if ran else 1)
           PY
       - name: Daemon logs on failure
         if: failure()

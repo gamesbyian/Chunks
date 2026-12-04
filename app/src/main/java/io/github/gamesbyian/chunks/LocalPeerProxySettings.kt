@@ -1,0 +1,290 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.util.Base64
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalPeerProxy
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.io.DataInputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * F13.01: one optional SOCKS5 proxy for This device's peer and tracker connections. While it is set nothing goes
+ * direct: no listen socket, DHT, uTP, local discovery or port mapping. A saved proxy whose sign-in cannot be
+ * unsealed fails closed (an endpoint nothing answers), never direct. Other traffic is named as not covered.
+ */
+internal sealed interface SavedPeerProxy {
+    data class Usable(val proxy: LocalPeerProxy) : SavedPeerProxy
+    /** Saved, but its sign-in cannot be read on this device (key lost or record damaged). */
+    data class Unreadable(val host: String, val port: Int) : SavedPeerProxy
+}
+
+internal interface LocalPeerProxyJournal {
+    fun read(): SavedPeerProxy?
+    fun write(proxy: LocalPeerProxy?): Boolean
+}
+
+internal class LocalPeerProxyStore internal constructor(context: Context, private val keys: SealingKeys) : LocalPeerProxyJournal {
+    constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
+    private val prefs = context.applicationContext.getSharedPreferences("chunks_local_peer_proxy_v1", Context.MODE_PRIVATE)
+
+    override fun read(): SavedPeerProxy? {
+        val host = prefs.getString(K_HOST, null) ?: return null
+        val port = prefs.getInt(K_PORT, 0)
+        val user = prefs.getString(K_USER, null)
+        val sealed = prefs.getString(K_PASSWORD, null)
+        if (!LocalPeerProxy.valid(host, port) || (user == null) != (sealed == null)) return SavedPeerProxy.Unreadable(host, port)
+        if (user == null) return SavedPeerProxy.Usable(LocalPeerProxy(host, port))
+        val password = runCatching {
+            val key = checkNotNull(keys.decryptionKey())
+            String(SealedBlob.open(key, Base64.decode(sealed, Base64.NO_WRAP)), Charsets.UTF_8)
+        }.getOrNull() ?: return SavedPeerProxy.Unreadable(host, port)
+        return runCatching { SavedPeerProxy.Usable(LocalPeerProxy(host, port, user, password)) }
+            .getOrElse { SavedPeerProxy.Unreadable(host, port) }
+    }
+
+    override fun write(proxy: LocalPeerProxy?): Boolean {
+        val edit = prefs.edit().clear()
+        if (proxy != null) {
+            edit.putString(K_HOST, proxy.host).putInt(K_PORT, proxy.port)
+            if (proxy.username != null) {
+                val sealed = runCatching { SealedBlob.seal(keys.encryptionKey(), proxy.password!!.toByteArray(Charsets.UTF_8)) }
+                    .getOrNull() ?: return false
+                edit.putString(K_USER, proxy.username).putString(K_PASSWORD, Base64.encodeToString(sealed, Base64.NO_WRAP))
+            }
+        }
+        return edit.commit()
+    }
+
+    private companion object {
+        const val ALIAS = "chunks_local_peer_proxy_key_v1"
+        const val K_HOST = "host"; const val K_PORT = "port"; const val K_USER = "user"; const val K_PASSWORD = "password"
+    }
+}
+
+/** The engine calls the proxy setting needs, so a refused readback can be tested. */
+internal interface LocalPeerProxyAccess {
+    fun current(): LocalPeerProxy?
+    fun set(proxy: LocalPeerProxy?): Boolean
+    fun observed(): List<LocalTransferStatus>
+}
+
+internal fun LocalTorrentEngine.peerProxyAccess() = object : LocalPeerProxyAccess {
+    override fun current() = peerProxy()
+    override fun set(proxy: LocalPeerProxy?) = setPeerProxy(proxy)
+    override fun observed() = list()
+}
+
+internal object LocalPeerProxySettings {
+    sealed interface Result {
+        data class Applied(val message: String) : Result
+        data class Refused(val reason: String) : Result
+    }
+
+    /** What the engine starts with: the saved proxy, an unreachable one if it cannot be read, or direct. */
+    fun startProxy(journal: LocalPeerProxyJournal): LocalPeerProxy? = when (val saved = runCatching { journal.read() }
+        .getOrElse { SavedPeerProxy.Unreadable("", 0) }) {
+        null -> null
+        is SavedPeerProxy.Usable -> saved.proxy
+        is SavedPeerProxy.Unreadable -> LocalPeerProxy.UNREACHABLE
+    }
+
+    fun use(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal, proxy: LocalPeerProxy, dhtOn: Boolean): Result {
+        if (dhtOn) return Result.Refused("Turn off DHT first: DHT cannot go through a proxy, so it stays off while one is set.")
+        if (engine == null) {
+            return if (journal.write(proxy)) Result.Applied("Saved. Every transfer here will use ${proxy.host}:${proxy.port} from the start.")
+            else Result.Refused("The proxy could not be saved, so nothing was changed.")
+        }
+        if (engine.observed().any { !it.stopped })
+            return Result.Refused("Pause every transfer on this device first: connections already open would keep going direct.")
+        if (!engine.set(proxy)) {
+            // Not confirmed: keep it applied (never direct) only if it was already the saved proxy; otherwise restore.
+            restore(engine, journal)
+            return Result.Refused("The engine did not confirm the proxy, so nothing was saved.")
+        }
+        if (!journal.write(proxy)) {
+            restore(engine, journal)
+            return Result.Refused("The proxy could not be saved, so the engine was set back.")
+        }
+        return Result.Applied("Peers and trackers now go only through ${proxy.host}:${proxy.port}, as the engine reports.")
+    }
+
+    /** Stopping is saved first, so a failed engine change leaves this device proxied (the safer side) until restart. */
+    fun stop(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal): Result {
+        if (!journal.write(null)) return Result.Refused("The change could not be saved; the proxy is still in use.")
+        if (engine == null || engine.current() == null) return Result.Applied("Connections will go direct.")
+        return if (engine.set(null)) Result.Applied("Connections now go direct, as the engine reports.")
+        else Result.Refused("Saved, but the engine did not confirm. The proxy stays in use until Chunks restarts.")
+    }
+
+    private fun restore(engine: LocalPeerProxyAccess, journal: LocalPeerProxyJournal) {
+        val saved = runCatching { startProxy(journal) }.getOrDefault(LocalPeerProxy.UNREACHABLE)
+        runCatching { engine.set(saved) }
+    }
+
+    fun describe(saved: SavedPeerProxy?) = when (saved) {
+        null -> "Not set: peers and trackers are reached directly."
+        is SavedPeerProxy.Usable -> "Set: ${saved.proxy.host}:${saved.proxy.port}" +
+            (if (saved.proxy.username != null) " with sign-in." else ".")
+        is SavedPeerProxy.Unreadable -> "Set to ${saved.host}:${saved.port}, but its sign-in cannot be read on this device. " +
+            "Nothing connects until you enter it again or stop using the proxy."
+    }
+}
+
+/**
+ * Asks the proxy only for its greeting and, with a sign-in, checks it. Never asks the proxy to connect anywhere, so
+ * no third party is contacted.
+ */
+internal object LocalPeerProxyProbe {
+    fun test(proxy: LocalPeerProxy, timeoutMs: Int = 5_000): String = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(proxy.host, proxy.port), timeoutMs)
+            socket.soTimeout = timeoutMs
+            val out = socket.getOutputStream(); val input = DataInputStream(socket.getInputStream())
+            val method = if (proxy.username != null) 2 else 0
+            out.write(byteArrayOf(5, 1, method.toByte())); out.flush()
+            if (input.readUnsignedByte() != 5) return "That address answered, but not as a SOCKS5 proxy."
+            when (input.readUnsignedByte()) {
+                method -> {}
+                0xff -> return if (method == 2) "The proxy does not accept a username and password."
+                    else "The proxy requires a sign-in."
+                else -> return "The proxy asked for a sign-in method Chunks does not support."
+            }
+            if (method == 2) {
+                val u = proxy.username!!.toByteArray(Charsets.UTF_8); val p = proxy.password!!.toByteArray(Charsets.UTF_8)
+                out.write(byteArrayOf(1, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p); out.flush()
+                input.readUnsignedByte()
+                if (input.readUnsignedByte() != 0) return "The proxy refused this username and password."
+                "The proxy answered and accepted the sign-in. No connection was made through it."
+            } else "The proxy answered without a sign-in. No connection was made through it."
+        }
+    } catch (_: java.net.SocketTimeoutException) { "The proxy did not answer in time." }
+    catch (_: Exception) { "Could not reach the proxy at ${proxy.host}:${proxy.port}." }
+}
+
+internal interface LocalPeerProxyPort {
+    fun saved(): SavedPeerProxy?
+    fun use(proxy: LocalPeerProxy): LocalPeerProxySettings.Result
+    fun stop(): LocalPeerProxySettings.Result
+    fun test(proxy: LocalPeerProxy): String
+}
+
+internal class EngineLocalPeerProxyPort(private val context: Context) : LocalPeerProxyPort {
+    private val store get() = LocalPeerProxyStore(context)
+    override fun saved() = store.read()
+    override fun use(proxy: LocalPeerProxy) = LocalEngineHolder.usePeerProxy(context, proxy)
+    override fun stop() = LocalEngineHolder.stopPeerProxy(context)
+    override fun test(proxy: LocalPeerProxy) = LocalPeerProxyProbe.test(proxy)
+}
+
+internal const val PEER_PROXY_TAG = "chunks.options.peer_proxy"
+
+@Composable
+internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort = ::EngineLocalPeerProxyPort) {
+    val context = LocalContext.current.applicationContext
+    val port = remember(context) { portFactory(context) }
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf<SavedPeerProxy?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var host by remember { mutableStateOf("") }
+    var portText by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    suspend fun <T> io(fallback: T, work: () -> T): T = withContext(Dispatchers.IO) {
+        try { work() }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { fallback }
+    }
+    LaunchedEffect(Unit) {
+        saved = io(null) { port.saved() }
+        when (val s = saved) {
+            is SavedPeerProxy.Usable -> { host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty() }
+            is SavedPeerProxy.Unreadable -> { host = s.host; portText = s.port.toString() }
+            null -> {}
+        }
+        loaded = true
+    }
+    fun draft(): LocalPeerProxy? {
+        val h = host.trim(); val p = portText.trim().toIntOrNull() ?: -1
+        val u = user.trim().takeIf { it.isNotEmpty() }
+        if (!LocalPeerProxy.valid(h, p)) { message = "Enter the proxy's address and a port from 1 to 65535."; return null }
+        if ((u == null) != password.isEmpty()) { message = "Enter both a username and a password, or neither."; return null }
+        return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }) }
+            .getOrElse { message = "That username or password is too long."; null }
+    }
+    fun run(work: () -> String) {
+        busy = true; message = null
+        scope.launch {
+            message = io("The change could not be made.") { work() }
+            saved = io(saved) { port.saved() }
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxWidth().testTag(PEER_PROXY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Peer proxy (SOCKS5)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text("Optional. Covers this device's peer connections and tracker announces only. While it is set nothing goes " +
+            "direct: if the proxy stops, transfers wait. Incoming peers, DHT, local discovery and port mapping stay off. " +
+            "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups and " +
+            "remote clients. A proxy is not anonymity on its own.", style = MaterialTheme.typography.bodySmall)
+        if (loaded) Text(LocalPeerProxySettings.describe(saved), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("$PEER_PROXY_TAG.state"))
+        OutlinedTextField(host, { host = it }, label = { Text("Proxy address") }, singleLine = true, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.host"))
+        OutlinedTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
+            enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.port"))
+        OutlinedTextField(user, { user = it }, label = { Text("Username (optional)") }, singleLine = true, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.user"))
+        OutlinedTextField(password, { password = it }, label = { Text("Password (optional)") }, singleLine = true,
+            enabled = !busy, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.password"))
+        OutlinedButton(onClick = { draft()?.let { p -> run { port.test(p) } } }, enabled = loaded && !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
+        Button(onClick = { draft()?.let { p -> run { port.use(p).text() } } }, enabled = loaded && !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
+        if (saved != null) OutlinedButton(onClick = { run { port.stop().text() } }, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
+        if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
+        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PEER_PROXY_TAG.message")) }
+    }
+}
+
+private fun LocalPeerProxySettings.Result.text() = when (this) {
+    is LocalPeerProxySettings.Result.Applied -> message
+    is LocalPeerProxySettings.Result.Refused -> reason
+}

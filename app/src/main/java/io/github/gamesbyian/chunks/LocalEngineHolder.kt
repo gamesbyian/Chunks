@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -25,19 +26,29 @@ internal object LocalEngineHolder {
         engine?.let { return it }
         // The upstream portable backend avoids the reproduced Android 15 FUSE
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
+        // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
+        val proxy = LocalPeerProxySettings.startProxy(LocalPeerProxyStore(context))
         val candidate = LocalTorrentEngine(
-            LocalEngineConfig(stateDirectory = stateDirectory(context), diskIoMode = LocalDiskIoMode.POSIX)
+            LocalEngineConfig(stateDirectory = stateDirectory(context), diskIoMode = LocalDiskIoMode.POSIX, peerProxy = proxy)
         )
         val verified = LocalEngineStartupSettings.open(
             candidate = candidate,
-            savedDht = dhtPreferred(context),
+            savedDht = dhtPreferred(context) && proxy == null,
             savedLimits = rateLimitsPreferred(context),
             start = { it.start() },
             setDht = { running, desired -> running.setDhtEnabled(desired) },
             setLimits = { running, desired -> running.setRateLimits(desired) },
             close = { it.close() }
         )
-        // F04.11: the person's exact-address blocks are in place before any transfer can run.
+        // F13.09, F04.12 and F04.11: the person's allow overrides, chosen blocklist and exact-address blocks are in
+        // place before any transfer can run.
+        try { LocalPeerOverrides.apply(verified, LocalPeerAllowStore(context)) }
+        catch (_: Exception) {}
+        // F05.09: only a connection preset the engine already read back once is applied again.
+        try { LocalConnectionTuning.apply(verified, LocalConnectionPresetStore(context)) }
+        catch (_: Exception) {}
+        try { LocalPeerBlocklists.apply(verified, LocalBlocklistStore(context)) }
+        catch (_: Exception) {}
         try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }
         catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.
@@ -55,6 +66,8 @@ internal object LocalEngineHolder {
      */
     @Synchronized
     fun setDhtPreferred(context: Context, enabled: Boolean): Boolean {
+        // F13.01: DHT cannot go through the peer proxy, so it cannot be turned on while one is saved.
+        if (enabled && peerProxySaved(context)) return false
         val running = engine
         return LocalDhtPreferenceTransaction.commitIfApplied(
             requested = enabled,
@@ -86,6 +99,16 @@ internal object LocalEngineHolder {
             }
         )
     }
+
+    fun peerProxySaved(context: Context) = runCatching { LocalPeerProxyStore(context).read() != null }.getOrDefault(true)
+
+    /** F13.01: refused while DHT is preferred; applied to a running engine with readback before it is saved. */
+    @Synchronized
+    fun usePeerProxy(context: Context, proxy: LocalPeerProxy) = LocalPeerProxySettings.use(
+        engine?.peerProxyAccess(), LocalPeerProxyStore(context), proxy, dhtOn = dhtPreferred(context))
+
+    @Synchronized
+    fun stopPeerProxy(context: Context) = LocalPeerProxySettings.stop(engine?.peerProxyAccess(), LocalPeerProxyStore(context))
 
     /** Start only if an earlier session left transfers to restore. */
     @Synchronized

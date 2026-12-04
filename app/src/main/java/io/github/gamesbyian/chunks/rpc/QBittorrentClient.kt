@@ -368,6 +368,44 @@ internal class QBittorrentClient(
         return qBittorrentPeerDirections(body)
     }
 
+    override val supportsPeerBans: Boolean get() = true
+
+    override suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
+        val exact = ClientHashes.requireHash(hash)
+        return qBittorrentConnectedPeers(
+            request("GET", "sync/torrentPeers?hash=$exact&rid=0", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
+    }
+
+    /** qBittorrent keeps its manual bans as the newline-separated `banned_IPs` preference, client-wide. */
+    override suspend fun bannedPeerAddresses(): Set<String> = qBittorrentBannedAddresses(readBannedText())
+
+    private suspend fun readBannedText(): String {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        return preferences.opt("banned_IPs") as? String ?: throw IOException("qBittorrent did not report its banned addresses")
+    }
+
+    /** `transfer/banPeers` takes host:port; qBittorrent bans the address on every transfer and ignores the port. */
+    override suspend fun banPeerAddress(address: String) {
+        val exact = requireNotNull(io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address)
+            ?.takeIf { it == address }) { "Not one canonical address" }
+        form("transfer/banPeers", "peers" to (if (':' in exact) "[$exact]:1" else "$exact:1"))
+    }
+
+    /**
+     * There is no unban method: read `banned_IPs`, drop only the lines naming [address] exactly, and write the rest
+     * back unchanged. A ban added by someone else between the read and the write would be lost, so callers compare
+     * a fresh read with the list they showed.
+     */
+    override suspend fun unbanPeerAddress(address: String) {
+        val exact = requireNotNull(io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address)
+            ?.takeIf { it == address }) { "Not one canonical address" }
+        val lines = readBannedText().split('\n')
+        val kept = lines.filter { io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(it) != exact }
+        if (kept.size == lines.size) return
+        form("app/setPreferences", "json" to JSONObject().put("banned_IPs", kept.joinToString("\n")).toString())
+    }
+
     override val reportsMetainfo: Boolean get() = true
 
     /**
@@ -852,6 +890,28 @@ internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunk
     }
     return builder.build()
 }
+
+/** A full `sync/torrentPeers` reply as connected peers. A malformed reply is an error, never zero peers. */
+internal fun qBittorrentConnectedPeers(body: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
+    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent peer list") }
+    val peers = root.opt("peers") as? JSONObject ?: throw IOException("qBittorrent did not report a peer list")
+    if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS)
+        throw IOException("qBittorrent reported too many peers")
+    return peers.keys().asSequence().map { key ->
+        val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
+        fun rate(name: String) = (peer.opt(name) as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
+            address = (peer.opt("ip") as? String)?.let(io.github.gamesbyian.chunks.engine.LocalPeerAddress::canonical),
+            port = (peer.opt("port") as? Number)?.toInt()?.takeIf { it in 1..65535 },
+            client = (peer.opt("client") as? String).orEmpty().take(64),
+            downBytesPerSecond = rate("dl_speed"), upBytesPerSecond = rate("up_speed"),
+            incoming = (peer.opt("flags") as? String)?.split(' ')?.let { "I" in it })
+    }.toList()
+}
+
+/** `banned_IPs` text to canonical exact addresses; anything else on a line (a range, a name) is not one address. */
+internal fun qBittorrentBannedAddresses(text: String): Set<String> =
+    text.split('\n').mapNotNull(io.github.gamesbyian.chunks.engine.LocalPeerAddress::canonical).toSet()
 
 /**
  * One exact `torrents/trackers` reply. The DHT, PeX and LSD pseudo rows (`** [DHT] **` and so on) are not trackers
