@@ -3444,6 +3444,7 @@ internal fun LocalEngineScreen(
                     android.net.Uri.parse("https://github.com/gamesbyian/Chunks"))) }
                 catch (_: android.content.ActivityNotFoundException) { optionsLaunchError = "No browser is available to open Chunks help." }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Help and project information") }
+            OfflineHelpPanel()
             DiagnosticSummaryPanel()
         }
         } // full Options controls retained but visually hidden while searching
