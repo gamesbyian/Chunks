@@ -1,6 +1,6 @@
 # Find existing files and restore a broken transfer
 
-**Status:** normative planned feature. No implementation, live server execution, or integrity verification is claimed. Governing documents: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), and [RTORRENT-COMPATIBILITY-MATRIX](RTORRENT-COMPATIBILITY-MATRIX.md).
+**Status:** partially implemented. One case works: a Local transfer whose whole folder was moved (see *Implemented: Local whole-folder move* below). Other cases, remote clients and per-file mapping remain planned; nothing is claimed for them. Governing documents: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), and [RTORRENT-COMPATIBILITY-MATRIX](RTORRENT-COMPATIBILITY-MATRIX.md).
 
 ## User goal
 
@@ -17,6 +17,35 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
 3. **Plan:** Build stable file-index → effective backing-path map; offer whole-root rebasing for folders moved together and per-file mapping for differently renamed/moved items. Show changed **engine mapping** separately from physical filesystem operations. Prefer a non-mutating path rebind. Alternative explicit safe hardlink/reflink or file copy into expected layout only if authorized and supported; hardlinks share writable data. Never force original naming, overwrite, relocate or delete user files by default.
 4. **Apply:** Gate on exact engine version/API compatibility and filesystem backing. Stop/quiesce the affected torrent as needed; checkpoint relevant state (mapping, directory, selections/priorities, fast-resume, stop/started state) and perform capability-proven rebind or carefully reviewed alternative. Revalidate identity and paths immediately before execution. rTorrent `d.directory.set`/related variants primarily address compatible root changes and have version-/single-vs-multifile semantics; don't assume support for arbitrary file-index mapping. rTorrent RPC success does not prove bytes or path mapping. No blind use of generic RPC as a filesystem API.
 5. **Verify:** Perform engine readback and actual hash/piece recheck, observing finish/error; recheck may pause network participation and take time. Resume only after the mapped, verified surviving pieces are recognized and user policy permits; incomplete torrents continue downloading genuinely missing pieces. Preserve download/seed history and priorities where feasible; show exact number of verified pieces, selected missing bytes and remaining failures. An interrupted or uncertain action requires journaled read-only reconciliation before any retry.
+
+## Implemented: Local whole-folder move (2026-12-04)
+
+- **Find (read-only).** In canonical Details, a STOPPED Local job with known files offers **Find moved files (read-only)** (`LocalMovedFolderFinder`, `LocalTorrentEngine.findMovedFolder`).
+  - It searches only the shared Downloads folder (which holds Chunks Downloads) and Chunks' app and SD card folders.
+  - The search is breadth-first and bounded (4,000 folders, depth 6, 8 candidates) and can be cancelled.
+  - It reads folder listings and file sizes only, and never follows a link outside the searched Places.
+  - If any declared file is still in the job's folder, the result is *not moved* and nothing is offered.
+  - A candidate folder must contain the torrent's own top-level name.
+  - No file may be larger than expected, of the wrong kind, or a link out of the candidate.
+  - Each candidate reports how many files were found and how many are at full size. Names and sizes are labelled as not proof.
+- **Apply (explicit confirmation).** A separate confirmation calls `rebindMovedFolder`.
+  - It first revalidates the reviewed scan: files must still be absent from the original folder, and present files must keep the same size and modification time.
+  - It then calls libtorrent's `move_storage` with `reset_save_path`, which changes only the save folder; no file is moved, renamed, created or deleted.
+  - The new folder is read back and saved to resume data.
+  - Any change since the scan refuses the rebind. An unconfirmed readback is reported as uncertain and is never retried or followed by a check.
+  - The action runs inside the shared Local mutation fence.
+- **Verify.** The same action then runs the stopped recheck. The job stays stopped, and the person sees the verified percentage.
+- **Evidence (JVM).** `LocalMovedFolderRebindEngineTest` uses real libtorrent:
+  - **Rebind of a seeding job:** after its two-file folder is moved, the scan and the rebind leave every file's size and modification time unchanged, and the old folder is not recreated. The recheck verifies 1,000,000 ppm. The new folder survives an engine restart and the job seeds again.
+  - **Corrupted copy:** a same-size corrupted copy rechecks below 100%, so the check really reads the moved bytes.
+  - **Refusals:** a file changed after the scan refuses the rebind, and a running job is refused.
+  - **Other tests:** `LocalMovedFolderFinderTest` covers not-moved, partial, oversized, wrong-kind, link-escape, bounded and cancelled searches. `LocalMovedFolderRecoveryTest` covers the UI order: scan, choose, confirm, rebind, recheck; refusal; uncertain without a check; and the fence.
+  - **Invariant controls:** `moved-folder-rebind-skips-revalidation`, `moved-folder-finder-follows-link-out` and `moved-folder-uncertain-then-checked` are all KILLED.
+- **Not established.**
+  - Android scoped-storage visibility of files moved by other apps.
+  - Installed, physical-device and TalkBack evidence.
+  - Per-file renames or scattered files (a later `rename_file`-based plan).
+  - Remote clients, and a fresh Start/seed proof outside JVM.
 
 ## Engine distinctions
 

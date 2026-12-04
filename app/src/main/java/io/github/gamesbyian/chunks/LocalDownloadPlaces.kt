@@ -94,6 +94,16 @@ internal object LocalDownloadPlaces {
         return result
     }
 
+    /**
+     * Existing folders a moved transfer may be searched in: the shared Downloads folder (which
+     * holds Chunks Downloads), Chunks' app folder and its SD card folder. Read-only: unlike
+     * [choices], nothing is probed, created or written. Call off the main thread.
+     */
+    fun searchRoots(context: Context): List<File> = buildList {
+        publicParent()?.let { add(it) }
+        try { context.getExternalFilesDirs("Downloads").filterNotNull().forEach { add(it) } } catch (_: Exception) {}
+    }.filter { try { it.isDirectory } catch (_: Exception) { false } }
+
     internal fun appDownloads(context: Context): File? =
         context.getExternalFilesDir("Downloads")?.apply { mkdirs() }?.takeIf { it.isDirectory }
 
