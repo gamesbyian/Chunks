@@ -3009,6 +3009,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
+     * F03.14: which real files share a boundary piece, read from the exact registered
+     * torrent's layout, its current file priorities and one QUERY_PIECES bitfield. Read
+     * only; null on any doubt (no metadata, changed handle, oversized vectors).
+     */
+    @Synchronized
+    internal fun readSharedPieces(infoHash: String): Map<Int, LocalSharedPieces.Note>? {
+        val key = normal(infoHash)
+        return try {
+            synchronized(handles) {
+                val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+                if (identity(info) != key) return null
+                val storage = info.files()
+                val count = storage.numFiles()
+                val pieces = info.numPieces()
+                if (count !in 1..20_000 || pieces !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+                val priorities = handle.filePriorities()
+                if (priorities.size != count) return null
+                val bits = handle.status(TorrentHandle.QUERY_PIECES).pieces()
+                if (bits.size() != pieces) return null
+                val layout = LocalSharedPieces.Layout(storage.pieceLength().toLong(), pieces,
+                    LongArray(count) { storage.fileOffset(it) }, LongArray(count) { storage.fileSize(it) },
+                    BooleanArray(count) { storage.padFileAt(it) })
+                val notes = LocalSharedPieces.notes(layout, { priorities[it] != org.libtorrent4j.Priority.IGNORE }, bits::getBit)
+                if (handles[key] !== handle) null else notes
+            }
+        } catch (_: Exception) { null }
+    }
+
+    /**
      * F04.14 initial Local verified-piece diagnostic. One bounded native
      * QUERY_PIECES snapshot, exact reviewed registration and Place on both
      * sides. No writes, peer query, disk read or automatic polling.

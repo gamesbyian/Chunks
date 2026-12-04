@@ -619,6 +619,8 @@ internal fun LocalFileSelection(
     onFilePriority: ((LocalTransferFile, Int) -> Unit)? = null,
     onFocusEpisodes: ((LocalEpisodeFocusPlanner.Plan) -> Unit)? = null,
     finishInOrder: (@Composable (List<LocalTransferFile>) -> Unit)? = null,
+    /** F03.14 boundary-piece notes by native file index; null shows none. */
+    sharedPieces: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null,
     onFileWanted: (Int, Boolean) -> Unit
 ) {
     if (files == null) {
@@ -777,6 +779,11 @@ internal fun LocalFileSelection(
                         style = MaterialTheme.typography.bodySmall)
                     FileProgressLine(if (file.sizeBytes <= 0L) 1f else file.doneBytes.toFloat() / file.sizeBytes,
                         file.wanted, Modifier.fillMaxWidth())
+                    sharedPieces?.get(file.index)?.let { note ->
+                        io.github.gamesbyian.chunks.engine.LocalSharedPieces.describe(note, file.wanted) { i ->
+                            files.firstOrNull { it.index == i }?.path?.substringAfterLast('/') ?: "another file"
+                        }
+                    }?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("local-file-shared-${file.index}")) }
                 }
             }
             if (file.wanted && onFilePriority != null) {

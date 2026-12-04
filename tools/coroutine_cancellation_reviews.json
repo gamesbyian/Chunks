@@ -598,5 +598,13 @@
       "count": 1,
       "disposition": "SAFE-NONSUSPEND",
       "reason": "TorrentMetainfoReader.preview is a plain fun parsing bytes already in memory; the IllegalStateException catch wraps no suspension point, so no CancellationException can arise inside it."
+    },
+    {
+      "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
+      "kind": "runCatching",
+      "fingerprint": "7864aac5f8dae568a06ee4d5",
+      "count": 1,
+      "disposition": "SAFE-NONSUSPEND",
+      "reason": "LocalDetailsPort.sharedPieces is a plain fun (one synchronized native read), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
     }
 ]

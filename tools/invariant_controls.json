@@ -2168,7 +2168,7 @@
       "id": "path-map-without-kept-grant",
       "invariant": "A folder whose read grant was removed maps nothing",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
-      "old": "        if (!granted) return null\n",
+      "old": "        if (!granted) return@provider null\n",
       "new": "",
       "tests": [
         "*RemotePathMappingAndroidTest"
@@ -2182,6 +2182,26 @@
       "new": "if (current.size >= MAX_RULES) return false",
       "tests": [
         "*RemotePathMappingAndroidTest"
+      ]
+    },
+    {
+      "id": "shared-pieces-pad-counts-as-content",
+      "invariant": "Padding files hold no content, so a file-aligned torrent shares no piece between files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
+      "old": "val real = (0 until count).filter { !layout.padFiles[it] && layout.fileSizes[it] > 0 }",
+      "new": "val real = (0 until count).filter { layout.fileSizes[it] > 0 }",
+      "tests": [
+        "*LocalSharedPiecesTest"
+      ]
+    },
+    {
+      "id": "shared-pieces-waiting-ignores-own-missing",
+      "invariant": "A file is 'waiting on shared pieces' only when none of its own unshared pieces is missing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
+      "old": "                if (unsharedMissing) waiting = 0\n",
+      "new": "",
+      "tests": [
+        "*LocalSharedPiecesTest"
       ]
     }
   ]
