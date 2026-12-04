@@ -162,6 +162,8 @@ Chunks SHALL provide **limited optional seedbox management** only as a **seconda
 
 ## Findable state, filters and settings throughout ordinary use (binding UX refinement, 2026-10-30)
 
+Android v1 requires [typo-tolerant local search](SEARCH-MATCHING.md) in Options, transfer inventories and per-transfer/selected-transfer file inventories. Preserve exact identity, capability and privacy boundaries; do not expand discovery or remote inventory scope.
+
 A user must be able to tell **where a transfer went, whether it is working, what is preventing its next step, which setting controls the behaviour, and whether a requested change actually took effect** without knowing the internal BitTorrent term first. Common controls remain discoverable beside the relevant transfer, file, status, filter or Add result, with one underlying definition and honest per-environment capabilities. Transfer and file searches are distinct, with a shared path to browse files across authorized transfer jobs without requiring individual opening. An unsupported backend never pretends to move files, observe bytes or enforce a setting. Precise screen patterns and acceptance belong exclusively to [UX: Findability and truthful outcomes](UX.md#findability-and-truthful-outcomes-in-everyday-torrent-journeys-binding-ux-research-informed-2026-10-30); source research is [non-normative](research/BITTORRENT-UX-FRICTION-MULTILINGUAL-2026-10-30.md). This supplements, and does not supersede, the intelligent visible-defaults design under [PR #783](https://github.com/gamesbyian/Chunks/pull/783), existing engine/security boundaries, or G0 #568.
 
 ## Advanced intake, queue, networking, diagnostics and remote integrations

@@ -28,6 +28,8 @@ Retain eight root cards. Connections Manage and relevant main Options categories
 
 ## Goal and boundary
 
+Options search follows [SEARCH-MATCHING](SEARCH-MATCHING.md): curated setting-level aliases, adaptive typo tolerance, deterministic relevance, deduplicated scoped results and direct navigation/focus. Retain eight categories and authoritative setting owners.
+
 Options is the central, discoverable home for persistent user preferences, connection administration and configuration of existing rule systems. Transfers stays the ordinary landing screen; the footer retains Add / Transfers / Options. No parallel wizard, settings stack, or duplicate property storage. An individual transfer may override permitted defaults through Add or Details and link to the single authoritative global or environment-scoped configuration. Never require a settings visit before ordinary Add/Start/Stop when a verified default exists.
 
 Organize Options as a scrollable, searchable **index of eight destinations** (not eight always-expanded panels). Each destination can present collapsed subordinate groups and concise effective-value summaries. Search must match semantic names/synonyms, open the correct nested destination and focus the setting; returning must preserve originating context, scroll, search, keyboard focus and unfinished edits. Search is already partly implemented: extend/refactor existing search rather than rebuilding it. Require touch, TalkBack, keyboard, focus and primary Pixel 6 Pro ergonomics.
