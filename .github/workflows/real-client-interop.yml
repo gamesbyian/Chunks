@@ -15,6 +15,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
@@ -46,6 +48,8 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
@@ -125,6 +129,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
             --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
             --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
+            --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest'
           status=$?
@@ -198,6 +203,8 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
+                  # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
+                  ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
                   # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
                   # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).

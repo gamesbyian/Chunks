@@ -703,6 +703,8 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly && operations.client.reportsPeerDirections)
             RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client)
+        if (!moveOnly && operations.client.supportsPeerBans)
+            RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client)
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
