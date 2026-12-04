@@ -217,7 +217,7 @@ object UnifiedTransferCatalog {
     }
 
     fun query(snapshots: List<EnvironmentTransferSnapshot>, query: UnifiedTransferQuery,
-              checkActive: () -> Unit = {},
+              searchMatches: Set<UnifiedTransferKey>? = null,
               /** Confirmed media match title for an exact transfer, searchable like a name. */
               mediaTitle: (UnifiedTransferKey) -> String? = { null }):
         UnifiedTransferQueryResult {
@@ -229,8 +229,9 @@ object UnifiedTransferCatalog {
         val missing = selection.missingSelectedEnvironments
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
-            checkActive()
-            matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName) { mediaTitle(item.key) } &&
+            val matches = searchMatches?.contains(item.key)
+                ?: matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName) { mediaTitle(item.key) }
+            matches &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true
                     UnifiedTransferFilter.STARTED -> item.started == true
@@ -252,11 +253,7 @@ object UnifiedTransferCatalog {
                 }
             }
         } else emptyMap()
-        val order = comparator(query.sortKey, query.direction, nameKeys)
-        val comparator = Comparator<UnifiedTransferObservation> { left, right ->
-            checkActive()
-            order.compare(left, right)
-        }
+        val comparator = comparator(query.sortKey, query.direction, nameKeys)
         if (!query.groupByEnvironment) {
             return UnifiedTransferQueryResult(filtered.sortedWith(comparator), selected, emptyList(), missing)
         }
