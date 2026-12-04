@@ -266,7 +266,7 @@ jobs:
           import pathlib, sys, xml.etree.ElementTree as ET
           path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.RemotePathMappingInteropTest.xml")
           root = ET.parse(path).getroot() if path.is_file() else None
-          ran = root is not None and int(root.get("tests", 0)) == 1 and int(root.get("skipped", 0)) == 0 \
+          ran = root is not None and int(root.get("tests", 0)) == 2 and int(root.get("skipped", 0)) == 0 \
               and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
           print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
           sys.exit(0 if ran else 1)

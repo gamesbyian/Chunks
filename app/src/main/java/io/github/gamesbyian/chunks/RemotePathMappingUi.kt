@@ -47,23 +47,30 @@ import org.json.JSONObject
 internal class SafMappedTree(private val context: Context, private val tree: Uri) : MappedTree {
     private val resolver get() = context.contentResolver
 
-    override fun root(): MappedTree.Node? {
+    override fun root(): MappedTree.Node? = provider {
         val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
-        if (!granted) return null
+        if (!granted) return@provider null
         val id = DocumentsContract.getTreeDocumentId(tree)
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-        return resolver.query(uri, COLUMNS, null as android.os.Bundle?, null)?.use { c ->
+        resolver.query(uri, COLUMNS, null as android.os.Bundle?, null)?.use { c ->
             if (c.moveToFirst()) node(c.getString(0) ?: id, c) else null
         }
     }
 
-    override fun children(folder: MappedTree.Node): List<MappedTree.Node> =
+    override fun children(folder: MappedTree.Node): List<MappedTree.Node> = provider {
         resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id), COLUMNS, null as android.os.Bundle?, null)?.use { c ->
             buildList { while (c.moveToNext()) c.getString(0)?.let { add(node(it, c)) } }
         } ?: throw IOException("This folder could not be listed")
+    }
 
-    override fun open(file: MappedTree.Node): InputStream =
+    override fun open(file: MappedTree.Node): InputStream = provider {
         resolver.openInputStream(Uri.parse(file.uri)) ?: throw FileNotFoundException("not readable")
+    }
+
+    /** Another app's provider can refuse with any runtime error; each is an unreadable folder, never a crash. */
+    private inline fun <T> provider(read: () -> T): T = try { read() }
+        catch (error: IllegalArgumentException) { throw IOException("The folder's app refused the read", error) }
+        catch (error: UnsupportedOperationException) { throw IOException("The folder's app refused the read", error) }
 
     private fun node(id: String, c: android.database.Cursor): MappedTree.Node {
         val mime = c.getString(2)
@@ -154,6 +161,8 @@ internal const val REMOTE_PATHS_TAG = "chunks.details.remote_paths"
 @Composable
 internal fun RemoteFilesOnThisDevice(
     hash: String, clientLabel: String, clientId: String, current: Boolean, client: TorrentClient,
+    /** The client's own original torrent for [hash]; rTorrent's comes through its read-only ruTorrent source export. */
+    metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri -> SafMappedTree(c, Uri.parse(uri)) },
     clock: () -> Long = System::currentTimeMillis
@@ -173,7 +182,7 @@ internal fun RemoteFilesOnThisDevice(
 
     /** One exact read of this transfer and its torrent from the client; the check itself runs on IO too. */
     suspend fun readTransfer(): Pair<ClientTorrent?, ByteArray?> = withContext(Dispatchers.IO) {
-        client.torrent(hash) to client.metainfo(hash)
+        client.torrent(hash) to metainfo(hash)
     }
 
     fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"

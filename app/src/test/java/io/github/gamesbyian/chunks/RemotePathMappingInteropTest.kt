@@ -46,51 +46,70 @@ class RemotePathMappingInteropTest {
         assumeTrue("Needs the local qBittorrent daemon", url.isNotBlank() && remoteDir.isNotBlank())
         val client = QBittorrentClient(RemoteCredentials(url,
             System.getenv("CHUNKS_INTEROP_QBITTORRENT_USER").orEmpty(), System.getenv("CHUNKS_INTEROP_QBITTORRENT_PASS").orEmpty()))
-        val ops = ClientOperations(client, 60, 500)
+        journey("qbittorrent", client, File(remoteDir).absolutePath) { hash, _ -> client.metainfo(hash) }
+    }
 
+    /**
+     * rTorrent reports a multi-file job's folder as <parent>/<name>; the production adapter turns that back into
+     * the Add parent. The original torrent comes from ruTorrent's read-only source export in production; this rig
+     * has no ruTorrent, so the exact added bytes stand in for it (their infohash is still checked against the job).
+     */
+    @Test fun aRealRTorrentFolderIsFoundUnderAnotherNameByItsPieces() = runBlocking {
+        fun env(name: String) = System.getenv("CHUNKS_INTEROP_RTORRENT_$name").orEmpty()
+        assumeTrue("Needs the local rTorrent daemon", env("URL").isNotBlank() && env("PAYLOAD_DIR").isNotBlank())
+        val client = io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(
+            io.github.gamesbyian.chunks.rpc.RTorrentRemote(RemoteCredentials(env("URL"), env("USER"), env("PASS"))))
+        journey("rtorrent", client, File(env("PAYLOAD_DIR")).canonicalPath) { _, added -> added }
+    }
+
+    private suspend fun journey(label: String, client: io.github.gamesbyian.chunks.rpc.TorrentClient, remoteDir: String,
+                                exported: suspend (String, ByteArray) -> ByteArray?) {
+        val ops = ClientOperations(client, 60, 500)
         val random = SecureRandom()
         val name = "chunks-paths-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
         val files = linkedMapOf("disc 1/a.bin" to ByteArray(150_000).also(random::nextBytes),
             "b.bin" to ByteArray(70_003).also(random::nextBytes))
         val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             files.map { (f, b) -> TorrentMetainfoBuilder.Entry(f.split('/'), b.size.toLong()) { b.inputStream() } },
+            // rTorrent drops a loaded torrent with no tracker at all, so the fixture names the rig's loopback tracker.
+            trackerTiers = System.getenv("CHUNKS_INTEROP_TRACKER")?.takeIf { it.isNotBlank() }?.let { listOf(listOf(it)) } ?: emptyList(),
             pieceLength = 16 * 1024))
         val jobDir = File(remoteDir, "paths-" + fx.infoHashV1.take(8))
         files.forEach { (f, b) -> File(jobDir, "$name/$f").apply { parentFile!!.mkdirs() }.writeBytes(b) }
         try {
             val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), jobDir.absolutePath, startNow = true))
-            assertTrue("add: $added", added is ClientOperationOutcome.Verified)
+            assertTrue("$label add: $added", added is ClientOperationOutcome.Verified || added is ClientOperationOutcome.Pending)
             var seeded = client.torrent(fx.infoHashV1)
             for (i in 0 until 120) {
-                if (seeded?.completedBytes == fx.totalBytes && seeded.runState != ClientRunState.CHECKING) break
+                if (seeded?.completedBytes == fx.totalBytes && seeded.runState == ClientRunState.SEEDING) break
                 delay(500); seeded = client.torrent(fx.infoHashV1)
             }
             val torrent = requireNotNull(seeded)
-            assertEquals("qBittorrent verified its own copy", fx.totalBytes, torrent.completedBytes)
-            assertEquals("the client's own name for the folder", jobDir.absolutePath, torrent.downloadDirectory?.trimEnd('/'))
-            val exported = client.metainfo(fx.infoHashV1)
+            assertEquals("$label verified its own copy", fx.totalBytes, torrent.completedBytes)
+            assertEquals("$label's own name for the folder", jobDir.absolutePath, torrent.downloadDirectory?.trimEnd('/'))
+            val metainfo = exported(fx.infoHashV1, fx.torrent)
 
             // This device's name for the same bytes is a different path.
-            val share = File(temp.root, "share-on-device").toPath()
+            val share = File(temp.root, "share-on-device-$label").toPath()
             Files.createSymbolicLink(share, File(remoteDir).toPath())
             val tree = TestTreeProvider.install(share.toFile())
             context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val check = RemotePathMapper.check(remoteDir, SafMappedTree(context, tree), torrent, exported)
+            val check = RemotePathMapper.check(remoteDir, SafMappedTree(context, tree), torrent, metainfo)
             check as MappingCheck.Verified
             assertEquals(listOf("$name/disc 1/a.bin", "$name/b.bin"), check.files.map { it.path })
 
-            val decoy = temp.newFolder("decoy")
+            val decoy = temp.newFolder("decoy-$label")
             files.forEach { (f, b) -> File(decoy, "paths-${fx.infoHashV1.take(8)}/$name/$f").apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(b.size)) }
-            val decoyCheck = RemotePathMapper.check(remoteDir, FileMappedTree(decoy), torrent, exported) as MappingCheck.Refused
+            val decoyCheck = RemotePathMapper.check(remoteDir, FileMappedTree(decoy), torrent, metainfo) as MappingCheck.Refused
             assertEquals(MappingCheck.Reason.HASH_DIFFERS, decoyCheck.reason)
-            val outside = RemotePathMapper.check("$remoteDir-other", SafMappedTree(context, tree), torrent, exported) as MappingCheck.Refused
+            val outside = RemotePathMapper.check("$remoteDir-other", SafMappedTree(context, tree), torrent, metainfo) as MappingCheck.Refused
             assertEquals(MappingCheck.Reason.NOT_UNDER_ROOT, outside.reason)
 
             val after = requireNotNull(client.torrent(fx.infoHashV1))
             assertEquals(torrent.downloadDirectory, after.downloadDirectory)
             assertEquals(fx.totalBytes, after.completedBytes)
             files.forEach { (f, b) -> assertTrue(f, File(jobDir, "$name/$f").readBytes().contentEquals(b)) }
-            println("CHUNKS_REMOTE_PATH_MAPPING: client=qbittorrent pieces_matched=${check.pieces} files=${check.files.size} " +
+            println("CHUNKS_REMOTE_PATH_MAPPING: client=$label pieces_matched=${check.pieces} files=${check.files.size} " +
                 "decoy=${decoyCheck.reason} outside_root=${outside.reason} client_unchanged=true")
         } finally {
             runCatching { ops.remove(fx.infoHashV1, deleteData = false) }
