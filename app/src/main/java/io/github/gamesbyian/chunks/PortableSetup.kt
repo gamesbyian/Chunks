@@ -1,0 +1,190 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import java.net.URI
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Portable nonsecret setup (REMOTE-INTEGRATIONS-AND-PREFERENCES F10.13): which remote clients a
+ * person uses, as client kind, local label and HTTPS address, never a username, password, token,
+ * query string or Deluge daemon ID. Import only prefills the ordinary connection form; it never
+ * saves a profile, signs in, connects or changes a client. Versioned and strictly validated.
+ */
+internal object PortableSetup {
+    const val FORMAT = "chunks-setup"
+    const val VERSION = 1
+    const val MAX_PROFILES = 24
+    const val MAX_TEXT = 32_000
+
+    data class Entry(val client: RemoteBackendKind, val label: String, val address: String)
+
+    sealed interface Parsed {
+        data class Ok(val entries: List<Entry>, val skipped: Int) : Parsed
+        data class Refused(val reason: String) : Parsed
+    }
+
+    /** HTTPS origin and path only: user info, query and fragment never leave the device. */
+    fun address(endpoint: String): String? = try {
+        val uri = URI(endpoint.trim())
+        val host = uri.host
+        if (!uri.scheme.equals("https", ignoreCase = true) || host.isNullOrEmpty()) null
+        else {
+            val port = if (uri.port == -1) "" else ":" + uri.port
+            val path = uri.rawPath.orEmpty()
+            ("https://" + host.lowercase(Locale.ROOT) + port + path).takeIf { it.length <= 512 }
+        }
+    } catch (_: Exception) { null }
+
+    fun clientKey(kind: RemoteBackendKind) = kind.name.lowercase(Locale.ROOT)
+
+    fun export(entries: List<Entry>): String {
+        val profiles = JSONArray()
+        entries.distinctBy { it.client to it.address }.take(MAX_PROFILES).forEach {
+            profiles.put(JSONObject().put("client", clientKey(it.client)).put("label", it.label).put("address", it.address))
+        }
+        return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles).toString(2)
+    }
+
+    fun parse(text: String): Parsed {
+        if (text.length > MAX_TEXT) return Parsed.Refused("This setup is too large")
+        val document = try { JSONObject(text.trim()) } catch (_: Exception) {
+            return Parsed.Refused("This is not a Chunks setup")
+        }
+        if (document.optString("format") != FORMAT) return Parsed.Refused("This is not a Chunks setup")
+        if (document.optInt("version", -1) != VERSION)
+            return Parsed.Refused("This setup was made by a different Chunks version")
+        val profiles = document.optJSONArray("profiles") ?: return Parsed.Refused("This setup lists no clients")
+        if (profiles.length() > MAX_PROFILES) return Parsed.Refused("This setup lists too many clients")
+        val entries = ArrayList<Entry>()
+        var skipped = 0
+        for (i in 0 until profiles.length()) {
+            val row = profiles.optJSONObject(i)
+            val client = RemoteBackendKind.values().firstOrNull { clientKey(it) == row?.optString("client") }
+            val label = row?.optString("label").orEmpty().trim()
+            val raw = row?.optString("address").orEmpty()
+            // The address must already be in exported form: nothing hidden in user info or a query.
+            val address = address(raw)?.takeIf { it == raw }
+            if (row == null || client == null || address == null ||
+                !RememberedRemoteProfileRoster.validFriendlyName(label)) { skipped++; continue }
+            val entry = Entry(client, label, address)
+            if (entries.none { it.client == entry.client && it.address == entry.address }) entries += entry else skipped++
+        }
+        return Parsed.Ok(entries, skipped)
+    }
+
+    fun clientName(kind: RemoteBackendKind) = when (kind) {
+        RemoteBackendKind.RTORRENT -> "rTorrent"
+        RemoteBackendKind.TRANSMISSION -> "Transmission"
+        RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+        RemoteBackendKind.DELUGE -> "Deluge"
+    }
+}
+
+@Composable
+internal fun PortableSetupPanel(
+    saved: List<PortableSetup.Entry>,
+    additionalProtocols: Boolean,
+    onUse: (PortableSetup.Entry) -> Unit
+) {
+    val context = LocalContext.current
+    var exporting by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(false) }
+    var pasted by rememberSaveable { mutableStateOf("") }
+    var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.semantics { heading() })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { exporting = !exporting; importing = false; notice = null },
+                enabled = saved.isNotEmpty(),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
+            OutlinedButton(onClick = { importing = !importing; exporting = false; notice = null },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+        }
+        if (exporting) {
+            val text = remember(saved) { PortableSetup.export(saved) }
+            Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
+                "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
+                style = MaterialTheme.typography.bodySmall)
+            saved.forEach { Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
+                style = MaterialTheme.typography.bodySmall) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    try {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
+                    } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
+                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
+                OutlinedButton(onClick = {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    notice = try {
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Chunks setup", text))
+                        if (clipboard != null) "Setup copied." else "The setup could not be copied."
+                    } catch (_: RuntimeException) { "The setup could not be copied." }
+                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
+            }
+        }
+        if (importing) {
+            OutlinedTextField(value = pasted, onValueChange = { pasted = it.take(PortableSetup.MAX_TEXT + 1); parsed = null },
+                label = { Text("Paste a Chunks setup") }, minLines = 3,
+                modifier = Modifier.fillMaxWidth().testTag("$TAG.text"))
+            OutlinedButton(onClick = { parsed = PortableSetup.parse(pasted) }, enabled = pasted.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Review setup") }
+            when (val result = parsed) {
+                null -> Unit
+                is PortableSetup.Parsed.Refused -> Text(result.reason + ". Nothing was changed.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                is PortableSetup.Parsed.Ok -> {
+                    Text("Choose a client to set up. Chunks fills in its type, name and address; you sign in " +
+                        "yourself. Nothing is saved or connected until you do." +
+                        if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    result.entries.forEach { entry ->
+                        val already = saved.any { it.client == entry.client && it.address == entry.address }
+                        val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
+                        Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}" +
+                            when { already -> " (already saved here)"; !available -> " (not available in this version)"; else -> "" },
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { onUse(entry) }, enabled = available && !already,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
+                            Text("Set up ${entry.label}…")
+                        }
+                    }
+                }
+            }
+        }
+        notice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
+}
+
+private const val TAG = "chunks.connections.portable_setup"

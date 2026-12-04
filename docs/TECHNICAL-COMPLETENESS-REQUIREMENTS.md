@@ -95,7 +95,7 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 
 | Requirement | Initial disposition | Queue cohort | Next evidence / missing boundary |
 | --- | --- | --- | --- |
-| F10.13 — portable remote profiles | P | P7 | Portable nonsecret profiles and independently approved encrypted recovery. |
+| F10.13 — portable remote profiles | P | P7 | Portable nonsecret profiles and independently approved encrypted recovery. 2026-12-04: nonsecret **Export setup / Import setup** in Connections → More offline tools (`PortableSetup` v1: client type, label and HTTPS origin+path only; no username, password, token, query, fragment or daemon ID; strict versioned parse; import only prefills the ordinary form, never saves, signs in or connects). Encrypted recovery backup, duplicate reconciliation beyond exact client+address, and settings templates remain open. |
 | F10.14 — pairing and certificate trust | V | P7 | Secure pairing/cert trust per endpoint, no TLS bypass. |
 | F10.16 — access through tunnels/VPN | V | P4 | Existing VPN/tunnel access and precise auth/DNS/TLS failure diagnostics. |
 | F10.17 — remote role and privileged operations | P | P6 | Exact tenant roles and separately authorized service controls. |
