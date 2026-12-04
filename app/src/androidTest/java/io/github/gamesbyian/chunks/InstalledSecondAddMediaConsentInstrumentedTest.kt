@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -113,7 +114,7 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
     private fun controlledHttps(block: () -> Unit) {
         val originalSelector = ProxySelector.getDefault()
         val originalFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
-        val originalSourceTransport = DebugTorrentLinkTransportOverride.transport
+        val originalSourceFixture = DebugTorrentLinkTransportOverride.fixture
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(
             Base64.decode(requireNotNull(args.getString("chunks_media_cert")), Base64.DEFAULT).inputStream())
         val trust = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
@@ -161,11 +162,17 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
         }
         HttpsURLConnection.setDefaultSSLSocketFactory(tls.socketFactory)
         ProxySelector.setDefault(selector)
-        DebugTorrentLinkTransportOverride.transport = controlledSource
+        // The production fetcher validates the resolver's candidate addresses before
+        // transport. This fixture never dials that address, so public DNS is outside the
+        // controlled HTTPS journey. The path still goes through normal address validation.
+        val fixtureAddress = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(controlledSource) { host ->
+            if (host == "example.com") listOf(fixtureAddress) else emptyList()
+        }
         try {
             block()
         } finally {
-            DebugTorrentLinkTransportOverride.transport = originalSourceTransport
+            DebugTorrentLinkTransportOverride.fixture = originalSourceFixture
             ProxySelector.setDefault(originalSelector)
             HttpsURLConnection.setDefaultSSLSocketFactory(originalFactory)
         }
