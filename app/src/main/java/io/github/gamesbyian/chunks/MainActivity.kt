@@ -291,7 +291,7 @@ internal class UniversalAddNavigationSearch {
 }
 
 internal enum class Section(val label: String) {
-    TRANSFERS("Transfers"), COMBINED("All clients"), PLACES("Places"), ORGANIZE("Organize"), SERVER("Connections"), ARCHIVES("ZIP review"), CREATE("Create"), SEEDING("Seeding rules"), MEDIA("Artwork & info"), LOCAL("Transfers on this device"), OPTIONS("Options"), ADD_CHOOSE("Add"), ROUTING("Smart Routing"), NAMES("Names"), SNAPSHOT("Inventory backup"), SNAPSHOT_INSPECT("Inspect backup")
+    TRANSFERS("Transfers"), COMBINED("All clients"), PLACES("Places"), ORGANIZE("Organize"), SERVER("Connections"), ARCHIVES("ZIP review"), CREATE("Create"), SEEDING("Seeding rules"), MEDIA("Artwork & info"), LOCAL("Transfers on this device"), OPTIONS("Options"), ADD_CHOOSE("Add"), ROUTING("Smart Routing"), NAMES("Names"), SNAPSHOT("Inventory backup"), SNAPSHOT_INSPECT("Inspect backup"), DISCOVER("Discover")
 }
 
 /** "12 shown", or "3 of 12 shown" when a search or filter narrows the list (as on the local device). */
@@ -315,6 +315,7 @@ internal fun optionsDestinationMatches(section: Section, rawQuery: String): Bool
         Section.ARCHIVES -> "zip archives compressed inspect"
         Section.CREATE -> "create torrent publish share new"
         Section.MEDIA -> "artwork art poster cover image media metadata identify match provider tmdb lookup"
+        Section.DISCOVER -> "discover discovery rss atom feed feeds subscription subscriptions search indexer"
         else -> ""
     }
     val haystack = (section.label + " " + aliases).lowercase(java.util.Locale.ROOT)
@@ -1461,6 +1462,8 @@ internal fun ChunksApp(
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onSmartRouting = { openTool(Section.ROUTING,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
+                onDiscover = { openTool(Section.DISCOVER,
+                    if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onCreateTorrent = { openTool(Section.CREATE,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onZipReview = { openTool(Section.ARCHIVES,
@@ -1960,6 +1963,10 @@ internal fun ChunksApp(
             MediaSettingsScreen(onBack = { leaveTool() })
         } else if (section == Section.ROUTING) {
             SmartRoutingSettingsScreen(smartRoutingTargets, onBack = { leaveTool() })
+        } else if (section == Section.DISCOVER) {
+            // A chosen result enters the one Add intake exactly like an Android share.
+            io.github.gamesbyian.chunks.discovery.DiscoverScreen(onBack = { leaveTool() },
+                onReviewAdd = retainedAddOwner::offerAdd)
         } else if (section == Section.CREATE) {
             val shownCreateRequest = createRequest
             io.github.gamesbyian.chunks.create.CreateTorrentScreen(
@@ -2680,7 +2687,7 @@ internal fun ChunksApp(
                             onClick = {
                                 optionsSearch = ""
                                 if (tab == Section.LOCAL) localFromCombined = false
-                                if (tab == Section.MEDIA) openTool(Section.MEDIA, Section.TRANSFERS) else
+                                if (tab == Section.MEDIA || tab == Section.DISCOVER) openTool(tab, Section.TRANSFERS) else
                                 section = tab
                             },
                             label = { Text(tab.label) },

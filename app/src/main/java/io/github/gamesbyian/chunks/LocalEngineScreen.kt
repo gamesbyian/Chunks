@@ -216,6 +216,8 @@ internal fun LocalEngineScreen(
     onSeedingRules: (() -> Unit)? = null,
     /** Options > Downloads: Smart Routing rules (suggest an Add target). */
     onSmartRouting: (() -> Unit)? = null,
+    /** Options > Downloads: Discover (Enable Discovery switch and RSS/Atom feeds). */
+    onDiscover: (() -> Unit)? = null,
     /** Options → Artwork & media info (app-wide presentation preferences). */
     onMediaSettings: (() -> Unit)? = null,
     /** App-wide local tools, reachable from Local options without leaving via the server entry. */
@@ -2825,6 +2827,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.MEDIA -> onMediaSettings != null
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent != null
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
+                    LocalOptionsShortcut.DISCOVER -> onDiscover != null
                     LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
                     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
@@ -2842,11 +2845,12 @@ internal fun LocalEngineScreen(
                 val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS,
                     LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
                     LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
+                    LocalOptionsShortcut.DISCOVER,
                     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SERVER_PLACES,
                     LocalOptionsShortcut.SERVER_ORGANIZE, LocalOptionsShortcut.SERVER_NAMES,
                     LocalOptionsShortcut.SERVER_BACKUP)
                 if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
-                        LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW))
+                        LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.DISCOVER))
                     optionsNavigation.openCategory(shortcut.category)
                 when (shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
@@ -2859,6 +2863,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
+                    LocalOptionsShortcut.DISCOVER -> onDiscover?.invoke()
                     LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
@@ -3346,6 +3351,10 @@ internal fun LocalEngineScreen(
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
+        // Intake from feeds: after the existing panels, so their scroll targets keep their place.
+        if (onDiscover != null) OutlinedButton(onClick = onDiscover,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag("chunks.options.discover")) { Text("Discover: feeds and Enable Discovery…") }
         var defaultHandling by remember { mutableStateOf<OriginalTorrentHandling?>(null) }
         LaunchedEffect(optionsCategory) {
             if (optionsCategory == OptionsCategory.DOWNLOADS) defaultHandling =

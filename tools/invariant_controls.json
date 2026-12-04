@@ -1521,6 +1521,46 @@
       "tests": [
         "*LocalDetailsRunsCancellationTest"
       ]
+    },
+    {
+      "id": "discovery-off-still-fetches",
+      "invariant": "With Discovery off, a feed refresh sends no request",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "    fun refresh(feedUrl: String): FeedFetch {\n",
+      "new": "    fun refresh(feedUrl: String): FeedFetch {\n        val gate = DiscoveryGate(object : DiscoveryGate.Store { override fun read() = DiscoveryGate.Settings(enabled = true); override fun write(settings: DiscoveryGate.Settings) = true })\n",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-late-reply-shown",
+      "invariant": "A feed reply that arrives after Discovery is turned off is discarded",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "                            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-redirect-downgrade",
+      "invariant": "A feed redirect to http:// is never followed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
+      "old": "            if (!uri.scheme.equals(\"https\", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)\n            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(\n                    if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))",
+      "new": "            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString().replaceFirst(\"http://\", \"https://\"))) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
+    },
+    {
+      "id": "discovery-feed-doctype-expanded",
+      "invariant": "A feed with a document type declaration is refused before parsing (no entity expansion)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeed.kt",
+      "old": "        if (\"<!DOCTYPE\" in head || \"<!ENTITY\" in head) return FeedParse.Refused(DOCTYPE)\n",
+      "new": "",
+      "tests": [
+        "*DiscoveryFeedTest"
+      ]
     }
   ]
 }

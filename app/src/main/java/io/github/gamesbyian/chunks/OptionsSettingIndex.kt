@@ -83,6 +83,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "create make new torrent metainfo share publish"),
     AUTOMATIC_ARCHIVES("Automatic archive extraction", "On this device · in Downloads & storage",
         "auto archives extract extraction unpack rar early completed before finishes torrent"),
+    DISCOVER("Discover", "Enable Discovery and read RSS or Atom feeds; results open in Add · in Downloads & storage",
+        "discover discovery rss atom feed feeds subscribe subscription subscriptions search indexer find new releases"),
     ZIP_REVIEW("Review ZIP archives", "Inspect and extract downloaded ZIP files · opens ZIP review",
         "zip archive archives extract unzip unpack compressed"),
     EXPORTS("Snapshots and exports", "Inventory snapshot, health export and magnet links · in Advanced tools",
