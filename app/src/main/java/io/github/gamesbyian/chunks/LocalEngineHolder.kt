@@ -37,7 +37,12 @@ internal object LocalEngineHolder {
             setLimits = { running, desired -> running.setRateLimits(desired) },
             close = { it.close() }
         )
-        // F04.11: the person's exact-address blocks are in place before any transfer can run.
+        // F13.09, F04.12 and F04.11: the person's allow overrides, chosen blocklist and exact-address blocks are in
+        // place before any transfer can run.
+        try { LocalPeerOverrides.apply(verified, LocalPeerAllowStore(context)) }
+        catch (_: Exception) {}
+        try { LocalPeerBlocklists.apply(verified, LocalBlocklistStore(context)) }
+        catch (_: Exception) {}
         try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }
         catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.

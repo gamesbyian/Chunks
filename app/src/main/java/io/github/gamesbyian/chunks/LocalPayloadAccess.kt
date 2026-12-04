@@ -162,6 +162,8 @@ internal object LocalPayloadAccess {
             val uri = Uri.Builder().scheme("content").authority(authority(context)).appendPath(id).build()
             revoke(context, uri)
         }
+        // One "revoke temporary access" also ends every download preview grant.
+        LocalPreviewAccess.revokeAll(context)
     }
 
     @Synchronized

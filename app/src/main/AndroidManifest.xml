@@ -128,6 +128,12 @@
             android:authorities="${applicationId}.local-payload"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- Temporary read-only preview of one wanted file while it downloads (verified pieces only). -->
+        <provider
+            android:name=".LocalPreviewProvider"
+            android:authorities="${applicationId}.local-preview"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".LocalEngineService"
             android:exported="false"

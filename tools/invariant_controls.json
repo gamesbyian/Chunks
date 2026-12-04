@@ -1802,6 +1802,106 @@
       "tests": [
         "*LocalDataBudgetOptionsTest"
       ]
+    },
+    {
+      "id": "preview-serves-unverified-piece",
+      "invariant": "A preview read never serves bytes of a piece whose SHA-1 does not match the metainfo",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (sha1Hex(bytes) != expected) return null\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
+    },
+    {
+      "id": "preview-reaches-skipped-file",
+      "invariant": "A preview is refused for a skipped file, so it never fetches content the person deselected",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "?.takeIf { it.wanted && it.priority > 0 }",
+      "new": "",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "preview-release-keeps-piece-priority",
+      "invariant": "Closing a preview puts back every piece priority its deadlines changed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    if (handle.piecePriority(piece) != before) handle.piecePriority(piece, before)\n",
+      "new": "\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "blocklist-accepts-broad-range",
+      "invariant": "A blocklist with a range wider than a /8 of IPv4 is refused whole, never applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerBlocklist.kt",
+      "old": "                        if (entry.end - entry.start + 1 > MAX_V4_SPAN)\n                            return \"This list blocks more than 16 million addresses in one range, which looks like a mistake.\"\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerBlocklistParseTest"
+      ]
+    },
+    {
+      "id": "blocklist-applies-damaged-copy",
+      "invariant": "A saved blocklist copy that no longer matches its stored checksum is never read back or applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerBlocklists.kt",
+      "old": "            if (sha256(bytes) != meta.getString(\"stored_sha256\")) return null\n",
+      "new": "",
+      "tests": [
+        "*LocalPeerBlocklistOptionsTest"
+      ]
+    },
+    {
+      "id": "blocklist-change-drops-exact-blocks",
+      "invariant": "Changing or removing the blocklist keeps the person's exact-address blocks applied",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list)",
+      "new": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(emptySet(), list)",
+      "tests": [
+        "*LocalPeerBlocklistEngineTest"
+      ]
+    },
+    {
+      "id": "peer-override-lifts-exact-block",
+      "invariant": "An allow override lifts only the chosen blocklist for one address; an exact block always wins over it in the engine's filter",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        allowed.values.forEach { filter.add_rule(it, it, 0) }\n        parsed.values.forEach { filter.add_rule(it, it, 1) }\n",
+      "new": "        parsed.values.forEach { filter.add_rule(it, it, 1) }\n        allowed.values.forEach { filter.add_rule(it, it, 0) }\n",
+      "tests": [
+        "*LocalPeerBlocklistEngineTest"
+      ]
+    },
+    {
+      "id": "peer-override-accepted-for-exact-block",
+      "invariant": "An allow override is refused for an address the person blocked exactly",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerOverrides.kt",
+      "old": "        if (exact in blocks.active(now)) return LocalPeerBlocks.Result.Refused(\n",
+      "new": "        if (false) return LocalPeerBlocks.Result.Refused(\n",
+      "tests": [
+        "*LocalPeerOverridesTest"
+      ]
+    },
+    {
+      "id": "preview-seek-keeps-stale-demand",
+      "invariant": "A seek moves a preview's demand: pieces hurried for an earlier read are released (deadline reset, priority back) so an old read-ahead never outranks the current read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            demand.priorities.keys.filter { it !in current }.forEach { piece ->\n",
+      "new": "            emptyList<Int>().forEach { piece ->\n",
+      "tests": [
+        "*LocalPreviewEngineTest"
+      ]
+    },
+    {
+      "id": "preview-shared-skipped-waits",
+      "invariant": "A preview read touching a piece shared with a skipped file is refused at once with its reason, never waited out or hurried",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
+      "old": "        if (range.any(source::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)\n",
+      "new": "",
+      "tests": [
+        "*LocalPreviewReaderTest"
+      ]
     }
   ]
 }
