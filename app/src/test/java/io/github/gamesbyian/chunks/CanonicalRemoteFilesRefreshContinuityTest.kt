@@ -102,7 +102,8 @@ class CanonicalRemoteFilesRefreshContinuityTest {
         rule.onNodeWithText("Files & priorities…").performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithText("90 client-reported files").fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(hasSetTextAction() and hasText("Search this transfer's files"))
-            .performTextInput("Episode 77")
+            .performTextInput("Episdoe 77")
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Showing 1 of 90 file paths · filtered").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Change priority for file 78: Season 1/Episode 77.mkv")
             .performScrollTo().performClick()
         rule.onNodeWithText("Edit one file priority").assertExists()
@@ -117,8 +118,8 @@ class CanonicalRemoteFilesRefreshContinuityTest {
         rule.waitUntil(15_000) { methods.count { it == "f.multicall" } == 2 && rule.onAllNodesWithText(
             "Reading this transfer's files", substring = true).fetchSemanticsNodes().isEmpty() }
         // Search and the selected file survived the refresh and its fresh exact-job re-read.
-        rule.onNode(hasSetTextAction() and hasText("Episode 77")).assertExists()
-        rule.onNodeWithText("Showing 1 of 91 file paths · filtered").assertExists()
+        rule.onNode(hasSetTextAction() and hasText("Episdoe 77")).assertExists()
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Showing 1 of 91 file paths · filtered").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Edit one file priority").assertExists()
         rule.onNodeWithText("Review priority change").performScrollTo().assertIsNotEnabled()
 

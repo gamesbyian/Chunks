@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks
 
-import java.util.Locale
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 
 /**
  * Words people search for in Options, mapped to the existing screen that
@@ -26,20 +26,41 @@ internal enum class OptionsShortcut(val title: String, val where: String, privat
     PRIVACY("Privacy & authentication", "Lock and hide transfer names · shown at the end of this Options panel",
         "privacy private lock unlock pin password biometric fingerprint hide screenshot recents authentication secure");
 
-    fun matches(rawQuery: String): Boolean = optionsWordsMatch(title, words, rawQuery)
-
     companion object {
-        /** Empty for an empty search: shortcuts only answer a typed question. */
-        fun search(rawQuery: String): List<OptionsShortcut> = entries.filter { it.matches(rawQuery) }
+        fun search(rawQuery: String): List<OptionsShortcut> =
+            rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
     }
 }
 
-/** Every typed word must start one of the entry's words ("spe" finds speed); empty finds nothing. */
 internal fun optionsWordsMatch(title: String, words: String, rawQuery: String): Boolean {
-    val needles = rawQuery.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (needles.isEmpty()) return false
-    val haystack = (title + " " + words).lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}&]+"))
-    return needles.all { needle -> haystack.any { it.startsWith(needle) } }
+    val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
+    return !query.isBlank && query.cost(title, words) != null
+}
+
+/** Keep existing index order for equal relevance and return each scoped route once. */
+private fun <T> rankedOptions(
+    entries: List<T>,
+    rawQuery: String,
+    title: (T) -> String,
+    aliases: (T) -> String,
+    description: (T) -> String
+): List<T> {
+    val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
+    if (query.isBlank) return emptyList()
+    return entries.mapNotNull { entry ->
+        val label = title(entry)
+        val words = aliases(entry)
+        val byTitle = query.cost(label)
+        val rank = when {
+            byTitle == 0 -> 0
+            byTitle == 1 -> 1
+            query.matchesAlias(words) -> 2
+            byTitle == 2 -> 3
+            else -> query.cost(label, words)?.let { 4 + it }
+                ?: query.cost(label, words, description(entry))?.let { 1_024 + it }
+        }
+        rank?.let { entry to it }
+    }.sortedBy { it.second }.map { it.first }
 }
 
 /**
@@ -104,9 +125,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     COLLECTION_NAMES("Collection names", "Rename or remove collection names · in Options",
         "collection collections group groups name names rename label");
 
-    fun matches(rawQuery: String): Boolean = optionsWordsMatch(title, words, rawQuery)
-
     companion object {
-        fun search(rawQuery: String): List<LocalOptionsShortcut> = entries.filter { it.matches(rawQuery) }
+        fun search(rawQuery: String): List<LocalOptionsShortcut> =
+            rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
     }
 }
