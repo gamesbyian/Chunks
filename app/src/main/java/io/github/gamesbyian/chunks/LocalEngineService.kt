@@ -270,6 +270,15 @@ class LocalEngineService : Service() {
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
             } catch (_: Exception) {}
+            // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
+            try {
+                LocalEngineHolder.current()?.let { engine ->
+                    val result = LocalDataBudget.tick(LocalDataBudgetStore(this), object : LocalDataBudget.Port {
+                        override fun pause(infoHash: String) = engine.pause(infoHash, readbackTimeoutMs = 2_000L).outcome
+                    }, observed, System.currentTimeMillis(), LocalDataBudget.metered(this))
+                    if (result.newlyHeld > 0) postDataLimitNotice(result)
+                }
+            } catch (_: Exception) {}
         }
         val poll = LocalServicePoll.classify(observed)
         handler.post {
@@ -350,6 +359,27 @@ class LocalEngineService : Service() {
                 Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle(LocalSpaceGuardText.TITLE)
+                    .setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text))
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build())
+        } catch (_: RuntimeException) {
+            // The hold itself is already recorded and shown in Options.
+        }
+    }
+
+    private fun postDataLimitNotice(result: LocalDataBudget.TickResult) {
+        val text = LocalDataBudgetText.notice(result.newlyHeld, result.usage?.usedBytes, result.limitBytes)
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        try {
+            getSystemService(NotificationManager::class.java).notify(LocalDataBudgetText.NOTIFICATION_ID,
+                Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setContentTitle(LocalDataBudgetText.TITLE)
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setVisibility(Notification.VISIBILITY_PRIVATE)

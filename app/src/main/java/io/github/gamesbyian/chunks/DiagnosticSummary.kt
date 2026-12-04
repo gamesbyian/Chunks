@@ -50,6 +50,7 @@ internal object DiagnosticSummary {
         val dhtOn: Boolean?,
         val discoveryOn: Boolean,
         val lowStorageHoldOn: Boolean,
+        val dataLimitOn: Boolean = false,
         /** Coarse free space of the download folder, never the folder itself. */
         val freeBytes: Long?
     )
@@ -84,6 +85,7 @@ internal object DiagnosticSummary {
         appendLine("DHT: " + when (f.dhtOn) { true -> "on"; false -> "off"; null -> "unknown" })
         appendLine("Discovery: " + if (f.discoveryOn) "on" else "off")
         appendLine("Low-storage hold: " + if (f.lowStorageHoldOn) "on" else "off")
+        appendLine("Data limit: " + if (f.dataLimitOn) "on" else "off")
         appendLine("Free space in the download folder: ${freeBucket(f.freeBytes)}")
         append("Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords.")
     }
@@ -105,6 +107,7 @@ internal object DiagnosticSummary {
             dhtOn = try { engine?.isDhtEnabled() } catch (_: Exception) { null },
             discoveryOn = try { io.github.gamesbyian.chunks.discovery.DiscoveryRuntime.gate(context).enabled } catch (_: Exception) { false },
             lowStorageHoldOn = try { LocalSpaceGuardStore(context).read().settings.enabled } catch (_: Exception) { false },
+            dataLimitOn = try { LocalDataBudgetStore(context).read().settings.enabled } catch (_: Exception) { false },
             freeBytes = free
         )
     }

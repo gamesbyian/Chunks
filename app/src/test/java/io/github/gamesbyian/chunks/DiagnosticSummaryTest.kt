@@ -47,6 +47,7 @@ This device: 2 transfers (downloading 1, seeding 1); stopped 1; with errors 1
 DHT: on
 Discovery: off
 Low-storage hold: on
+Data limit: off
 Free space in the download folder: 1 to 10 GiB
 Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords.""", text)
         listOf(secretName, secretHash, "Secret Folder", "file.mkv", "emulated").forEach {
