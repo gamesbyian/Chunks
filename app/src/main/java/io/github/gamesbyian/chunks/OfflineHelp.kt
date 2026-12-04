@@ -89,6 +89,7 @@ internal object OfflineHelp {
             "Details on this device: an optional Retry after errors, which starts a transfer again after an " +
                 "engine or disk error, up to three times.",
             "A Connections preset for this device in Seeding & limits, with a way back to the previous one.",
+            "An optional SOCKS5 peer proxy for this device in Privacy & network. Nothing goes direct while it is set.",
             "About: help on this device and a reviewed diagnostic summary.")),
         Release("2026-12-03", listOf(
             "Discover: an Enable Discovery switch and RSS/Atom feeds that open the usual Add review.",
