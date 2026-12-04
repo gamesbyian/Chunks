@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.Job
 import java.util.Locale
 
 /** What one feed's last manual refresh produced, held in process memory only. */
@@ -247,7 +248,17 @@ object DiscoveryResults {
     val searchStates = mutableStateMapOf<String, FeedRefreshState>()
     val searchQuery = androidx.compose.runtime.mutableStateOf<String?>(null)
 
-    fun clear() { states.clear(); clearSearch() }
+    // Results outlive a composition, so its in-flight ownership must be shared as well.
+    internal val changingEnabled = androidx.compose.runtime.mutableStateOf(false)
+    internal val foregroundJobs = mutableStateMapOf<String, Job>()
+
+    fun clear() {
+        val activeJobs = foregroundJobs.values.toList()
+        foregroundJobs.clear()
+        activeJobs.forEach { it.cancel() }
+        states.clear()
+        clearSearch()
+    }
     fun clearSearch() { searchStates.clear(); searchQuery.value = null }
 
     /**

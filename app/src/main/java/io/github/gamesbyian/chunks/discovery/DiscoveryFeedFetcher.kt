@@ -43,6 +43,13 @@ class DiscoveryFeedFetcher internal constructor(
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
+        return refresh(feedUrl, ticket)
+    }
+
+    internal fun refresh(
+        feedUrl: String, ticket: DiscoveryGate.Ticket, active: () -> Boolean = { true }
+    ): FeedFetch {
+        if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
             is TorrentLinkCheck.Fetchable -> check.uri
             is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))
@@ -54,7 +61,7 @@ class DiscoveryFeedFetcher internal constructor(
         val keyed = start.rawQuery != null
         val origin = origin(start)
         repeat(maxRedirects + 1) {
-            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped
+            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
             if (!uri.scheme.equals("https", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)
             val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
@@ -68,7 +75,7 @@ class DiscoveryFeedFetcher internal constructor(
             } catch (_: SecurityException) { return FeedFetch.Refused(OFFLINE) }
             if (addresses.isEmpty()) return FeedFetch.Refused(NO_HOST)
             if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return FeedFetch.Refused(LOCAL_NETWORK)
-            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped
+            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
             try {
                 transport.get(uri, addresses, timeoutMs).use { response ->
                     when (response.status) {
@@ -85,7 +92,7 @@ class DiscoveryFeedFetcher internal constructor(
                         429, in 500..599 -> return FeedFetch.Refused(BUSY)
                         200 -> {
                             val bytes = read(response) ?: return FeedFetch.Refused(FeedParser.TOO_LARGE)
-                            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped
+                            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
                             return when (val parsed = FeedParser.parse(bytes)) {
                                 is FeedParse.Parsed -> FeedFetch.Fetched(parsed, clock())
                                 is FeedParse.Refused -> FeedFetch.Refused(parsed.message)
