@@ -582,5 +582,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "TorrentMetainfoReader.preview(candidate) is a plain fun; withContext(Dispatchers.Default) is outside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoverScreen.kt",
+  "kind": "runCatching",
+  "fingerprint": "f15a9c1fc5492e04b8727bc2",
+  "count": 3,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "syncWatch is a plain fun (DiscoveryWatch.sync: SharedPreferences read and JobScheduler schedule/cancel), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
  }
 ]
