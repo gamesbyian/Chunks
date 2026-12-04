@@ -1,0 +1,260 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalConnectedPeer
+import io.github.gamesbyian.chunks.engine.LocalPeerAddress
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/**
+ * Exact-address peer blocks for This device (F04.11). Each entry is one literal IP address
+ * the person chose from a connected peer, with an expiry or none. It applies to every
+ * transfer on this device. Nothing is blocked automatically, by range, by list or by name.
+ */
+internal interface LocalPeerBlockJournal {
+    /** Address → expiry in epoch millis, or [LocalPeerBlockStore.FOREVER]. */
+    fun read(): Map<String, Long>
+    fun active(now: Long): Map<String, Long> = read().filterValues { it == LocalPeerBlockStore.FOREVER || it > now }
+    /** Durable before returning true. */
+    fun write(blocks: Map<String, Long>): Boolean
+}
+
+internal class LocalPeerBlockStore(context: Context) : LocalPeerBlockJournal {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    override fun read(): Map<String, Long> = try {
+        val json = JSONObject(prefs.getString(K_BLOCKS, "{}") ?: "{}")
+        json.keys().asSequence().mapNotNull { k ->
+            LocalPeerAddress.canonical(k)?.let { it to json.getLong(k) }
+        }.toMap()
+    } catch (_: Exception) { emptyMap() }
+
+    override fun write(blocks: Map<String, Long>): Boolean {
+        val json = JSONObject(); blocks.forEach { (k, v) -> json.put(k, v) }
+        return prefs.edit().putString(K_BLOCKS, json.toString()).commit()
+    }
+
+    companion object {
+        const val PREFS = "chunks_local_peer_blocks_v1"
+        const val FOREVER = 0L
+        const val MAX = 500
+        private const val K_BLOCKS = "blocks"
+    }
+}
+
+internal object LocalPeerBlocks {
+    sealed interface Result {
+        /** Saved and read back from libtorrent's filter. */
+        object Applied : Result
+        /** Saved, but the running engine did not confirm it; it is applied at the next engine start. */
+        object SavedNotConfirmed : Result
+        data class Refused(val reason: String) : Result
+    }
+
+    const val DAY = 24 * 60 * 60_000L
+
+    /** The running engine's filter, from the saved, unexpired list. */
+    fun apply(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Boolean =
+        engine.setBlockedPeerAddresses(store.active(now).keys)
+
+    /** Reapply only when an entry expired or the engine's filter differs from the saved list. */
+    fun refresh(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long) {
+        val all = store.read()
+        val active = all.filterValues { it == LocalPeerBlockStore.FOREVER || it > now }
+        if (active.size != all.size) store.write(active)
+        if (engine.blockedPeerAddresses() != active.keys) engine.setBlockedPeerAddresses(active.keys)
+    }
+
+    /** Saved first (a block errs on the side of blocking), then applied with readback. */
+    fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result {
+        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact address can be blocked.")
+        val next = store.active(now) + (exact to expiresAt)
+        if (next.size > LocalPeerBlockStore.MAX) return Result.Refused("The block list is full.")
+        if (!store.write(next)) return Result.Refused("The block could not be saved, so nothing was blocked.")
+        return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed
+    }
+
+    fun unblock(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {
+        val next = store.active(now) - address
+        if (!store.write(next)) return Result.Refused("The change could not be saved, so the address is still blocked.")
+        return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed
+    }
+}
+
+/** The person-facing operations, so the panel can be tested without a native engine. */
+internal interface LocalPeerBlockPort {
+    fun connectedPeers(infoHash: String): List<LocalConnectedPeer>?
+    fun blocks(now: Long): Map<String, Long>
+    fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result
+    fun unblock(address: String, now: Long): LocalPeerBlocks.Result
+}
+
+internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPeerBlockPort {
+    private val store get() = LocalPeerBlockStore(context)
+    override fun connectedPeers(infoHash: String) = LocalEngineHolder.current()?.connectedPeers(infoHash)
+    override fun blocks(now: Long) = store.active(now)
+    override fun block(address: String, expiresAt: Long, now: Long) =
+        LocalPeerBlocks.block(LocalEngineHolder.current(), store, address, expiresAt, now)
+    override fun unblock(address: String, now: Long) = LocalPeerBlocks.unblock(LocalEngineHolder.current(), store, address, now)
+}
+
+/**
+ * F04.11 in Local Details: connected peers on request, and a confirmed block of one exact
+ * address. All reads and writes run off the main thread.
+ */
+@Composable
+internal fun LocalDetailsPeers(
+    infoHash: String,
+    portFactory: (Context) -> LocalPeerBlockPort = ::EngineLocalPeerBlockPort,
+    clock: () -> Long = System::currentTimeMillis
+) {
+    val context = LocalContext.current.applicationContext
+    val port = remember(context) { portFactory(context) }
+    val scope = rememberCoroutineScope()
+    var request by remember(infoHash) { mutableIntStateOf(0) }
+    var reading by remember(infoHash) { mutableStateOf(false) }
+    var peers by remember(infoHash) { mutableStateOf<List<LocalConnectedPeer>?>(null) }
+    var blocks by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var confirm by remember(infoHash) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember(infoHash) { mutableStateOf<String?>(null) }
+    LaunchedEffect(infoHash, request) {
+        if (request == 0) return@LaunchedEffect
+        reading = true
+        val now = clock()
+        val read = withContext(Dispatchers.IO) {
+            try { port.connectedPeers(infoHash) to port.blocks(now) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null to emptyMap() }
+        }
+        peers = read.first; blocks = read.second
+        // A change's own result stays visible across the re-read that follows it.
+        if (read.first == null) message = "Connected peers could not be read. The local engine may not be running."
+        reading = false
+    }
+    fun change(work: (Long) -> LocalPeerBlocks.Result, done: (LocalPeerBlocks.Result) -> String) {
+        busy = true
+        scope.launch {
+            val now = clock()
+            val result = withContext(Dispatchers.IO) {
+                try { work(now) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { LocalPeerBlocks.Result.Refused("The change could not be made.") }
+            }
+            val previous = blocks
+            blocks = withContext(Dispatchers.IO) {
+                try { port.blocks(now) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { previous }
+            }
+            message = done(result)
+            confirm = null
+            busy = false
+            request++
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = { message = null; request++ }, enabled = !reading && !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_PEERS)) {
+            Text(if (peers == null) "Show connected peers" else "Show connected peers again")
+        }
+        if (reading) Text("Reading this transfer's peers…", style = MaterialTheme.typography.bodyMedium)
+        val current = peers
+        if (!reading && current != null) {
+            Text(if (current.isEmpty()) "No peers are connected to this transfer now." else
+                "${current.size} connected now. Client names are what each peer reports about itself.",
+                style = MaterialTheme.typography.bodyMedium)
+            current.take(MAX_SHOWN).forEach { peer ->
+                Text("${peer.address} · ${peer.client.ifBlank { "unnamed client" }} · " +
+                    (if (peer.outgoing) "Chunks connected to it" else "it connected to Chunks") +
+                    " · ↓ ${rate(peer.downBytesPerSecond)} ↑ ${rate(peer.upBytesPerSecond)}",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row"))
+                if (peer.address !in blocks) OutlinedButton(onClick = { confirm = peer.address; message = null }, enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.block")) {
+                    Text("Block ${peer.address}…")
+                }
+                if (confirm == peer.address) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Block ${peer.address}? Chunks will disconnect it and refuse connections to and from this " +
+                        "exact address for every transfer on this device. Other addresses, including others on the " +
+                        "same network, are not affected.", style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics { heading() })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("For 1 day" to LocalPeerBlocks.DAY, "For 7 days" to 7 * LocalPeerBlocks.DAY,
+                            "Until I unblock it" to LocalPeerBlockStore.FOREVER).forEach { (label, span) ->
+                            OutlinedButton(onClick = {
+                                change({ now -> port.block(peer.address, if (span == 0L) 0L else now + span, now) }) { r -> when (r) {
+                                    LocalPeerBlocks.Result.Applied -> "${peer.address} is blocked."
+                                    LocalPeerBlocks.Result.SavedNotConfirmed -> "${peer.address} was saved as blocked, but the " +
+                                        "engine did not confirm it. It is applied the next time the engine starts."
+                                    is LocalPeerBlocks.Result.Refused -> r.reason
+                                } }
+                            }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
+                                .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.confirm")) { Text(label) }
+                        }
+                        OutlinedButton(onClick = { confirm = null }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+            if (current.size > MAX_SHOWN) Text("and ${current.size - MAX_SHOWN} more", style = MaterialTheme.typography.bodySmall)
+        }
+        if (!reading && peers != null && blocks.isNotEmpty()) {
+            Text("Blocked on this device (${blocks.size})", style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() })
+            blocks.entries.sortedBy { it.key }.forEach { (address, expires) ->
+                Text(address + if (expires == LocalPeerBlockStore.FOREVER) " · until you unblock it" else
+                    " · until " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(expires)),
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = {
+                    change({ now -> port.unblock(address, now) }) { r -> when (r) {
+                        LocalPeerBlocks.Result.Applied -> "$address is no longer blocked."
+                        LocalPeerBlocks.Result.SavedNotConfirmed -> "$address was removed from the list, but the engine did " +
+                            "not confirm it. It stays blocked until the engine restarts."
+                        is LocalPeerBlocks.Result.Refused -> r.reason
+                    } }
+                }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
+                    .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.unblock")) { Text("Unblock $address") }
+            }
+        }
+        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.message")) }
+    }
+}
+
+private const val MAX_SHOWN = 50
+
+private fun rate(bytesPerSecond: Int): String = when {
+    bytesPerSecond < 1024 -> "$bytesPerSecond B/s"
+    bytesPerSecond < 1024 * 1024 -> "${bytesPerSecond / 1024} KiB/s"
+    else -> String.format(java.util.Locale.ROOT, "%.1f MiB/s", bytesPerSecond / 1048576.0)
+}

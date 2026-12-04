@@ -270,6 +270,9 @@ class LocalEngineService : Service() {
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
             } catch (_: Exception) {}
+            // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
+            try { LocalEngineHolder.current()?.let { LocalPeerBlocks.refresh(it, LocalPeerBlockStore(this), System.currentTimeMillis()) } }
+            catch (_: Exception) {}
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
                 LocalEngineHolder.current()?.let { engine ->

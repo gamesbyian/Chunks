@@ -98,6 +98,7 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_RECHECK = "chunks.details.local.recheck"
     const val DETAILS_LOCAL_FILES = "chunks.details.local.files"
     const val DETAILS_LOCAL_REACHABILITY = "chunks.details.local.reachability"
+    const val DETAILS_LOCAL_PEERS = "chunks.details.local.peers"
     const val DETAILS_LOCAL_METAINFO_REVIEW = "chunks.details.local.metainfo-review"
     const val DETAILS_LOCAL_METAINFO_SHARE = "chunks.details.local.metainfo-share"
     const val DETAILS_LOCAL_REMOVE = "chunks.details.local.remove"

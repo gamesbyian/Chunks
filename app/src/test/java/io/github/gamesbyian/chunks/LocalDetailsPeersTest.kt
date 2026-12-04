@@ -1,0 +1,69 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalConnectedPeer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalDetailsPeersTest {
+    @get:Rule val rule = createComposeRule()
+    private val hash = "c".repeat(40)
+
+    private class FakePort : LocalPeerBlockPort {
+        val blocks = LinkedHashMap<String, Long>()
+        var reads = 0
+        val calls = ArrayList<String>()
+        override fun connectedPeers(infoHash: String): List<LocalConnectedPeer> { reads++; return listOf(
+            LocalConnectedPeer("203.0.113.7", 6881, "qBittorrent 4.6", 2048, 0, outgoing = true),
+            LocalConnectedPeer("198.51.100.9", 51413, "", 0, 512, outgoing = false)) }
+        override fun blocks(now: Long) = blocks.toMap()
+        override fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result {
+            calls += "block $address ${expiresAt - now}"; blocks[address] = expiresAt; return LocalPeerBlocks.Result.Applied }
+        override fun unblock(address: String, now: Long): LocalPeerBlocks.Result {
+            calls += "unblock $address"; blocks.remove(address); return LocalPeerBlocks.Result.SavedNotConfirmed }
+    }
+
+    @Test fun peersAreReadOnRequestAndOneExactAddressIsBlockedOnlyAfterConfirmation() {
+        val port = FakePort()
+        rule.setContent { LocalDetailsPeers(hash, portFactory = { port }, clock = { 1_000L }) }
+        assertEquals("nothing is read until asked", 0, port.reads)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_PEERS).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row").fetchSemanticsNodes().size == 2 }
+        rule.onNodeWithText("203.0.113.7 · qBittorrent 4.6 · Chunks connected to it · ↓ 2 KiB/s ↑ 0 B/s").assertExists()
+        rule.onNodeWithText("198.51.100.9 · unnamed client · it connected to Chunks", substring = true).assertExists()
+
+        rule.onNodeWithText("Block 203.0.113.7…").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Other addresses, including others on the same network, are not affected", substring = true).assertExists()
+        assertTrue("choosing Block only asks", port.calls.isEmpty())
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onAllNodesWithTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.confirm").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+
+        rule.onNodeWithText("Block 203.0.113.7…").performClick()
+        rule.onNodeWithText("For 7 days").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("203.0.113.7 is blocked.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("block 203.0.113.7 ${7 * LocalPeerBlocks.DAY}"), port.calls)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Unblock 203.0.113.7").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Blocked on this device (1)").assertExists()
+        assertTrue("a blocked address offers no second Block",
+            rule.onAllNodesWithText("Block 203.0.113.7…").fetchSemanticsNodes().isEmpty())
+
+        rule.onNodeWithText("Unblock 203.0.113.7").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("stays blocked until the engine restarts", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("unblock 203.0.113.7", port.calls.last())
+    }
+}
