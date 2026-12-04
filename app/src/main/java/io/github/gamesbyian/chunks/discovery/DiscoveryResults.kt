@@ -16,23 +16,198 @@ sealed class FeedRefreshState {
 data class DiscoverRow(val entry: FeedEntry, val feedLabels: List<String>)
 
 /**
- * Explainable result filter for voluntarily configured feeds (F06.14, first slice): every
- * plain word must appear in the title (case-insensitive), a word starting with `-`
- * excludes titles containing it. Filtering never changes, renames or adds anything.
+ * Release attributes read from a title alone (F06.14). Each is what the title *says*, not a
+ * property of the bytes: a title can be wrong, and an attribute the title omits is unknown.
  */
-data class DiscoveryFilter(val include: List<String>, val exclude: List<String>) {
-    fun matches(title: String): Boolean {
-        val t = title.lowercase(Locale.ROOT)
-        return include.all { it in t } && exclude.none { it in t }
+object ReleaseTags {
+    data class Tags(val resolution: Int?, val codec: Codec?, val source: Source?, val hdr: Boolean) {
+        fun summary(): String? = listOfNotNull(resolution?.let { if (it == 2160) "2160p (4K)" else "${it}p" },
+            codec?.label, source?.label, if (hdr) "HDR" else null).joinToString(" · ").ifEmpty { null }
     }
-    val isEmpty: Boolean get() = include.isEmpty() && exclude.isEmpty()
+
+    enum class Codec(val label: String, val words: Set<String>) {
+        HEVC("H.265/HEVC", setOf("x265", "h265", "hevc")),
+        H264("H.264/AVC", setOf("x264", "h264", "avc")),
+        AV1("AV1", setOf("av1")),
+        XVID("XviD/DivX", setOf("xvid", "divx"))
+    }
+
+    enum class Source(val label: String, val words: Set<String>) {
+        WEB("WEB", setOf("web", "webdl", "webrip")),
+        BLURAY("Blu-ray", setOf("bluray", "bdrip", "brrip", "bdremux", "bd")),
+        HDTV("HDTV", setOf("hdtv", "pdtv")),
+        DVD("DVD", setOf("dvd", "dvdrip", "dvdr")),
+        CAM("CAM/telesync", setOf("cam", "camrip", "hdcam", "ts", "hdts", "telesync", "telecine"))
+    }
+
+    val RESOLUTIONS = listOf(360, 480, 540, 576, 720, 1080, 1440, 2160, 4320)
+
+    /** Words split at anything that is not a letter or digit; "H.265" and "WEB-DL" are joined. */
+    fun words(title: String): List<String> {
+        val raw = title.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        val out = ArrayList<String>(raw.size)
+        var i = 0
+        while (i < raw.size) {
+            val w = raw[i]; val next = raw.getOrNull(i + 1)
+            when {
+                (w == "h" || w == "x") && (next == "264" || next == "265") -> { out += w + next; i += 2 }
+                w == "web" && next == "dl" -> { out += "webdl"; i += 2 }
+                w == "dolby" && next == "vision" -> { out += "dv"; i += 2 }
+                else -> { out += w; i++ }
+            }
+        }
+        return out
+    }
+
+    fun resolution(word: String): Int? = when (word) {
+        "4k", "uhd" -> 2160
+        else -> Regex("(\\d{3,4})p").matchEntire(word)?.groupValues?.get(1)?.toInt()?.takeIf { it in RESOLUTIONS }
+    }
+
+    fun of(title: String): Tags {
+        val w = words(title)
+        // The highest stated resolution: a title may mention an upscale source.
+        return Tags(
+            resolution = w.mapNotNull(::resolution).maxOrNull(),
+            codec = Codec.values().firstOrNull { c -> w.any { it in c.words } },
+            source = Source.values().firstOrNull { s -> w.any { it in s.words } },
+            hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" })
+    }
+}
+
+/**
+ * Explainable result filter for voluntarily configured feeds (F06.14): every plain word must
+ * appear in the title (case-insensitive) and a word starting with `-` excludes titles containing
+ * it. Release terms read the title's stated attributes: `min:720p`, `max:1080p`, `res:1080p`,
+ * `codec:hevc`, `source:web`, `hdr:yes` / `hdr:no` and the feed-stated `age:7d` (also `h`, `w`),
+ * each negatable as `-codec:x264`. An attribute that is not stated never satisfies a required term. Filtering never changes,
+ * renames or adds anything.
+ */
+data class DiscoveryFilter(
+    val include: List<String>,
+    val exclude: List<String>,
+    val terms: List<Term> = emptyList(),
+    /** Release terms that were not understood; they are shown and ignored. */
+    val invalid: List<String> = emptyList()
+) {
+    sealed class Term(val negated: Boolean) {
+        class MinResolution(val p: Int, negated: Boolean) : Term(negated)
+        class MaxResolution(val p: Int, negated: Boolean) : Term(negated)
+        class Resolution(val p: Int, negated: Boolean) : Term(negated)
+        class CodecIs(val codec: ReleaseTags.Codec, negated: Boolean) : Term(negated)
+        class SourceIs(val source: ReleaseTags.Source, negated: Boolean) : Term(negated)
+        class Hdr(val wanted: Boolean, negated: Boolean) : Term(negated)
+        /** Published within [millis] of now, by the feed's own date. */
+        class Age(val millis: Long, val text: String, negated: Boolean) : Term(negated)
+
+        /** True, false, or null when the title (or, for age, the feed) does not state the attribute. */
+        fun holds(t: ReleaseTags.Tags, publishedAtMillis: Long? = null, now: Long? = null): Boolean? = when (this) {
+            is MinResolution -> t.resolution?.let { it >= p }
+            is MaxResolution -> t.resolution?.let { it <= p }
+            is Resolution -> t.resolution?.let { it == p }
+            is CodecIs -> t.codec?.let { it == codec }
+            is SourceIs -> t.source?.let { it == source }
+            // HDR is only ever stated, never denied, by a title.
+            is Hdr -> t.hdr == wanted
+            // A date in the future (clock skew) counts as just published.
+            is Age -> if (publishedAtMillis == null || now == null) null else now - publishedAtMillis <= millis
+        }
+
+        fun describe(): String = when (this) {
+            is MinResolution -> "resolution ${p}p or higher"
+            is MaxResolution -> "resolution ${p}p or lower"
+            is Resolution -> "resolution ${p}p"
+            is CodecIs -> "codec ${codec.label}"
+            is SourceIs -> "source ${source.label}"
+            is Hdr -> if (wanted) "HDR" else "no HDR"
+            is Age -> "published in the last $text"
+        }
+
+        /** Why a title fails this term, or null when it passes. */
+        fun failure(t: ReleaseTags.Tags, publishedAtMillis: Long? = null, now: Long? = null): String? {
+            val holds = holds(t, publishedAtMillis, now)
+            return when {
+                !negated && holds == true -> null
+                !negated && holds == null && this is Age -> "the feed does not state when it was published"
+                !negated && holds == null -> "the title does not state its ${attribute()}"
+                !negated -> "not ${describe()}"
+                holds == true -> "excluded: ${describe()}"
+                else -> null
+            }
+        }
+
+        private fun attribute() = when (this) {
+            is MinResolution, is MaxResolution, is Resolution -> "resolution"
+            is CodecIs -> "codec"
+            is SourceIs -> "source"
+            is Hdr -> "HDR"
+            is Age -> "date"
+        }
+    }
+
+    fun matches(title: String): Boolean = explain(title) == null
+    fun matches(entry: FeedEntry, now: Long): Boolean = explain(entry, now) == null
+    fun explain(entry: FeedEntry, now: Long): String? = explain(entry.title, entry.publishedAtMillis, now)
+
+    /** Null when the item passes; otherwise the first reason it is hidden, in plain words. */
+    fun explain(title: String, publishedAtMillis: Long? = null, now: Long? = null): String? {
+        val t = title.lowercase(Locale.ROOT)
+        include.firstOrNull { it !in t }?.let { return "missing \"$it\"" }
+        exclude.firstOrNull { it in t }?.let { return "contains \"$it\"" }
+        if (terms.isEmpty()) return null
+        val tags = ReleaseTags.of(title)
+        return terms.firstNotNullOfOrNull { it.failure(tags, publishedAtMillis, now) }
+    }
+
+    val isEmpty: Boolean get() = include.isEmpty() && exclude.isEmpty() && terms.isEmpty()
+
+    /** The whole filter in plain words, so a person can see what it will keep and hide. */
+    fun describe(): String? {
+        if (isEmpty) return null
+        val keep = include.map { "\"$it\"" } + terms.filterNot { it.negated }.map { it.describe() }
+        val hide = exclude.map { "\"$it\"" } + terms.filter { it.negated }.map { it.describe() }
+        return listOfNotNull(
+            keep.takeIf { it.isNotEmpty() }?.let { "Showing titles with " + it.joinToString(", ") },
+            hide.takeIf { it.isNotEmpty() }?.let { "hiding " + it.joinToString(", ") }
+        ).joinToString("; ").replaceFirstChar { it.uppercase() } +
+            if (terms.any { !it.negated }) ". A title that does not state a required attribute is hidden." else "."
+    }
 
     companion object {
+        private val KEYS = setOf("min", "max", "res", "codec", "source", "hdr", "age")
+        private const val HOUR = 3_600_000L
+
         fun parse(text: String): DiscoveryFilter {
             val words = text.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
-            return DiscoveryFilter(
-                include = words.filterNot { it.startsWith("-") },
-                exclude = words.filter { it.startsWith("-") && it.length > 1 }.map { it.substring(1) })
+            val include = ArrayList<String>(); val exclude = ArrayList<String>()
+            val terms = ArrayList<Term>(); val invalid = ArrayList<String>()
+            for (word in words) {
+                val negated = word.startsWith("-")
+                val body = if (negated) word.substring(1) else word
+                if (body.isEmpty()) continue
+                val key = body.substringBefore(':', "")
+                if (key !in KEYS) { if (negated) exclude += body else include += body; continue }
+                val term = term(key, body.substringAfter(':'), negated)
+                if (term == null) invalid += word else terms += term
+            }
+            return DiscoveryFilter(include, exclude, terms, invalid)
+        }
+
+        private fun term(key: String, value: String, negated: Boolean): Term? = when (key) {
+            "min" -> ReleaseTags.resolution(value)?.let { Term.MinResolution(it, negated) }
+            "max" -> ReleaseTags.resolution(value)?.let { Term.MaxResolution(it, negated) }
+            "res" -> ReleaseTags.resolution(value)?.let { Term.Resolution(it, negated) }
+            "codec" -> ReleaseTags.Codec.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+                ?.let { Term.CodecIs(it, negated) }
+            "source" -> ReleaseTags.Source.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+                ?.let { Term.SourceIs(it, negated) }
+            "age" -> Regex("([1-9][0-9]{0,3})([hdw])").matchEntire(value)?.let { m ->
+                val n = m.groupValues[1].toLong()
+                val (unit, name) = when (m.groupValues[2]) { "h" -> HOUR to "hour"; "d" -> 24 * HOUR to "day"; else -> 168 * HOUR to "week" }
+                (n * unit).takeIf { it <= 366 * 24 * HOUR }?.let { Term.Age(it, if (n == 1L) name else "$n ${name}s", negated) }
+            }
+            "hdr" -> when (value) { "yes", "on" -> Term.Hdr(true, negated); "no", "off" -> Term.Hdr(false, negated); else -> null }
+            else -> null
         }
     }
 }

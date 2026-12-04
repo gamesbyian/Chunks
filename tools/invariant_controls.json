@@ -1712,6 +1712,16 @@
       "tests": [
         "*PortableSetupTest"
       ]
+    },
+    {
+      "id": "discovery-unstated-attribute-satisfies-required-term",
+      "invariant": "A title that does not state a required release attribute is hidden, never treated as matching",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryResults.kt",
+      "old": "                !negated && holds == null -> \"the title does not state its ${attribute()}\"",
+      "new": "                !negated && holds == null -> null",
+      "tests": [
+        "*DiscoveryReleaseFilterTest"
+      ]
     }
   ]
 }
