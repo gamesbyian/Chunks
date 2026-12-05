@@ -1,7 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import android.net.Uri
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,8 +43,23 @@ class LocalPeerBlocklistOptionsTest {
         override fun remove(): LocalPeerBlocklists.Result { removes++; return LocalPeerBlocklists.remove(null, store) }
     }
 
-    private fun waitText(text: String) = rule.waitUntil(5_000) {
+    private fun waitForPhase(phase: String, condition: () -> Boolean) {
+        try {
+            rule.waitUntil(5_000, condition)
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError("CHUNKS_SAFE_DIAG blocklist.phase=$phase", timeout)
+        }
+    }
+
+    private fun waitText(text: String, phase: String) = waitForPhase(phase) {
         rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun chooseFile() {
+        val ready = hasTestTag(tag) and isEnabled()
+        // The label is already visible while initial storage readback still disables the action.
+        waitForPhase("initial-readback") { rule.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
+        rule.onNode(ready).performClick()
     }
 
     private fun ready(text: String) =
@@ -71,16 +89,16 @@ class LocalPeerBlocklistOptionsTest {
         LocalPeerBlocklists.use(null, store, ready("Org:1.2.3.0-1.2.3.255\n"))
         val port = Port(store)
         rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }) } }
-        waitText("Using level1.p2p: 1 ranges, about 256 IPv4 addresses")
+        waitText("Using level1.p2p: 1 ranges, about 256 IPv4 addresses", "existing-list")
         rule.onNodeWithText("SHA-256", substring = true).assertExists()
         rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Replace with another file…").assertExists()
         assertEquals("nothing changes until asked", 0, port.removes)
         rule.onNodeWithTag("$tag.remove").assertHeightIsAtLeast(48.dp).performClick()
-        waitText("The blocklist was forgotten, but the engine did not confirm it")
+        waitText("The blocklist was forgotten, but the engine did not confirm it", "remove-receipt")
         assertEquals(1, port.removes)
         assertNull(store.read())
-        waitText("Choose a blocklist file…")
+        waitText("Choose a blocklist file…", "removed-list")
         assertEquals(0, rule.onAllNodesWithTag("$tag.current").fetchSemanticsNodes().size)
     }
 
@@ -89,27 +107,25 @@ class LocalPeerBlocklistOptionsTest {
         val port = Port(store, chosen = "010.000.000.000 - 010.000.000.255 , 000 , LAN\n1.2.3.4\nnot an entry\n" +
             (1..200).joinToString("\n") { "Org $it:5.6.$it.0-5.6.$it.255" })
         rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }, chooseForTest = { Uri.parse("content://fixture/list") }) } }
-        waitText("Choose a blocklist file…")
-        rule.onNodeWithTag(tag).performClick()
-        waitText("Use chosen.dat?")
+        chooseFile()
+        waitText("Use chosen.dat?", "file-review")
         rule.onNodeWithText("1 lines were not entries and are ignored", substring = true).assertExists()
         rule.onNodeWithTag("$tag.private").assertExists()
         assertEquals("choosing a file changes nothing", 0, port.uses)
         assertNull(store.read())
         rule.onNodeWithTag("$tag.use").assertHeightIsAtLeast(48.dp).performClick()
-        waitText("chosen.dat was saved, but the engine did not confirm it")
+        waitText("chosen.dat was saved, but the engine did not confirm it", "save-receipt")
         assertEquals(1, port.uses)
         assertEquals("200 adjacent ranges merge into one", 3, store.read()!!.first.rangeCount)
-        waitText("Using chosen.dat")
+        waitText("Using chosen.dat", "saved-list")
     }
 
     @Test fun aRefusedFileChangesNothing() {
         val store = LocalBlocklistStore(context).also { it.clear() }
         val port = Port(store, chosen = "0.0.0.0-255.255.255.255\n")
         rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }, chooseForTest = { Uri.parse("content://fixture/list") }) } }
-        waitText("Choose a blocklist file…")
-        rule.onNodeWithTag(tag).performClick()
-        waitText("looks like a mistake. Nothing was changed.")
+        chooseFile()
+        waitText("looks like a mistake. Nothing was changed.", "refused-file")
         assertEquals(0, rule.onAllNodesWithTag("$tag.use").fetchSemanticsNodes().size)
         assertNull(store.read())
     }

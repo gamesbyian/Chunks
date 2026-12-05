@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,8 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.TorrentLinkCheck
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -70,7 +70,8 @@ internal fun DiscoverScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var gate by remember { mutableStateOf<DiscoveryGate?>(null) }
-    var enabled by remember { mutableStateOf(false) }
+    val enabled = gate?.enabled == true
+    val changingEnabled = DiscoveryResults.changingEnabled.value
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
@@ -87,7 +88,7 @@ internal fun DiscoverScreen(
     var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
     var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
-    val jobs = remember { mutableStateMapOf<String, Job>() }
+    val jobs = DiscoveryResults.foregroundJobs
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -95,7 +96,7 @@ internal fun DiscoverScreen(
             val s = storeFactory(context)
             Triple(g, s, s.list()) to DiscoverySeenStore(context).also { it.size }
         }
-        gate = loaded.first.first; enabled = loaded.first.first.enabled
+        gate = loaded.first.first
         store = loaded.first.second; subscriptions = loaded.first.third
         seen = loaded.second
         val filters = withContext(Dispatchers.IO) { filterStoreFactory(context).let { it to it.list() } }
@@ -154,73 +155,65 @@ internal fun DiscoverScreen(
 
     fun setEnabled(on: Boolean) {
         val g = gate ?: return
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) { g.setEnabled(on) }
-            enabled = g.enabled
-            // Discovery-off cancels scheduled background checks; on re-schedules only if they were chosen.
-            withContext(Dispatchers.IO) { runCatching { syncWatch(context) } }
-            if (!on) {
-                // Off stops new refreshes at their next step; fetched results are forgotten.
-                jobs.values.forEach { it.cancel() }; jobs.clear()
-                DiscoveryResults.clear()
-            }
-            notice = when {
-                !saved && on -> "Discovery could not be turned on because the setting could not be saved."
-                !saved -> "Discovery is off now, but the setting could not be saved; it may be on again after a restart."
-                else -> null
+        if (DiscoveryResults.changingEnabled.value) return
+        DiscoveryResults.changingEnabled.value = true
+        if (!on) DiscoveryResults.clear()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // A user-approved switch change must finish even if Discover closes mid-save.
+            withContext(NonCancellable) {
+                try {
+                    val saved = withContext(Dispatchers.IO) { g.setEnabled(on) }
+                    if (!on) DiscoveryResults.clear()
+                    withContext(Dispatchers.IO) { runCatching { syncWatch(context) } }
+                    notice = when {
+                        !saved && on -> "Discovery could not be turned on because the setting could not be saved."
+                        !saved -> "Discovery is off now, but the setting could not be saved; it may be on again after a restart."
+                        else -> null
+                    }
+                } finally {
+                    DiscoveryResults.changingEnabled.value = false
+                }
             }
         }
     }
 
-    fun refresh(sub: FeedSubscription) {
+    fun request(
+        sub: FeedSubscription,
+        url: String,
+        jobKey: String,
+        states: MutableMap<String, FeedRefreshState>,
+        previous: FeedRefreshState.Updated? = null
+    ) {
         val g = gate ?: return
+        if (DiscoveryResults.changingEnabled.value) return
+        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous) { ticket, active ->
+            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, active) }
+        }
+    }
+
+    fun refresh(sub: FeedSubscription) {
         if (jobs[sub.id]?.isActive == true) return
         val previous = when (val s = DiscoveryResults.states[sub.id]) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
             else -> null
         }
-        DiscoveryResults.states[sub.id] = FeedRefreshState.Refreshing
-        jobs[sub.id] = scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) { fetcherFactory(g).refresh(sub.url) }
-                when (result) {
-                    is FeedFetch.Fetched -> DiscoveryResults.states[sub.id] = FeedRefreshState.Updated(
-                        result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
-                    is FeedFetch.Refused -> DiscoveryResults.states[sub.id] = FeedRefreshState.Failed(result.message, previous)
-                    FeedFetch.Stopped -> DiscoveryResults.states.remove(sub.id)
-                }
-            } finally {
-                if (DiscoveryResults.states[sub.id] == FeedRefreshState.Refreshing) {
-                    if (previous != null) DiscoveryResults.states[sub.id] = previous else DiscoveryResults.states.remove(sub.id)
-                }
-                jobs.remove(sub.id)
-            }
-        }
+        request(sub, sub.url, sub.id, DiscoveryResults.states, previous)
+    }
+
+    fun clearSearch() {
+        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
+        DiscoveryResults.clearSearch()
     }
 
     fun search(query: String) {
-        val g = gate ?: return
+        if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
         val indexers = subscriptions.orEmpty().filter { it.kind == FeedSubscription.Kind.TORZNAB }
-        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
-        DiscoveryResults.clearSearch()
+        clearSearch()
         DiscoveryResults.searchQuery.value = query.trim()
         indexers.forEach { sub ->
             val url = sub.searchUrl(query) ?: return@forEach
-            DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Refreshing
-            jobs[SEARCH + sub.id] = scope.launch {
-                try {
-                    when (val result = withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url) }) {
-                        is FeedFetch.Fetched -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Updated(
-                            result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
-                        is FeedFetch.Refused -> DiscoveryResults.searchStates[sub.id] = FeedRefreshState.Failed(result.message, null)
-                        FeedFetch.Stopped -> DiscoveryResults.searchStates.remove(sub.id)
-                    }
-                } finally {
-                    if (DiscoveryResults.searchStates[sub.id] == FeedRefreshState.Refreshing) DiscoveryResults.searchStates.remove(sub.id)
-                    jobs.remove(SEARCH + sub.id)
-                }
-            }
+            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates)
         }
     }
 
@@ -246,7 +239,7 @@ internal fun DiscoverScreen(
                 OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
                 Text("Discover", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                    value = enabled, enabled = gate != null, role = Role.Switch, onValueChange = ::setEnabled
+                    value = enabled, enabled = gate != null && !changingEnabled, role = Role.Switch, onValueChange = ::setEnabled
                 ).testTag("chunks.discover.enabled"), verticalAlignment = Alignment.CenterVertically) {
                     Text("Enable Discovery", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     Switch(checked = enabled, onCheckedChange = null)
@@ -306,7 +299,7 @@ internal fun DiscoverScreen(
             })
         }
         item {
-            ProwlarrConnectSection(enabled = enabled && gate != null,
+            ProwlarrConnectSection(enabled = enabled && !changingEnabled,
                 check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
                 import = { base, key, picked ->
                     val s = store ?: return@ProwlarrConnectSection "The indexers could not be added."
@@ -332,10 +325,7 @@ internal fun DiscoverScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank(),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
-                    if (activeQuery != null) OutlinedButton(onClick = {
-                        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
-                        DiscoveryResults.clearSearch()
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                    if (activeQuery != null) OutlinedButton(onClick = ::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                     val typed = DiscoverySavedFilterStore.normalize(queryText)
                     if (typed != null && typed !in savedSearches) OutlinedButton(onClick = { changeSavedSearch(true, typed) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_search")) { Text("Save this search") }
@@ -419,7 +409,8 @@ internal fun DiscoverScreen(
             }
         }
         items(shownRows, key = { it.entry.key }) { row ->
-            ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = { source ->
+            ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = review@{ source ->
+                if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
                 seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
                 onReviewAdd(source)
             })

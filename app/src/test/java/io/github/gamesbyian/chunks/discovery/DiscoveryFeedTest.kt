@@ -45,6 +45,49 @@ class DiscoveryFeedTest {
           <link rel="alternate" href="magnet:?xt=urn:btih:${hashA.uppercase()}"/></entry>
         </feed>"""
 
+    @Test fun queuedRequestCannotUseAuthorityFromAfterReenable() {
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val beforeOff = requireNotNull(gate.begin())
+        gate.setEnabled(false)
+        gate.setEnabled(true)
+        val fetcher = DiscoveryFeedFetcher(
+            gate, { error("A revoked request must not resolve an address") },
+            TorrentLinkTransport { _, _, _ -> error("A revoked request must not reach transport") },
+            { 0L }
+        )
+
+        assertSame(FeedFetch.Stopped, fetcher.refresh("https://feeds.example/rss", beforeOff))
+    }
+
+    @Test fun canceledForegroundRequestDoesNotFollowAnotherHop() {
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val ticket = requireNotNull(gate.begin())
+        var active = true
+        var requests = 0
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val transport = TorrentLinkTransport { _, _, _ ->
+            requests++
+            active = false
+            object : TorrentLinkHop {
+                override val status = 302
+                override val contentLength = -1L
+                override fun header(name: String): String? = "/next"
+                override fun body() = error("A redirect body must not be read")
+                override fun close() {}
+            }
+        }
+        val fetcher = DiscoveryFeedFetcher(gate, { listOf(publicIp) }, transport, { 0L })
+
+        assertSame(FeedFetch.Stopped, fetcher.refresh("https://feeds.example/rss", ticket) { active })
+        assertEquals(1, requests)
+    }
+
     @Test fun rssItemsKeepTitlesSourcesHashesSizesAndDates() {
         val parsed = FeedParser.parse(rss.toByteArray()) as FeedParse.Parsed
         assertEquals("Public Linux ISOs", parsed.feedTitle)
