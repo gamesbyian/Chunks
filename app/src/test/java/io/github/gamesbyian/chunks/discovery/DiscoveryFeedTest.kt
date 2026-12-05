@@ -311,7 +311,7 @@ class DiscoveryFeedTest {
         val unaffected = requireNotNull(store.ticket(feed))
         val entries = (FeedParser.parse(rss.toByteArray()) as FeedParse.Parsed).entries
         val cached = FeedRefreshState.Updated("Old roster", entries, 0, false, first)
-        val retained = mapOf(indexer.id to FeedRefreshState.Failed("Earlier refusal", cached))
+        val retained = mapOf(indexer.id to FeedRefreshState.Failed("Earlier refusal", cached, first))
         val displayed = DiscoveryResults.rows(listOf(indexer), retained)
         assertTrue(displayed.isNotEmpty())
         assertTrue(displayed.all { it.authority === first })
@@ -322,6 +322,8 @@ class DiscoveryFeedTest {
         assertTrue(unaffected.current)
         assertTrue("A reopened screen cannot bind an older result to the new key",
             DiscoveryResults.rows(listOf(second), retained).isEmpty())
+        assertNull("The previous refusal must not describe the new key",
+            retained[indexer.id].fromCurrentSource(second))
 
         store.replaceApiKey(indexer.id, "key1")
         assertTrue(requireNotNull(store.ticket(indexer)).current)

@@ -36,7 +36,7 @@ internal fun CoroutineScope.launchDiscoveryRequest(
                 when (result) {
                     is FeedFetch.Fetched -> states[sourceId] = FeedRefreshState.Updated(
                         result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated, source)
-                    is FeedFetch.Refused -> states[sourceId] = FeedRefreshState.Failed(result.message, previous)
+                    is FeedFetch.Refused -> states[sourceId] = FeedRefreshState.Failed(result.message, previous, source)
                     FeedFetch.Stopped -> { states.remove(sourceId); Unit }
                 }
             }

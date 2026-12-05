@@ -194,7 +194,7 @@ internal fun DiscoverScreen(
 
     fun refresh(sub: FeedSubscription) {
         if (jobs[sub.id]?.isActive == true) return
-        val previous = when (val s = DiscoveryResults.states[sub.id]) {
+        val previous = when (val s = DiscoveryResults.states[sub.id].fromCurrentSource(sub)) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
             else -> null
@@ -301,7 +301,6 @@ internal fun DiscoverScreen(
                         }
                         if (saved !is FeedSubscriptionStore.Saved.Refused) {
                             done()
-                            DiscoveryResults.searchStates.remove(sub.id)
                         }
                         subscriptions = current
                     }
@@ -354,8 +353,9 @@ internal fun DiscoverScreen(
                     }
                 }
                 if (activeQuery != null) indexers.forEach { sub ->
-                    Text(sub.label + ": " + searchStatus(DiscoveryResults.searchStates[sub.id]), style = MaterialTheme.typography.bodySmall,
-                        color = if (DiscoveryResults.searchStates[sub.id] is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
+                    val state = DiscoveryResults.searchStates[sub.id].fromCurrentSource(sub)
+                    Text(sub.label + ": " + searchStatus(state), style = MaterialTheme.typography.bodySmall,
+                        color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
@@ -526,7 +526,7 @@ private fun FeedsSection(
         Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (subs.isEmpty()) Text("No feeds yet. Add an RSS or Atom feed address below.", style = MaterialTheme.typography.bodySmall)
         subs.forEach { sub ->
-            val state = DiscoveryResults.states[sub.id]
+            val state = DiscoveryResults.states[sub.id].fromCurrentSource(sub)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val indexer = sub.kind == FeedSubscription.Kind.TORZNAB

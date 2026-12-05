@@ -15,7 +15,20 @@ sealed class FeedRefreshState {
         val authority: FeedSubscriptionStore.SourceTicket? = null
     ) : FeedRefreshState()
     /** [previous] keeps the last good list visible, labelled as older, after a failed refresh. */
-    data class Failed(val message: String, val previous: Updated?) : FeedRefreshState()
+    data class Failed(
+        val message: String,
+        val previous: Updated?,
+        val authority: FeedSubscriptionStore.SourceTicket? = null
+    ) : FeedRefreshState()
+}
+
+internal fun FeedRefreshState?.fromCurrentSource(sub: FeedSubscription): FeedRefreshState? {
+    val authority = when (this) {
+        is FeedRefreshState.Updated -> authority
+        is FeedRefreshState.Failed -> authority
+        else -> null
+    }
+    return takeIf { authority == null || (authority.current && authority.source == sub) }
 }
 
 /** One result row: an item, deduplicated across feeds by its key (info-hash when known). */
@@ -285,7 +298,7 @@ object DiscoveryResults {
         )
         val byKey = LinkedHashMap<String, Collected>()
         subscriptions.forEach { sub ->
-            val updated = when (val s = states[sub.id]) {
+            val updated = when (val s = states[sub.id].fromCurrentSource(sub)) {
                 is FeedRefreshState.Updated -> s
                 is FeedRefreshState.Failed -> s.previous
                 else -> null
