@@ -301,6 +301,41 @@ class DiscoveryFeedTest {
         assertNull(feed.subscription.apiKey)
     }
 
+    @Test fun keyRotationAndRemovalRevokeOnlyTheExactSourceAndNeverReviveOldTickets() {
+        val store = FeedSubscriptionStore(context, TestKeys())
+        val indexer = (store.add("INDEXER", "https://p.example/api",
+            kind = FeedSubscription.Kind.TORZNAB, apiKey = "key1") as FeedSubscriptionStore.Saved.Persisted).subscription
+        val feed = (store.add("FEED", "https://f.example/rss") as FeedSubscriptionStore.Saved.Persisted).subscription
+        store.list()
+        val first = requireNotNull(store.ticket(indexer))
+        val unaffected = requireNotNull(store.ticket(feed))
+        val entries = (FeedParser.parse(rss.toByteArray()) as FeedParse.Parsed).entries
+        val cached = FeedRefreshState.Updated("Old roster", entries, 0, false, first)
+        val retained = mapOf(indexer.id to FeedRefreshState.Failed("Earlier refusal", cached, first))
+        val displayed = DiscoveryResults.rows(listOf(indexer), retained)
+        assertTrue(displayed.isNotEmpty())
+        assertTrue(displayed.all { it.authority === first })
+        val second = (store.replaceApiKey(indexer.id, "key2") as FeedSubscriptionStore.Saved.Persisted).subscription
+        val secondTicket = requireNotNull(store.ticket(second))
+        assertFalse(first.current)
+        assertNull(store.ticket(indexer))
+        assertTrue(unaffected.current)
+        assertTrue("A reopened screen cannot bind an older result to the new key",
+            DiscoveryResults.rows(listOf(second), retained).isEmpty())
+        assertNull("The previous refusal must not describe the new key",
+            retained[indexer.id].fromCurrentSource(second))
+
+        store.replaceApiKey(indexer.id, "key1")
+        assertTrue(requireNotNull(store.ticket(indexer)).current)
+        assertFalse(first.current)
+        assertFalse(secondTicket.current)
+        assertTrue("Restoring the same key must not restore its old authority",
+            DiscoveryResults.rows(listOf(indexer), retained).isEmpty())
+        assertTrue(store.remove(feed.id))
+        assertFalse(unaffected.current)
+        assertTrue(requireNotNull(store.ticket(indexer)).current)
+    }
+
     @Test fun aKeyedSourceNeverFollowsARedirectToAnotherSite() {
         val gate = DiscoveryGate(MemoryGateStore()).apply { setEnabled(true) }
         val requests = mutableListOf<URI>()

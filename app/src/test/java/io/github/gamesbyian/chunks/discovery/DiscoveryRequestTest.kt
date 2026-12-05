@@ -84,4 +84,26 @@ class DiscoveryRequestTest {
             }
         }
     }
+
+    @Test fun revokedSourceBlocksLateResultsAndCachedRestoration() {
+        runBlocking {
+            withTimeout(5_000) {
+                val source = FeedSubscriptionStore.SourceTicket(
+                    FeedSubscription("one", "Indexer", "https://indexer.example/api", 0))
+                val original = FeedRefreshState.Updated("Original title", emptyList(), 0L, false)
+                val revoked = CompletableDeferred<Unit>()
+                launchDiscoveryRequest(gate, jobs, "one", states, "one", original, source) { _, active ->
+                    revoked.await()
+                    assertTrue("The revoked key cannot follow another network hop", !active())
+                    FeedFetch.Refused("Late old key refusal")
+                }
+                val request = jobs.getValue("one")
+                source.revoke()
+                revoked.complete(Unit)
+                request.join()
+                assertTrue(states.isEmpty())
+                assertTrue(jobs.isEmpty())
+            }
+        }
+    }
 }

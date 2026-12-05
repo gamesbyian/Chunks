@@ -30,7 +30,8 @@ class DiscoveryWatchTest {
     private fun fetched(vararg e: FeedEntry) = FeedFetch.Fetched(FeedParse.Parsed("T", e.toList(), false), 0)
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", DiscoveryWatchStore.PREFS, "chunks_discovery_seen_v1").forEach {
+        listOf("chunks_discovery_v1", DiscoveryWatchStore.PREFS, "chunks_discovery_seen_v1",
+            FeedSubscriptionStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -208,6 +209,43 @@ class DiscoveryWatchTest {
         assertEquals(1, requests.size)
         assertTrue(store.states().isEmpty())
         assertTrue(DiscoveryResults.states.isEmpty())
+    }
+
+    @Test fun removalDuringAFeedReadDiscardsThePassAndItsNotification() {
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        val state = DiscoveryWatchStore(context)
+        state.setSettings(DiscoveryWatchStore.Settings(enabled = true))
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "AES")
+        val sources = FeedSubscriptionStore(context, object : io.github.gamesbyian.chunks.SealingKeys {
+            override fun encryptionKey() = key
+            override fun decryptionKey() = key
+            override fun erase() = Unit
+        })
+        val first = (sources.add("First", feed.url) as FeedSubscriptionStore.Saved.Persisted).subscription
+        val second = (sources.add("Second", other.url) as FeedSubscriptionStore.Saved.Persisted).subscription
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        val notified = mutableListOf<Int>()
+        var removeAfterDispatch = false
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = {
+                DiscoveryFeedFetcher(it, { listOf(ip) }, transport({
+                    if (removeAfterDispatch) rss("Old", "New") else rss("Old")
+                }, requests) {
+                    if (removeAfterDispatch) sources.remove(first.id)
+                }, { now })
+            }, savedFilters = { emptyList() }, notifier = { notified += it }, sourceStore = sources)
+        assertEquals(0, pass(0))
+        val baseline = state.states()
+        assertEquals(setOf(first.id, second.id), baseline.keys)
+        assertEquals(2, requests.size)
+        DiscoveryResults.clear()
+        removeAfterDispatch = true
+        assertEquals(0, pass(hour))
+        assertEquals(3, requests.size)
+        assertEquals(baseline, state.states())
+        assertTrue(DiscoveryResults.states.isEmpty())
+        assertTrue(notified.isEmpty())
     }
 
     @Test fun backgroundPublicationPreservesANewerOrPendingForegroundRead() {

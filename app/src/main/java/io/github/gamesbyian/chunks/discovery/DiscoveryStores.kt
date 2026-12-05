@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.discovery
 
 import android.content.Context
 import android.util.Base64
+import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
 import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
@@ -51,10 +52,47 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     @Volatile private var volatileOnly: List<FeedSubscription>? = null
+    @Volatile private var sources = emptyMap<String, SourceTicket>()
+    private val rosterRevision = mutableIntStateOf(0)
+    internal val revision get() = rosterRevision.intValue
+
+    class SourceTicket internal constructor(internal val source: FeedSubscription) {
+        @Volatile internal var current = true
+            private set
+
+        @Synchronized internal fun revoke() { current = false }
+
+        @Synchronized internal fun publish(block: () -> Unit) {
+            if (current) block()
+        }
+    }
 
     /** Unreadable or tampered records read as no subscriptions; they are never guessed at. */
     @Synchronized fun list(): List<FeedSubscription> {
-        volatileOnly?.let { return it }
+        val result = volatileOnly ?: readPersisted()
+        val next = result.associate { sub ->
+            val active = sources[sub.id]
+            sub.id to if (active?.source == sub && active.current) active else SourceTicket(sub)
+        }
+        if (next != sources) {
+            sources.forEach { (id, ticket) -> if (next[id] !== ticket) ticket.revoke() }
+            sources = next
+            rosterRevision.intValue++
+        }
+        return result
+    }
+
+    internal fun ticket(sub: FeedSubscription): SourceTicket? =
+        sources[sub.id]?.takeIf { it.current && it.source == sub }
+
+    @Synchronized internal fun publishIfCurrent(
+        tickets: Collection<SourceTicket>,
+        action: () -> Unit
+    ) {
+        if (tickets.all { it.current }) action()
+    }
+
+    private fun readPersisted(): List<FeedSubscription> {
         val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
         return runCatching {
             val key = checkNotNull(keys.decryptionKey())
@@ -109,15 +147,25 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         val target = current.firstOrNull { it.id == id && it.kind == FeedSubscription.Kind.TORZNAB }
             ?: return Saved.Refused(GONE)
         val updated = target.copy(apiKey = key)
+        revoke(id)
         val persisted = persist(current.map { if (it.id == id) updated else it })
         if (list().firstOrNull { it.id == id }?.apiKey != key) return Saved.Refused(GONE)
         return if (persisted) Saved.Persisted(updated) else Saved.MemoryOnly(updated)
     }
 
     @Synchronized fun remove(id: String): Boolean {
-        val next = list().filterNot { it.id == id }
-        persist(next)
-        return list().none { it.id == id }
+        val current = list()
+        val next = current.filterNot { it.id == id }
+        if (next.size == current.size) return true
+        revoke(id)
+        val saved = persist(next)
+        val missing = list().none { it.id == id }
+        return missing && saved
+    }
+
+    private fun revoke(id: String) {
+        sources[id]?.revoke()
+        rosterRevision.intValue++
     }
 
     private fun persist(all: List<FeedSubscription>): Boolean {
@@ -188,11 +236,17 @@ class DiscoverySeenStore(context: Context) {
 /** The process-wide Discovery authority: one gate, so every screen and refresh shares one Off. */
 object DiscoveryRuntime {
     @Volatile private var gate: DiscoveryGate? = null
+    @Volatile private var sources: FeedSubscriptionStore? = null
     fun gate(context: Context): DiscoveryGate = gate ?: synchronized(this) {
         gate ?: DiscoveryGate(DiscoveryGate.PreferencesStore(context)).also { gate = it }
     }
+
+    internal fun sources(context: Context): FeedSubscriptionStore = sources ?: synchronized(this) {
+        sources ?: FeedSubscriptionStore(context.applicationContext).also { sources = it }
+    }
+
     /** Test seam only. */
-    internal fun resetForTest() { gate = null }
+    internal fun resetForTest() { gate = null; sources = null }
 }
 
 /**
