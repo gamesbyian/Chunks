@@ -11,7 +11,7 @@ internal object AndroidTreeReadGrants {
     fun hasRead(context: Context, tree: Uri): Boolean =
         context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
 
-    fun <T> whileUsing(context: Context, tree: Uri, action: () -> T): T {
+    inline fun <T> whileUsing(context: Context, tree: Uri, action: () -> T): T {
         synchronized(active) {
             if (!hasRead(context, tree)) try {
                 context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
