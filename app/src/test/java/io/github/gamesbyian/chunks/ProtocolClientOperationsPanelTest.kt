@@ -654,6 +654,30 @@ class ProtocolClientOperationsPanelTest {
         assertEquals(0, fake.metainfoReads)
     }
 
+    @Test fun aReadOnlyDefinitionShowsVerifiedHostNamesAndNoSharingActions() {
+        val bytes = ("d8:announce45:https://tracker.example.org/SECRET99/announce" +
+            "4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee")
+            .toByteArray()
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(bytes).infoHashV1
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        rule.setContent {
+            MetainfoReviewSection(
+                exact, read = { reads.incrementAndGet(); bytes }, enabled = true,
+                reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW, shareTag = null,
+                explainFailure = null)
+        }
+        assertEquals(0, reads.get())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW)
+            .assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("tracker.example.org", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, reads.get())
+        rule.onNodeWithText("Name in the definition: Film").assertExists()
+        rule.onNodeWithText("SECRET99", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Share copy without trackers").assertDoesNotExist()
+        rule.onNodeWithText("Share with trackers…").assertDoesNotExist()
+    }
+
     /** TRANSFER-SHARING: a client with no definition export still shares the exact identity, never a tracker. */
     @Test fun aClientWithoutADefinitionExportSharesATrackerlessMagnetAndReadsNothing() {
         val fake = Fake()

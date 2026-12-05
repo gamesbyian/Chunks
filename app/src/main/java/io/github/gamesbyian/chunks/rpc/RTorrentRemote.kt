@@ -259,13 +259,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /**
-     * Optional full-fidelity snapshot source. Only a previously authenticated
+     * Optional original definition. Only an authenticated
      * read on this exact connected account permits a second, independently
      * challenged read-only ruTorrent Source request. Unsupported hosts stay
-     * inventory-only, and the resulting bytes are hash-validated again by
-     * the snapshot manifest before they may be shared.
+     * unavailable. Callers still review the returned bytes against their exact
+     * transfer before using them.
      */
-    suspend fun originalMetainfoForSnapshot(infoHashV1: String): ByteArray? {
+    suspend fun readOriginalMetainfo(infoHashV1: String): ByteArray? {
         if (readAuthenticationEvidence() != RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED)
             return null
         return RuTorrentSourceMetainfo.read(endpoint, auth, infoHashV1)

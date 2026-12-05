@@ -81,7 +81,7 @@ internal class RTorrentClientAdapter(
 
     override suspend fun transferSource(hash: String): ClientAddSource? {
         val exact = ClientHashes.requireHash(hash)
-        optionalRead { remote.originalMetainfoForSnapshot(exact) }?.let { bytes ->
+        optionalRead { remote.readOriginalMetainfo(exact) }?.let { bytes ->
             val file = runCatching { ClientAddSource.TorrentFile(bytes) }.getOrNull()
             if (file?.infoHash == exact) return file
         }

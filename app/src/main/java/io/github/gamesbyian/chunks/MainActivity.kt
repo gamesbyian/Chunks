@@ -2865,7 +2865,7 @@ internal fun ChunksApp(
                 // Give the nested callback an explicit suspend function type:
                 // let{} alone infers an ordinary Function1, not SuspendFunction1.
                 val originalReader: suspend (String) -> ByteArray? = { hash ->
-                    snapshotAccount?.originalMetainfoForSnapshot(hash)
+                    snapshotAccount?.readOriginalMetainfo(hash)
                 }
                 val snapshotAliasScope = aliasScope
                 val definitionAccountLabel = RemoteVerifiedUiIdentity.removalScopeLabel(snapshotAliasScope)
