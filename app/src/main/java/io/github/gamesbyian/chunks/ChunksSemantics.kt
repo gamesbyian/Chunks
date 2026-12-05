@@ -103,6 +103,7 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_PREVIEW = "chunks.details.local.preview"
     const val DETAILS_LOCAL_METAINFO_REVIEW = "chunks.details.local.metainfo-review"
     const val DETAILS_LOCAL_METAINFO_SHARE = "chunks.details.local.metainfo-share"
+    const val DETAILS_RTORRENT_METAINFO_REVIEW = "chunks.details.rtorrent.metainfo-review"
     const val DETAILS_LOCAL_REMOVE = "chunks.details.local.remove"
     const val DETAILS_LOCAL_REMOVE_DATA = "chunks.details.local.remove-data"
     const val DETAILS_LOCAL_OUTCOME = "chunks.details.local.outcome"

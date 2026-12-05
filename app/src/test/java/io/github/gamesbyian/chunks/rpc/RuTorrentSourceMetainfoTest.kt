@@ -52,6 +52,17 @@ class RuTorrentSourceMetainfoTest {
 
     private fun creds(uri: URI) = RemoteCredentials(uri.toString(), "owner", "secret")
 
+    private fun answerAfterChallenge(exchange: com.sun.net.httpserver.HttpExchange, body: ByteArray) {
+        if (exchange.requestHeaders.getFirst("Authorization") == null) {
+            exchange.responseHeaders.set("WWW-Authenticate", "Basic realm=\"source\"")
+            exchange.sendResponseHeaders(401, -1)
+        } else {
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        exchange.close()
+    }
+
     @Test fun challengedReadUsesUppercaseSessionFilenameAndValidatesExactOriginal() = serve({ exchange ->
         assertEquals("POST", exchange.requestMethod)
         assertTrue(exchange.requestURI.path.endsWith("/rutorrent2/plugins/source/action.php"))
@@ -76,22 +87,49 @@ class RuTorrentSourceMetainfoTest {
     @Test fun absentPluginRedirectWrongHashAndHtmlAreNeverRecoverable() {
         for (case in listOf(302, 404, 200)) {
             serve({ exchange ->
-                val payload = if (case == 200) "<html>login</html>".toByteArray() else ByteArray(0)
-                if (case == 302) exchange.responseHeaders.add("Location", "/other-account/login")
-                exchange.sendResponseHeaders(case, if (payload.isNotEmpty()) payload.size.toLong() else -1)
-                if (payload.isNotEmpty()) exchange.responseBody.use { it.write(payload) }
-                exchange.close()
+                if (case == 200) answerAfterChallenge(exchange, "<html>login</html>".toByteArray())
+                else {
+                    if (case == 302) exchange.responseHeaders.add("Location", "/other-account/login")
+                    exchange.sendResponseHeaders(case, -1)
+                    exchange.close()
+                }
             }, { uri ->
                 assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), hash))
             })
         }
-        serve({ exchange ->
-            exchange.sendResponseHeaders(200, torrent.size.toLong())
-            exchange.responseBody.use { it.write(torrent) }
-            exchange.close()
-        }, { uri ->
+        serve({ exchange -> answerAfterChallenge(exchange, torrent) }, { uri ->
             assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), "f".repeat(40)))
             assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), "bad-hash"))
+        })
+    }
+
+    @Test fun aValidDefinitionWithoutTheSourceChallengeDoesNotProveTheAccount() = serve({ exchange ->
+        assertNull(exchange.requestHeaders.getFirst("Authorization"))
+        exchange.sendResponseHeaders(200, torrent.size.toLong())
+        exchange.responseBody.use { it.write(torrent) }
+        exchange.close()
+    }, { uri ->
+        assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), hash))
+    })
+
+    @Test fun authenticatedSourceRedirectCannotReachAnotherPath() {
+        val relayed = java.util.concurrent.atomic.AtomicInteger()
+        serve({ exchange ->
+            if (exchange.requestURI.path.endsWith("/foreign")) {
+                relayed.incrementAndGet()
+                exchange.sendResponseHeaders(200, torrent.size.toLong())
+                exchange.responseBody.use { it.write(torrent) }
+            } else if (exchange.requestHeaders.getFirst("Authorization") == null) {
+                exchange.responseHeaders.set("WWW-Authenticate", "Basic realm=\"source\"")
+                exchange.sendResponseHeaders(401, -1)
+            } else {
+                exchange.responseHeaders.set("Location", "/owner/rutorrent2/plugins/source/action.php/foreign")
+                exchange.sendResponseHeaders(307, -1)
+            }
+            exchange.close()
+        }, { uri ->
+            assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), hash))
+            assertEquals(0, relayed.get())
         })
     }
 
@@ -154,9 +192,11 @@ class RuTorrentSourceMetainfoTest {
     }
 
     @Test fun oversizedSourceBodyCannotEscapeTheTwoMibMetadataLimit() = serve({ exchange ->
-        exchange.sendResponseHeaders(200, (TorrentMetainfoReader.MAX_BYTES + 1).toLong())
-        exchange.responseBody.use { it.write(ByteArray(TorrentMetainfoReader.MAX_BYTES + 1)) }
-        exchange.close()
+        try {
+            answerAfterChallenge(exchange, ByteArray(TorrentMetainfoReader.MAX_BYTES + 1))
+        } catch (_: IOException) {
+            exchange.close()
+        }
     }, { uri ->
         assertNull(RuTorrentSourceMetainfo.read(uri, creds(uri), hash))
     })

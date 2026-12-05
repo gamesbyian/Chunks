@@ -106,10 +106,11 @@ internal fun LocalDetailsMetainfoReview(
  */
 @Composable
 internal fun MetainfoReviewSection(
-    infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String,
+    infoHash: String, read: suspend () -> ByteArray?, enabled: Boolean, reviewTag: String, shareTag: String?,
     explainFailure: ((Exception) -> String)?,
     shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    unavailableMessage: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -145,13 +146,14 @@ internal fun MetainfoReviewSection(
         val lines = when {
             reading -> listOf("Reading this transfer's definition…")
             problem != null -> listOf(problem!!)
+            review == MetainfoReview.NotAvailable && unavailableMessage != null -> listOf(unavailableMessage)
             else -> review?.let(::metainfoReviewLines).orEmpty()
         }
         if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
-        if (!reading && review is MetainfoReview.Reviewed) {
+        if (shareTag != null && !reading && review is MetainfoReview.Reviewed) {
             Text("A shared copy keeps the name, every file name and size, and the info hash. It leaves out every " +
                 "tracker address.", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = {

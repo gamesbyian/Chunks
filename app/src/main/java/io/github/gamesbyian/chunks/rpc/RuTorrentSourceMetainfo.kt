@@ -9,6 +9,8 @@ import java.net.URLEncoder
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -39,12 +41,13 @@ internal object RuTorrentSourceMetainfo {
         val hash = expectedInfoHash.lowercase(Locale.ROOT)
         try {
             val first = request(url, hash, authorization = null)
-            val response = if (first.status == 401) {
-                val requestPath = url.rawPath.orEmpty()
-                val authorization = HttpRpcAuthorization.fromChallenge(
-                    first.challenges, credentials, "POST", requestPath)
-                request(url, hash, authorization)
-            } else first
+            if (first.status != 401) return@withContext null
+            val requestPath = url.rawPath.orEmpty()
+            val authorization = HttpRpcAuthorization.fromChallenge(
+                first.challenges, credentials, "POST", requestPath)
+            currentCoroutineContext().ensureActive()
+            val response = request(url, hash, authorization)
+            currentCoroutineContext().ensureActive()
             if (response.status != 200) return@withContext null
             val bytes = response.body ?: return@withContext null
             // PHP can return a login page, noty() JavaScript, a missing-source
@@ -111,7 +114,7 @@ internal object RuTorrentSourceMetainfo {
                 .filter { it.key?.equals("WWW-Authenticate", ignoreCase = true) == true }
                 .flatMap { it.value }.take(8).filter { it.length <= 8192 }
                 else emptyList()
-            if (code != 200) return Reply(code, null, challenges)
+            if (code != 200 || authorization == null) return Reply(code, null, challenges)
             // Never allocate an unbounded response or a ZIP/HTML body from an
             // untrusted plugin. The .torrent parser has the same 2 MiB cap.
             if (connection.contentLengthLong > TorrentMetainfoReader.MAX_BYTES)

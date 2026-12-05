@@ -1391,8 +1391,16 @@ internal fun CombinedTransfersScreen(
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
-                            metainfo = { boundRemote.originalMetainfoForSnapshot(it) })
-                        // TRANSFER-SHARING: rTorrent exports no definition; share the exact identity, no trackers.
+                            metainfo = { boundRemote.readOriginalMetainfo(it) })
+                        if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
+                            MetainfoReviewSection(
+                                infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
+                                enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
+                                shareTag = null, explainFailure = null,
+                                unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
+                                    ".torrent definition for this transfer."
+                            )
+                        }
                         TransferMagnetShareSection(boundRow.hash, boundRow.name, isPrivate = null,
                             enabled = !operationsStale, tag = "chunks.details.rtorrent.share")
                     }
