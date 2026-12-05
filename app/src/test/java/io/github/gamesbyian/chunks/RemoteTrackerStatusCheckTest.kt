@@ -123,7 +123,7 @@ class RemoteTrackerStatusCheckTest {
         rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Deluge", true, client) } }
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("Latest tracker report from Deluge: the client reported an error.")
+            rule.onAllNodesWithText("Deluge reports a tracker error.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Trackers on Deluge:", substring = true).assertDoesNotExist()

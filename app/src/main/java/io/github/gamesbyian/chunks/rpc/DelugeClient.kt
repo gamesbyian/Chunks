@@ -817,7 +817,7 @@ internal class DelugeClientCore(
 internal fun delugeLatestTrackerAnnounce(raw: Any?): LatestTrackerAnnounce? {
     val status = raw as? String ?: return null
     return when {
-        status == "Announce OK" -> LatestTrackerAnnounce.ANSWERED
+        status == "Announce OK" -> LatestTrackerAnnounce.ANNOUNCE_OK
         status == "Announce Sent" -> LatestTrackerAnnounce.SENT
         status.startsWith("Warning: ") -> LatestTrackerAnnounce.WARNING
         status.startsWith("Error: ") -> LatestTrackerAnnounce.ERROR
