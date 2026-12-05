@@ -69,6 +69,9 @@ run_phase() {
   # field, so nothing beyond counts, Booleans and fixed categories is kept.
   grep -oE 'Controlled first metadata request absent: [^[:cntrl:]]*|Controlled HTTPS review was not retained: fixtureSourceRequests=([0-9]{1,4}|unavailable) ownerHasAnyReviewedTorrent=(true|false|unavailable) addFooterVisible=(true|false|unavailable) sourceFieldVisible=(true|false|unavailable) intakeProblem=[A-Z_]{1,24} online=(true|false|unavailable) metered=(true|false|unavailable)( |$)|CHUNKS_SAFE_DIAG media-network-precondition (unmetered initialMetered=(true|false)|initialOnline=(true|false) initialMetered=(true|false) online=(true|false) metered=(true|false))( |$)' \
     "$scratch/$method.raw" | sed 's/ $//' > "$out/$method-assertion.txt" || true
+  tr -d '\r' < "$scratch/$method.raw" |
+    grep -oE '^INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Controlled stopped Add was not observed: phase=(EMPTY|REVIEWED|AUTHORIZED|WRITE_ATTEMPTED|READBACK_REQUIRED|OBSERVED_UNCERTAIN|JOB_CONFIRMED_START_UNVERIFIED|SESSION_CONFIRMED|VERIFIED|UNAVAILABLE) ticket=(true|false|unavailable) native=(NO_ENGINE|STOPPED|PRESENT_NOT_STOPPED|MISSING|UNAVAILABLE) submitVisible=(true|false|unavailable) continuationVisible=(true|false|unavailable)$' |
+    sed 's/^INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: //' >> "$out/$method-assertion.txt" || true
   python3 tools/parse_instrumentation_stream.py --raw "$scratch/$method.raw" --junit "$out/$method.xml" || parse_rc=$?
   python3 tools/ci_failure_digest.py --suite "installed-second-add-media-$method" --status "$result" \
     --require-executed --glob "$out/$method.xml" --output "$out/$method-digest.json" || digest_rc=$?
