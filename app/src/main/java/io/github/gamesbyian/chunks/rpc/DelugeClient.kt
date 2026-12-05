@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.io.IOException
 import java.math.BigDecimal
@@ -45,6 +46,9 @@ internal class DelugeClient(
     override val kind = TorrentClientKind.DELUGE
 
     private suspend fun <T> routed(block: suspend () -> T): T = routing.bracket(host, block)
+
+    override val reportsTrackerStatus: Boolean get() = true
+    override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
 
     override suspend fun session() = routed { core.session() }
     override suspend fun nativeBandwidth() = routed { core.nativeBandwidth() }
@@ -161,6 +165,16 @@ internal class DelugeClientCore(
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)
         return exactProtocolRow(status(JSONObject().put("id", JSONArray().put(exact))), exact) { it.hash }
+    }
+
+    override suspend fun latestTrackerAnnounce(hash: String): LatestTrackerAnnounce? {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        val result = call("core.get_torrents_status", JSONArray()
+            .put(JSONObject().put("id", JSONArray().put(exact)))
+            .put(JSONArray(listOf("tracker_status")))) as? JSONObject ?: return null
+        val key = exactProtocolRow(result.keys().asSequence().toList(), exact) { it } ?: return null
+        return delugeLatestTrackerAnnounce(result.optJSONObject(key)?.opt("tracker_status"))
     }
 
     override suspend fun files(hash: String): List<ClientFile> = readFiles(hash, null)
@@ -795,5 +809,18 @@ internal class DelugeClientCore(
         if (sid.size != 1 || !Regex("[A-Za-z0-9._~%-]{8,256}").matches(sid.single()))
             throw ClientRefusedException("Deluge Web UI session cookie unavailable")
         return "_session_id=" + sid.single()
+    }
+}
+
+
+/** Deluge's torrent manager publishes these prefixes; the suffix can contain private tracker data. */
+internal fun delugeLatestTrackerAnnounce(raw: Any?): LatestTrackerAnnounce? {
+    val status = raw as? String ?: return null
+    return when {
+        status == "Announce OK" -> LatestTrackerAnnounce.ANNOUNCE_OK
+        status == "Announce Sent" -> LatestTrackerAnnounce.SENT
+        status.startsWith("Warning: ") -> LatestTrackerAnnounce.WARNING
+        status.startsWith("Error: ") -> LatestTrackerAnnounce.ERROR
+        else -> null
     }
 }

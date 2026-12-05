@@ -20,7 +20,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.TrackerFacts
+import io.github.gamesbyian.chunks.model.latestTrackerLines
 import io.github.gamesbyian.chunks.model.remoteTrackerLines
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.Dispatchers
@@ -32,22 +34,27 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current: Boolean, client: TorrentClient) {
-    var request by remember(hash, client) { mutableIntStateOf(0) }
-    var reading by remember(hash, client) { mutableStateOf(false) }
-    var facts by remember(hash, client) { mutableStateOf<TrackerFacts?>(null) }
-    var problem by remember(hash, client) { mutableStateOf<String?>(null) }
-    LaunchedEffect(hash, client, request) {
-        if (request == 0) return@LaunchedEffect
+    var request by remember(hash, client, current) { mutableIntStateOf(0) }
+    var reading by remember(hash, client, current) { mutableStateOf(false) }
+    var facts by remember(hash, client, current) { mutableStateOf<TrackerFacts?>(null) }
+    var latest by remember(hash, client, current) { mutableStateOf<LatestTrackerAnnounce?>(null) }
+    var problem by remember(hash, client, current) { mutableStateOf<String?>(null) }
+    LaunchedEffect(hash, client, current, request) {
+        if (!current || request == 0) return@LaunchedEffect
         reading = true
         var failure: String? = null
         val read = withContext(Dispatchers.IO) {
-            try { client.trackerStatus(hash) }
+            try {
+                val counts = client.trackerStatus(hash)
+                counts to if (counts == null) client.latestTrackerAnnounce(hash) else null
+            }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (error: Exception) { failure = RemoteProtocolConnect.explain(error); null }
         }
-        facts = read
+        facts = read?.first
+        latest = read?.second
         problem = when {
-            read != null -> null
+            facts != null || latest != null -> null
             failure != null -> "Tracker results could not be read: $failure"
             else -> "$clientLabel does not report tracker results."
         }
@@ -56,12 +63,13 @@ internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { request++ }, enabled = current && !reading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS)) {
-            Text(if (facts == null) "Check trackers" else "Check trackers again")
+            Text(if (facts == null && latest == null) "Check trackers" else "Check trackers again")
         }
         val lines = when {
             reading -> listOf("Reading tracker results on $clientLabel…")
             problem != null -> listOf(problem!!)
-            else -> facts?.let { remoteTrackerLines(it, clientLabel) }.orEmpty()
+            else -> facts?.let { remoteTrackerLines(it, clientLabel) }
+                ?: latest?.let { latestTrackerLines(it, clientLabel) }.orEmpty()
         }
         if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {

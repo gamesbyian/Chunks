@@ -47,3 +47,18 @@ fun remoteTrackerLines(facts: TrackerFacts, clientLabel: String): List<String> =
     }
     add("Read from the client now. Tracker addresses are not shown or kept. No announce was sent.")
 }
+
+/** A transfer-level tracker status without per-tracker counts or a timestamp. */
+enum class LatestTrackerAnnounce {
+    ANNOUNCE_OK, SENT, WARNING, ERROR
+}
+
+internal fun latestTrackerLines(report: LatestTrackerAnnounce, clientLabel: String): List<String> = listOf(
+    when (report) {
+        LatestTrackerAnnounce.ANNOUNCE_OK -> "$clientLabel reports Announce OK."
+        LatestTrackerAnnounce.SENT -> "$clientLabel reports that it sent an announce."
+        LatestTrackerAnnounce.WARNING -> "$clientLabel reports a tracker warning."
+        LatestTrackerAnnounce.ERROR -> "$clientLabel reports a tracker error."
+    },
+    "$clientLabel provides one tracker status for this transfer. Checking sends no announce."
+)

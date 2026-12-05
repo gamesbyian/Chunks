@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -8,12 +10,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -29,7 +34,7 @@ class RemoteTrackerStatusCheckTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "cd".repeat(20)
 
-    private class Client(val reply: () -> TrackerFacts?) : TorrentClient {
+    private open class Client(val reply: suspend () -> TrackerFacts?) : TorrentClient {
         override val kind = TorrentClientKind.QBITTORRENT
         val reads = AtomicInteger()
         @Volatile var readThread: Thread? = null
@@ -74,6 +79,55 @@ class RemoteTrackerStatusCheckTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Tracker results could not be read", substring = true)
             .fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithText("Tested", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun becomingStaleCancelsTheOldReadAndRecoveryNeedsANewCheck() {
+        val current = mutableStateOf(true)
+        val firstReply = CompletableDeferred<TrackerFacts>()
+        val oldReadEnded = AtomicBoolean()
+        val attempts = AtomicInteger()
+        val client = Client {
+            if (attempts.incrementAndGet() == 1) {
+                try { firstReply.await() }
+                finally { oldReadEnded.set(true) }
+            } else TrackerFacts(2, 1, 0, 0)
+        }
+        rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Studio", current.value, client) } }
+        val button = rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS)
+        button.performClick()
+        rule.waitUntil(5_000) { client.reads.get() == 1 }
+
+        rule.runOnIdle { current.value = false }
+        button.assertIsNotEnabled()
+        rule.waitUntil(5_000) { oldReadEnded.get() }
+        firstReply.complete(TrackerFacts(9, 0, 0, 9))
+        rule.runOnIdle { current.value = true }
+
+        rule.onNodeWithText("Check trackers again").assertDoesNotExist()
+        button.assertIsEnabled()
+        assertEquals("refreshing the view does not replay the check", 1, client.reads.get())
+        button.performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Trackers on Studio: 2.", substring = true).fetchSemanticsNodes().size == 1
+        }
+        assertEquals(2, client.reads.get())
+    }
+
+    @Test fun reportsOneLatestOutcomeWithoutInventingPerTrackerCounts() {
+        val client = object : Client({ null }) {
+            override suspend fun latestTrackerAnnounce(hash: String): LatestTrackerAnnounce {
+                assertEquals(this@RemoteTrackerStatusCheckTest.hash, hash)
+                return LatestTrackerAnnounce.ERROR
+            }
+        }
+        rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Deluge", true, client) } }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Deluge reports a tracker error.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Trackers on Deluge:", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Check trackers again").assertExists()
     }
 
     @Test fun aStaleListCannotStartARead() {
