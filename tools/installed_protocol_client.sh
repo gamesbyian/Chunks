@@ -120,6 +120,11 @@ run_one() {
   if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1; then
     tail -80 "$raw"
     abort_on_instrument_timeout "$status" "$kind-$mode"
+    if [ "$kind" = DELUGE ]; then
+      # Do not reconnect the selected daemon or change the failed receipt.
+      timeout 20s python3 -I tools/interop/deluge_installed_failure_probe.py "$mode" |
+        tee "$out/deluge-$mode-state.txt" || true
+    fi
     echo "::error::Installed protocol-client $mode journey failed for $kind"
     return 1
   fi
