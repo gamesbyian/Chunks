@@ -107,6 +107,35 @@ class InstalledOpenWithHandoffInstrumentedTest {
     private fun scenarioActivity(scenario: ActivityScenario<MainActivity>): ActivityHandle =
         ActivityHandle { block -> scenario.onActivity { block(it) } }
 
+    @Test fun readOnlyWatchedDocumentUsesTheRetainedReviewWithoutCleanupAuthority() {
+        val name = "watched-folder-review.bin"
+        val watchedDocument = document(name)
+        val review = SharedTorrentDocument.read(context.contentResolver, watchedDocument)
+        val source = ExternalAddSource.TorrentDocument(watchedDocument, PendingLocalAdd(review.preview, review.bytes))
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+            scenario.onActivity {
+                ViewModelProvider(it)[LocalAddAttemptOwner::class.java].offerAdd(source)
+            }
+            compose.waitUntil(30_000) {
+                compose.onAllNodes(hasText(name, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.recreate()
+            compose.waitUntil(30_000) {
+                compose.onAllNodes(hasText(name, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { activity ->
+                val owner = ViewModelProvider(activity)[LocalAddAttemptOwner::class.java]
+                val retained = requireNotNull(owner.reviewedTorrent.value)
+                assertArrayEquals(metainfo(name), retained.bytes)
+                assertNull(retained.originalDocument)
+                assertNull(owner.session.attemptedTicket)
+                assertNull(LocalEngineHolder.current()?.status(retained.preview.infoHashV1))
+            }
+        }
+    }
+
     @Test fun openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview() {
         val name = "android-resolved-mime.bin"
         val uri = document(name)
@@ -268,7 +297,7 @@ class InstalledOpenWithHandoffInstrumentedTest {
         scenario.onActivity { activity ->
             val owner = androidx.lifecycle.ViewModelProvider(activity)[LocalAddAttemptOwner::class.java]
             delivered = activity.intent?.data == second
-            queued = owner.pendingSharedDocument.value == second
+            queued = owner.pendingSharedDocument.value?.uri == second
             reviewed = owner.reviewedTorrent.value != null
             finishing = activity.isFinishing
         }
@@ -332,7 +361,7 @@ class InstalledOpenWithHandoffInstrumentedTest {
                         val owner = androidx.lifecycle.ViewModelProvider(activity)[
                             LocalAddAttemptOwner::class.java]
                         acceptedIntoExistingTask = activity.intent?.data == second &&
-                            owner.pendingSharedDocument.value == second &&
+                            owner.pendingSharedDocument.value?.uri == second &&
                             owner.session.attemptedTicket == null
                     }
                     acceptedIntoExistingTask

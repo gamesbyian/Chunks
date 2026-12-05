@@ -1,0 +1,91 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalWatchedFolderTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun savedReadGrantListsImmediateCandidatesWhileDiscoveryIsOff() {
+        val root = temp.newFolder()
+        val bytes = ("d4:infod6:lengthi5e4:name11:fixture.bin" +
+            "12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
+        val document = File(root, "Fixture.TORRENT").apply { writeBytes(bytes) }
+        File(root, "Notes.txt").writeText("ignore")
+        File(root, "Nested").apply { mkdir() }.resolve("Child.torrent").writeText("ignore")
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        DiscoveryRuntime.gate(context).setEnabled(false)
+
+        assertEquals(LocalWatchedFolder.Scan.Unavailable, store.scan(folder))
+        assertTrue(store.choose(folder))
+        val saved = LocalWatchedFolder(context)
+        assertEquals(folder, saved.selected())
+        assertTrue(context.contentResolver.persistedUriPermissions.single { it.uri == folder }.isReadPermission)
+        assertFalse(context.contentResolver.persistedUriPermissions.single { it.uri == folder }.isWritePermission)
+        val listed = saved.scan(folder) as LocalWatchedFolder.Scan.Listed
+        val item = listed.files.single()
+        assertEquals(document.name, item.name)
+        val source = requireNotNull(saved.review(folder, item))
+        assertEquals(item.uri, source.uri)
+        assertNull("Watched-folder review must carry no cleanup authority",
+            source.review(context.contentResolver).originalDocument)
+        assertArrayEquals(bytes, source.review(context.contentResolver).bytes)
+        assertArrayEquals(bytes, document.readBytes())
+
+        context.contentResolver.releasePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertEquals(LocalWatchedFolder.Scan.Unavailable, saved.scan(folder))
+        assertNull(saved.review(folder, item))
+    }
+
+    @Test fun disclosureIsBoundedAndChangedOrForgottenCandidatesCannotOpenAdd() {
+        val root = temp.newFolder()
+        repeat(30) { File(root, "%02d.torrent".format(it)).writeText("before") }
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+
+        val scan = store.scan(folder) as LocalWatchedFolder.Scan.Listed
+        assertTrue(scan.truncated)
+        assertEquals(LocalWatchedFolder.MAX_MATCHES, scan.files.size)
+        File(root, scan.files.first().name).writeText("changed")
+        assertNull(store.review(folder, scan.files.first()))
+
+        assertTrue(store.forget())
+        assertNull(LocalWatchedFolder(context).selected())
+        assertNull(store.review(folder, scan.files.last()))
+        assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
+        assertEquals(30, root.listFiles()!!.size)
+    }
+
+    @Test fun forgetKeepsAnExactTreeReferencedByRemotePathMapping() {
+        val folder = TestTreeProvider.install(temp.newFolder())
+        val store = LocalWatchedFolder(context)
+        val remote = RemotePathRuleStore(context)
+        val rule = RemotePathRule("/payload", folder.toString(), RemotePathRule.Proof("a".repeat(40), 2, 1, 1))
+        assertTrue(store.choose(folder))
+        assertTrue(remote.add("client", rule))
+        assertTrue(store.forget())
+        assertTrue(AndroidTreeReadGrants.hasRead(context, folder))
+        assertTrue(remote.remove("client", rule.remoteRoot))
+        AndroidTreeReadGrants.releaseUnused(context, folder)
+        assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
+    }
+}

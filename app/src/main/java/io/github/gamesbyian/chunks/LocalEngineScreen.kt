@@ -218,6 +218,8 @@ internal fun LocalEngineScreen(
     onSmartRouting: (() -> Unit)? = null,
     /** Options > Downloads: Discover (Enable Discovery switch and RSS/Atom feeds). */
     onDiscover: (() -> Unit)? = null,
+    /** Options > Downloads: route one selected document to the shared Add owner. */
+    onReviewFolderTorrent: ((ExternalAddSource.TorrentDocument) -> Unit)? = null,
     /** Options → Artwork & media info (app-wide presentation preferences). */
     onMediaSettings: (() -> Unit)? = null,
     /** App-wide local tools, reachable from Local options without leaving via the server entry. */
@@ -2834,6 +2836,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent != null
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
                     LocalOptionsShortcut.DISCOVER -> onDiscover != null
+                    LocalOptionsShortcut.WATCHED_FOLDER -> onReviewFolderTorrent != null
                     LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
                     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
@@ -2870,6 +2873,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
                     LocalOptionsShortcut.DISCOVER -> onDiscover?.invoke()
+                    LocalOptionsShortcut.WATCHED_FOLDER -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.watchedFolderRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
@@ -3372,7 +3379,12 @@ internal fun LocalEngineScreen(
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
-        // Intake from feeds: after the existing panels, so their scroll targets keep their place.
+        if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
+            LocalWatchedFolderPanel(
+                onReviewFolderTorrent,
+                Modifier.bringIntoViewRequester(scrollTargets.watchedFolderRequester)
+            )
+        }
         if (onDiscover != null) OutlinedButton(onClick = onDiscover,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag("chunks.options.discover")) { Text("Discover: feeds and Enable Discovery…") }
@@ -3631,6 +3643,7 @@ private class LocalScrollTargets {
     val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
+    val watchedFolderRequester = BringIntoViewRequester()
 }
 
 private class LocalToolReturnTargets {

@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,8 +28,8 @@ internal class LocalAddAttemptOwner : ViewModel() {
     val transferSearch = UniversalAddNavigationSearch()
     val reviewedTorrent = mutableStateOf<PendingLocalAdd?>(null)
     val pendingSharedMagnet = mutableStateOf<String?>(null)
-    val pendingSharedDocument = mutableStateOf<Uri?>(null)
-    val readingSharedDocument = mutableStateOf<Uri?>(null)
+    val pendingSharedDocument = mutableStateOf<ExternalAddSource.TorrentDocument?>(null)
+    val readingSharedDocument = mutableStateOf<ExternalAddSource.TorrentDocument?>(null)
     val artworkChoices = AddArtworkDraftChoices()
     val addDestination = mutableStateOf<UniversalAddRouteTarget>(UniversalAddRouteTarget.Local)
     val routingAutoAppliedFor = mutableStateOf<String?>(null)

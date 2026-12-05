@@ -167,7 +167,7 @@ class ExternalApkTorrentHandoffInstrumentedTest {
             var queued = false
             val resumed = withResumed { activity, owner ->
                 queued = activity.taskId == originalTask && !activity.isFinishing &&
-                    owner.pendingSharedDocument.value == second &&
+                    owner.pendingSharedDocument.value?.uri == second &&
                     owner.reviewedTorrent.value?.originalDocument == first &&
                     owner.reviewedTorrent.value?.bytes?.contentEquals(firstBytes) == true &&
                     owner.session.attemptedTicket == null

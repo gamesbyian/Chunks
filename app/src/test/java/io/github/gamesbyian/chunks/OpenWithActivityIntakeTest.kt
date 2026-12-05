@@ -117,16 +117,16 @@ class OpenWithActivityIntakeTest {
                 LocalAddAttemptOwner::class.java]
             // A provider read can be selected before metainfo is reviewed.
             owner.reviewedTorrent.value = null
-            owner.readingSharedDocument.value = first
+            owner.readingSharedDocument.value = ExternalAddSource.TorrentDocument(first)
             controller.newIntent(view(second, "application/x-bittorrent"))
             // The retained one-shot event is itself the queue. If Compose
             // has already adopted it, the held draft is the sole authority.
             val unclaimed = ((owner.incomingDelivery as? ExternalIntakeDelivery.Add)?.source
                 as? ExternalAddSource.TorrentDocument)?.uri
             assertTrue("New source has exactly one retained queue before or after Compose adoption",
-                (unclaimed == second) xor (owner.pendingSharedDocument.value == second))
+                (unclaimed == second) xor (owner.pendingSharedDocument.value?.uri == second))
             assertEquals("First source not silently replaced",
-                first, owner.readingSharedDocument.value)
+                first, owner.readingSharedDocument.value?.uri)
             assertEquals(null, owner.session.attemptedTicket)
         } finally {
             controller.pause().stop().destroy()

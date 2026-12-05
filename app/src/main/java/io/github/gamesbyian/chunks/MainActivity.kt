@@ -345,7 +345,7 @@ internal fun ChunksApp(
         is ExternalAddSource.TorrentLink -> incomingAdd.value
         else -> null
     }
-    val incomingTorrent = (incomingAdd as? ExternalAddSource.TorrentDocument)?.uri
+    val incomingTorrent = incomingAdd as? ExternalAddSource.TorrentDocument
     val incomingCreate = (incomingDelivery as? ExternalIntakeDelivery.Create)?.request
     val context = LocalContext.current
     val vault = remember(context) { RememberedRemoteLogin(context) }
@@ -818,7 +818,7 @@ internal fun ChunksApp(
                 addProtocolTargetId != null && protocolAddAttempt.profileId == addProtocolTargetId)
     }
 
-    fun readSharedDocument(document: Uri) {
+    fun readSharedDocument(document: ExternalAddSource.TorrentDocument) {
         if (pendingSharedDocument == document) pendingSharedDocument = null
         sharedTorrentError = null
         incomingDocumentRead = document
@@ -941,7 +941,7 @@ internal fun ChunksApp(
         var cancelledByLifecycle = false
         try {
             val reviewed = withContext(Dispatchers.IO) {
-                SharedTorrentDocument.read(context.contentResolver, document)
+                document.review(context.contentResolver)
             }
             val currentRemoteDraft = aliasScope.takeIf { it.isNotBlank() }
                 ?.let(remoteAddSessions::forAccount)
@@ -949,7 +949,7 @@ internal fun ChunksApp(
                     magnet, localReviewedTorrent.value, remoteHandoff()?.bytes,
                     currentRemoteDraft)) {
                 retainedAddOwner.adoptSharedDocument(
-                    PendingLocalAdd(reviewed.preview, reviewed.bytes, document),
+                    reviewed,
                     forAuthenticatedRemote = addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
                         server != null && RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) != null
                 )
@@ -1465,6 +1465,7 @@ internal fun ChunksApp(
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onDiscover = { openTool(Section.DISCOVER,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
+                onReviewFolderTorrent = retainedAddOwner::offerAdd,
                 onCreateTorrent = { openTool(Section.CREATE,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onZipReview = { openTool(Section.ARCHIVES,
