@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -18,9 +20,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CombinedTransferSearchTest {
     @get:Rule val rule = createComposeRule()
 
@@ -39,6 +43,7 @@ class CombinedTransferSearchTest {
         rule.setContent {
             val result = rememberCombinedTransferSearch(
                 listOf(source.value), UnifiedTransferQuery(search = "offcie S02E04"), emptyMap())
+            Text("Progress ${result?.transfers?.singleOrNull()?.progressPpm ?: "pending"}")
             SideEffect {
                 if (justPolled.get() && result == null) pendingDuringPoll.set(true)
                 resultRow.set(result?.transfers?.singleOrNull())
@@ -50,7 +55,9 @@ class CombinedTransferSearchTest {
             justPolled.set(true)
             source.value = original.copy(transfers = rows.map { it.copy(progressPpm = 100_000) })
         }
-        rule.waitUntil(10_000) { resultRow.get()?.progressPpm == 100_000 }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Progress 100000").fetchSemanticsNodes().size == 1
+        }
 
         assertEquals(rows.last().key, resultRow.get()?.key)
         // The selected-file panel depends on a settled result. A pure progress poll
