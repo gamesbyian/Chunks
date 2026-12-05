@@ -107,10 +107,10 @@ class RemoteSwarmHealthInteropTest {
             if (kind == RemoteBackendKind.DELUGE) {
                 assertTrue(remote.reportsTrackerStatus)
                 assertEquals("Deluge reports one outcome, without per-tracker counts", null, remote.trackerStatus(hash))
-                waitFor("Deluge reports its latest announce as answered") {
+                waitFor("Deluge reports its native Announce OK status") {
                     val latest = remote.latestTrackerAnnounce(hash)
                     lastSeen = "latest-tracker-announce=$latest"
-                    latest == io.github.gamesbyian.chunks.model.LatestTrackerAnnounce.ANSWERED
+                    latest == io.github.gamesbyian.chunks.model.LatestTrackerAnnounce.ANNOUNCE_OK
                 }
                 assertEquals(null, remote.latestTrackerAnnounce("f".repeat(40)))
             } else {

@@ -7,7 +7,7 @@ import org.junit.Test
 
 class DelugeLatestTrackerAnnounceTest {
     @Test fun recognizesOnlyNativeOutcomesAndDiscardsServerText() {
-        assertEquals(LatestTrackerAnnounce.ANSWERED, delugeLatestTrackerAnnounce("Announce OK"))
+        assertEquals(LatestTrackerAnnounce.ANNOUNCE_OK, delugeLatestTrackerAnnounce("Announce OK"))
         assertEquals(LatestTrackerAnnounce.SENT, delugeLatestTrackerAnnounce("Announce Sent"))
         assertEquals(LatestTrackerAnnounce.WARNING, delugeLatestTrackerAnnounce("Warning: private tracker details"))
         assertEquals(LatestTrackerAnnounce.ERROR, delugeLatestTrackerAnnounce("Error: private tracker details"))
