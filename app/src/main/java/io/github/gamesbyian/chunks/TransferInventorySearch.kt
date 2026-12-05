@@ -1,0 +1,117 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.media.MediaTransferKey
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.LocalQueueCatalog
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
+import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
+import io.github.gamesbyian.chunks.model.UnifiedTransferQueryResult
+import io.github.gamesbyian.chunks.model.LocalQueueFilter
+import io.github.gamesbyian.chunks.model.LocalQueueOrder
+import io.github.gamesbyian.chunks.model.UnifiedSortDirection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+private const val IMMEDIATE_TRANSFER_COUNT = 128
+
+/** No result is displayed after changing the query or its exact authorized inputs. */
+@Composable
+internal fun <T : Any> rememberTransferInventorySearch(
+    rawQuery: String,
+    candidateCount: Int,
+    vararg inputs: Any?,
+    search: (() -> Unit) -> T
+): T? {
+    // Bound synchronous work for small interactive inventories. Larger lists
+    // relinquish the UI thread and cancel at the next observed transfer.
+    if (rawQuery.isBlank() || candidateCount <= IMMEDIATE_TRANSFER_COUNT) {
+        return remember(rawQuery, *inputs) { search {} }
+    }
+    val result = remember(rawQuery, *inputs) { mutableStateOf<T?>(null) }
+    LaunchedEffect(result) {
+        result.value = withContext(Dispatchers.Default) {
+            val worker = currentCoroutineContext()
+            search { worker.ensureActive() }
+        }
+    }
+    return result.value
+}
+
+@Composable
+internal fun TransferSearchPending() {
+    Text("Searching transfers…", style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+internal fun rememberLocalTransferSearch(
+    transfers: List<LocalTransferStatus>,
+    search: String,
+    filter: LocalQueueFilter,
+    order: LocalQueueOrder,
+    direction: UnifiedSortDirection,
+    aliasRevision: Int,
+    mediaTitles: Map<MediaTransferKey, String>,
+    displayName: (LocalTransferStatus) -> String
+): List<LocalTransferStatus>? =
+    rememberTransferInventorySearch(search, transfers.size, transfers, filter, order, direction, aliasRevision, mediaTitles) { checkActive ->
+        LocalQueueCatalog.visible(transfers, search, filter, order, direction, checkActive,
+            displayName = displayName,
+            mediaTitle = { transfer -> localTransferKey(transfer.infoHash)?.let { mediaTitles[MediaTransferKey.of(it)] } })
+    }
+
+
+private data class CombinedSearchCandidate(
+    val key: UnifiedTransferKey, val name: String, val originalName: String, val mediaTitle: String?
+)
+
+/**
+ * Search membership is based on names and exact keys. Changes to traffic,
+ * progress and other observations only update the current sort and filters.
+ */
+@Composable
+internal fun rememberCombinedTransferSearch(
+    sources: List<EnvironmentTransferSnapshot>,
+    query: UnifiedTransferQuery,
+    mediaTitles: Map<MediaTransferKey, String>
+): UnifiedTransferQueryResult? {
+    if (query.search.isBlank() || sources.sumOf { it.transfers.size } <= IMMEDIATE_TRANSFER_COUNT) {
+        return remember(sources, query, mediaTitles) {
+            UnifiedTransferCatalog.query(sources, query) { mediaTitles[MediaTransferKey.of(it)] }
+        }
+    }
+    val candidates = remember(sources, query.scope, mediaTitles) {
+        UnifiedTransferCatalog.pending(sources, query.scope).sources.flatMap { source ->
+            source.transfers.map { row ->
+                CombinedSearchCandidate(row.key, row.displayName, row.originalName, mediaTitles[MediaTransferKey.of(row.key)])
+            }
+        }
+    }
+    val matches = rememberTransferInventorySearch<Set<UnifiedTransferKey>>(query.search, candidates.size, candidates) { checkActive ->
+        val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
+        buildSet<UnifiedTransferKey> {
+            candidates.forEach { row ->
+                checkActive()
+                if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName) { row.mediaTitle }) add(row.key)
+            }
+        }
+    } ?: return null
+    return remember(sources, query, matches) {
+        UnifiedTransferCatalog.query(sources, query, searchMatches = matches)
+    }
+}

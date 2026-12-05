@@ -894,17 +894,19 @@ internal fun TransfersScreen(
         RemoteQueueActivityContext.hashesReportingDownloadTraffic(list)
     }
     // Confirmed media titles are searchable too ("Babylon 5" finds B5.S02E07…), per exact account.
-    val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
+    val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
     val serverEnvironment = remember(aliasScope) {
         io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
     }
-    val visible = remember(list, query, filter, order, direction, aliasRevision, aliasScope, mediaTitles) {
-        TransferCatalog.visible(list, query, filter, order, direction,
+    val searched = rememberTransferInventorySearch(query, list.size,
+        list, filter, order, direction, aliasRevision, aliasScope, mediaTitles) { checkActive ->
+        TransferCatalog.visible(list, query, filter, order, direction, checkActive,
             displayName = { transfer -> aliasStore.get(aliasScope, transfer.hash) ?: transfer.name },
             mediaTitle = { transfer -> remoteTransferKey(serverEnvironment, transfer.hash)
                 ?.let { mediaTitles[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] } })
     }
-    val addedHidden = remember(addedRecord, aliasScope, query, filter, list, visible) {
+    val visible = searched.orEmpty()
+    val addedHidden = searched != null && remember(addedRecord, aliasScope, query, filter, list, visible) {
         addedRecord?.hiddenIn(aliasScope, RemoteAddedRecord.viewKey(query, filter.name),
             list.map { it.hash }, visible.map { it.hash }) == true
     }
@@ -1076,14 +1078,14 @@ internal fun TransfersScreen(
                     }
             ) {
                 Text((if (listControlsOpen) "Hide" else "Choose") + " filters & sort · " +
-                    remoteShownCount(visible.size, list.size) + " · Sort: " + order.label + " · " +
+                    (if (searched == null) "Searching" else remoteShownCount(visible.size, list.size)) + " · Sort: " + order.label + " · " +
                     order.directionLabel(direction) + " · " + filter.label)
             }
         }
         if (listControlsOpen) item {
             RemoteTransferFilterChoices(selected = filter, onChoose = onFilter)
         }
-        if (listControlsOpen) item {
+        if (listControlsOpen && searched != null) item {
             RemoteTransfersSortSummary(visible.size, order.label, onCycleSort = {
                 val choices = TransferOrder.entries
                 val next = choices[(choices.indexOf(order) + 1) % choices.size]
@@ -1106,8 +1108,9 @@ internal fun TransfersScreen(
                     Text("Batch collections", fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleLarge)
                     Text("${batchHashes.size} selected from the loaded '$view' view. " +
-                        "Select shown means only the ${visible.size} filtered matches " +
-                        "currently loaded by Chunks, not hidden views or unloaded transfers.")
+                        if (searched == null) "Search is pending."
+                        else "Select shown means only the ${visible.size} filtered matches " +
+                            "currently loaded by Chunks, not hidden views or unloaded transfers.")
                     // Wraps instead of splitting "Select shown" letter by letter at 320dp/200%.
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1270,7 +1273,8 @@ internal fun TransfersScreen(
             LocalAddedHiddenNotice(onShowAll = onClearView,
                 showAllLabel = "Show all transfers on $environmentLabel")
         }
-        if (visible.isEmpty()) item {
+        if (searched == null) item { TransferSearchPending() }
+        else if (visible.isEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ColoredPanel("Nothing in this view.",
                     RemoteEmptyTransfers.explanation(list.size, loading, stale, view,
@@ -1691,8 +1695,9 @@ internal fun OrganizeScreen(
     }
     // Search still covers the original title, Chunks alias and path. Apply
     // collection membership before paging; never hide later eligible matches.
-    val manualMatches = remember(list, manualQuery, scope, aliasRevision, selectedCollection, membershipsByHash) {
-        TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME) {
+    val manualMatches = rememberTransferInventorySearch(manualQuery, list.size,
+        list, scope, aliasRevision, selectedCollection, membershipsByHash) { checkActive ->
+        TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
             if (scope.isBlank()) it.name else aliasStore.get(scope, it.hash) ?: it.name
         }.asSequence().filter { transfer ->
             CollectionMembershipFilter.matches(selectedCollection,
@@ -1700,7 +1705,7 @@ internal fun OrganizeScreen(
         }.toList()
     }
     val pagedMatches = remember(manualMatches, collectionPage) {
-        ManualCollectionPager.slice(manualMatches, collectionPage)
+        ManualCollectionPager.slice(manualMatches.orEmpty(), collectionPage)
     }
     val knownRemoteCollections = remember(manualCounts, registeredNames) {
         CollectionNameRegistryRules.ordered(registeredNames + manualCounts.map { it.first })
@@ -1761,7 +1766,8 @@ internal fun OrganizeScreen(
                 value = manualQuery, onValueChange = { manualQuery = it; collectionPage = 0 },
                 label = "Find a transfer to organize"
             )
-            Text("Found " + pagedMatches.totalMatches + " matching transfers in the loaded client view and selected collection. Page " +
+            if (manualMatches == null) TransferSearchPending()
+            else Text("Found " + pagedMatches.totalMatches + " matching transfers in the loaded client view and selected collection. Page " +
                 (pagedMatches.pageIndex + 1) + " of " + pagedMatches.totalPages + ".",
                 style = MaterialTheme.typography.bodySmall)
             if (pagedMatches.totalPages > 1) {

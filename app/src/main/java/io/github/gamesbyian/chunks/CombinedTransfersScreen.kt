@@ -987,13 +987,12 @@ internal fun CombinedTransfersScreen(
     val sources = rememberCombinedObservedInventory(
         context, rawSources, aliasScopes, batchIdentity,
         "$privacyRevision/$policyRevision", batchScope, now)
-    val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
-    val result = remember(sources, query, mediaTitles) {
-        UnifiedTransferCatalog.query(sources, query) { key ->
-            mediaTitles[io.github.gamesbyian.chunks.media.MediaTransferKey.of(key)]
-        }
+    val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
+    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles)
+    val result = searched ?: remember(sources, query.scope) {
+        UnifiedTransferCatalog.pending(sources, query.scope)
     }
-    val addedHidden = combinedAddedTransferHidden(recentlyAddedTransfer, sources,
+    val addedHidden = searched != null && combinedAddedTransferHidden(recentlyAddedTransfer, sources,
         result.transfers.map { it.key })
     val sourcesByEnvironment = result.sources.associateBy { it.environment }
     // ONE eligibility rule for Details' Start/Stop review and a row's quick Start/Stop.
@@ -1876,7 +1875,7 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
-        if (findingFiles && fileSelection.isNotEmpty() && !batchRunning && quickRunning == null) {
+        if (searched != null && findingFiles && fileSelection.isNotEmpty() && !batchRunning && quickRunning == null) {
             item(key = "selected-file-search") {
                 val searchSelection = fileSelection.toSet()
                 val searchQuery = query
@@ -1914,7 +1913,8 @@ internal fun CombinedTransfersScreen(
         // transfer rows, not at the end of the list. Preserve incomplete-source
         // and unknown-rate caveats rather than inventing a precise total.
         item(key = "combined-compact-count") {
-            Text(combinedCompactSummaryText(
+            if (searched == null) TransferSearchPending()
+            else Text(combinedCompactSummaryText(
                 shown = result.transfers.size,
                 inSelectedEnvironments = result.sources.sumOf { it.transfers.size },
                 totals = io.github.gamesbyian.chunks.model.UnifiedTransferTotals.of(result),
@@ -1951,7 +1951,8 @@ internal fun CombinedTransfersScreen(
             CombinedAddedHiddenNotice(labels[recentlyAddedTransfer?.environment].orEmpty(),
                 onShowAll = { update(CombinedViewPreferences.showAll(query)) })
         }
-        if (!addedHidden && result.transfers.isEmpty() && CombinedViewPreferences.narrowingActive(query)) {
+        if (searched != null && !addedHidden && result.transfers.isEmpty() &&
+            CombinedViewPreferences.narrowingActive(query)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No transfers to show in this view. " +

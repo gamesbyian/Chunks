@@ -27,13 +27,15 @@ internal object LocalQueueCatalog {
         filter: LocalQueueFilter,
         order: LocalQueueOrder,
         direction: UnifiedSortDirection = order.naturalDirection,
+        checkActive: () -> Unit = {},
         /** Confirmed media match title (local presentation data), searchable like a name. */
         mediaTitle: (LocalTransferStatus) -> String? = { null },
         // Keep last: callers pass the display-name lambda as a trailing lambda.
         displayName: (LocalTransferStatus) -> String = { it.name }
     ): List<LocalTransferStatus> {
-        val needle = search.trim()
+        val matcher = LocalSearchQuery(search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = items.asSequence().filter { item ->
+            checkActive()
             when (filter) {
                 LocalQueueFilter.ALL -> true
                 LocalQueueFilter.RUNNING -> !item.stopped && item.state in setOf(
@@ -49,11 +51,7 @@ internal object LocalQueueCatalog {
                     (!item.metadataKnown && item.stopped)
             }
         }.map { item -> item to displayName(item) }.filter { (item, label) ->
-            needle.isBlank() || label.contains(needle, ignoreCase = true) ||
-                item.name.contains(needle, ignoreCase = true) ||
-                item.infoHash.contains(needle, ignoreCase = true) ||
-                item.savePath.contains(needle, ignoreCase = true) ||
-                mediaTitle(item)?.contains(needle, ignoreCase = true) == true
+            matcher.matchesTransfer(item.infoHash, label, item.name, item.savePath) { mediaTitle(item) }
         }.toList()
 
         // Cached display labels are resolved once per candidate, never in a
@@ -68,6 +66,7 @@ internal object LocalQueueCatalog {
             LocalQueueOrder.ADDED -> item.addedAtEpochMillis
         }
         val ordered = filtered.sortedWith(Comparator { x, y ->
+            checkActive()
             val primary = if (order == LocalQueueOrder.NAME)
                 TransferSortOrdering.compareNames(x.second, y.second, direction)
             else TransferSortOrdering.compareKnown(known(x.first), known(y.first), direction)
