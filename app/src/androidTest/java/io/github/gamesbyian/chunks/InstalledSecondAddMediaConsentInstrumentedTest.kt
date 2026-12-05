@@ -295,8 +295,38 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
             requireChoice(ToggleableState.Off)
         }
         add.submit()
-        rule.waitUntil(45_000) { LocalEngineHolder.current()?.status(expectedHash)?.stopped == true }
+        awaitStoppedRegistration(scenario, expectedHash)
         waitForTag(ChunksSemantics.ADD_ANOTHER)
+    }
+
+    private fun awaitStoppedRegistration(scenario: ActivityScenario<MainActivity>, expectedHash: String) {
+        try {
+            rule.waitUntil(45_000) { LocalEngineHolder.current()?.status(expectedHash)?.stopped == true }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            var phase = "UNAVAILABLE"
+            var ticket = "unavailable"
+            runCatching {
+                scenario.onActivity {
+                    val session = ViewModelProvider(it)[LocalAddAttemptOwner::class.java].session
+                    phase = session.coordinator.phase.name
+                    ticket = (session.attemptedTicket != null).toString()
+                }
+            }
+            val native = runCatching {
+                val engine = LocalEngineHolder.current() ?: return@runCatching "NO_ENGINE"
+                when (engine.status(expectedHash)?.stopped) {
+                    true -> "STOPPED"
+                    false -> "PRESENT_NOT_STOPPED"
+                    null -> "MISSING"
+                }
+            }.getOrDefault("UNAVAILABLE")
+            fun tagVisible(tag: String) = runCatching {
+                rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty().toString()
+            }.getOrDefault("unavailable")
+            throw AssertionError("Controlled stopped Add was not observed: phase=$phase ticket=$ticket native=$native " +
+                "submitVisible=${tagVisible(ChunksSemantics.ADD_SUBMIT)} " +
+                "continuationVisible=${tagVisible(ChunksSemantics.ADD_ANOTHER)}", timeout)
+        }
     }
 
     private fun assertExclusion(hash: String, expected: Boolean) {
