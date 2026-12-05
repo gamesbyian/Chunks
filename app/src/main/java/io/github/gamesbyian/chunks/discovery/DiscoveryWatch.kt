@@ -11,6 +11,8 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -105,8 +107,18 @@ internal class DiscoveryWatchStore(context: Context) {
                 .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
     } catch (_: RuntimeException) { Settings() }
 
-    fun setSettings(settings: Settings): Boolean =
+    fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
+        generation = Any()
         prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes).commit()
+    }
+
+    fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }
+
+    fun currentWatch(ticket: Any): Boolean = generation === ticket
+
+    fun commitIfCurrent(ticket: Any, commit: () -> Unit) = synchronized(settingsLock) {
+        if (generation === ticket) commit()
+    }
 
     /** An unreadable state reads as no state: every feed's next check is a fresh baseline. */
     fun states(): Map<String, DiscoveryWatchPolicy.FeedState> = try {
@@ -131,6 +143,9 @@ internal class DiscoveryWatchStore(context: Context) {
     val lastCheckMillis: Long? get() = prefs.getLong(K_LAST, -1).takeIf { it >= 0 }
 
     internal companion object {
+        private val settingsLock = Any()
+        @Volatile private var generation: Any = Any()
+
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
         const val K_STATES = "states"; const val K_LAST = "last_check"
@@ -173,14 +188,17 @@ internal object DiscoveryWatch {
         fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
         subscriptions: () -> List<FeedSubscription> = { FeedSubscriptionStore(context).list() },
         savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
-        notifier: (Int) -> Unit = { notify(context, it) }): Int {
+        notifier: (Int) -> Unit = { notify(context, it) },
+        publishRows: (() -> Unit) -> Unit = { it() }): Int {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
-        val settings = store.settings()
-        // Discovery-off prevails over the saved background switch.
-        if (!gate.enabled || !settings.enabled || cancelled()) return 0
+        val (watchTicket, settings) = store.beginWatch()
+        val ticket = gate.begin() ?: return 0
+        fun active() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
+        if (!settings.enabled || !active()) return 0
         val seen = DiscoverySeenStore(context)
         val f = fetcher(gate)
+        val observations = mutableListOf<Pair<String, FeedRefreshState.Updated>>()
         val outcome = DiscoveryWatchPolicy.run(
             subs = subscriptions(),
             previous = store.states(),
@@ -188,13 +206,39 @@ internal object DiscoveryWatch {
             intervalMs = settings.intervalMinutes * 60_000L,
             now = now,
             isSeen = seen::isSeen,
-            fetch = { sub -> if (cancelled()) FeedFetch.Stopped else f.refresh(sub.url) },
-            onFetched = { sub, fetched -> DiscoveryResults.states[sub.id] = FeedRefreshState.Updated(
+            fetch = { sub -> f.refresh(sub.url, ticket, ::active) },
+            onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated) })
-        store.write(outcome.states, if (outcome.checked > 0) now else null)
-        // A check that Discovery-off stopped never notifies.
-        if (outcome.newMatches > 0 && !outcome.stopped && gate.enabled) notifier(outcome.newMatches)
-        return outcome.newMatches
+        if (outcome.stopped || !active()) return 0
+
+        var publishedCount = 0
+        var committed = false
+        gate.publishIfAllowed(ticket) {
+            store.commitIfCurrent(watchTicket) {
+                if (!active()) return@commitIfCurrent
+                // Once a baseline commit begins, finish its matching notification as well.
+                // Dropping only the notification would silently consume those items.
+                if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@commitIfCurrent
+                if (outcome.newMatches > 0) notifier(outcome.newMatches)
+                publishedCount = outcome.newMatches
+                committed = true
+            }
+        }
+        publishRows {
+            if (!committed || !active()) return@publishRows
+            observations.forEach { (id, update) ->
+                val current = DiscoveryResults.states[id]
+                val last = when (current) {
+                    is FeedRefreshState.Updated -> current
+                    is FeedRefreshState.Failed -> current.previous
+                    else -> null
+                }
+                if (current !== FeedRefreshState.Refreshing && (last == null || last.atMillis < update.atMillis)) {
+                    DiscoveryResults.states[id] = update
+                }
+            }
+        }
+        return publishedCount
     }
 
     private fun notify(context: Context, count: Int) {
@@ -221,20 +265,32 @@ internal object DiscoveryWatch {
 
 /** Android-scheduled background feed check; does nothing unless both switches are on. */
 class DiscoveryWatchJobService : JobService() {
-    @Volatile private var stopped = false
-    private var worker: Thread? = null
+    @Volatile private var current: Any? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stopped = false
-        worker = Thread {
-            try { DiscoveryWatch.runOnce(applicationContext, cancelled = { stopped }) } catch (_: Exception) {}
-            jobFinished(params, false)
-        }.apply { name = "chunks-discovery-watch"; start() }
+        val run = Any()
+        current = run
+        val main = Handler(Looper.getMainLooper())
+        Thread({
+            try {
+                DiscoveryWatch.runOnce(applicationContext, cancelled = { current !== run },
+                    publishRows = { apply -> main.post { apply() } })
+            } catch (_: Exception) {
+                // An unavailable provider must not terminate the app process.
+            } finally {
+                main.post {
+                    if (current === run) {
+                        current = null
+                        jobFinished(params, false)
+                    }
+                }
+            }
+        }, "chunks-discovery-watch").start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        stopped = true
+        current = null
         return false
     }
 }
