@@ -22,8 +22,17 @@ internal sealed interface ExternalAddSource {
     data class TorrentLink(val value: String) : ExternalAddSource {
         override fun toString(): String = "ExternalAddSource.TorrentLink(private)"
     }
-    data class TorrentDocument(val uri: Uri) : ExternalAddSource {
+    data class TorrentDocument(
+        val uri: Uri,
+        /** A watched-folder document is validated under its local disclosure gate and carries no cleanup capability. */
+        val readOnlyReview: PendingLocalAdd? = null
+    ) : ExternalAddSource {
         override fun toString(): String = "ExternalAddSource.TorrentDocument(private)"
+
+        fun review(resolver: android.content.ContentResolver): PendingLocalAdd =
+            readOnlyReview ?: SharedTorrentDocument.read(resolver, uri).let {
+                PendingLocalAdd(it.preview, it.bytes, uri)
+            }
     }
 
     companion object {

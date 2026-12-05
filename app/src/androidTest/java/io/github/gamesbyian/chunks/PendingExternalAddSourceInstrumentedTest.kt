@@ -84,7 +84,7 @@ class PendingExternalAddSourceInstrumentedTest {
         val owner = LocalAddAttemptOwner()
         val first = Uri.parse("content://documents.example/provider/first.torrent")
         val next = Uri.parse("content://documents.example/provider/next.torrent")
-        owner.readingSharedDocument.value = first
+        owner.readingSharedDocument.value = ExternalAddSource.TorrentDocument(first)
         owner.offerAdd(ExternalAddSource.TorrentDocument(next))
         val stale = owner.incomingDelivery
         assertEquals(ExternalAddSource.TorrentDocument(next),
@@ -96,7 +96,7 @@ class PendingExternalAddSourceInstrumentedTest {
         assertTrue(owner.claimIncoming(create))
         assertNull(owner.incomingDelivery)
         assertNull(owner.pendingSharedDocument.value)
-        assertEquals(first, owner.readingSharedDocument.value)
+        assertEquals(first, owner.readingSharedDocument.value?.uri)
         assertNull(owner.session.attemptedTicket)
     }
 

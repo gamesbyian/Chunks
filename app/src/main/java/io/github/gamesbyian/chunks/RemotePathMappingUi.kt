@@ -47,19 +47,37 @@ import org.json.JSONObject
 internal class SafMappedTree(private val context: Context, private val tree: Uri) : MappedTree {
     private val resolver get() = context.contentResolver
 
-    override fun root(): MappedTree.Node? = provider {
-        val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
-        if (!granted) return@provider null
+    override fun root(): MappedTree.Node? = root(requireReportedId = false)
+
+    fun root(requireReportedId: Boolean): MappedTree.Node? = provider {
+        if (!AndroidTreeReadGrants.hasRead(context, tree)) return@provider null
         val id = DocumentsContract.getTreeDocumentId(tree)
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
         resolver.query(uri, COLUMNS, null as android.os.Bundle?, null)?.use { c ->
-            if (c.moveToFirst()) node(c.getString(0) ?: id, c) else null
+            if (!c.moveToFirst()) return@use null
+            val reportedId = c.getString(0)
+            if (requireReportedId && reportedId != id) return@use null
+            val root = node(reportedId ?: id, c)
+            if (requireReportedId && c.moveToNext()) null else root
         }
     }
 
-    override fun children(folder: MappedTree.Node): List<MappedTree.Node> = provider {
+    override fun children(folder: MappedTree.Node): List<MappedTree.Node> =
+        children(folder, rowLimit = Int.MAX_VALUE).nodes
+
+    data class Listing(val nodes: List<MappedTree.Node>, val truncated: Boolean)
+
+    /** Limits provider rows examined, including malformed rows lacking a document ID. */
+    fun children(folder: MappedTree.Node, rowLimit: Int): Listing = provider {
+        require(rowLimit > 0)
         resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id), COLUMNS, null as android.os.Bundle?, null)?.use { c ->
-            buildList { while (c.moveToNext()) c.getString(0)?.let { add(node(it, c)) } }
+            val nodes = ArrayList<MappedTree.Node>()
+            var examined = 0
+            while (c.moveToNext()) {
+                if (examined++ == rowLimit) return@use Listing(nodes, truncated = true)
+                c.getString(0)?.let { nodes.add(node(it, c)) }
+            }
+            Listing(nodes, truncated = c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
         } ?: throw IOException("This folder could not be listed")
     }
 
@@ -250,10 +268,7 @@ internal fun RemoteFilesOnThisDevice(
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         store.remove(clientId, rule.remoteRoot)
-                        if (!store.treeInUse(rule.treeUri)) try {
-                            context.contentResolver.releasePersistableUriPermission(Uri.parse(rule.treeUri),
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        } catch (_: SecurityException) { }
+                        AndroidTreeReadGrants.releaseUnused(context, Uri.parse(rule.treeUri))
                     }
                     found = emptyList(); status = "${rule.remoteRoot} is no longer mapped."; generation++
                 }
@@ -290,35 +305,26 @@ internal fun RemoteFilesOnThisDevice(
                     try {
                         val (torrent, metainfo) = readTransfer()
                         status = if (torrent == null) "$clientLabel no longer lists this transfer." else {
-                            val check = withContext(Dispatchers.IO) {
-                                try { context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                catch (_: SecurityException) { }
-                                RemotePathMapper.check(root, treeFactory(context, tree.toString()), torrent, metainfo)
+                            val (check, stored) = withContext(Dispatchers.IO) {
+                                AndroidTreeReadGrants.whileUsing(context, tree) {
+                                    val result = RemotePathMapper.check(root, treeFactory(context, tree.toString()), torrent, metainfo)
+                                    val stored = if (result is MappingCheck.Verified) {
+                                        store.add(clientId, RemotePathRule(root, tree.toString(),
+                                            RemotePathRule.Proof(hash.lowercase(), result.pieces, result.files.size, clock())))
+                                    } else false
+                                    result to stored
+                                }
                             }
                             when (check) {
                                 is MappingCheck.Verified -> {
-                                    val rule = RemotePathRule(root, tree.toString(),
-                                        RemotePathRule.Proof(hash.lowercase(), check.pieces, check.files.size, clock()))
-                                    if (withContext(Dispatchers.IO) { store.add(clientId, rule) }) {
+                                    if (stored) {
                                         setup = false; found = check.files; generation++
                                         "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
                                     } else {
-                                        withContext(Dispatchers.IO) {
-                                            if (!store.treeInUse(tree.toString())) try {
-                                                context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            } catch (_: SecurityException) { }
-                                        }
                                         "The pieces matched, but the folder could not be saved."
                                     }
                                 }
-                                is MappingCheck.Refused -> {
-                                    withContext(Dispatchers.IO) {
-                                        if (!store.treeInUse(tree.toString())) try {
-                                            context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        } catch (_: SecurityException) { }
-                                    }
-                                    "Not saved. " + RemotePathMapper.explain(check)
-                                }
+                                is MappingCheck.Refused -> "Not saved. " + RemotePathMapper.explain(check)
                             }
                         }
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
