@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -33,7 +34,7 @@ class RemoteTrackerStatusCheckTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "cd".repeat(20)
 
-    private class Client(val reply: suspend () -> TrackerFacts?) : TorrentClient {
+    private open class Client(val reply: suspend () -> TrackerFacts?) : TorrentClient {
         override val kind = TorrentClientKind.QBITTORRENT
         val reads = AtomicInteger()
         @Volatile var readThread: Thread? = null
@@ -110,6 +111,23 @@ class RemoteTrackerStatusCheckTest {
             rule.onAllNodesWithText("Trackers on Studio: 2.", substring = true).fetchSemanticsNodes().size == 1
         }
         assertEquals(2, client.reads.get())
+    }
+
+    @Test fun reportsOneLatestOutcomeWithoutInventingPerTrackerCounts() {
+        val client = object : Client({ null }) {
+            override suspend fun latestTrackerAnnounce(hash: String): LatestTrackerAnnounce {
+                assertEquals(this@RemoteTrackerStatusCheckTest.hash, hash)
+                return LatestTrackerAnnounce.ERROR
+            }
+        }
+        rule.setContent { ChunksTheme { RemoteTrackerStatusCheck(hash, "Deluge", true, client) } }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Latest tracker report from Deluge: the client reported an error.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Trackers on Deluge:", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Check trackers again").assertExists()
     }
 
     @Test fun aStaleListCannotStartARead() {

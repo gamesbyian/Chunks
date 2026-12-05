@@ -180,7 +180,10 @@ internal interface TorrentClient {
      */
     suspend fun trackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? = null
 
-    /** Whether [trackerStatus] is implemented for this client kind (so Details offers the check). */
+    /** The most recent transfer-level report when the client has no per-tracker outcome counts. */
+    suspend fun latestTrackerAnnounce(hash: String): io.github.gamesbyian.chunks.model.LatestTrackerAnnounce? = null
+
+    /** Whether [trackerStatus] or [latestTrackerAnnounce] is available in Details. */
     val reportsTrackerStatus: Boolean get() = false
 
     /**

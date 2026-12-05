@@ -105,8 +105,14 @@ class RemoteSwarmHealthInteropTest {
             // F08.12: the client's own announce to the loopback tracker, read back as counts only (no announce sent).
             var trackers: io.github.gamesbyian.chunks.model.TrackerFacts? = null
             if (kind == RemoteBackendKind.DELUGE) {
-                assertEquals("Deluge offers no per-tracker outcomes here", false, remote.reportsTrackerStatus)
-                assertEquals(null, remote.trackerStatus(hash))
+                assertTrue(remote.reportsTrackerStatus)
+                assertEquals("Deluge reports one outcome, without per-tracker counts", null, remote.trackerStatus(hash))
+                waitFor("Deluge reports its latest announce as answered") {
+                    val latest = remote.latestTrackerAnnounce(hash)
+                    lastSeen = "latest-tracker-announce=$latest"
+                    latest == io.github.gamesbyian.chunks.model.LatestTrackerAnnounce.ANSWERED
+                }
+                assertEquals(null, remote.latestTrackerAnnounce("f".repeat(40)))
             } else {
                 assertTrue(remote.reportsTrackerStatus)
                 waitFor("the client reports its tracker announce as answered") {
