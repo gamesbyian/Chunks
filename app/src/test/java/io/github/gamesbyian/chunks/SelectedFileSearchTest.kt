@@ -40,6 +40,19 @@ class SelectedFileSearchTest {
         assertFalse(found.hasCoverageGap)
     }
 
+    @Test fun typoSearchDoesNotBroadenSelectedJobsOrEpisodeAndExtension() = runBlocking {
+        val chosen = target("first", listOf(
+            file(2, "The.Office.S02E03.mkv"),
+            file(7, "The.Office.S02E04.mp4"),
+            file(13, "The.Office.S02E04.mkv")
+        ))
+        val unavailable = target("second", emptyList()).copy(read = null, authorized = { false })
+        val found = result(SelectedFileSearch.scan("offcie S02E04 .mkv", listOf(chosen, unavailable), { true }))
+
+        assertEquals(listOf(chosen.key to 13), found.matches.map { it.key to it.index })
+        assertEquals(SelectedFileSearch.Coverage.UNAVAILABLE, found.sources.last().coverage)
+    }
+
     @Test fun missingPendingAndInvalidListsNeverBecomeExhaustiveNoMatch() = runBlocking {
         var calls = 0
         val pending = target("pending", emptyList(), pending = true).copy(read = { calls++; emptyList() })
