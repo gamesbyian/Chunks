@@ -47,3 +47,19 @@ fun remoteTrackerLines(facts: TrackerFacts, clientLabel: String): List<String> =
     }
     add("Read from the client now. Tracker addresses are not shown or kept. No announce was sent.")
 }
+
+
+/** Some clients expose one recent tracker report for the transfer, with no per-tracker counts. */
+enum class LatestTrackerAnnounce {
+    ANSWERED, SENT, WARNING, ERROR
+}
+
+internal fun latestTrackerLines(report: LatestTrackerAnnounce, clientLabel: String): List<String> = listOf(
+    "Latest tracker report from $clientLabel: " + when (report) {
+        LatestTrackerAnnounce.ANSWERED -> "a tracker answered."
+        LatestTrackerAnnounce.SENT -> "an announce was sent."
+        LatestTrackerAnnounce.WARNING -> "the client reported a warning."
+        LatestTrackerAnnounce.ERROR -> "the client reported an error."
+    },
+    "$clientLabel reports one recent outcome for this transfer. Tracker addresses and messages are hidden."
+)
