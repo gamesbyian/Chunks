@@ -86,8 +86,12 @@ class DelugeReadOnlyRpcTest {
         })
         assertEquals(io.github.gamesbyian.chunks.model.LatestTrackerAnnounce.ERROR, client.latestTrackerAnnounce(hash))
         reply = """{"$other":{"tracker_status":"Announce OK"}}"""
+        val mismatch = runCatching { client.latestTrackerAnnounce(hash) }.exceptionOrNull()
+        assertEquals("Unexpected or ambiguous exact client identity", mismatch?.message)
+        assertTrue(mismatch is java.io.IOException)
+        reply = "{}"
         assertNull(client.latestTrackerAnnounce(hash))
-        assertEquals(2, reads)
+        assertEquals(3, reads)
     }
 
     private class Scripted(vararg responses: DelugeReadOnlyRpc.Response) : DelugeReadOnlyRpc.Wire {
