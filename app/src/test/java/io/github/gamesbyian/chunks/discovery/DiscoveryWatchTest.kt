@@ -44,7 +44,8 @@ class DiscoveryWatchTest {
         assertEquals("no backlog on the first check", 0, first.newMatches)
         val state = first.states.getValue("f1")
         assertEquals(hour, state.nextDueMillis)
-        assertTrue("digests only", state.known.none { it == "a" || it == "b" } && state.known.all { it.length == 16 })
+        val digests = requireNotNull(state.known)
+        assertTrue("digests only", digests.none { it == "a" || it == "b" } && digests.all { it.length == 16 })
 
         var requests = 0
         val notDue = DiscoveryWatchPolicy.run(listOf(feed), first.states, emptyList(), hour, hour - 1, { false },
@@ -71,6 +72,53 @@ class DiscoveryWatchTest {
         assertEquals(DiscoveryWatchPolicy.MAX_BACKOFF_MS, DiscoveryWatchPolicy.backoff(hour, 9))
         val pruned = DiscoveryWatchPolicy.run(listOf(other), failed.states, emptyList(), hour, 10 * hour, { false }, { fetched() })
         assertEquals(setOf("f2"), pruned.states.keys)
+    }
+
+    @Test fun refusalBeforeFirstSuccessDoesNotTurnFeedBacklogIntoNewItems() {
+        val store = DiscoveryWatchStore(context)
+        val failed = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false },
+            { FeedFetch.Refused("Offline") })
+        assertTrue(store.write(failed.states, null))
+        assertEquals(failed.states, DiscoveryWatchStore(context).states())
+        assertNull(store.states().getValue(feed.id).known)
+
+        val firstSuccess = DiscoveryWatchPolicy.run(listOf(feed), store.states(), emptyList(), hour, 2 * hour,
+            { false }, { fetched(entry("old", "Already published")) })
+        assertEquals(1, firstSuccess.checked)
+        assertEquals(0, firstSuccess.newMatches)
+        assertTrue(store.write(firstSuccess.states, 2 * hour))
+        val next = DiscoveryWatchPolicy.run(listOf(feed), store.states(), emptyList(), hour, 3 * hour,
+            { false }, { fetched(entry("old", "Already published"), entry("new", "New release")) })
+        assertEquals(1, next.newMatches)
+    }
+
+    @Test fun aSuccessfulEmptyBaselineSurvivesFailureAndPersistence() {
+        val store = DiscoveryWatchStore(context)
+        val empty = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false },
+            { fetched() })
+        val failed = DiscoveryWatchPolicy.run(listOf(feed), empty.states, emptyList(), hour, hour, { false },
+            { FeedFetch.Refused("Offline") })
+        assertTrue(store.write(failed.states, 0))
+        assertEquals(emptyList<String>(), store.states().getValue(feed.id).known)
+        val recovered = DiscoveryWatchPolicy.run(listOf(feed), store.states(), emptyList(), hour, 3 * hour,
+            { false }, { fetched(entry("new", "New release")) })
+        assertEquals(1, recovered.newMatches)
+    }
+
+    @Test fun previousStoredBaselinesRetainOnlyUnambiguousHistory() {
+        val digest = DiscoveryWatchPolicy.digest("entry")
+        val prefs = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
+        assertTrue(prefs.edit().putString(DiscoveryWatchStore.K_STATES, """
+            {
+                "neverOrEmpty": {"next": 10, "fails": 1, "known": []},
+                "empty": {"next": 10, "fails": 0, "known": []},
+                "populated": {"next": 10, "fails": 2, "known": ["$digest"]}
+            }
+        """.trimIndent()).commit())
+        val states = DiscoveryWatchStore(context).states()
+        assertNull(states.getValue("neverOrEmpty").known)
+        assertEquals(emptyList<String>(), states.getValue("empty").known)
+        assertEquals(listOf(digest), states.getValue("populated").known)
     }
 
     @Test fun discoveryOffStopsThePassAtItsNextStep() {
