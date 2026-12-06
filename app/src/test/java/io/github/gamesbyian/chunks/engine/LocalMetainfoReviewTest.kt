@@ -117,10 +117,28 @@ class LocalMetainfoReviewTest {
         val importedLayout = requireNotNull(report.imported)
         assertTrue(selectedLayout.privateTorrent)
         assertFalse(importedLayout.privateTorrent)
-        assertEquals(listOf("payload/a.bin", "payload/b.bin"), selectedLayout.rows.map { it.path })
-        assertEquals(listOf("different-root/a.bin", "different-root/b.bin"), importedLayout.rows.map { it.path })
-        assertEquals(listOf(0L, 300L * 1024), selectedLayout.rows.map { it.offset })
-        assertEquals(listOf(300L * 1024, 100L * 1024), importedLayout.rows.map { it.length })
+        // TorrentBuilder may order files differently or include padding. Verify the
+        // actual declared order and cumulative offsets rather than filesystem order.
+        fun assertLayout(summary: LocalCrossSeedComparison.LayoutSummary,
+                         definition: ByteArray, rootName: String) {
+            val declared = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
+            assertEquals(declared.fileCount, summary.fileCount)
+            assertEquals(declared.sizeBytes, summary.totalBytes)
+            assertEquals(declared.pieceLength, summary.pieceLength)
+            assertEquals(declared.files.map { it.path }, summary.rows.map { it.path })
+            assertEquals(declared.files.map { it.sizeBytes }, summary.rows.map { it.length })
+            assertEquals(declared.files.map { it.padding }, summary.rows.map { it.padding })
+            var offset = 0L
+            for (row in summary.rows) {
+                assertEquals(offset, row.offset)
+                offset += row.length
+            }
+            assertEquals(summary.totalBytes, offset)
+            assertEquals(mapOf("$rootName/a.bin" to 300L * 1024, "$rootName/b.bin" to 100L * 1024),
+                summary.rows.filterNot { it.padding }.associate { it.path to it.length })
+        }
+        assertLayout(selectedLayout, torrent, "payload")
+        assertLayout(importedLayout, renamedDefinition.bytes, "different-root")
         assertFalse(report.toString().contains("payload"))
         assertFalse(selectedLayout.toString().contains("payload"))
         assertFalse(selectedLayout.rows.first().toString().contains("payload"))
