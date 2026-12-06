@@ -5,6 +5,7 @@ on:
     branches:
       - docs/reconcile-specs-main-20261029
     paths:
+      - 'app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt'
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'
