@@ -165,4 +165,20 @@ class LocalWatchedFolderTest {
         assertEquals(0, childQueries)
         assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, null), store.backgroundStatus(folder))
     }
+
+    @Test fun switchingOffAfterAdmissionPreventsEvenTheRootQuery() {
+        var rootQueries = 0
+        val folder = TestTreeProvider.install(temp.newFolder(), afterRootRead = { rootQueries++ })
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        var checks = 0
+        store.checkInBackground {
+            if (++checks == 2) assertTrue(store.setBackground(folder, false))
+            true
+        }
+        assertTrue(checks >= 2)
+        assertEquals(0, rootQueries)
+        assertFalse(store.backgroundStatus(folder).enabled)
+    }
 }

@@ -127,10 +127,13 @@ internal class LocalWatchedFolder(context: Context) {
             if (!preferences.getBoolean(BACKGROUND, false) || !mayRead()) return
             tree to selectionGeneration
         }
-        val scan = scan(folder, mayRead)
+        fun active() = mayRead() && synchronized(selectionLock) {
+            generation == selectionGeneration && selected() == folder && preferences.getBoolean(BACKGROUND, false)
+        }
+        val scan = scan(folder, ::active)
         val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
         synchronized(selectionLock) {
-            if (generation != selectionGeneration || !mayRead() || selected() != folder) return
+            if (!active()) return
             val complete = entries?.takeIf { AndroidTreeReadGrants.hasRead(app, folder) }
             val edit = preferences.edit().putBoolean(CHECKED, complete != null)
             if (complete != null) {
@@ -160,7 +163,7 @@ internal class LocalWatchedFolder(context: Context) {
     ): ExternalAddSource.TorrentDocument? {
         if (!mayRead()) return null
         val generation = selectedGeneration(folder) ?: return null
-        val fresh = scan(folder, mayRead) as? Scan.Listed ?: return null
+        val fresh = scan(folder) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
             val read = SharedTorrentDocument.read(app.contentResolver, entry.uri)
