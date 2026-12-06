@@ -147,8 +147,7 @@ internal fun LocalWatchedFolderPanel(
                 scope.launch {
                     val visibility = folderDisclosure(context)
                     val result = withContext(Dispatchers.IO) {
-                        if (currentFolderDisclosure(context, visibility)) folderStore.scan(selected)
-                        else LocalWatchedFolder.Scan.Unavailable
+                        folderStore.scan(selected) { currentFolderDisclosure(context, visibility) }
                     }
                     busy = false
                     if (!currentFolderDisclosure(context, visibility)) {

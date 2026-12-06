@@ -62,11 +62,15 @@ internal class LocalWatchedFolder(context: Context) {
         return true
     }
 
-    fun scan(folder: Uri): Scan {
+    fun scan(folder: Uri, mayRead: () -> Boolean = { true }): Scan {
         val generation = selectedGeneration(folder) ?: return Scan.Unavailable
+        fun active() = mayRead() && selectedGeneration(folder) == generation &&
+            AndroidTreeReadGrants.hasRead(app, folder)
         return try {
+            if (!active()) return Scan.Unavailable
             val tree = SafMappedTree(app, folder)
             val root = tree.root(requireReportedId = true)?.takeIf { it.folder } ?: return Scan.Unavailable
+            if (!active()) return Scan.Unavailable
             val listing = tree.children(root, MAX_ROWS)
             val ids = listing.nodes.groupingBy { it.id }.eachCount()
             val entries = listing.nodes.asSequence().filter { node ->
@@ -77,7 +81,7 @@ internal class LocalWatchedFolder(context: Context) {
             }.map { Entry(Uri.parse(it.uri), it.name, it.size) }
                 .sortedWith(compareBy<Entry, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
                 .toList()
-            if (selectedGeneration(folder) != generation || !AndroidTreeReadGrants.hasRead(app, folder)) Scan.Unavailable
+            if (!active()) Scan.Unavailable
             else Scan.Listed(
                 root.name.takeIf(::readableName).orEmpty(),
                 entries.take(MAX_MATCHES),
@@ -123,7 +127,7 @@ internal class LocalWatchedFolder(context: Context) {
             if (!preferences.getBoolean(BACKGROUND, false) || !mayRead()) return
             tree to selectionGeneration
         }
-        val scan = if (AndroidTreeReadGrants.hasRead(app, folder)) scan(folder) else Scan.Unavailable
+        val scan = scan(folder, mayRead)
         val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
         synchronized(selectionLock) {
             if (generation != selectionGeneration || !mayRead() || selected() != folder) return
@@ -156,7 +160,7 @@ internal class LocalWatchedFolder(context: Context) {
     ): ExternalAddSource.TorrentDocument? {
         if (!mayRead()) return null
         val generation = selectedGeneration(folder) ?: return null
-        val fresh = scan(folder) as? Scan.Listed ?: return null
+        val fresh = scan(folder, mayRead) as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
             val read = SharedTorrentDocument.read(app.contentResolver, entry.uri)

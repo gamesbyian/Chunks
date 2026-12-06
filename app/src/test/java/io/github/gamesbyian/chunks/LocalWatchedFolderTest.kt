@@ -151,4 +151,18 @@ class LocalWatchedFolderTest {
         assertFalse(store.backgroundStatus(folder).enabled)
         assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
     }
+
+    @Test fun stoppingTheBackgroundCheckAfterRootReadPreventsChildrenQuery() {
+        var active = true
+        var childQueries = 0
+        val folder = TestTreeProvider.install(temp.newFolder(),
+            afterRootRead = { active = false }, onChildrenQuery = { childQueries++ })
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        store.checkInBackground { active }
+        assertFalse(active)
+        assertEquals(0, childQueries)
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, null), store.backgroundStatus(folder))
+    }
 }
