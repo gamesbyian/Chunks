@@ -27,41 +27,59 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun QrAddSourceButton(enabled: Boolean, onUseLink: (String) -> Unit) {
+internal fun QrAddSourceButton(
+    enabled: Boolean, captureSource: () -> (() -> Boolean), onUseLink: (String) -> Unit
+) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     val stillEnabled by rememberUpdatedState(enabled)
     var open by remember { mutableStateOf(false) }
-    var request by remember { mutableStateOf<Any?>(null) }
+    var request by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var reading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<QrAddSource?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     fun dismiss() {
         open = false
         request = null
+        reading = false
         result = null
         message = null
     }
 
+    fun sourceChanged() {
+        request = null
+        reading = false
+        result = null
+        message = "The Add draft changed. Choose the QR code again to use it here."
+    }
+
     fun readImage(read: () -> QrAddSource) {
         val ticket = request ?: return
-        if (!open || !stillEnabled) {
-            dismiss()
-            return
-        }
+        if (!open || !reading) return
+        if (!stillEnabled || !ticket()) return sourceChanged()
         message = "Reading image…"
         scope.launch {
-            val decoded = withContext(Dispatchers.IO) { read() }
+            if (request !== ticket) return@launch
+            if (!stillEnabled || !ticket()) return@launch sourceChanged()
+            val decoded = try {
+                withContext(Dispatchers.IO) { read() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: RuntimeException) {
+                QrAddSource.UnreadableImage
+            }
             if (request === ticket) {
-                if (!stillEnabled) dismiss()
+                if (!stillEnabled || !ticket()) sourceChanged()
                 else {
-                    request = null
+                    reading = false
                     result = decoded
                     message = null
                 }
@@ -70,21 +88,25 @@ internal fun QrAddSourceButton(enabled: Boolean, onUseLink: (String) -> Unit) {
     }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) request = null
+        if (uri == null) { request = null; reading = false }
         else readImage { QrAddDecoder.read(resolver, uri) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        if (bitmap == null) request = null
+        if (bitmap == null) { request = null; reading = false }
         else readImage { QrAddDecoder.read(bitmap) }
     }
     fun requestImage(launch: () -> Unit, unavailable: String) {
+        val captured = captureSource()
+        if (!stillEnabled || !captured()) return sourceChanged()
         result = null
         message = null
-        request = Any()
+        request = captured
+        reading = true
         try {
             launch()
         } catch (_: ActivityNotFoundException) {
             request = null
+            reading = false
             message = unavailable
         }
     }
@@ -116,12 +138,12 @@ internal fun QrAddSourceButton(enabled: Boolean, onUseLink: (String) -> Unit) {
                 )
                 OutlinedButton(
                     onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
-                    enabled = enabled && request == null,
+                    enabled = enabled && !reading,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Choose image") }
                 OutlinedButton(
                     onClick = { requestImage({ camera.launch(null) }, "No camera app is available.") },
-                    enabled = enabled && request == null,
+                    enabled = enabled && !reading,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Take photo") }
             }
@@ -129,8 +151,10 @@ internal fun QrAddSourceButton(enabled: Boolean, onUseLink: (String) -> Unit) {
         confirmButton = {
             if (link != null) TextButton(
                 onClick = {
-                    if (stillEnabled) onUseLink(link.value)
-                    dismiss()
+                    if (result === link && stillEnabled && request?.invoke() == true) {
+                        onUseLink(link.value)
+                        dismiss()
+                    } else sourceChanged()
                 },
                 enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp)

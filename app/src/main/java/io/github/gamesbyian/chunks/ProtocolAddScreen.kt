@@ -362,6 +362,11 @@ internal fun ProtocolAddScreen(
                 }
             },
             onNothingToPaste = { fileError = UniversalAddSourceText.NOTHING_TO_PASTE },
+            captureQrSource = {
+                val witness = sourceSelection()
+                val stillCurrent = { stillSelected(witness) && !unresolved && !linkFetching && !readingTorrent }
+                stillCurrent
+            },
             textIsSelectedSource = draft.isNotEmpty() || torrent == null
         )
         torrent?.takeIf { draft.isEmpty() }?.let {

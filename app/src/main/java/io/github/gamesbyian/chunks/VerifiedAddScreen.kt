@@ -593,6 +593,15 @@ internal fun VerifiedAddScreen(
                     }
                 },
                 onNothingToPaste = { fileError = UniversalAddSourceText.NOTHING_TO_PASTE },
+                captureQrSource = {
+                    val witness = RemoteAddSourceReadWitness(currentSource.value, selectedBytes, useFile)
+                    val stillCurrent = {
+                        isSourceOwnerCurrent() && !alreadyAttempted && !submitting && !choosing && !linkFetching &&
+                            !latestExternalSourceReading.value &&
+                            witness.stillSelected(currentSource.value, selectedBytes, useFile)
+                    }
+                    stillCurrent
+                },
                 textIsSelectedSource = !useFile
             ) {
                 if (clipboardFilled != null && sourceText == clipboardFilled && !alreadyAttempted) ClipboardPrefillNote(

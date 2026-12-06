@@ -45,6 +45,7 @@ internal fun UniversalAddSourceSection(
     onOpenTorrent: () -> Unit,
     onFetchLink: (TorrentLinkCheck.Fetchable) -> Unit,
     onNothingToPaste: () -> Unit,
+    captureQrSource: () -> (() -> Boolean),
     modifier: Modifier = Modifier,
     /** A document is being read: Open .torrent stays visible but disabled. */
     readingTorrent: Boolean = false,
@@ -87,7 +88,11 @@ internal fun UniversalAddSourceSection(
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
             icon = R.drawable.chunks_ic_add_torrent, stacked = false)
         PasteMagnetButton(enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
-        QrAddSourceButton(enabled = enabled && !readingTorrent && !linkFetching, onUseLink = onTextChange)
+        QrAddSourceButton(
+            enabled = enabled && !readingTorrent && !linkFetching,
+            captureSource = captureQrSource,
+            onUseLink = onTextChange
+        )
         belowField()
         if (textIsSelectedSource) {
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,

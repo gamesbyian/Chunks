@@ -1466,6 +1466,12 @@ internal fun ChunksApp(
                 onDiscover = { openTool(Section.DISCOVER,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onReviewFolderTorrent = retainedAddOwner::offerAdd,
+                isQrSourceOwnerCurrent = {
+                    section == Section.ADD_CHOOSE && addDestination == UniversalAddRouteTarget.Local &&
+                        retainedAddOwner.incomingDelivery == null && retainedAddOwner.pendingSharedMagnet.value == null &&
+                        retainedAddOwner.pendingSharedDocument.value == null &&
+                        retainedAddOwner.readingSharedDocument.value == null
+                },
                 onCreateTorrent = { openTool(Section.CREATE,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onZipReview = { openTool(Section.ARCHIVES,
