@@ -63,13 +63,13 @@ internal object DiscoveryWatchPolicy {
         // Removed feeds leave no state behind.
         val states = previous.filterKeys { id -> feeds.any { it.id == id } }.toMutableMap()
         val parsedFilters = filters.map(DiscoveryFilter::parse)
-        var fresh = 0
+        val fresh = mutableSetOf<String>()
         var checked = 0
         for (sub in feeds) {
             val state = states[sub.id]
             if (state != null && now < state.nextDueMillis) continue
             when (val result = fetch(sub)) {
-                FeedFetch.Stopped -> return Outcome(states, fresh, checked, stopped = true)
+                FeedFetch.Stopped -> return Outcome(states, fresh.size, checked, stopped = true)
                 is FeedFetch.Refused -> {
                     val failures = (state?.failures ?: 0) + 1
                     states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known)
@@ -81,9 +81,12 @@ internal object DiscoveryWatchPolicy {
                     val current = entries.map { digest(it.key) }
                     state?.known?.let { baseline ->
                         val known = baseline.toHashSet()
-                        fresh += entries.count { entry ->
-                            digest(entry.key) !in known && !isSeen(entry.key) &&
-                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })
+                        for ((index, entry) in entries.withIndex()) {
+                            val key = entry.reviewKey(sub.id)
+                            if (current[index] !in known && key !in fresh && !isSeen(key) &&
+                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })) {
+                                fresh += key
+                            }
                         }
                     }
                     // Newest observation first; older digests are dropped beyond the bound.
@@ -92,7 +95,7 @@ internal object DiscoveryWatchPolicy {
                 }
             }
         }
-        return Outcome(states, fresh, checked, stopped = false)
+        return Outcome(states, fresh.size, checked, stopped = false)
     }
 }
 

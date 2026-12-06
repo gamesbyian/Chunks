@@ -1,0 +1,172 @@
+package io.github.gamesbyian.chunks.discovery
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.job.JobScheduler
+import android.content.Intent
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import io.github.gamesbyian.chunks.ChunksSemantics
+import io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride
+import io.github.gamesbyian.chunks.LazyComposeActions
+import io.github.gamesbyian.chunks.LocalAddAttemptOwner
+import io.github.gamesbyian.chunks.LocalEngineHolder
+import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.TorrentLinkHop
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real Android scheduling, app storage, and notification delivery with fixture HTTPS responses. */
+@RunWith(AndroidJUnit4::class)
+@SdkSuppress(minSdkVersion = 33)
+class InstalledDiscoveryWatchInstrumentedTest {
+    @get:Rule val rule = createEmptyComposeRule()
+
+    @Test fun optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        val gate = DiscoveryRuntime.gate(context)
+        val sources = DiscoveryRuntime.sources(context)
+        val settings = DiscoveryWatchStore(context)
+        val originalGate = gate.enabled
+        val originalSettings = settings.settings()
+        val originalStates = settings.states()
+        val originalLastCheck = settings.lastCheckMillis
+        val originalTransport = DebugTorrentLinkTransportOverride.fixture
+        val hash = "79fc08a483e5a92e644b0d996270edca8819bf49"
+        val itemTitle = "Private fixture release"
+        val host = "rss-installed.example"
+        val feedUrl = "https://$host/rss?token=fixture-key"
+        val requests = AtomicInteger()
+        val newItem = AtomicBoolean()
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val fixture = TorrentLinkTransport { uri, addresses, _ ->
+            check(uri.toString() == feedUrl && addresses == listOf(ip)) { "Unexpected discovery fixture route" }
+            requests.incrementAndGet()
+            val item = if (newItem.get())
+                "<item><title>$itemTitle</title><link>magnet:?xt=urn:btih:$hash</link></item>" else ""
+            val body = "<rss><channel><title>Private fixture feed</title>$item</channel></rss>".toByteArray()
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = body.size.toLong()
+                override fun header(name: String): String? = null
+                override fun body() = body.inputStream()
+                override fun close() = Unit
+            }
+        }
+        fun pendingJob() = scheduler.getPendingJob(DiscoveryWatch.JOB_ID)
+        fun notification() = notifications.activeNotifications
+            .singleOrNull { it.id == DiscoveryWatch.NOTIFICATION_ID }?.notification
+        fun runCheck() {
+            val command = "cmd jobscheduler run -f -u current ${context.packageName} ${DiscoveryWatch.JOB_ID}"
+            assertTrue("Android did not start the Discovery check", device.executeShellCommand(command).contains("Running job"))
+        }
+
+        var source: FeedSubscription? = null
+        try {
+            assertTrue(gate.setEnabled(false))
+            assertTrue(settings.setSettings(DiscoveryWatchStore.Settings()))
+            DiscoveryWatch.sync(context)
+            notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            val saved = sources.add("Installed RSS fixture", feedUrl)
+            source = when (saved) {
+                is FeedSubscriptionStore.Saved.Persisted -> saved.subscription
+                is FeedSubscriptionStore.Saved.MemoryOnly -> saved.subscription
+                is FeedSubscriptionStore.Saved.Refused -> null
+            }
+            assertTrue("Fixture subscription must be sealed", saved is FeedSubscriptionStore.Saved.Persisted)
+            val feed = requireNotNull(source)
+            DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(fixture) {
+                if (it == host) listOf(ip) else throw UnknownHostException()
+            }
+            val launch = Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+                LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.discover"))
+                assertNull(pendingJob())
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.enabled"))
+                rule.waitUntil(10_000) { gate.enabled }
+                assertNull(pendingJob())
+                assertEquals(0, requests.get())
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
+                rule.waitUntil(10_000) { pendingJob() != null }
+
+                runCheck()
+                rule.waitUntil(15_000) { settings.states()[feed.id]?.known == emptyList<String>() }
+                assertEquals(1, requests.get())
+                assertNull(notification())
+                rule.waitUntil(10_000) {
+                    val state = device.executeShellCommand(
+                        "cmd jobscheduler get-job-state -u current ${context.packageName} ${DiscoveryWatch.JOB_ID}")
+                    Regex("\\bactive\\b").find(state) == null
+                }
+                val baseline = settings.states()
+                val due = baseline.getValue(feed.id).copy(nextDueMillis = 0L)
+                assertTrue(settings.write(baseline + (feed.id to due), settings.lastCheckMillis))
+                newItem.set(true)
+                runCheck()
+                rule.waitUntil(15_000) { notification() != null }
+                val posted = requireNotNull(notification())
+                assertEquals(DiscoveryWatch.CHANNEL_ID, posted.channelId)
+                assertEquals(Notification.VISIBILITY_PRIVATE, posted.visibility)
+                assertEquals("New items in your feeds", posted.extras.getString(Notification.EXTRA_TITLE))
+                assertEquals("1 new feed item to review in Discover. Nothing was added.",
+                    posted.extras.getString(Notification.EXTRA_TEXT))
+                assertEquals(2, requests.get())
+                rule.waitUntil(10_000) {
+                    (DiscoveryResults.states[feed.id] as? FeedRefreshState.Updated)?.entries?.singleOrNull()?.infoHash == hash
+                }
+                rule.onNodeWithTag("chunks.discover").performScrollToNode(hasText(itemTitle))
+                rule.onNodeWithText(itemTitle).assertExists()
+                scenario.onActivity {
+                    val add = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
+                    assertNull(add.session.attemptedTicket)
+                }
+                assertNull(LocalEngineHolder.current()?.status(hash))
+
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.enabled"))
+                rule.waitUntil(10_000) { !gate.enabled && pendingJob() == null }
+                assertEquals(2, requests.get())
+            }
+        } finally {
+            gate.setEnabled(false)
+            DiscoveryWatch.sync(context)
+            notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
+            source?.let { sources.remove(it.id) }
+            settings.write(originalStates, originalLastCheck)
+            if (originalLastCheck == null) context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
+                .edit().remove(DiscoveryWatchStore.K_LAST).commit()
+            settings.setSettings(originalSettings)
+            DebugTorrentLinkTransportOverride.fixture = originalTransport
+            gate.setEnabled(originalGate)
+            DiscoveryWatch.sync(context)
+        }
+    }
+}
