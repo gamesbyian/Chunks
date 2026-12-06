@@ -1586,7 +1586,7 @@
       "id": "discovery-late-reply-shown",
       "invariant": "A feed reply that arrives after Discovery is turned off is discarded",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
-      "old": "                            if (!gate.stillAllowed(ticket)) return FeedFetch.Stopped\n",
+      "old": "                            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped\n",
       "new": "",
       "tests": [
         "*DiscoveryFeedTest"
@@ -1665,12 +1665,22 @@
     },
     {
       "id": "discovery-watch-notifies-backlog",
-      "invariant": "A feed's first background check records a baseline and notifies no backlog",
+      "invariant": "A feed's first successful background check records a baseline and notifies no backlog",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "                    if (state != null) {\n                        val known = state.known.toHashSet()",
+      "old": "                    state?.known?.let { baseline ->\n                        val known = baseline.toHashSet()",
       "new": "                    run {\n                        val known = state?.known.orEmpty().toHashSet()",
       "tests": [
         "*DiscoveryWatchTest"
+      ]
+    },
+    {
+      "id": "discovery-watch-failure-creates-a-baseline",
+      "invariant": "A refused initial feed request schedules retry without establishing a baseline",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "FeedState(now + backoff(intervalMs, failures), failures, state?.known)",
+      "new": "FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty())",
+      "tests": [
+        "*DiscoveryWatchTest.refusalBeforeFirstSuccessDoesNotTurnFeedBacklogIntoNewItems"
       ]
     },
     {
@@ -1907,8 +1917,8 @@
       "id": "blocklist-change-drops-exact-blocks",
       "invariant": "Changing or removing the blocklist keeps the person's exact-address blocks applied",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list)",
-      "new": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(emptySet(), list)",
+      "old": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(appliedPeerBlocks, list, appliedPeerAllows)",
+      "new": "fun setPeerBlocklist(list: LocalPeerBlocklist?): Boolean = applyPeerFilter(emptySet(), list, appliedPeerAllows)",
       "tests": [
         "*LocalPeerBlocklistEngineTest"
       ]
@@ -2218,7 +2228,7 @@
       "id": "path-map-without-kept-grant",
       "invariant": "A folder whose read grant was removed maps nothing",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
-      "old": "        if (!granted) return@provider null\n",
+      "old": "        if (!AndroidTreeReadGrants.hasRead(context, tree)) return@provider null\n",
       "new": "",
       "tests": [
         "*RemotePathMappingAndroidTest"
