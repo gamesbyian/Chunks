@@ -1,4 +1,4 @@
-> **Cross-client Add experience acceptance · 2026-11-16:** [One Add client journey and shared evidence matrix](design/UNIVERSAL-ADD-CLIENT-PARITY.md) must run through installed libtorrent Local and real authenticated rTorrent, including status/navigation parity despite different readback latency, no duplicate after lost ACK and proper exact Place/Start observation. Pure JVM parity tests only establish status projection, not installed user experience; physical Pixel/TalkBack remains separate.
+> **Cross-client Add experience acceptance · 2026-11-16:** [One Add client journey and shared evidence matrix](design/UNIVERSAL-ADD-CLIENT-PARITY.md) must run through installed libtorrent Local and real authenticated rTorrent, including status/navigation parity despite different readback latency, no duplicate after lost ACK and proper exact Place/Start observation. Pure JVM parity tests only establish status projection, not installed user experience; physical Android device/TalkBack remains separate.
 
 # Real-transfer-first acceptance and upstream reuse
 
