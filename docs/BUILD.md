@@ -133,7 +133,7 @@ The GitHub app connector cannot provision these repository secrets. The owner mu
 2. For **this one transition only**, uninstall the old *debug-signed* ordinary Chunks (after safely handling any local app-owned torrent data). Then install this **signed** `chunks.apk` and configure rTorrent/TMDB again. Installing over a debug-signed app usually fails on certificate mismatch; **do not attempt to force it**.
 3. On subsequent builds, dispatch the **same** workflow, download the new `chunks.apk` and open/install it over the running Chunks **without uninstalling**. Android keeps the app's sandboxed data and stored settings when package identity, certificate and version progression are compatible. Test that both remote connection and TMDB credentials survived before declaring the update path accepted.
 
-The signing contract protects upgrades but cannot guarantee against a future app bug that deletes or fails to migrate stored credentials. Changes to persistence must be covered by old-populated-data migration tests. The app is pre-alpha; security/physical Pixel acceptance remain separate release gates.
+The signing contract protects upgrades but cannot guarantee against a future app bug that deletes or fails to migrate stored credentials. Changes to persistence must be covered by old-populated-data migration tests. The app is pre-alpha; security/physical Android device acceptance remain separate release gates.
 
 **Version caveat:** GitHub's `run_number` increases for each invocation of this workflow. Never manually ship APKs under this same signing identity using larger versionCodes than those assigned by this channel. If you do, later lower-numbered updates will be rejected until the version sequence is advanced deliberately.
 
