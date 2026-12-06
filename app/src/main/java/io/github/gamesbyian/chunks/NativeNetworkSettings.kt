@@ -29,6 +29,7 @@ import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.NativeNetwork
 import io.github.gamesbyian.chunks.rpc.NetworkField
 import io.github.gamesbyian.chunks.rpc.NetworkTarget
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -102,6 +103,38 @@ internal fun NativeNetworkSettings(
         }
         OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh network settings") }
+    }
+}
+
+/** qBittorrent's daemon-level status, independent of the configured port and peer-direction reads. */
+@Composable
+internal fun QBittorrentPeerConnectionCheck(client: QBittorrentClient) {
+    var request by remember(client) { mutableIntStateOf(0) }
+    var checking by remember(client) { mutableStateOf(false) }
+    var report by remember(client) { mutableStateOf<String?>(null) }
+    LaunchedEffect(client, request) {
+        if (request == 0) return@LaunchedEffect
+        report = when (withTimeoutOrNull(15_000) { client.peerConnectionStatus() }) {
+            QBittorrentClient.PeerConnectionStatus.CONNECTED -> "qBittorrent reports Connected."
+            QBittorrentClient.PeerConnectionStatus.FIREWALLED -> "qBittorrent reports Firewalled."
+            QBittorrentClient.PeerConnectionStatus.DISCONNECTED -> "qBittorrent reports Disconnected."
+            null -> "qBittorrent's peer connection status could not be confirmed."
+        }
+        checking = false
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = {
+            checking = true
+            report = null
+            request++
+        }, enabled = !checking, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check peer connection status") }
+        val message = if (checking) "Reading peer connection status…" else report
+        message?.let {
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(it)
+                if (!checking) Text("External port reachability remains unverified.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
