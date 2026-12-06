@@ -1018,6 +1018,7 @@ class ProtocolClientInstalledJourneyTest {
             val switch = io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch(targetContext)
             try {
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+                typeInto("Search options", "")
                 clickOnce(OptionsCategory.SEEDING.tag, "Seeding options category")
                 val seedingRules = hasText("Seeding rules…") and androidx.compose.ui.test.hasClickAction()
                 waitFor("Seeding rules entry") { runCatching { scrollToNode(seedingRules); true }.getOrDefault(false) }
