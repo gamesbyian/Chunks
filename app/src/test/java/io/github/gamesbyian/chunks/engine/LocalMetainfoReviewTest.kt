@@ -181,6 +181,47 @@ class LocalMetainfoReviewTest {
         assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes, 0, hashes))
     }
 
+    @Test fun streamingPieceCheckBindsLargeShortReadsToPinnedDigestAndRejectsUnstableInput() {
+        val bytes = ByteArray(9 * 1024 * 1024 + 123).also { Random(56).nextBytes(it) }
+        val file = File(temp.newFolder("stream-piece-check"), "large.bin").apply { writeBytes(bytes) }
+        val definition = TorrentBuilder().path(file).pieceSize(256 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
+        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(definition)
+        fun sha256(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val pinned = sha256(bytes)
+        val length = bytes.size.toLong()
+        val pieceLength = preview.pieceLength.toInt()
+        val shortReads = object : java.io.ByteArrayInputStream(bytes) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                super.read(b, off, minOf(len, 4093))
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH,
+            LocalCrossSeedComparison.verifyPieceStream(shortReads, length, pieceLength, hashes, pinned))
+        val changed = bytes.copyOf().also { it[it.lastIndex] = it[it.lastIndex].inc() }
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH,
+            LocalCrossSeedComparison.verifyPieceStream(changed.inputStream(), length, pieceLength, hashes, sha256(changed)))
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream(changed.inputStream(), length, pieceLength, hashes, pinned))
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream(bytes.inputStream(), length, pieceLength, hashes, "00".repeat(32)))
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream(bytes.copyOf(bytes.size - 1).inputStream(), length, pieceLength, hashes, pinned))
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream((bytes + byteArrayOf(0)).inputStream(), length, pieceLength, hashes, pinned))
+        val stalled = object : java.io.ByteArrayInputStream(bytes) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream(stalled, length, pieceLength, hashes, pinned))
+        var checks = 0
+        assertEquals(LocalCrossSeedComparison.Verification.CANCELLED,
+            LocalCrossSeedComparison.verifyPieceStream(bytes.inputStream(), length, pieceLength, hashes, pinned) { ++checks > 4 })
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE,
+            LocalCrossSeedComparison.verifyPieceStream(bytes.inputStream(), Long.MAX_VALUE, pieceLength, hashes, pinned))
+    }
+
     @Test fun definitionLayoutPreviewIsBoundedAndIncludesPaddingAndZeroLengthOffsets() {
         val files = (0 until 12).map { index ->
             io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("root/file-$index",
