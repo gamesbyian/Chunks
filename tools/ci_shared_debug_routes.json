@@ -40,6 +40,7 @@
       "tools/check_native_atlas_contract.py",
       "tests/test_native_atlas_contract.py",
       "tools/native_add_prebuilt.sh",
+      "tools/installed_cross_seed.sh",
       "tools/installed_second_add_media_consent.sh",
       "tools/installed_media_consent_fixture.py",
       "tools/parse_instrumentation_stream.py",
