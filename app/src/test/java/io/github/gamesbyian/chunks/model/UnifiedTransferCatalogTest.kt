@@ -43,6 +43,29 @@ class UnifiedTransferCatalogTest {
         assertFalse(result.hasIncompleteOrStaleSource)
     }
 
+    @Test fun typoSearchKeepsSameHashJobsDistinctAndRespectsTheSelectedClients() {
+        val device = item(local, 'a', "The.Office.S02E04", 10L)
+        val remote = item(server1, 'a', "The.Office.S02E04", 20L)
+        val sources = listOf(snapshot(local, device), snapshot(server1, remote))
+        val query = UnifiedTransferQuery(search = "S02E04 offcie", sortKey = UnifiedSortKey.SIZE,
+            direction = UnifiedSortDirection.DESCENDING)
+        assertEquals(listOf(remote.key, device.key), UnifiedTransferCatalog.query(sources, query).transfers.map { it.key })
+        assertEquals(listOf(device.key), UnifiedTransferCatalog.query(sources,
+            query.copy(scope = EnvironmentViewScope.Only(setOf(local)))).transfers.map { it.key })
+        assertTrue(UnifiedTransferCatalog.query(sources, query.copy(search = "S02E05 offcie")).transfers.isEmpty())
+    }
+
+    @Test fun fullV1LookupDoesNotReturnAV2HashWithTheSamePrefix() {
+        val v1 = item(local, 'a', "Exact v1")
+        val v2 = item(server1, 'a', "Different v2")
+            .copy(key = UnifiedTransferKey.of(server1, "a".repeat(40) + "b".repeat(24)))
+        val rows = listOf(snapshot(local, v1), snapshot(server1, v2))
+        assertEquals(listOf(v1.key), UnifiedTransferCatalog.query(rows,
+            UnifiedTransferQuery(search = v1.key.infoHash)).transfers.map { it.key })
+        assertEquals(setOf(v1.key, v2.key), UnifiedTransferCatalog.query(rows,
+            UnifiedTransferQuery(search = "aaaa")).transfers.map { it.key }.toSet())
+    }
+
     @Test fun unreportedSaveFolderNeverBecomesAClaimAboutServerOrLocalFiles() {
         val remote = RemoteTransfer(hash('a'), "Server", 1000, 500, true, "")
         assertNull(UnifiedTransferObservations.fromRTorrent(server1, remote).reportedSaveFolder)

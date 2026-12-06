@@ -5,7 +5,7 @@ import java.util.Locale
 
 /** One compiled, in-memory query over already authorized presentation fields. */
 internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
-    enum class Domain(val maxEdits: Int) { FILES(1), OPTIONS(3) }
+    enum class Domain(val maxEdits: Int) { FILES(1), TRANSFERS(2), OPTIONS(3) }
 
     private val literal = rawQuery.trim()
     val isBlank: Boolean get() = literal.isEmpty()
@@ -63,6 +63,28 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
 
     fun matchesAlias(aliases: String): Boolean =
         terms.size == 1 && words.findAll(normalize(aliases)).any { it.value == normalized }
+
+    /**
+     * Readable authorized fields can match approximately. An identity-shaped
+     * query is a literal lookup, and hashes never enter the fuzzy token set.
+     */
+    fun matchesTransfer(
+        hash: String,
+        displayName: String,
+        originalName: String,
+        directory: String? = null,
+        mediaTitle: () -> String?
+    ): Boolean {
+        if (isBlank) return true
+        if (literal.length in hashLengths && hashPattern.matches(literal.lowercase(Locale.ROOT))) {
+            return hash.equals(literal, ignoreCase = true)
+        }
+        if (hash.contains(literal, ignoreCase = true)) return true
+        if (displayName.contains(literal, ignoreCase = true) ||
+            originalName.contains(literal, ignoreCase = true) ||
+            directory?.contains(literal, ignoreCase = true) == true) return true
+        return cost(displayName, originalName, directory, mediaTitle()) != null
+    }
 
     private fun termCost(term: Term, token: Token): Int {
         if (term.word == token.word) return 0
