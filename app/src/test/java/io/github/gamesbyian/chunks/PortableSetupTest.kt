@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,28 @@ class PortableSetupTest {
         assertEquals(24, plan.entries.size)
         assertEquals(6, plan.omitted)
         assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.export(entries)))
+    }
+
+    @Test fun sameAddressWithDifferentLabelCanPrefillButIdenticalTemplateCannot() {
+        val first = Entry(RemoteBackendKind.DELUGE, "Account A", "https://d.example.com/json")
+        val second = first.copy(label = "Account B")
+        var chosen: Entry? = null
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    PortableSetupPanel(listOf(first), true) { chosen = it }
+                }
+            }
+        }
+        rule.onNodeWithTag("chunks.connections.portable_setup.import").performClick()
+        rule.onNodeWithTag("chunks.connections.portable_setup.text")
+            .performTextInput(PortableSetup.export(listOf(first, second)))
+        rule.onNodeWithTag("chunks.connections.portable_setup.review").performScrollTo().performClick()
+        rule.onNodeWithText("Set up Account A…").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Set up Account B…").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(second, chosen)
     }
 
     @Test fun importingOnlyPrefillsTheConnectionFormAndNeverConnects() {

@@ -200,7 +200,7 @@ internal fun PortableSetupPanel(
                         if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     result.entries.forEach { entry ->
-                        val conflict = PortableSetup.conflict(entry, exportPlan.entries)
+                        val conflict = PortableSetup.conflict(entry, saved)
                         val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
                         Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
                             style = MaterialTheme.typography.bodySmall)
