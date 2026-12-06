@@ -1,9 +1,11 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.IOException
+import java.security.MessageDigest
 
 /** A read-only, device-local folder chosen independently of Discovery. */
 internal class LocalWatchedFolder(context: Context) {
@@ -15,11 +17,15 @@ internal class LocalWatchedFolder(context: Context) {
     }
 
     sealed interface Scan {
-        data class Listed(val folderName: String, val files: List<Entry>, val truncated: Boolean) : Scan {
+        data class Listed(
+            val folderName: String, val files: List<Entry>, val truncated: Boolean, val generation: Long
+        ) : Scan {
             override fun toString() = "LocalWatchedFolder.Scan.Listed(private)"
         }
         data object Unavailable : Scan
     }
+
+    data class BackgroundStatus(val enabled: Boolean, val waiting: Int, val checked: Boolean?)
 
     fun selected(): Uri? = preferences.getString("folder", null)?.let(Uri::parse)?.takeIf(::validTree)
 
@@ -31,7 +37,9 @@ internal class LocalWatchedFolder(context: Context) {
                 if (!AndroidTreeReadGrants.hasRead(app, uri)) return@whileUsing false
                 val previous = synchronized(selectionLock) {
                     val old = selected()
-                    if (!preferences.edit().putString("folder", uri.toString()).commit()) return@whileUsing false
+                    val edit = preferences.edit().putString("folder", uri.toString())
+                    if (old != uri) edit.clearBackground()
+                    if (!edit.commit()) return@whileUsing false
                     selectionGeneration++
                     old
                 }
@@ -46,7 +54,7 @@ internal class LocalWatchedFolder(context: Context) {
     fun forget(): Boolean {
         val previous = synchronized(selectionLock) {
             val old = selected()
-            if (!preferences.edit().remove("folder").commit()) return false
+            if (!preferences.edit().remove("folder").clearBackground().commit()) return false
             selectionGeneration++
             old
         }
@@ -73,12 +81,70 @@ internal class LocalWatchedFolder(context: Context) {
             else Scan.Listed(
                 root.name.takeIf(::readableName).orEmpty(),
                 entries.take(MAX_MATCHES),
-                listing.truncated || entries.size > MAX_MATCHES
+                listing.truncated || entries.size > MAX_MATCHES,
+                generation
             )
         } catch (_: IOException) {
             Scan.Unavailable
         } catch (_: RuntimeException) {
             Scan.Unavailable
+        }
+    }
+
+    fun backgroundStatus(folder: Uri): BackgroundStatus = synchronized(selectionLock) {
+        if (selected() != folder || !preferences.getBoolean(BACKGROUND, false)) {
+            return@synchronized BackgroundStatus(false, 0, null)
+        }
+        val checked = if (preferences.contains(CHECKED)) preferences.getBoolean(CHECKED, false) else null
+        BackgroundStatus(true, preferences.getStringSet(WAITING, null).orEmpty().size, checked)
+    }
+
+    fun observeBackground(folder: Uri, onChanged: (BackgroundStatus) -> Unit): () -> Unit {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == BACKGROUND || key == WAITING || key == CHECKED) onChanged(backgroundStatus(folder))
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onChanged(backgroundStatus(folder))
+        return { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    fun setBackground(folder: Uri, enabled: Boolean): Boolean = synchronized(selectionLock) {
+        if (selected() != folder || (enabled && !AndroidTreeReadGrants.hasRead(app, folder))) {
+            return@synchronized false
+        }
+        selectionGeneration++
+        preferences.edit().clearBackground().putBoolean(BACKGROUND, enabled).commit()
+    }
+
+    /** A background check lists candidate documents. Reading metainfo still requires manual review. */
+    fun checkInBackground(mayRead: () -> Boolean) {
+        val (folder, generation) = synchronized(selectionLock) {
+            val tree = selected() ?: return
+            if (!preferences.getBoolean(BACKGROUND, false) || !mayRead()) return
+            tree to selectionGeneration
+        }
+        val scan = if (AndroidTreeReadGrants.hasRead(app, folder)) scan(folder) else Scan.Unavailable
+        val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
+        synchronized(selectionLock) {
+            if (generation != selectionGeneration || !mayRead() || selected() != folder) return
+            val complete = entries?.takeIf { AndroidTreeReadGrants.hasRead(app, folder) }
+            val edit = preferences.edit().putBoolean(CHECKED, complete != null)
+            if (complete != null) {
+                val previous = preferences.getStringSet(BASELINE, null)
+                val waiting = preferences.getStringSet(WAITING, null).orEmpty()
+                val found = if (previous == null) emptySet() else complete - previous
+                edit.putStringSet(BASELINE, complete).putStringSet(WAITING, (waiting intersect complete) + found)
+            }
+            edit.commit()
+        }
+    }
+
+    fun acknowledgeDisplayed(folder: Uri, listing: Scan.Listed) {
+        synchronized(selectionLock) {
+            if (selectedGeneration(folder) != listing.generation || !preferences.getBoolean(BACKGROUND, false)) return
+            val waiting = preferences.getStringSet(WAITING, null).orEmpty()
+            if (waiting.isEmpty()) return
+            preferences.edit().putStringSet(WAITING, waiting - listing.files.map(::digest).toSet()).commit()
         }
     }
 
@@ -115,11 +181,22 @@ internal class LocalWatchedFolder(context: Context) {
         name.length in 1..MAX_NAME &&
             name.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
 
+    private fun digest(entry: Entry): String = MessageDigest.getInstance("SHA-256")
+        .digest("${entry.uri}\u0000${entry.name}\u0000${entry.sizeBytes}".toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+    private fun SharedPreferences.Editor.clearBackground() =
+        remove(BACKGROUND).remove(BASELINE).remove(WAITING).remove(CHECKED)
+
     companion object {
         const val PREFS = "chunks_local_watched_folder_v1"
         const val MAX_MATCHES = 24
         private const val MAX_ROWS = 256
         private const val MAX_NAME = 256
+        private const val BACKGROUND = "check_in_background"
+        private const val BASELINE = "background_known"
+        private const val WAITING = "background_waiting"
+        private const val CHECKED = "background_check_complete"
         private val selectionLock = Any()
         private var selectionGeneration = 0L
     }

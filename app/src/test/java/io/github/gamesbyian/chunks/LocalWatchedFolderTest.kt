@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
@@ -86,6 +87,68 @@ class LocalWatchedFolderTest {
         assertTrue(AndroidTreeReadGrants.hasRead(context, folder))
         assertTrue(remote.remove("client", rule.remoteRoot))
         AndroidTreeReadGrants.releaseUnused(context, folder)
+        assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
+    }
+
+    @Test fun backgroundCheckRequiresOptInAndBaselinesBeforeCountingNewDocuments() {
+        val root = temp.newFolder()
+        val existing = File(root, "Existing.torrent").apply { writeText("existing") }
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        DiscoveryRuntime.gate(context).setEnabled(false)
+        assertTrue(store.choose(folder))
+        assertTrue(LocalWatchedFolderBackground.sync(context, store))
+        assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        store.checkInBackground { error("A disabled watch must not check the folder") }
+
+        assertTrue(store.setBackground(folder, true))
+        assertTrue(LocalWatchedFolderBackground.sync(context, store))
+        val job = requireNotNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        assertTrue(job.isPeriodic)
+        assertTrue(job.isPersisted)
+        assertEquals(60 * 60_000L, job.intervalMillis)
+        store.checkInBackground { true }
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, true), store.backgroundStatus(folder))
+
+        val added = File(root, "New.torrent").apply { writeText("new document") }
+        val reopened = LocalWatchedFolder(context)
+        reopened.checkInBackground { true }
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 1, true), reopened.backgroundStatus(folder))
+        reopened.checkInBackground { true }
+        assertEquals(1, reopened.backgroundStatus(folder).waiting)
+        val displayed = reopened.scan(folder) as LocalWatchedFolder.Scan.Listed
+        reopened.acknowledgeDisplayed(folder, displayed)
+        reopened.checkInBackground { true }
+        assertEquals(0, reopened.backgroundStatus(folder).waiting)
+        assertEquals("existing", existing.readText())
+        assertEquals("new document", added.readText())
+
+        assertTrue(reopened.setBackground(folder, false))
+        assertTrue(LocalWatchedFolderBackground.sync(context, reopened))
+        assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        assertTrue(AndroidTreeReadGrants.hasRead(context, folder))
+    }
+
+    @Test fun incompleteAndRevokedChecksCannotEstablishOrReplaceTheBaseline() {
+        val root = temp.newFolder()
+        repeat(30) { File(root, "$it.torrent").writeText("candidate") }
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        store.checkInBackground { true }
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, false), store.backgroundStatus(folder))
+
+        root.listFiles()!!.forEach { assertTrue(it.delete()) }
+        File(root, "Baseline.torrent").writeText("candidate")
+        var checks = 0
+        store.checkInBackground { ++checks == 1 }
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, false), store.backgroundStatus(folder))
+        store.checkInBackground { true }
+        assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, true), store.backgroundStatus(folder))
+        assertTrue(store.forget())
+        assertFalse(store.backgroundStatus(folder).enabled)
         assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
     }
 }
