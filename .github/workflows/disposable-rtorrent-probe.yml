@@ -227,8 +227,9 @@ jobs:
           done
           python3 tools/verify_disposable_rutorrent_php_delete.py
           python3 tools/stage_disposable_rutorrent_adapter_delete.py stage
-          printf 'chunks-source:%s\n' "$(openssl passwd -apr1 chunks-source-fixture)" > "$RUNNER_TEMP/chunks-source.htpasswd"
-          chmod 644 "$RUNNER_TEMP/chunks-source.htpasswd"
+          printf 'chunks-source:%s\n' "$(openssl passwd -apr1 chunks-source-fixture)" |
+            sudo tee /etc/nginx/chunks-source.htpasswd > /dev/null
+          sudo chmod 0644 /etc/nginx/chunks-source.htpasswd
           cat > "$RUNNER_TEMP/chunks-source-nginx.conf" <<EOF
           worker_processes 1;
           pid $RUNNER_TEMP/chunks-source-nginx.pid;
@@ -239,7 +240,7 @@ jobs:
               listen 127.0.0.1:18086;
               location ~ ^/rutorrent1/plugins/(httprpc|source)/action[.]php\$ {
                 auth_basic "disposable-source";
-                auth_basic_user_file $RUNNER_TEMP/chunks-source.htpasswd;
+                auth_basic_user_file /etc/nginx/chunks-source.htpasswd;
                 proxy_set_header Authorization "";
                 proxy_pass http://127.0.0.1:18082;
               }
@@ -248,9 +249,20 @@ jobs:
           }
           EOF
           sudo nginx -c "$RUNNER_TEMP/chunks-source-nginx.conf"
+          probe='<?xml version="1.0"?><methodCall><methodName>system.client_version</methodName></methodCall>'
+          challenge_status="$(curl --silent --max-time 5 -o /dev/null -w '%{http_code}' \
+            -H 'Content-Type: text/xml' --data "$probe" "$CHUNKS_DISPOSABLE_CHALLENGED_SOURCE_URL")"
+          authorized_status="$(curl --silent --max-time 5 -o "$RUNNER_TEMP/chunks-source-rpc-probe.xml" \
+            -w '%{http_code}' --user chunks-source:chunks-source-fixture \
+            -H 'Content-Type: text/xml' --data "$probe" "$CHUNKS_DISPOSABLE_CHALLENGED_SOURCE_URL")"
+          printf 'CHUNKS_SOURCE_GATEWAY unauthenticated=%s authenticated=%s\n' "$challenge_status" "$authorized_status"
+          test "$challenge_status" = 401
+          test "$authorized_status" = 200
+          grep -q '<string>' "$RUNNER_TEMP/chunks-source-rpc-probe.xml"
           gradle --no-daemon :app:testDebugUnitTest --tests io.github.gamesbyian.chunks.rpc.RTorrentDisposableRealPhpSourceTest
           grep -q 'tests="1" skipped="0" failures="0" errors="0"' \
             app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableRealPhpSourceTest.xml
+          echo "CHUNKS_SOURCE_REAL: challenged exact definition and unchanged stopped registration verified" >> "$GITHUB_STEP_SUMMARY"
           if ! gradle --no-daemon :app:testDebugUnitTest --tests io.github.gamesbyian.chunks.rpc.RTorrentDisposableRealPhpErasedataTest; then
             python3 - <<'PY'
           from pathlib import Path
