@@ -25,6 +25,11 @@
         "remote-delete-data"
       ]
     },
+    "integration-local-cross-seed": {
+      "description": "Only for a PR selected as exact-cross-seed-pr-files. Assembled and shared dependency changes use integration.",
+      "extends": "foundation",
+      "gates": ["build-once", "installed-cross-seed", "minified-smoke"]
+    },
     "integration-real-peer": {
       "description": "integration plus the installed real-peer Add journey. Required when Add, source intake or remote Add behavior changed.",
       "extends": "integration",
