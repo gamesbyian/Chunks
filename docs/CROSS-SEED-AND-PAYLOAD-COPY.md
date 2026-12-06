@@ -1,6 +1,6 @@
 # Cross-seed intelligence and verified payload copies
 
-> **Authority:** owner-approved niche workflows (D-NICHE-REUSE-20261029). Product outcome: reuse already owned bytes safely, not just clone a torrent job. This contract owns cross-seed discovery/verification and separately named cross-environment **payload** copy. [CROSS-ENGINE-TRANSFER-JOBS](CROSS-ENGINE-TRANSFER-JOBS.md) remains the exclusive authority for **Copy Transfer / Move Transfer**, which transport torrent registrations only, not payload bytes. [TRANSFER-FILE-RECOVERY](TRANSFER-FILE-RECOVERY.md) owns repairing an existing job after an external path change. **Status: planned, no implementation/host proof asserted.**
+> **Authority:** owner-approved niche workflows (D-NICHE-REUSE-20261029). Product outcome: reuse already owned bytes safely, not just clone a torrent job. This contract owns cross-seed discovery/verification and separately named cross-environment **payload** copy. [CROSS-ENGINE-TRANSFER-JOBS](CROSS-ENGINE-TRANSFER-JOBS.md) remains the exclusive authority for **Copy Transfer / Move Transfer**, which transport torrent registrations only, not payload bytes. [TRANSFER-FILE-RECOVERY](TRANSFER-FILE-RECOVERY.md) owns repairing an existing job after an external path change. **Status: partial Local offline definition comparison and layout review; actual byte reuse/copy and remote support remain planned.**
 
 ## Scope and exclusions
 
@@ -64,7 +64,7 @@ All cross-seed scans/auto-suggestions **off** by default; users manually initiat
 | UX | Optional More-menu entry, truthful Copy Transfer vs Copy payload labels, progress/undo, explicit target and seeding group, 320×700 and 412×892 at 200% text and TalkBack |
 | Lifecycle | Phone Doze/process death, remote disconnect, duplicate intent and retry produce no silent overwrite, phantom success or double Add |
 
-**Evidence status:** specification only. Promote slices in [SPEC-COVERAGE](SPEC-COVERAGE.md) after JVM/Android/approved-host proof in [QUALITY-LEDGER](QUALITY-LEDGER.md).
+**Evidence status (2026-12-06):** #2416 and #2418 qualify Local Details offline v1 comparison with real libtorrent and installed Android evidence. The selected registration and Place bracket the read; matching piece signatures and layout mean Needs verification, never Verified. The explicitly opened review shows up to eight declared entries per definition (order, offsets, lengths, padding), total count, sizes and privacy flags. It neither reads payload nor registers another job. #2418 final-head foundation 47705919080, R8 47705919070 and installed 47705919078 passed; the earlier erroneous alphabetical-order test assumption and unrelated folder-picker failure remain recorded on the PR. Actual byte verification, full mapping approval, reuse Add, physical provider/TalkBack, and remote/copy proof remain open. Promote slices in [SPEC-COVERAGE](SPEC-COVERAGE.md) after JVM/Android/approved-host proof in [QUALITY-LEDGER](QUALITY-LEDGER.md).
 
 ## Related artifacts
 
