@@ -10,6 +10,7 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths:
+      - "tools/ci_real_client_scope.py"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/RemoteBackendIdentity.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
@@ -47,49 +48,57 @@ on:
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/PendingMagnetSeedingInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/SeedingDryRunSources.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt"
-  push:
-    branches: [main]
-    paths:
-      - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
-      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/RemoteSwarmHealthInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/RTorrentPeerDirectionsInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/QBittorrentPeerBanInteropTest.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePeerBans.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/model/SwarmHealthFacts.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/DelugeSameEndpointReceiptIsolationInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeConcurrentSessionInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/rpc/DelugeRoutingInteropTest.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/rpc/DelugeReadOnlyRpc.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolReceiptCheck.kt"
-      - "tools/interop/**"
-      - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/RemotePathMappingInteropTest.kt"
-      - "app/src/test/java/io/github/gamesbyian/chunks/TestTreeProvider.kt"
-      - "!tools/interop/disposable_snapshot_folder_listing.py"
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Disposable interop families (full for an assembled checkpoint)
+        type: choice
+        options: [full, clients, prowlarr]
+        default: full
+        required: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: chunks-real-client-interop-${{ github.event.pull_request.number || github.ref }}
+  group: chunks-real-client-interop-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, inputs.scope || 'full') }}
   cancel-in-progress: true
 
 jobs:
-  interop:
+  select-interop:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      scopes: ${{ steps.scope.outputs.scopes }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve exact interop family
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}
+        run: python3 -m tools.ci_real_client_scope
+
+  interop:
+    needs: select-interop
+    name: ${{ matrix.scope == 'full' && 'interop' || format('interop-{0}{1}', matrix.scope, (github.event_name == 'workflow_dispatch' || needs.select-interop.outputs.scope == 'pilot') && '-pilot' || '') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CHUNKS_INTEROP_SCOPE: ${{ matrix.scope }}
     steps:
       - uses: actions/checkout@v4
       - name: Require reviewed cancellation inventory before expensive qualification
         run: time python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
       - name: Install real torrent client daemons
+        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
         run: |
           bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
           # The packages start their own system services on default ports, and
@@ -102,8 +111,10 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
       - name: Start loopback daemons
+        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
         run: SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
       - name: Start disposable Prowlarr with a Torznab fixture
+        if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
       - uses: actions/setup-java@v4
         with:
@@ -121,8 +132,13 @@ jobs:
       - name: Prefetch and verify Robolectric Android 15 runtime SDK
         run: timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
       - name: Run real-client journeys and protocol adapter tests
+        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
         run: |
           source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
+          prowlarr=()
+          if [[ "$CHUNKS_INTEROP_SCOPE" == full ]]; then
+            prowlarr+=(--tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest)
+          fi
           set +e
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \
@@ -146,7 +162,7 @@ jobs:
             --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
             --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
-            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest \
+            "${prowlarr[@]}" \
             --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
           status=$?
           set -e
@@ -249,7 +265,14 @@ jobs:
           ok_skips = skipped_names <= {"liveCrossClientJobMoveRegistersExactJob"}
           sys.exit(0 if int(sys.argv[1]) == 0 and tests - skipped == 5 and ok_skips and failed == 0 else 1)
           PY
+      - name: Run the Prowlarr journey without torrent clients
+        if: env.CHUNKS_INTEROP_SCOPE == 'prowlarr'
+        run: |
+          source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
+          gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
+            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest
       - name: Require the real Prowlarr journey to have run
+        if: env.CHUNKS_INTEROP_SCOPE != 'clients'
         run: |
           python3 - <<'PY'
           import pathlib, sys, xml.etree.ElementTree as ET
@@ -261,6 +284,7 @@ jobs:
           sys.exit(0 if ran else 1)
           PY
       - name: Require the real remote path mapping journey to have run
+        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
         run: |
           python3 - <<'PY'
           import pathlib, sys, xml.etree.ElementTree as ET
