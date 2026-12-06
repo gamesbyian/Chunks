@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.input.ImeAction
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,7 +45,9 @@ class ConnectionsScreenPresentationTest {
         name: String = "",
         loading: Boolean = false,
         remote: RTorrentRemote? = null,
-        openClientSettings: Boolean = false,
+        openClientSettings: NativeClientSettingsTarget? = null,
+        connectedProtocolId: String? = null,
+        connectedTransient: CombinedReadOnlyProtocolProfile? = null,
         onClientSettingsOpened: () -> Unit = {}
     ) {
         rule.setContent {
@@ -71,6 +75,8 @@ class ConnectionsScreenPresentationTest {
                     onEndpoint = {}, onUsername = {},
                     onPassword = {}, onConnect = {},
                     openClientSettings = openClientSettings,
+                    readOnlyConnectedProfileId = connectedProtocolId,
+                    connectedTransientProtocolProfile = connectedTransient,
                     onClientSettingsOpened = onClientSettingsOpened
                 )
             }
@@ -244,7 +250,7 @@ class ConnectionsScreenPresentationTest {
     @Test fun optionsSearchOpensTheConnectedClientsSettingsDirectlyAndOnlyOnce() {
         withBandwidthFixture { remote, reads ->
             var consumed = 0
-            render(connected = "Studio", remote = remote, openClientSettings = true,
+            render(connected = "Studio", remote = remote, openClientSettings = NativeClientSettingsTarget.RTorrent(remote),
                 onClientSettingsOpened = { consumed++ })
             // No Manage or Client settings tap: the exact connected client's settings are already open.
             rule.waitUntil(15_000) {
@@ -264,11 +270,49 @@ class ConnectionsScreenPresentationTest {
             label = "Studio",
             credentials = RemoteCredentials("https://example.test/RPC2", "one", "example-only")
         )
-        render(profiles = listOf(profile), openClientSettings = true, onClientSettingsOpened = { consumed++ })
+        render(profiles = listOf(profile), openClientSettings = NativeClientSettingsTarget.Protocol("disconnected"),
+            onClientSettingsOpened = { consumed++ })
         rule.waitForIdle()
         assertEquals(1, consumed)
         rule.onNodeWithText("Manage").assertExists()
         rule.onNodeWithText("Client settings").assertDoesNotExist()
         rule.onNodeWithText("Close client settings").assertDoesNotExist()
+    }
+
+    @Test fun aReplacementConnectionWithTheSameLabelCannotInheritAnOptionsRequest() {
+        withBandwidthFixture { first, firstReads ->
+            withBandwidthFixture { replacement, replacementReads ->
+                var consumed = 0
+                render(connected = "Studio", remote = replacement,
+                    openClientSettings = NativeClientSettingsTarget.RTorrent(first),
+                    onClientSettingsOpened = { consumed++ })
+                rule.waitForIdle()
+                assertEquals(1, consumed)
+                rule.onNodeWithText("Close client settings").assertDoesNotExist()
+                assertEquals(0, firstReads.get())
+                assertEquals(0, replacementReads.get())
+            }
+        }
+    }
+
+    @Test fun aTypedTransientClientCanOpenItsSettingsWithoutSavedLoginActions() {
+        val credentials = RemoteCredentials("http://127.0.0.1:8/transmission/rpc", "", "")
+        val kind = RemoteBackendKind.TRANSMISSION
+        val transient = CombinedReadOnlyProtocolProfile(
+            id = RemoteBackendIdentity.of(kind, credentials.endpoint, credentials.username).value,
+            backend = kind, label = "Studio", verifiedAtMillis = System.currentTimeMillis(),
+            operations = { io.github.gamesbyian.chunks.rpc.ClientOperations(
+                io.github.gamesbyian.chunks.rpc.TransmissionClient(credentials)) },
+            inspect = { error("Navigation must not refresh the transfer inventory") })
+        var consumed = 0
+        render(connectedProtocolId = transient.id, connectedTransient = transient,
+            openClientSettings = NativeClientSettingsTarget.Protocol(transient.id),
+            onClientSettingsOpened = { consumed++ })
+        rule.waitForIdle()
+        assertEquals(1, consumed)
+        rule.onNodeWithText("Connected without saving this login.").assertExists()
+        rule.onNodeWithText("Close client settings").assertExists()
+        rule.onNodeWithText("Rename").assertDoesNotExist()
+        rule.onNodeWithText("Forget").assertDoesNotExist()
     }
 }

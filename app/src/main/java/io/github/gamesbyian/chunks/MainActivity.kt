@@ -431,8 +431,8 @@ internal fun ChunksApp(
     var section by rememberSaveable(saver = SectionRestoreSaver) {
         mutableStateOf(Section.COMBINED)
     }
-    // One-shot navigation request from Options search; carries no profile, credential or write authority.
-    var clientSettingsRequested by remember { mutableStateOf(false) }
+    // One-shot Options navigation is bound to the chosen client, with no settings write authority.
+    var clientSettingsRequested by remember { mutableStateOf<NativeClientSettingsTarget?>(null) }
     // Restored canonical Transfers cannot itself run an authenticated Connect.
     // Delegate exactly one eligible cold-start attempt to existing Connections,
     // preserving its identity/credential epoch, cancel and read-only contracts.
@@ -1479,7 +1479,10 @@ internal fun ChunksApp(
                 },
                 showFirstRunWelcome = savedProfiles.isEmpty() && server == null,
                 onConnections = { section = Section.SERVER },
-                onRemoteClientSettings = { clientSettingsRequested = true; section = Section.SERVER },
+                onRemoteClientSettings = {
+                    clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
+                    section = Section.SERVER
+                },
                 onOpenAdd = { selectLocalAddTarget() },
                 onShowLocalSnapshotReview = {
                     // Select Local for the recovery review WITHOUT routing
@@ -2003,7 +2006,7 @@ internal fun ChunksApp(
             ConnectionScreen(
                 loginRequested = savedAddReconnect.awaitingAuthentication,
                 openClientSettings = clientSettingsRequested,
-                onClientSettingsOpened = { clientSettingsRequested = false },
+                onClientSettingsOpened = { clientSettingsRequested = null },
                 connectedSessionName = server?.let {
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -2198,6 +2201,7 @@ internal fun ChunksApp(
                     }
                 },
                 readOnlySavedProfiles = savedProtocolProfiles,
+                connectedTransientProtocolProfile = transientReadOnlyProfile,
                 readOnlyConnectedProfileId = verifiedReadOnlyProfileId,
                 onViewReadOnlyProfile = { profile ->
                     // The immutable typed client ID selects only a read-only

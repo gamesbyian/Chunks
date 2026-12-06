@@ -46,7 +46,6 @@ import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
-import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -86,8 +85,14 @@ internal fun RTorrentBandwidthSettingsEntry(
 
 @Composable
 internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile, initiallyOpen: Boolean = false) {
-    val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(
-        profile.backend, profile.id, profile.lastVerifiedAtMillis) ?: return
+    val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).single() }
+    ProtocolBandwidthSettingsEntry(bound, initiallyOpen)
+}
+
+@Composable
+internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolProfile, initiallyOpen: Boolean = false) {
+    val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
+    val operations = profile.operations ?: return
     val kind = when (profile.backend) {
         RemoteBackendKind.TRANSMISSION -> "Transmission"
         RemoteBackendKind.QBITTORRENT -> "qBittorrent"
@@ -97,9 +102,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
     var opened by remember(profile) { mutableStateOf(initiallyOpen) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) ProtocolTransferPrivacyGate(privacyScope, kind, onBack = { opened = false }, controlsInContent = true) {
-        val client = remember(profile) {
-            RemoteTorrentClients.create(profile.backend, profile.credentials, profile.delugeDaemonHostId)
-        }
+        val client = remember(profile) { operations().client }
         val editor = remember(client) { ClientBandwidthEditor(client) }
         val queueEditor = remember(client) { ClientQueueEditor(client) }
         val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
@@ -108,8 +111,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
-            if (profile.backend == RemoteBackendKind.TRANSMISSION) {
-                TransmissionClient(profile.credentials).authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
+            if (client is TransmissionClient) {
+                client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
             } else {
                 // qBittorrent's configured rates are corroborated against its effective ones. A
                 // client that refuses that read can still report the active mode's effective rates.
