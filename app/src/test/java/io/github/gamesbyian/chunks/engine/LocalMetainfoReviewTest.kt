@@ -110,7 +110,38 @@ class LocalMetainfoReviewTest {
         assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT, compare(torrent))
         val sameLayout = imported(payload)
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, compare(sameLayout))
-        assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(imported(renamed)))
+        val renamedDefinition = SharedTorrentDocument.readStream(imported(renamed).inputStream())
+        assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(renamedDefinition.bytes))
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source, renamedDefinition)
+        val selectedLayout = requireNotNull(report.selected)
+        val importedLayout = requireNotNull(report.imported)
+        assertTrue(selectedLayout.privateTorrent)
+        assertFalse(importedLayout.privateTorrent)
+        // TorrentBuilder may order files differently or include padding. Verify the
+        // actual declared order and cumulative offsets rather than filesystem order.
+        fun assertLayout(summary: LocalCrossSeedComparison.LayoutSummary,
+                         definition: ByteArray, rootName: String) {
+            val declared = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
+            assertEquals(declared.fileCount, summary.fileCount)
+            assertEquals(declared.sizeBytes, summary.totalBytes)
+            assertEquals(declared.pieceLength, summary.pieceLength)
+            assertEquals(declared.files.map { it.path }, summary.rows.map { it.path })
+            assertEquals(declared.files.map { it.sizeBytes }, summary.rows.map { it.length })
+            assertEquals(declared.files.map { it.padding }, summary.rows.map { it.padding })
+            var offset = 0L
+            for (row in summary.rows) {
+                assertEquals(offset, row.offset)
+                offset += row.length
+            }
+            assertEquals(summary.totalBytes, offset)
+            assertEquals(mapOf("$rootName/a.bin" to 300L * 1024, "$rootName/b.bin" to 100L * 1024),
+                summary.rows.filterNot { it.padding }.associate { it.path to it.length })
+        }
+        assertLayout(selectedLayout, torrent, "payload")
+        assertLayout(importedLayout, renamedDefinition.bytes, "different-root")
+        assertFalse(report.toString().contains("payload"))
+        assertFalse(selectedLayout.toString().contains("payload"))
+        assertFalse(selectedLayout.rows.first().toString().contains("payload"))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, compare(imported(payload, 32 * 1024)))
         File(renamed, "a.bin").writeBytes(originalBytes.copyOf().also { it[0] = it[0].inc() })
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(imported(renamed)))
@@ -123,11 +154,29 @@ class LocalMetainfoReviewTest {
         val restarted = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
         val replacement = restarted.addStopped(torrent, save) as LocalAddResult.AddedStopped
         assertEquals(hash, replacement.status.infoHash)
-        assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED,
-            LocalCrossSeedComparison.compare(EngineLocalDetailsPort(restarted), hash, source,
-                SharedTorrentDocument.readStream(sameLayout.inputStream())))
+        val staleReport = LocalCrossSeedComparison.compareReport(EngineLocalDetailsPort(restarted), hash, source,
+            SharedTorrentDocument.readStream(sameLayout.inputStream()))
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED, staleReport.result)
+        assertEquals(null, staleReport.selected)
+        assertEquals(null, staleReport.imported)
         assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
+    }
+
+    @Test fun definitionLayoutPreviewIsBoundedAndIncludesPaddingAndZeroLengthOffsets() {
+        val files = (0 until 12).map { index ->
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("root/file-$index",
+                if (index == 1) 0L else 17L, padding = index == 2)
+        }
+        val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview("root", "00".repeat(20),
+            files.size, files.sumOf { it.sizeBytes }, 16_384L, files = files)
+        val summary = LocalCrossSeedComparison.layoutSummary(preview)
+        assertEquals(12, summary.fileCount)
+        assertEquals(8, summary.rows.size)
+        assertEquals(listOf(0L, 17L, 17L, 34L), summary.rows.take(4).map { it.offset })
+        assertTrue(summary.rows[2].padding)
+        assertFalse(summary.rows[1].padding)
+        assertEquals(0L, summary.rows[1].length)
     }
 
     @Test fun theShareCopyKeepsTheInfoHashAndLeavesOutEveryTrackerAndPasskey() {
