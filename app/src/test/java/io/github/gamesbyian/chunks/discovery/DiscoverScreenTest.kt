@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.app.NotificationManager
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -40,6 +41,7 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The Discover journey on its real composable with a fake HTTPS transport: no network, no engine. */
@@ -69,6 +71,7 @@ class DiscoverScreenTest {
     }
 
     @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         val requests = mutableListOf<URI>()
         val reviewed = mutableListOf<ExternalAddSource>()
         val transport = TorrentLinkTransport { uri, _, _ ->
@@ -159,6 +162,8 @@ class DiscoverScreenTest {
             rule.onAllNodesWithTag("chunks.discover.watch_status").fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
+        list.performScrollToNode(hasText("Open feed notification settings"))
+        rule.onNodeWithText("Open feed notification settings").assertHeightIsAtLeast(48.dp).assertIsEnabled()
         assertEquals("choosing background checks sends nothing now", 1, requests.size)
 
         // Off forgets fetched results and disables refresh.

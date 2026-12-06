@@ -486,7 +486,7 @@ private fun FeedNotificationAccess() {
     val (appBlocked, channelBlocked) = notificationState
     if (!appBlocked && !channelBlocked) return
 
-    Text("Feed notifications are blocked in Android settings. Background results are still available in Discover.",
+    Text("Feed notifications are blocked in Android settings. You can still refresh and review your feeds in Discover.",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     OutlinedButton(onClick = {
