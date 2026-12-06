@@ -49,6 +49,7 @@ class PortableSetupTest {
         val parsed = PortableSetup.parse("""{"format":"chunks-setup","version":1,"profiles":[
             {"client":"deluge","label":"Deluge","address":"https://d.example.com/json"},
             {"client":"deluge","label":"Again","address":"https://d.example.com/json"},
+            {"client":"deluge","label":"Again","address":"https://d.example.com/json"},
             {"client":"rtorrent","label":"Creds","address":"https://u:p@r.example.com/RPC2"},
             {"client":"rtorrent","label":"Query","address":"https://r.example.com/RPC2?key=1"},
             {"client":"rtorrent","label":"Plain","address":"http://r.example.com/RPC2"},
@@ -56,8 +57,39 @@ class PortableSetupTest {
             {"client":"rtorrent","label":"","address":"https://r.example.com/RPC2"},
             {"client":"rtorrent","label":"Ok","address":"https://r.example.com/RPC2","password":"ignored"}]}""") as Parsed.Ok
         assertEquals(listOf(Entry(RemoteBackendKind.DELUGE, "Deluge", "https://d.example.com/json"),
+            Entry(RemoteBackendKind.DELUGE, "Again", "https://d.example.com/json"),
             Entry(RemoteBackendKind.RTORRENT, "Ok", "https://r.example.com/RPC2")), parsed.entries)
         assertEquals(6, parsed.skipped)
+    }
+
+    @Test fun sameAddressTemplatesRemainSeparateAndPreviewMatchesExport() {
+        val first = Entry(RemoteBackendKind.DELUGE, "Account A", "https://d.example.com/json")
+        val second = first.copy(label = "Account B")
+        val anotherAddress = first.copy(address = "https://other.example.com/json")
+        val secretBearing = second.copy(address = "https://user:SECRET@d.example.com/json?token=SECRET#hidden")
+        val invalid = first.copy(address = "http://d.example.com/json")
+        val plan = PortableSetup.exportPlan(listOf(first, second, secretBearing, invalid, anotherAddress))
+        assertEquals(listOf(first, second, anotherAddress), plan.entries)
+        assertEquals(2, plan.omitted)
+        val exported = PortableSetup.export(listOf(first, second, secretBearing, invalid, anotherAddress))
+        assertFalse(exported.contains("SECRET"))
+        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(exported))
+        assertEquals(PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE, PortableSetup.conflict(first, listOf(first)))
+        assertEquals(PortableSetup.TemplateConflict.SAME_ADDRESS, PortableSetup.conflict(second, listOf(first)))
+        assertEquals(PortableSetup.TemplateConflict.SAME_NAME, PortableSetup.conflict(anotherAddress, listOf(first)))
+        assertEquals(PortableSetup.TemplateConflict.NONE, PortableSetup.conflict(
+            anotherAddress.copy(label = "New"), listOf(first)))
+        assertFalse(first.toString().contains("d.example.com"))
+    }
+
+    @Test fun exportPreviewReportsTheActualBoundedRoster() {
+        val entries = (1..30).map {
+            Entry(RemoteBackendKind.QBITTORRENT, "Account $it", "https://nas.example.org/")
+        }
+        val plan = PortableSetup.exportPlan(entries)
+        assertEquals(24, plan.entries.size)
+        assertEquals(6, plan.omitted)
+        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.export(entries)))
     }
 
     @Test fun importingOnlyPrefillsTheConnectionFormAndNeverConnects() {
