@@ -33,6 +33,26 @@ def stream(*rows, final=-1):
 
 
 class InstrumentationStreamTests(unittest.TestCase):
+    def test_required_case_gates_exact_passing_identity(self):
+        wanted = event("example.Foo", "wanted")
+        fixtures = (
+            (stream(wanted), True),
+            (stream(event("example.Foo", "other")), False),
+            (stream(event("example.Foo", "wanted", -4)), False),
+            (stream(event("example.Foo", "wanted", total=2),
+                    event("example.Foo", "other", total=2)), False),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source, report = Path(tmp) / "raw.txt", Path(tmp) / "TEST.xml"
+            for raw, passed in fixtures:
+                source.write_text(raw)
+                result = subprocess.run([sys.executable, "tools/parse_instrumentation_stream.py",
+                                         "--raw", str(source), "--junit", str(report),
+                                         "--require-case", "example.Foo#wanted"],
+                                        capture_output=True, text=True)
+                self.assertEqual(passed, result.returncode == 0)
+                self.assertTrue(report.is_file())
+
     def test_interrupted_stream_reports_counts_without_creating_receipt_or_leaking_payload(self):
         raw = event("example.Foo", "first", total=2) + (
             "INSTRUMENTATION_STATUS_CODE: 1\n"

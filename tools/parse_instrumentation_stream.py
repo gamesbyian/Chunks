@@ -498,6 +498,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--raw", type=Path, required=True)
     p.add_argument("--junit", type=Path, required=True)
+    p.add_argument("--require-case", help="Require exactly one passing Class#method testcase")
     args = p.parse_args()
     raw = args.raw.read_text(encoding="utf-8", errors="replace")
     try:
@@ -508,6 +509,9 @@ def main() -> None:
             print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         raise SystemExit("Android instrumentation receipt could not be verified")
     write_junit(cases, args.junit, focus_diagnostics(raw))
+    if args.require_case and (len(cases) != 1 or cases[0].outcome != "passed" or
+                              f"{cases[0].classname}#{cases[0].method}" != args.require_case):
+        raise SystemExit("Required exact Android instrumentation case did not pass alone")
     values = {kind: sum(x.outcome == kind for x in cases)
               for kind in ("passed", "failed", "error", "skipped")}
     print("CHUNKS_PREBUILT_INSTRUMENT: " + " ".join(

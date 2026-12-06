@@ -16,6 +16,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tools/ci_shared_debug_routes.json"
 LANES = ("native", "protocol", "combined", "remove", "api29", "resume")
+CROSS_SEED_PATH = "app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt"
 
 
 def load_routes(path=MANIFEST):
@@ -124,15 +125,25 @@ def pr_paths(repo, event, fetch=get_json):
 
 def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
     if event_name == "workflow_dispatch":
+        if scope == "cross-seed":
+            return {"cross_seed"}, "manual"
         if scope not in (*LANES, "both", "all"):
             raise ValueError("Invalid manual scope")
         return (set(LANES) if scope == "all" else {"native", "protocol"} if scope == "both" else {scope}), "manual"
     if event_name != "pull_request":
         raise ValueError("Unexpected shared debug event")
     try:
-        selected = select_paths(routes, pr_paths(repo, event, fetch))
+        paths = pr_paths(repo, event, fetch)
+        selected = select_paths(routes, paths)
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return set(LANES), "conservative-incomplete-pr-metadata"
+    if selected == {"native"} and paths == {CROSS_SEED_PATH}:
+        return {"cross_seed"}, "exact-cross-seed-pr-files"
+    # Changes to the executable focused runner must qualify the runner itself,
+    # in addition to all existing regression routes. Never use the pilot
+    # receipt as a substitute for the isolated-feature acceptance gate.
+    if "tools/installed_cross_seed.sh" in paths:
+        return (selected or set(LANES)) | {"cross_seed"}, "cross-seed-harness-validation"
     return (selected, "exact-pr-files") if selected else (set(LANES), "conservative-unmatched-dispatch")
 
 
@@ -175,8 +186,9 @@ def main():
     # shared build or installed jobs for a source tree resume will reject.
     require_reviewed_resume_tree(selected, event_name, event)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for lane in LANES:
+        for lane in (*LANES, "cross_seed"):
             output.write(f"{lane}={'true' if lane in selected else 'false'}\n")
+        output.write(f"cross_seed_focused={'true' if reason == 'exact-cross-seed-pr-files' else 'false'}\n")
     print("CHUNKS_SHARED_DEBUG_ROUTE:", reason, ",".join(sorted(selected)))
 
 

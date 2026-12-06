@@ -698,6 +698,41 @@ class SharedDebugRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose(self.routes, "workflow_dispatch", "unknown")
 
+    def test_specialist_selection_requires_an_exclusively_owned_pr_diff(self):
+        root = "app/src/main/java/io/github/gamesbyian/chunks/"
+        cross_seed = root + "LocalCrossSeedComparison.kt"
+        shared = root + "LocalDetailsOperations.kt"
+        for record, expected in (
+            ({"filename": cross_seed}, {"cross_seed"}),
+            ({"filename": cross_seed, "previous_filename": shared}, {"native"}),
+            ({"filename": shared}, {"native"}),
+        ):
+            event = self.event()
+            def fetch(path):
+                return [record] if "/files?" in path else event["pull_request"]
+            self.assertEqual(expected, choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)[0])
+        self.assertEqual(({"cross_seed"}, "manual"), choose(self.routes, "workflow_dispatch", "cross-seed"))
+        event = self.event()
+        event["pull_request"]["changed_files"] = 2
+        shared_jvm = "app/src/test/java/io/github/gamesbyian/chunks/engine/LocalMetainfoReviewTest.kt"
+        def mixed_fetch(path):
+            return [{"filename": cross_seed}, {"filename": shared_jvm}] if "/files?" in path else event["pull_request"]
+        self.assertEqual({"native"}, choose(self.routes, "pull_request", "", event, "fixture/repo", mixed_fetch)[0])
+        event = self.event()
+        def harness_fetch(path):
+            return [{"filename": "tools/installed_cross_seed.sh"}] if "/files?" in path else event["pull_request"]
+        self.assertEqual(({"native", "cross_seed"}, "cross-seed-harness-validation"),
+                         choose(self.routes, "pull_request", "", event, "fixture/repo", harness_fetch))
+        event = self.event(2)
+        def mixed_harness_fetch(path):
+            return [{"filename": "tools/installed_cross_seed.sh"}, {"filename": shared}] if "/files?" in path else event["pull_request"]
+        self.assertEqual(({"native", "cross_seed"}, "cross-seed-harness-validation"),
+                         choose(self.routes, "pull_request", "", event, "fixture/repo", mixed_harness_fetch))
+        caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
+        self.assertIn("needs.select.outputs.cross_seed_focused == 'true' && 'installed-cross-seed' || 'installed-cross-seed-pilot'", caller)
+        docs = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
+        self.assertIn(cross_seed, docs.split("  pull_request:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
