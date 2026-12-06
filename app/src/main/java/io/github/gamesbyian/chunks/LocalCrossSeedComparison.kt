@@ -144,7 +144,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                     working = false
                 } else {
                     try {
-                        picker.launch(arrayOf("application/x-bittorrent", "application/octet-stream"))
+                        picker.launch(arrayOf("*/*"))
                     } catch (_: android.content.ActivityNotFoundException) {
                         captured = null
                         result = LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE
