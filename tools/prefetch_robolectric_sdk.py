@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CI-only, checksum-verified Robolectric Android 15 SDK preflight.
+"""CI-only, checksum-verified Robolectric SDK preflight.
 
 Robolectric 4.17's MavenArtifactFetcher checks ~/.m2/repository before
 fetching SDK jars at JVM-test runtime. This is an early, bounded download;
@@ -22,13 +22,22 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROBOLECTRIC_VERSION = "4.17"
-SDK_TO_ARTIFACT = {35: "15-robolectric-13954326-i7"}
+SDK_TO_ARTIFACT = {
+    29: "10-robolectric-5803371-i7",
+    35: "15-robolectric-13954326-i7",
+}
 # Maven Central SHA-512 sidecars for the reviewed POM and SDK jar, verified
 # against the actual cached artifacts. Updating the SDK requires both pins.
-SDK_SHA512 = {35: {
-    "pom": "e16eb42ba12b823ede906bec317f73688c58d05ebc7f6f4c39ff555c08926515aac59dbddddd888b87c85a022d756d6aa1520cc0276e2adee2caf946ad79e659",
-    "jar": "5fc64ffccf4788154162686b3966ddd63abea8326542c465e2a7f0129fc92770d0e1e8ddcfabd7f1500e491ec02e3b4104b9e51b61fccd9cf08006c9dc02987c",
-}}
+SDK_SHA512 = {
+    29: {
+        "pom": "fbb699a6687ff884eb29a200529d237cfa2e7bfabf80f75699d396fccb4017dc2555739b829d2925d5a5b8ea4b0a6a041ab95406ba3e6b39f01c905edc7b7c8d",
+        "jar": "d8907eec0646ae1b71ec306cc61449c76c61a7a08eaca44eb4aa30937cfcf5dcaf7d0938cbea76b3bd85a83646b012ff499faa11cea45e32df7aff62e791951f",
+    },
+    35: {
+        "pom": "e16eb42ba12b823ede906bec317f73688c58d05ebc7f6f4c39ff555c08926515aac59dbddddd888b87c85a022d756d6aa1520cc0276e2adee2caf946ad79e659",
+        "jar": "5fc64ffccf4788154162686b3966ddd63abea8326542c465e2a7f0129fc92770d0e1e8ddcfabd7f1500e491ec02e3b4104b9e51b61fccd9cf08006c9dc02987c",
+    },
+}
 GROUP_PATH = "org/robolectric/android-all-instrumented"
 ARTIFACT = "android-all-instrumented"
 MAVEN_ROOT = "https://repo.maven.apache.org/maven2"

@@ -212,10 +212,12 @@ class PrefetchTests(unittest.TestCase):
     def test_foundation_preflight_runs_before_gradle_tests(self):
         source = (Path(__file__).resolve().parents[1] /
                   ".github/workflows/android-check.yml").read_text()
-        preflight = source.find("python3 tools/prefetch_robolectric_sdk.py --sdk 35")
         gradle = source.find(":app:testDebugUnitTest :app:assembleDebug")
-        self.assertGreaterEqual(preflight, 0)
-        self.assertGreater(gradle, preflight)
+        for sdk in (29, 35):
+            with self.subTest(sdk=sdk):
+                preflight = source.find(f"python3 tools/prefetch_robolectric_sdk.py --sdk {sdk}")
+                self.assertGreaterEqual(preflight, 0)
+                self.assertGreater(gradle, preflight)
         self.assertIn("--require-executed", source)
         self.assertIn('"tools/prefetch_robolectric_sdk.py"', source)
         self.assertNotIn("robolectric.offline=true", source)
