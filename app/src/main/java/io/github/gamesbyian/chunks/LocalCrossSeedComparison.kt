@@ -166,14 +166,19 @@ internal object LocalCrossSeedComparison {
                 LocalFileDiskCheck.Status.PRESENT
             if (!onDisk()) return Verification.UNAVAILABLE
             val canonical = root.canonicalFile
-            val result = LocalPinnedPayloadRead.withVerifiedStream(canonical, File(canonical, file.path),
+            val backing = File(canonical, file.path)
+            val before = android.system.Os.lstat(backing.absolutePath)
+            val identity = LocalPinnedReadIdentity.from(before)
+            if (!identity.matches(before) || identity.size != ticket.length) return Verification.UNAVAILABLE
+            val result = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing,
                 ticket.length, cancelled) { input, pinnedSha256 ->
                 verifyPieceStream(input, ticket.length, ticket.pieceLength, ticket.hashes, pinnedSha256, cancelled)
             }
             if (cancelled()) return Verification.CANCELLED
             if (current() == null || port.files(hash)?.singleOrNull() != file)
                 return Verification.CHANGED
-            if (root.canonicalFile != canonical || !onDisk()) return Verification.UNAVAILABLE
+            if (root.canonicalFile != canonical || !onDisk() ||
+                !identity.matches(android.system.Os.lstat(backing.absolutePath))) return Verification.UNAVAILABLE
             result
         } catch (cancel: CancellationException) {
             throw cancel
