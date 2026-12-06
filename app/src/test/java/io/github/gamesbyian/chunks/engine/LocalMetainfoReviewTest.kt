@@ -163,6 +163,44 @@ class LocalMetainfoReviewTest {
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
     }
 
+    @Test fun differentPieceLengthsUseTheImportedGeometryOnlyForTheSameSingleFileLayout() {
+        val save = temp.newFolder("geometry")
+        val file = File(save, "same.bin").apply { writeBytes(ByteArray(95_123).also { Random(58).nextBytes(it) }) }
+        val bytes = file.readBytes()
+        fun definition(path: File, pieceLength: Int) = TorrentBuilder().path(path).pieceSize(pieceLength)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val original = definition(file, 16 * 1024)
+        val imported = definition(file, 32 * 1024)
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(original, save) as LocalAddResult.AddedStopped).status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        fun report(definition: ByteArray) = LocalCrossSeedComparison.compareReport(port, hash, source,
+            SharedTorrentDocument.readStream(definition.inputStream()))
+        val observed = report(imported)
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, observed.result)
+        val ticket = requireNotNull(observed.verification)
+        assertEquals(32 * 1024, ticket.pieceLength)
+        assertArrayEquals(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(imported), ticket.hashes)
+        assertTrue(LocalCrossSeedComparison.pieceHashesMatch(bytes, ticket.pieceLength, ticket.hashes))
+        assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes, 16 * 1024, ticket.hashes))
+        val renamed = File(temp.newFolder("different-name"), "other.bin").apply { writeBytes(bytes) }
+        assertEquals(null, report(definition(renamed, 32 * 1024)).verification)
+        val resized = File(temp.newFolder("different-size"), file.name).apply { writeBytes(bytes.copyOf(bytes.size - 1)) }
+        assertEquals(null, report(definition(resized, 32 * 1024)).verification)
+        val altered = File(temp.newFolder("different-bytes"), file.name).apply {
+            writeBytes(bytes.copyOf().also { it[it.lastIndex] = it[it.lastIndex].inc() })
+        }
+        assertEquals(null, report(definition(altered, 16 * 1024)).verification)
+        val multi = File(temp.newFolder("multi-geometry"), "same.bin").apply { mkdirs() }
+        File(multi, "a").writeBytes(bytes.copyOfRange(0, 30_000))
+        File(multi, "b").writeBytes(bytes.copyOfRange(30_000, bytes.size))
+        assertEquals(null, report(definition(multi, 32 * 1024)).verification)
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.status(hash)).stopped)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
     @Test fun independentPieceComparisonChecksEveryPieceIncludingShortFinalPiece() {
         val bytes = ByteArray(95_000).also { Random(55).nextBytes(it) }
         val file = File(temp.newFolder("piece-check"), "single.bin").apply { writeBytes(bytes) }

@@ -140,10 +140,12 @@ class LocalDetailsOperationsInstrumentedTest {
         // Beyond the original capture ceiling, with a non-aligned final piece.
         val bytes = ByteArray(9 * 1024 * 1024 + 123).also { Random(41).nextBytes(it) }
         payload.writeBytes(bytes)
-        fun definition(privateTorrent: Boolean) = TorrentBuilder().path(payload).pieceSize(256 * 1024)
-            .flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent).generate().entry().bencode()
+        fun definition(privateTorrent: Boolean, pieceLength: Int = 256 * 1024) =
+            TorrentBuilder().path(payload).pieceSize(pieceLength)
+                .flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent).generate().entry().bencode()
         val original = definition(true)
         val candidate = definition(false)
+        val differentGeometry = definition(false, 512 * 1024)
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
         val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
         val selected = File(FixtureDocumentsProvider.baseDir(context), "cross-seed-compare-witness.torrent")
@@ -202,6 +204,24 @@ class LocalDetailsOperationsInstrumentedTest {
             assertTrue(requireNotNull(engine.status(hash)).stopped)
             assertArrayEquals(bytes, payload.readBytes())
             assertArrayEquals(candidate, selected.readBytes())
+
+            // Same file and Place, a new independently reviewed candidate with
+            // different piece geometry. The source registration is unchanged.
+            selected.writeBytes(differentGeometry)
+            rule.onNodeWithText("Compare a .torrent for cross-seeding").performScrollTo().performClick()
+            waitText("Needs verification. The definitions use different v1 piece lengths.")
+            rule.onNodeWithText(verify).performScrollTo().performClick()
+            waitText("All candidate piece hashes matched the independently read file")
+            payload.writeBytes(changed)
+            rule.onNodeWithText(verify).performScrollTo().performClick()
+            waitText("The file's bytes do not match the candidate piece hashes.")
+            assertArrayEquals(changed, payload.readBytes())
+            payload.writeBytes(bytes)
+            rule.runOnIdle { assertEquals(2, opened) }
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+            assertArrayEquals(bytes, payload.readBytes())
+            assertArrayEquals(differentGeometry, selected.readBytes())
         } finally {
             selected.delete()
         }
