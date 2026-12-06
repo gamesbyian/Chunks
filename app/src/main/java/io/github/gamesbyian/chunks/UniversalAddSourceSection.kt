@@ -22,10 +22,10 @@ import androidx.compose.ui.unit.dp
 /**
  * The ONE source-first intake block of Universal Add, identical for Local,
  * rTorrent, Transmission, qBittorrent and Deluge: a magnet or HTTPS torrent
- * link field, Open .torrent, an explicit clipboard Paste, and either the
+ * link field, Open .torrent, clipboard and QR entry, and either the
  * HTTPS link review (fetched only when tapped) or the magnet check.
  *
- * It owns no source state and starts no IO: each client body supplies its
+ * It delegates changes to the Add draft: each client body supplies its
  * existing source/witness handlers, so the reviewed-source precedence,
  * stale-fetch refusal and one-Add fences stay where they are proven.
  * Nothing here authorizes an Add.
@@ -87,6 +87,7 @@ internal fun UniversalAddSourceSection(
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
             icon = R.drawable.chunks_ic_add_torrent, stacked = false)
         PasteMagnetButton(enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
+        QrAddSourceButton(enabled = enabled && !readingTorrent && !linkFetching, onUseLink = onTextChange)
         belowField()
         if (textIsSelectedSource) {
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,

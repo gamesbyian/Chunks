@@ -1,0 +1,101 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.ReaderException
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.multi.qrcode.QRCodeMultiReader
+import io.github.gamesbyian.chunks.rpc.readAtMost
+import java.io.IOException
+import java.nio.ByteBuffer
+
+internal sealed interface QrAddSource {
+    data class Link(val value: String) : QrAddSource {
+        override fun toString() = "QrAddSource.Link(private)"
+    }
+
+    data object UnreadableImage : QrAddSource
+    data object NoCode : QrAddSource
+    data object MultipleCodes : QrAddSource
+    data object UnsupportedLink : QrAddSource
+}
+
+/** The decoder reads pixels and validates link syntax without opening the decoded address. */
+internal object QrAddDecoder {
+    private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
+    private const val MAX_IMAGE_PIXELS = 64L * 1024 * 1024
+    private const val MAX_DECODED_EDGE = 1600
+
+    fun read(resolver: ContentResolver, uri: Uri): QrAddSource {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
+            return QrAddSource.UnreadableImage
+        }
+        return try {
+            val image = resolver.openInputStream(uri)?.use { it.readAtMost(MAX_IMAGE_BYTES + 1) }
+                ?: return QrAddSource.UnreadableImage
+            if (image.isEmpty() || image.size > MAX_IMAGE_BYTES) return QrAddSource.UnreadableImage
+            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(image))) { decoder, info, _ ->
+                val width = info.size.width
+                val height = info.size.height
+                require(width > 0 && height > 0 && width.toLong() * height <= MAX_IMAGE_PIXELS)
+                if (maxOf(width, height) > MAX_DECODED_EDGE) {
+                    val scale = MAX_DECODED_EDGE.toDouble() / maxOf(width, height)
+                    decoder.setTargetSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+                }
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+            try {
+                read(bitmap)
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (_: IOException) {
+            QrAddSource.UnreadableImage
+        } catch (_: IllegalArgumentException) {
+            QrAddSource.UnreadableImage
+        } catch (_: SecurityException) {
+            QrAddSource.UnreadableImage
+        }
+    }
+
+    fun read(bitmap: Bitmap): QrAddSource {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width !in 1..MAX_DECODED_EDGE || height !in 1..MAX_DECODED_EDGE) return QrAddSource.UnreadableImage
+        val software = if (bitmap.config == Bitmap.Config.HARDWARE)
+            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return QrAddSource.UnreadableImage else bitmap
+        return try {
+            val pixels = IntArray(width * height)
+            software.getPixels(pixels, 0, width, 0, 0, width, height)
+            read(pixels, width, height)
+        } finally {
+            if (software !== bitmap) software.recycle()
+        }
+    }
+
+    internal fun read(pixels: IntArray, width: Int, height: Int): QrAddSource {
+        if (width !in 1..MAX_DECODED_EDGE || height !in 1..MAX_DECODED_EDGE ||
+            pixels.size != width * height) return QrAddSource.UnreadableImage
+        val source = RGBLuminanceSource(width, height, pixels)
+        val codes = try {
+            QRCodeMultiReader().decodeMultiple(BinaryBitmap(HybridBinarizer(source)),
+                mapOf(DecodeHintType.TRY_HARDER to true))
+        } catch (_: ReaderException) {
+            return QrAddSource.NoCode
+        }
+        if (codes.isEmpty()) return QrAddSource.NoCode
+        if (codes.size != 1) return QrAddSource.MultipleCodes
+
+        val text = codes.single().text.trim()
+        val magnet = MagnetDraftCheck.inspect(text)
+        if (magnet is MagnetDraftCheck.Valid) return QrAddSource.Link(magnet.normalized)
+        val link = TorrentLinkCheck.inspect(text)
+        return if (link is TorrentLinkCheck.Fetchable) QrAddSource.Link(link.uri.toString())
+        else QrAddSource.UnsupportedLink
+    }
+}
