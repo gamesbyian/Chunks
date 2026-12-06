@@ -38,11 +38,13 @@ data class FeedEntry(
     val peers: Int? = null
 ) {
     val addable: Boolean get() = magnet != null || torrentLink != null
-    override fun toString(): String = "FeedEntry(key=${key.take(48)}, title=${title.take(40)}, private links)"
+    override fun toString(): String = "FeedEntry(private)"
 }
 
 sealed class FeedParse {
-    data class Parsed(val feedTitle: String?, val entries: List<FeedEntry>, val truncated: Boolean) : FeedParse()
+    data class Parsed(val feedTitle: String?, val entries: List<FeedEntry>, val truncated: Boolean) : FeedParse() {
+        override fun toString(): String = "FeedParse.Parsed(count=${entries.size}, truncated=$truncated)"
+    }
     data class Refused(val message: String) : FeedParse()
 }
 

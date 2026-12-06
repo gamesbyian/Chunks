@@ -188,6 +188,23 @@ class DiscoveryFeedTest {
 
     // ---- gated fetch ----
 
+    @Test fun arbitraryFeedTitlesAndItemIdsNeverEnterDiagnosticStrings() {
+        val parsed = FeedParser.parse(("""
+            <rss><channel><title>private-title</title><item>
+            <title>private-item-name</title>
+            <guid>https://fixture.example/?passkey=private-fixture</guid>
+            </item></channel></rss>
+        """).trimIndent().toByteArray()) as FeedParse.Parsed
+        val entry = parsed.entries.single()
+        assertTrue(entry.key.contains("private-fixture"))
+        assertEquals("private-item-name", entry.title)
+        val updated = FeedRefreshState.Updated(parsed.feedTitle, parsed.entries, 0, false)
+        val labels = listOf("private-source-label")
+        listOf(parsed, entry, updated, DiscoverRow(entry, labels, authority = null)).forEach { value ->
+            assertFalse(value.toString().contains("private-"))
+        }
+    }
+
     private val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
     private class Hop(override val status: Int, val bytes: ByteArray = ByteArray(0),
         val headers: Map<String, String> = emptyMap(), override val contentLength: Long = -1) : TorrentLinkHop {
