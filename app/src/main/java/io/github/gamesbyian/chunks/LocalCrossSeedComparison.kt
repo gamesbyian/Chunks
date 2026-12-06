@@ -24,14 +24,19 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
 
 /** Offline definition evidence for one exact Local registration. No disk-payload assertion is made. */
 internal object LocalCrossSeedComparison {
@@ -75,8 +80,30 @@ internal object LocalCrossSeedComparison {
         override fun toString() = "LayoutSummary(private)"
     }
 
-    data class Report(val result: Result, val selected: LayoutSummary? = null, val imported: LayoutSummary? = null) {
+    data class Report(val result: Result, val selected: LayoutSummary? = null, val imported: LayoutSummary? = null,
+                      val verification: VerificationTicket? = null) {
         override fun toString() = "CrossSeedReport(${result.name})"
+    }
+
+    // Only matching single-file v1 definitions qualify for this bounded slice.
+    // Keep the minimum evidence needed for a separate read, not raw metainfo
+    // or any tracker credentials. This ticket confers no mutation authority.
+    class VerificationTicket internal constructor(
+        internal val source: Source,
+        internal val path: String,
+        internal val length: Long,
+        internal val pieceLength: Int,
+        internal val hashes: ByteArray
+    ) {
+        override fun toString() = "CrossSeedVerificationTicket(private)"
+    }
+
+    enum class Verification(val message: String) {
+        MATCH("All candidate piece hashes matched the independently read file at the time of checking. No new transfer was added."),
+        MISMATCH("The file's bytes do not match the candidate piece hashes. Nothing was changed."),
+        CHANGED("The stopped transfer or its file mapping changed. Compare the definitions again."),
+        UNAVAILABLE("The file could not be read safely and consistently. No verification result was accepted."),
+        CANCELLED("File verification was cancelled. Nothing was changed.")
     }
 
     private const val MAX_PREVIEW_ROWS = 8
@@ -101,13 +128,70 @@ internal object LocalCrossSeedComparison {
             val preview = TorrentMetainfoReader.preview(original)
             if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
             val observed = compareDefinitions(preview, original, candidate)
-            val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview))
+            val ticket = if (observed == Result.MATCHING_LAYOUT &&
+                preview.files.isEmpty() && candidate.preview.files.isEmpty() &&
+                preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_CAPTURE.toLong() &&
+                preview.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
+                VerificationTicket(source, preview.name, preview.sizeBytes, preview.pieceLength.toInt(),
+                    TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
+            } else null
+            val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
             if (source.current(port.status(hash))) report else Report(Result.SOURCE_CHANGED)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             Report(Result.SOURCE_UNAVAILABLE)
         }
+    }
+
+    /** Independent point-in-time comparison of actual disk bytes, not native have-bits.
+     *  The existing pinned reader checks the complete file twice. No Start, recheck,
+     *  flush, write, tracker request, or registration is performed here.
+     */
+    fun verify(port: LocalDetailsPort, hash: String, ticket: VerificationTicket,
+               cancelled: () -> Boolean = { false }): Verification {
+        if (cancelled()) return Verification.CANCELLED
+        return try {
+            fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
+            val status = current() ?: return Verification.CHANGED
+            val file = port.files(hash)?.singleOrNull()?.takeIf {
+                it.index == 0 && it.path == ticket.path && it.sizeBytes == ticket.length && it.wanted
+            } ?: return Verification.CHANGED
+            val root = File(status.savePath)
+            fun onDisk() = LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull()?.status ==
+                LocalFileDiskCheck.Status.PRESENT
+            if (!onDisk()) return Verification.UNAVAILABLE
+            val canonical = root.canonicalFile
+            val captured = LocalPinnedPayloadRead.read(canonical, File(canonical, file.path),
+                ticket.length, ticket.length.toInt(), cancelled).captured
+            if (cancelled()) return Verification.CANCELLED
+            val matches = pieceHashesMatch(captured, ticket.pieceLength, ticket.hashes)
+            if (cancelled()) return Verification.CANCELLED
+            if (current() == null || port.files(hash)?.singleOrNull() != file)
+                return Verification.CHANGED
+            if (root.canonicalFile != canonical || !onDisk()) return Verification.UNAVAILABLE
+            if (matches) Verification.MATCH else Verification.MISMATCH
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
+        }
+    }
+
+    internal fun pieceHashesMatch(bytes: ByteArray, pieceLength: Int, expected: ByteArray): Boolean {
+        if (bytes.isEmpty() || pieceLength <= 0 || expected.isEmpty() || expected.size % 20 != 0 ||
+            (bytes.size - 1) / pieceLength + 1 != expected.size / 20) return false
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        var offset = 0
+        var index = 0
+        while (offset < bytes.size) {
+            val length = minOf(pieceLength, bytes.size - offset)
+            sha1.update(bytes, offset, length)
+            if (!sha1.digest().contentEquals(expected.copyOfRange(index, index + 20))) return false
+            offset += length
+            index += 20
+        }
+        return true
     }
 
     private fun compareDefinitions(base: TorrentMetainfoPreview, definition: ByteArray,
@@ -137,6 +221,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
     var working by remember(infoHash) { mutableStateOf(false) }
     var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
     var showLayouts by remember(infoHash) { mutableStateOf(false) }
+    var verification by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Verification?>(null) }
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
             override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -169,6 +254,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             working = true
             result = null
             showLayouts = false
+            verification = null
             scope.launch {
                 captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash) }
                 if (captured == null) {
@@ -190,6 +276,29 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 Text(observed.result.message)
                 Text("This comparison uses torrent definitions. Files on disk still need verification.",
                     style = MaterialTheme.typography.bodySmall)
+            }
+            val ticket = observed.verification
+            if (ticket != null) {
+                Text("For this single-file definition, you can compare the actual file with every candidate piece hash while the transfer is stopped.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = {
+                    working = true
+                    verification = null
+                    scope.launch {
+                        verification = withContext(Dispatchers.IO) {
+                            val port = engine() ?: return@withContext LocalCrossSeedComparison.Verification.CHANGED
+                            val checkContext = currentCoroutineContext()
+                            LocalCrossSeedComparison.verify(port, infoHash, ticket) { !checkContext.isActive }
+                        }
+                        working = false
+                    }
+                }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Check file against candidate piece hashes")
+                }
+                verification?.let {
+                    Text(it.message, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
             }
             val selected = observed.selected
             val imported = observed.imported
