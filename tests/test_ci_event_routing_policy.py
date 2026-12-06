@@ -229,6 +229,18 @@ class CiDispatchRelevance(unittest.TestCase):
         self.assertRegex(native, r"(?m)^  build-once:\n    needs: select$")
         self.assertIn("python3 tools/check_coroutine_cancellation.py --reviews", workflow("android-check.yml"))
 
+    def test_interop_checkpoint_preserves_full_ready_pr_and_separate_manual_checks(self):
+        source = workflow("real-client-interop.yml")
+        events = block(source, "on")
+        self.assertNotIn("  push:", events)
+        self.assertIn("options: [full, clients, prowlarr]", events)
+        self.assertIn("CHUNKS_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}", source)
+        self.assertIn("format('interop-{0}', inputs.scope)", source)
+        self.assertIn("name: Start loopback daemons\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
+        self.assertIn("name: Start disposable Prowlarr with a Torznab fixture\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
+        self.assertIn("name: Require the real Prowlarr journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
+        self.assertIn("name: Require the real remote path mapping journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
+
     def test_real_client_campaigns_wait_for_ready_and_ignore_snapshot_only_folder_fixture(self):
         docs = workflow("documentation-validation.yml")
         only_snapshot = ("tools/interop/disposable_snapshot_folder_listing.py",)
