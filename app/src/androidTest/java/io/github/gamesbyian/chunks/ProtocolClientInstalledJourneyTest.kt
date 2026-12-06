@@ -340,7 +340,7 @@ class ProtocolClientInstalledJourneyTest {
 
         val before = runBlocking { requireNotNull(witness.nativeBandwidth()) }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
-        typeInto("Search options", "Remote client settings")
+        typeInto("Search options", "native bandwidth")
         val option = hasText("Remote client settings") and hasClickAction() and isEnabled()
         waitFor("remote client settings in Options") {
             runCatching { scrollToNode(option); true }.getOrDefault(false)
