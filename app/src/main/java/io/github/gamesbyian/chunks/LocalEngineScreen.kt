@@ -375,6 +375,7 @@ internal fun LocalEngineScreen(
         listSettings.order, listSettings.direction, aliasRevision, mediaTitles) { transfer ->
         aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash) ?: transfer.name
     }
+    val searchPending = searchedTransfers == null
     val displayedTransfers = searchedTransfers.orEmpty()
     // Changing the result set or its order always returns to page one. A new
     // engine observation does not change filter/search or silently select items.
@@ -2427,14 +2428,14 @@ internal fun LocalEngineScreen(
                 LocalAddedVisibility.hiddenByView(lastAddedHash, transfers.map { it.infoHash },
                     displayedTransfers.map { it.infoHash })
         }
-        if (searchedTransfers != null && addedHidden) {
+        if (!searchPending && addedHidden) {
             LocalAddedHiddenNotice(onShowAll = {
                 listSettings.query = ""
                 listSettings.chooseFilter(LocalQueueFilter.ALL)
             })
         }
         // An empty local says so once, instead of "Showing 0 of 0" above it.
-        if (searchedTransfers == null) TransferSearchPending()
+        if (searchPending) TransferSearchPending()
         else if (transfers.isNotEmpty())
             Text("Showing ${displayedTransfers.size} of ${transfers.size} transfers on this device",
                 style = MaterialTheme.typography.bodySmall)
@@ -2450,14 +2451,14 @@ internal fun LocalEngineScreen(
                 inventoryStale -> Text("The transfer list on this device is not current.", style = MaterialTheme.typography.bodySmall)
                 !firstRunVisible -> Text("No transfers on this device yet.", style = MaterialTheme.typography.bodySmall)
             }
-        } else if (searchedTransfers?.isEmpty() == true) {
+        } else if (!searchPending && displayedTransfers.isEmpty()) {
             Text("No transfers match this search or filter.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick = { listSettings.query = ""; listSettings.chooseFilter(LocalQueueFilter.ALL) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Clear search and filter") }
-        } else if (searchedTransfers != null) {
+        } else if (!searchPending) {
             // Only 20 heavy cards are composed at a time. Search, filtering and
             // sorting run against an immutable observed frame, never native JNI.
             LocalTransferPageControls(
