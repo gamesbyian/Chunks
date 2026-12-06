@@ -117,6 +117,7 @@ on:
       - "app/src/androidTest/AndroidManifest.xml"
       - "app/src/main/java/io/github/gamesbyian/chunks/SharedTorrentDocument.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledOpenWithHandoffInstrumentedTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledQrAddSourceInstrumentedTest.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledWatchedFolderPickerInstrumentedTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/LocalDownloadPlace*.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/BoundedRead.kt"

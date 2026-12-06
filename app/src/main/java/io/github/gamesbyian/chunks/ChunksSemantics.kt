@@ -60,6 +60,7 @@ internal object ChunksSemantics {
     const val ADD_SOURCE_FIELD = "chunks.add.source"
     /** The shared Universal Add "Open .torrent" action. */
     const val ADD_OPEN_TORRENT = "chunks.add.openTorrent"
+    const val ADD_QR = "chunks.add.qr"
     /** Root of the rTorrent Add body (Save to / options / receipt for an authenticated server). */
     const val ADD_BODY_RTORRENT = "chunks.add.body.rtorrent"
     /** Root of the Transmission/qBittorrent/Deluge Add body. */

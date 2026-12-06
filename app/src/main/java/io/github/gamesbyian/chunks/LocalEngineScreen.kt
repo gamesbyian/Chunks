@@ -220,6 +220,7 @@ internal fun LocalEngineScreen(
     onDiscover: (() -> Unit)? = null,
     /** Options > Downloads: route one selected document to the shared Add owner. */
     onReviewFolderTorrent: ((ExternalAddSource.TorrentDocument) -> Unit)? = null,
+    isQrSourceOwnerCurrent: () -> Boolean = { true },
     /** Options → Artwork & media info (app-wide presentation preferences). */
     onMediaSettings: (() -> Unit)? = null,
     /** App-wide local tools, reachable from Local options without leaving via the server entry. */
@@ -1462,6 +1463,16 @@ internal fun LocalEngineScreen(
                         },
                         onPaste = { selectTextSource(it) },
                         onNothingToPaste = { message = UniversalAddSourceText.NOTHING_TO_PASTE },
+                        captureQrSource = {
+                            val expectedText = magnet
+                            val expectedDocument = pending
+                            val stillCurrent = {
+                                isQrSourceOwnerCurrent() && !busy && localAddAttemptSession?.attemptedTicket == null &&
+                                    sourceReadJob == null && !linkFetching &&
+                                    magnet == expectedText && pending === expectedDocument
+                            }
+                            stillCurrent
+                        },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
                         if (clipboardFilled != null && magnet == clipboardFilled) ClipboardPrefillNote(

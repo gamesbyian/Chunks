@@ -1,0 +1,55 @@
+package io.github.gamesbyian.chunks
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class QrAddSourceTest {
+    private val edge = 240
+    private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
+
+    @Test fun aRealQrBitmapSuppliesTheExactValidatedMagnetAndSignedLink() {
+        val magnetWithTracker = "$magnet&tr=https%3A%2F%2Ftracker.example%2Fa%3Fsecret%3Dtoken"
+        val magnetSource = QrAddDecoder.read(image(magnetWithTracker), edge, edge) as QrAddSource.Link
+        assertEquals(magnetWithTracker, magnetSource.value)
+        assertFalse(magnetSource.toString().contains("token"))
+
+        val signedTorrent = "https://seed.example/path/data.torrent?sig=Ab%2Bc%2Fz&key=exact"
+        val linkSource = QrAddDecoder.read(image(signedTorrent), edge, edge) as QrAddSource.Link
+        assertEquals(signedTorrent, linkSource.value)
+        assertFalse(linkSource.toString().contains("seed.example"))
+    }
+
+    @Test fun aSingleUnsupportedCodeAndAnEmptyImageAreDistinguished() {
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image("file:///tmp/download.torrent"), edge, edge))
+        assertEquals(QrAddSource.UnsupportedLink,
+            QrAddDecoder.read(image("http://example.com/file.torrent"), edge, edge))
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image("magnet:?xt=urn:btih:bad"), edge, edge))
+        assertEquals(QrAddSource.NoCode, QrAddDecoder.read(IntArray(edge * edge) { WHITE }, edge, edge))
+        assertEquals(QrAddSource.UnreadableImage, QrAddDecoder.read(IntArray(3), Int.MAX_VALUE, 2))
+    }
+
+    @Test fun aBitmapWithTwoCodesCannotChooseOneForTheUser() {
+        val left = image(magnet)
+        val right = image("https://seed.example/path/data.torrent")
+        val width = edge * 2
+        val image = IntArray(width * edge)
+        for (y in 0 until edge) {
+            left.copyInto(image, y * width, y * edge, (y + 1) * edge)
+            right.copyInto(image, y * width + edge, y * edge, (y + 1) * edge)
+        }
+        assertEquals(QrAddSource.MultipleCodes, QrAddDecoder.read(image, width, edge))
+    }
+
+    private fun image(value: String): IntArray {
+        val qr = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, edge, edge)
+        return IntArray(edge * edge) { index -> if (qr.get(index % edge, index / edge)) BLACK else WHITE }
+    }
+
+    private companion object {
+        const val WHITE = -1
+        const val BLACK = -0x1000000
+    }
+}
