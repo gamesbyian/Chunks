@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -31,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -38,6 +43,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import kotlinx.coroutines.CoroutineStart
@@ -230,7 +237,7 @@ internal fun DiscoverScreen(
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
     val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
-        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.entry.key) == true) }
+        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.reviewKey) == true) }
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -418,13 +425,13 @@ internal fun DiscoverScreen(
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
             }
         }
-        items(shownRows, key = { it.entry.key }) { row ->
+        items(shownRows, key = { it.reviewKey }) { row ->
             val owner = row.authority
-            ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = review@{ source ->
+            ResultCard(row, seen = seenStore?.isSeen(row.reviewKey) == true && seenRevision >= 0, onReview = review@{ source ->
                 if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
                 owner?.publish {
                     if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@publish
-                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
+                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.reviewKey)) }; seenRevision++ } }
                     onReviewAdd(source)
                 }
             })
@@ -466,8 +473,40 @@ private fun BackgroundChecksSection(
                 java.text.DateFormat.SHORT).format(java.util.Date(it))
         } ?: "No background check has run yet.", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.watch_status"))
+        if (settings.enabled) FeedNotificationAccess()
     }
 }
+
+@Composable
+private fun FeedNotificationAccess() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) } ?: return
+    var notificationState by remember(manager) { mutableStateOf(feedNotificationState(manager)) }
+    var settingsUnavailable by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationState = feedNotificationState(manager) }
+    val (appBlocked, channelBlocked) = notificationState
+    if (!appBlocked && !channelBlocked) return
+
+    Text("Feed notifications are blocked in Android settings. You can still refresh and review your feeds in Discover.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    OutlinedButton(onClick = {
+        val destination = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, DiscoveryWatch.CHANNEL_ID)
+        settingsUnavailable = try {
+            context.startActivity(destination.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            false
+        } catch (_: ActivityNotFoundException) { true } catch (_: SecurityException) { true }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open feed notification settings") }
+    if (settingsUnavailable) Text("Android notification settings could not be opened.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+private fun feedNotificationState(manager: NotificationManager): Pair<Boolean, Boolean> =
+    !manager.areNotificationsEnabled() to
+        (manager.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
 
 /**
  * Saved filters as chips: each says how many current results it matches that the person has
@@ -488,7 +527,7 @@ private fun SavedFiltersRow(
     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         saved.forEach { text ->
             val filter = DiscoveryFilter.parse(text)
-            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.entry.key) }
+            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.reviewKey) }
             androidx.compose.material3.FilterChip(selected = current == text,
                 onClick = { onApply(if (current == text) "" else text) },
                 label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
@@ -552,7 +591,8 @@ private fun FeedsSection(
                             Text("Remove feed")
                         }
                         if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")) { Text("Replace key…") }
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
+                                .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
                     }
                     if (indexer && replacing == sub.id) {
                         Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
@@ -657,9 +697,11 @@ private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSo
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.discover.review_add")) { Text("Review in Add") }
-            } else Text(if (e.insecureLinkOnly)
-                "This item only has an http:// torrent link. Chunks fetches HTTPS only."
-            else "This item has no magnet or HTTPS .torrent link.", style = MaterialTheme.typography.bodySmall)
+            } else Text(when {
+                e.conflictingIdentity -> "This source lists conflicting torrent hashes. Check the original listing before adding."
+                e.insecureLinkOnly -> "This item only has an http:// torrent link. Chunks fetches HTTPS only."
+                else -> "This item has no usable magnet or HTTPS .torrent link."
+            }, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

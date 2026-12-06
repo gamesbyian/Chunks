@@ -121,6 +121,41 @@ class DiscoveryFeedTest {
         assertNull(FeedParser.normalizeHash("not-a-hash"))
     }
 
+    @Test fun conflictingMagnetIdentitiesCannotGroupOrOpenAddButValidEncodedIdentityCan() {
+        val xml = """
+            <rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+            <item><title>Conflicting declaration</title><guid>reported</guid><infohash>$hashA</infohash>
+                <link>magnet:?xt=urn:btih:$hashB</link>
+                <enclosure url="https://files.example/a.torrent" type="application/x-bittorrent"/></item>
+            <item><title>Conflicting links</title><guid>multiple</guid><magnetURI>magnet:?xt=urn:btih:$hashA</magnetURI>
+                <link>magnet:?xt=urn:btih:$hashB</link></item>
+            <item><title>Multiple exact topics</title><guid>topics</guid><infohash>$hashA</infohash>
+                <link>magnet:?xt=urn:btih:$hashA&amp;xt=urn:btih:$hashB</link></item>
+            <item><title>Repeated declarations</title><guid>repeated</guid>
+                <infohash>$hashA</infohash><infohash>$hashB</infohash></item>
+            <item><title>Mixed declarations</title><guid>mixed</guid><infohash>$hashA</infohash>
+                <torznab:attr name="infohash" value="$hashB"/></item>
+            <item><title>Repeated magnet fields</title><guid>magnet-fields</guid>
+                <magnetURI>magnet:?xt=urn:btih:$hashA</magnetURI><magnetURI>magnet:?xt=urn:btih:$hashB</magnetURI></item>
+            <item><title>Matching encoded identity</title><infohash>$hashA</infohash>
+                <link>magnet:?xt=urn%3Abtih%3A${hashA.uppercase(java.util.Locale.ROOT)}</link></item>
+            </channel></rss>
+        """.trimIndent()
+        val entries = (FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed).entries
+        assertEquals(listOf("id:reported", "id:multiple", "id:topics", "id:repeated", "id:mixed", "id:magnet-fields",
+            "btih:$hashA"), entries.map { it.key })
+        entries.dropLast(1).forEach {
+            assertTrue(it.conflictingIdentity)
+            assertFalse(it.addable)
+            assertNull(it.infoHash)
+        }
+        with(entries.last()) {
+            assertFalse(conflictingIdentity)
+            assertTrue(addable)
+            assertEquals(hashA, infoHash)
+        }
+    }
+
     @Test fun hostileOrWrongDocumentsAreRefusedWithoutExpansion() {
         val laughs = """<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "aaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]>
             <rss><channel><item><title>&b;</title></item></channel></rss>"""
@@ -200,7 +235,8 @@ class DiscoveryFeedTest {
         assertEquals("private-item-name", entry.title)
         val updated = FeedRefreshState.Updated(parsed.feedTitle, parsed.entries, 0, false)
         val labels = listOf("private-source-label")
-        listOf(parsed, entry, updated, DiscoverRow(entry, labels, authority = null)).forEach { value ->
+        listOf(parsed, entry, updated,
+            DiscoverRow(entry, labels, authority = null, reviewKey = entry.reviewKey("private-source"))).forEach { value ->
             assertFalse(value.toString().contains("private-"))
         }
     }
@@ -444,6 +480,27 @@ class DiscoveryFeedTest {
         val f = DiscoveryFilter.parse("distro -beta")
         assertEquals(listOf("btih:$hashA"), rows.filter { f.matches(it.entry.title) }.map { it.entry.key })
         assertTrue(DiscoveryFilter.parse("  ").isEmpty)
+    }
+
+    @Test fun providerIdsKeepSeparateRowsAndReviewHistory() {
+        val subscriptions = listOf(
+            FeedSubscription("first", "Feed A", "https://a.example/rss", 0),
+            FeedSubscription("second", "Feed B", "https://b.example/rss", 0))
+        val states = subscriptions.associate { sub ->
+            val xml = "<rss><channel><item><title>${sub.label}</title><guid>234</guid></item></channel></rss>"
+            val parsed = FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed
+            sub.id to FeedRefreshState.Updated(null, parsed.entries, 1, false)
+        }
+        val rows = DiscoveryResults.rows(subscriptions, states)
+        assertEquals(listOf("Feed A", "Feed B"), rows.map { it.entry.title })
+        assertEquals(listOf(listOf("Feed A"), listOf("Feed B")), rows.map { it.feedLabels })
+        assertEquals(listOf("id:234"), rows.map { it.entry.key }.distinct())
+        val seen = DiscoverySeenStore(context)
+        seen.clear()
+        seen.markSeen(listOf("id:234"))
+        assertTrue(rows.none { seen.isSeen(it.reviewKey) })
+        seen.markSeen(listOf(rows.first().reviewKey))
+        assertEquals(listOf(true, false), rows.map { seen.isSeen(it.reviewKey) })
     }
 
     @Test fun savedFiltersAreSealedNormalizedBoundedAndTamperReadsEmpty() {

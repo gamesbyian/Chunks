@@ -1,11 +1,14 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.app.NotificationManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -40,6 +44,7 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The Discover journey on its real composable with a fake HTTPS transport: no network, no engine. */
@@ -69,6 +74,7 @@ class DiscoverScreenTest {
     }
 
     @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         val requests = mutableListOf<URI>()
         val reviewed = mutableListOf<ExternalAddSource>()
         val transport = TorrentLinkTransport { uri, _, _ ->
@@ -159,6 +165,8 @@ class DiscoverScreenTest {
             rule.onAllNodesWithTag("chunks.discover.watch_status").fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
+        list.performScrollToNode(hasText("Open feed notification settings"))
+        rule.onNodeWithText("Open feed notification settings").assertHeightIsAtLeast(48.dp).assertIsEnabled()
         assertEquals("choosing background checks sends nothing now", 1, requests.size)
 
         // Off forgets fetched results and disables refresh.
@@ -277,10 +285,11 @@ class DiscoverSearchTest {
                 searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
-        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(hasTestTag("chunks.discover.replace_key")) }.isSuccess }
         val expired = FeedSubscriptionStore(context, Keys()).list().single { it.label == "Expired" }
-        // Rows are in saved order: Good, Expired.
-        rule.onAllNodesWithTag("chunks.discover.replace_key")[1].assertHeightIsAtLeast(48.dp).performClick()
+        val replaceExpired = hasTestTag("chunks.discover.replace_key") and
+            hasContentDescription("Replace key for ${expired.label}")
+        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(replaceExpired) }.isSuccess }
+        rule.onNode(replaceExpired).assertHeightIsAtLeast(48.dp).assertIsEnabled().performClick()
         rule.onNodeWithTag("chunks.discover.new_key").performTextInput("FRESHKEY")
         rule.onNodeWithTag("chunks.discover.save_key").assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("The key for Expired was replaced.").fetchSemanticsNodes().isNotEmpty() }
@@ -313,7 +322,8 @@ class DiscoverRouteTest {
         // scroll; wait for the Low storage panel to load before scrolling to and pressing the button.
         rule.waitUntil(10_000) { runCatching {
             rule.onNodeWithTag("chunks.options.space_guard").assertIsEnabled() }.isSuccess }
-        rule.onNodeWithTag("chunks.options.discover").performScrollTo().performClick()
+        rule.onNodeWithTag("chunks.options.discover").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.enabled").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
         rule.onNodeWithText("Back").performClick()
