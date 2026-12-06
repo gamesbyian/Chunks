@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,7 @@ internal object UniversalAddSourceText {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun UniversalAddSourceSection(
     text: String,
     onTextChange: (String) -> Unit,
@@ -87,12 +90,14 @@ internal fun UniversalAddSourceSection(
             modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_OPEN_TORRENT)
                 .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
             icon = R.drawable.chunks_ic_add_torrent, stacked = false)
-        PasteMagnetButton(enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
-        QrAddSourceButton(
-            enabled = enabled && !readingTorrent && !linkFetching,
-            captureSource = captureQrSource,
-            onUseLink = onTextChange
-        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PasteMagnetButton(enabled = enabled, onPaste = onPaste, onNothingToPaste = onNothingToPaste)
+            QrAddSourceButton(
+                enabled = enabled && !readingTorrent && !linkFetching,
+                captureSource = captureQrSource,
+                onUseLink = onTextChange
+            )
+        }
         belowField()
         if (textIsSelectedSource) {
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,

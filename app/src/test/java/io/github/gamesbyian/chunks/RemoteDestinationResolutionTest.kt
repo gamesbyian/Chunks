@@ -208,7 +208,9 @@ class RemoteDestinationResolutionTest {
         } } }
         try {
             reveal(ChunksSemantics.ADD_SUBMIT)
-            rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
+            val submit = rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
+            rule.waitUntil(10_000) { runCatching { submit.assertIsEnabled() }.isSuccess }
+            submit.performClick()
             rule.waitUntil(15_000) { server.methods.contains("d.message") }
             assertTrue(draft.submitting)
             assertTrue(draft.outcome.orEmpty().startsWith("Start after Add was not verified."))
