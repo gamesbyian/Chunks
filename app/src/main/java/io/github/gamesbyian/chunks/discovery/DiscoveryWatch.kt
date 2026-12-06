@@ -33,7 +33,8 @@ internal object DiscoveryWatchPolicy {
     const val MAX_BACKOFF_MS = 24L * 60 * 60 * 1000
     const val MAX_KNOWN = 1000
 
-    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>)
+    /** A null digest list means no successful check. An empty list is a valid baseline. */
+    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?)
 
     data class Outcome(val states: Map<String, FeedState>, val newMatches: Int, val checked: Int, val stopped: Boolean)
 
@@ -71,15 +72,15 @@ internal object DiscoveryWatchPolicy {
                 FeedFetch.Stopped -> return Outcome(states, fresh, checked, stopped = true)
                 is FeedFetch.Refused -> {
                     val failures = (state?.failures ?: 0) + 1
-                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty())
+                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known)
                 }
                 is FeedFetch.Fetched -> {
                     checked++
                     onFetched(sub, result)
                     val entries = result.parse.entries
                     val current = entries.map { digest(it.key) }
-                    if (state != null) {
-                        val known = state.known.toHashSet()
+                    state?.known?.let { baseline ->
+                        val known = baseline.toHashSet()
                         fresh += entries.count { entry ->
                             digest(entry.key) !in known && !isSeen(entry.key) &&
                                 (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })
@@ -125,16 +126,21 @@ internal class DiscoveryWatchStore(context: Context) {
         val json = JSONObject(prefs.getString(K_STATES, "{}") ?: "{}")
         json.keys().asSequence().associateWith { id ->
             val o = json.getJSONObject(id)
-            val known = o.getJSONArray("known")
-            DiscoveryWatchPolicy.FeedState(o.getLong("next"), o.getInt("fails"),
-                (0 until known.length()).map { known.getString(it) }.filter { it.length == 16 })
+            val failures = o.getInt("fails")
+            val known = o.optJSONArray("known")?.let { entries ->
+                (0 until entries.length()).map { entries.getString(it) }.filter { it.length == 16 }
+            }
+            // Legacy empty histories after a failure could also mean the feed never succeeded.
+            val baseline = if (o.optBoolean("hasBaseline", failures == 0 || !known.isNullOrEmpty())) known else null
+            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline)
         }
     } catch (_: Exception) { emptyMap() }
 
     fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean {
         val json = JSONObject()
         states.forEach { (id, s) ->
-            json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures).put("known", JSONArray(s.known)))
+            json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
+                .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())))
         }
         return prefs.edit().putString(K_STATES, json.toString())
             .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
