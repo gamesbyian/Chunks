@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.app.job.JobScheduler
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -150,9 +151,22 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
         val device = UiDevice.getInstance(instrumentation)
         val roots = By.res(Pattern.compile(".*:id/roots_list"))
+        val showRoots = By.desc("Show roots")
+        // DocumentsUI restores the drawer state asynchronously. Wait for either
+        // the drawer itself or the action that opens it after a cold launch.
+        val deadline = SystemClock.elapsedRealtime() + 15_000L
+        while (SystemClock.elapsedRealtime() < deadline &&
+            device.findObject(roots) == null && device.findObject(showRoots) == null) {
+            SystemClock.sleep(100)
+        }
         if (device.findObject(roots) == null) {
-            requireNotNull(device.wait(Until.findObject(By.desc("Show roots")), 15_000L)) {
-                "Android system folder chooser did not show its roots action"
+            requireNotNull(device.findObject(showRoots)) {
+                val surface = when (device.currentPackageName) {
+                    "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
+                    context.packageName -> "chunks"
+                    else -> "other"
+                }
+                "Android system folder chooser roots were unavailable (surface=$surface)"
             }.click()
             assertNotNull("Android folder chooser roots must be open",
                 device.wait(Until.findObject(roots), 15_000L))
