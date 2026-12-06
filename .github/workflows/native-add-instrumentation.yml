@@ -273,6 +273,7 @@ jobs:
           retention-days: 14
 
   installed-cross-seed:
+    name: ${{ github.event_name == 'pull_request' && 'installed-cross-seed' || 'installed-cross-seed-pilot' }}
     needs: [select, build-once]
     if: needs.select.outputs.cross_seed == 'true'
     runs-on: ubuntu-latest

@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tools/ci_shared_debug_routes.json"
 LANES = ("native", "protocol", "combined", "remove", "api29", "resume")
 CROSS_SEED_PATH = "app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt"
-CROSS_SEED_PATHS = {CROSS_SEED_PATH, "app/src/test/java/io/github/gamesbyian/chunks/engine/LocalMetainfoReviewTest.kt"}
 
 
 def load_routes(path=MANIFEST):
@@ -138,7 +137,7 @@ def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
         selected = select_paths(routes, paths)
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return set(LANES), "conservative-incomplete-pr-metadata"
-    if selected == {"native"} and CROSS_SEED_PATH in paths <= CROSS_SEED_PATHS:
+    if selected == {"native"} and paths == {CROSS_SEED_PATH}:
         return {"cross_seed"}, "exact-cross-seed-pr-files"
     return (selected, "exact-pr-files") if selected else (set(LANES), "conservative-unmatched-dispatch")
 

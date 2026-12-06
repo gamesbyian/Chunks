@@ -712,6 +712,14 @@ class SharedDebugRouteTests(unittest.TestCase):
                 return [record] if "/files?" in path else event["pull_request"]
             self.assertEqual(expected, choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)[0])
         self.assertEqual(({"cross_seed"}, "manual"), choose(self.routes, "workflow_dispatch", "cross-seed"))
+        event = self.event()
+        event["pull_request"]["changed_files"] = 2
+        shared_jvm = "app/src/test/java/io/github/gamesbyian/chunks/engine/LocalMetainfoReviewTest.kt"
+        def mixed_fetch(path):
+            return [{"filename": cross_seed}, {"filename": shared_jvm}] if "/files?" in path else event["pull_request"]
+        self.assertEqual({"native"}, choose(self.routes, "pull_request", "", event, "fixture/repo", mixed_fetch)[0])
+        caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
+        self.assertIn("github.event_name == 'pull_request' && 'installed-cross-seed' || 'installed-cross-seed-pilot'", caller)
 
 
 if __name__ == "__main__":
