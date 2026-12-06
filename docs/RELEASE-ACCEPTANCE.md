@@ -40,7 +40,7 @@ All apply regardless of cosmetic readiness:
 
 - [ ] Affected JVM/Gradle checks, Android foundation, R8 minified smoke and native Add API29/API35 shards/verifier pass on the release source. Keep original red/flaky receipts and exact test counts; no empty or skipped acceptance.
 - [ ] Real disposable peers/demons verify bytes and piece hashes, not only RPC ACK or a row flag. Protected Seedhost tests use approved scoped credentials and safe redacted receipts.
-- [ ] Owner's actual Pixel tests external .torrent via Files/Downloads/Drive, cold/warm/rotation/process death, navigation, unreadable/offline states, 320/412dp or representative screen widths, 200% font and TalkBack. Emulator != physical acceptance.
+- [ ] Physical Android handset testing covers external .torrent via Files/Downloads/Drive, cold/warm/rotation/process death, navigation, unreadable/offline states, 320/412dp or representative screen widths, 200% font and TalkBack. Emulator != physical acceptance.
 - [ ] FGS/Doze/VPN/wifi-to-cellular and API29/35 restore/storage permissions checked where relevant; distinguish unavailable OEM endurance observations as explicit release holds.
 - [ ] Coordinated final approved Transfers/Add/Connections/Details/Options UI inspected from **actual installed captures** for correct hierarchy, artwork aspect ratio, 48dp-class targets, focus/IME/footer; a screenshot artifact alone is not visual approval.
 
