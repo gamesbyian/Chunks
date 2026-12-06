@@ -72,12 +72,16 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
     def test_stopped_registration_diagnostic_requires_an_exact_complete_line(self):
         method = "phaseB_restoredExclusionAndFreshPositiveControl"
         message = ("Controlled stopped Add was not observed: phase=READBACK_REQUIRED ticket=true native=MISSING "
-                   "submitVisible=false continuationVisible=false")
+                   "submitVisible=false continuationVisible=false reviewedSourceExact=true "
+                   "submitEnabled=false visibleReason=PRIOR_NATIVE_ACTION")
         result, files = self.run_phase(method, raw_stream(method, -2, message).replace("\n", "\r\n"))
         self.assertNotEqual(0, result.returncode)
         self.assertEqual(message + "\n", files[f"{method}-assertion.txt"])
         _, with_extra = self.run_phase(method, raw_stream(method, -2, message + " uri=private"))
         self.assertEqual("", with_extra[f"{method}-assertion.txt"])
+        _, with_unknown_reason = self.run_phase(
+            method, raw_stream(method, -2, message.replace("PRIOR_NATIVE_ACTION", "private-details")))
+        self.assertEqual("", with_unknown_reason[f"{method}-assertion.txt"])
 
     def test_signed_share_review_diagnostic_is_saved_field_by_field(self):
         method = "sharedSignedLinkWaitsForReplacementAndExplicitFetch"
