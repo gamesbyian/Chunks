@@ -175,6 +175,40 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(fixtures()[BASENAME + ".jar"],
                          (self.folder / (BASENAME + ".jar")).read_bytes())
 
+    def test_pinned_runtime_loads_mirror_payload_without_network_sidecars(self):
+        values = fixtures()
+        pins = {ext: values[f"{BASENAME}.{ext}.sha512"].decode() for ext in ("pom", "jar")}
+
+        class RateLimitedCentral(BytesOpener):
+            def __call__(self, url, timeout):
+                if url.startswith("https://repo.maven.apache.org"):
+                    self.requests.append(url)
+                    raise HTTPError(url, 429, "rate limited", {}, None)
+                return super().__call__(url, timeout)
+
+        opener = RateLimitedCentral(values)
+        result = prefetch_with_mirror_fallback(sdk=35, gradle_file=self.gradle, home=self.home,
+            opener=opener, pause=lambda _: None, pinned_sha512=pins)
+        self.assertEqual("verified-mirror-payload", result["source"])
+        self.assertTrue(all(not url.endswith(".sha512") for url in opener.requests))
+        self.assertEqual(values[BASENAME + ".jar"], (self.folder / (BASENAME + ".jar")).read_bytes())
+
+    def test_pinned_runtime_rejects_a_cache_with_a_rewritten_payload_and_sidecar(self):
+        self.run_prefetch()
+        real = fixtures()
+        pins = {ext: real[f"{BASENAME}.{ext}.sha512"].decode() for ext in ("pom", "jar")}
+        jar_name = BASENAME + ".jar"
+        altered = fake_jar() + b"untrusted bytes"
+        (self.folder / jar_name).write_bytes(altered)
+        (self.folder / (jar_name + ".sha512")).write_text(hashlib.sha512(altered).hexdigest())
+
+        opener = BytesOpener(real)
+        result = prefetch(sdk=35, gradle_file=self.gradle, home=self.home,
+            opener=opener, pause=lambda _: None, pinned_sha512=pins)
+        self.assertEqual("verified-prefetch", result["source"])
+        self.assertEqual(real[jar_name], (self.folder / jar_name).read_bytes())
+        self.assertTrue(all(not url.endswith(".sha512") for url in opener.requests))
+
     def test_foundation_preflight_runs_before_gradle_tests(self):
         source = (Path(__file__).resolve().parents[1] /
                   ".github/workflows/android-check.yml").read_text()

@@ -23,12 +23,17 @@ import zipfile
 
 ROBOLECTRIC_VERSION = "4.17"
 SDK_TO_ARTIFACT = {35: "15-robolectric-13954326-i7"}
+# Maven Central SHA-512 sidecars for the reviewed POM and SDK jar, verified
+# against the actual cached artifacts. Updating the SDK requires both pins.
+SDK_SHA512 = {35: {
+    "pom": "e16eb42ba12b823ede906bec317f73688c58d05ebc7f6f4c39ff555c08926515aac59dbddddd888b87c85a022d756d6aa1520cc0276e2adee2caf946ad79e659",
+    "jar": "5fc64ffccf4788154162686b3966ddd63abea8326542c465e2a7f0129fc92770d0e1e8ddcfabd7f1500e491ec02e3b4104b9e51b61fccd9cf08006c9dc02987c",
+}}
 GROUP_PATH = "org/robolectric/android-all-instrumented"
 ARTIFACT = "android-all-instrumented"
 MAVEN_ROOT = "https://repo.maven.apache.org/maven2"
-# Google's official Maven Central mirror. It serves only the payload when
-# Central rate-limits large downloads; the SHA-512 sidecar is still read from
-# Central itself, so the trust anchor does not move.
+# Google's official Maven Central mirror serves payloads when Central is
+# unavailable. The same Central-derived checksums verify either source.
 PAYLOAD_MIRROR_ROOT = "https://maven-central.storage-download.googleapis.com/maven2"
 JAR_LIMIT = 300 * 1024 * 1024
 POM_LIMIT = 512 * 1024
@@ -85,7 +90,8 @@ def download_failure_kind(error: Exception) -> str:
 
 def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
                       attempts: int = MAX_ATTEMPTS, opener=urlopen,
-                      pause=time.sleep, payload_base: str | None = None) -> tuple[Path, Path, int]:
+                      pause=time.sleep, payload_base: str | None = None,
+                      pinned_sha512: str | None = None) -> tuple[Path, Path, int]:
     if not re.fullmatch(r"android-all-instrumented-[A-Za-z0-9.\-]+\.(?:pom|jar)", filename):
         raise PrefetchFailure("unexpected-artifact-name")
     payload = scratch / filename
@@ -94,9 +100,12 @@ def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
     for attempt in range(1, attempts + 1):
         phase, endpoint = "checksum", "origin"
         try:
-            read_limited(f"{base}/{filename}.sha512", checksum,
-                         limit=CHECKSUM_LIMIT, opener=opener)
-            expected = checksum.read_text(encoding="ascii").strip().lower()
+            if pinned_sha512 is None:
+                read_limited(f"{base}/{filename}.sha512", checksum,
+                             limit=CHECKSUM_LIMIT, opener=opener)
+                expected = checksum.read_text(encoding="ascii").strip().lower()
+            else:
+                expected = pinned_sha512
             if not re.fullmatch(r"[0-9a-f]{128}", expected):
                 raise PrefetchFailure("invalid-maven-checksum")
             phase = "payload"
@@ -110,6 +119,8 @@ def verified_download(base: str, filename: str, scratch: Path, *, limit: int,
                     actual.update(block)
             if actual.hexdigest() != expected:
                 raise PrefetchFailure("maven-sha512-mismatch")
+            if pinned_sha512 is not None:
+                checksum.write_text(expected, encoding="ascii")
             return payload, checksum, attempt
         except (OSError, PrefetchFailure, ValueError) as error:
             kind = download_failure_kind(error)
@@ -147,10 +158,16 @@ def validate_pom(path: Path, version: str) -> None:
 
 def prefetch(*, sdk: int, gradle_file: Path, home: Path,
              maven_root: str = MAVEN_ROOT, opener=urlopen,
-             pause=time.sleep, payload_root: str | None = None) -> dict:
+             pause=time.sleep, payload_root: str | None = None,
+             pinned_sha512: dict[str, str] | None = None) -> dict:
     if sdk not in SDK_TO_ARTIFACT:
         raise PrefetchFailure("unsupported-sdk")
     check_robolectric_pin(gradle_file)
+    if pinned_sha512 is not None and (
+        pinned_sha512.keys() != {"jar", "pom"} or
+        any(not re.fullmatch(r"[0-9a-f]{128}", value) for value in pinned_sha512.values())
+    ):
+        raise PrefetchFailure("invalid-maven-checksum")
     version = SDK_TO_ARTIFACT[sdk]
     jar_name = f"{ARTIFACT}-{version}.jar"
     pom_name = f"{ARTIFACT}-{version}.pom"
@@ -167,7 +184,9 @@ def prefetch(*, sdk: int, gradle_file: Path, home: Path,
             existing = False
             break
         digest = checksum.read_text(encoding="ascii").strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{128}", digest):
+        if not re.fullmatch(r"[0-9a-f]{128}", digest) or (
+            pinned_sha512 is not None and digest != pinned_sha512[file.suffix[1:]]
+        ):
             existing = False
             break
         hasher = hashlib.sha512()
@@ -189,10 +208,12 @@ def prefetch(*, sdk: int, gradle_file: Path, home: Path,
     with tempfile.TemporaryDirectory(prefix=".robolectric-staging-", dir=target) as tmp:
         scratch = Path(tmp)
         pom, pom_sha, pom_tries = verified_download(base, pom_name, scratch,
-            limit=POM_LIMIT, opener=opener, pause=pause, payload_base=payload_base)
+            limit=POM_LIMIT, opener=opener, pause=pause, payload_base=payload_base,
+            pinned_sha512=pinned_sha512["pom"] if pinned_sha512 is not None else None)
         validate_pom(pom, version)
         jar, jar_sha, jar_tries = verified_download(base, jar_name, scratch,
-            limit=JAR_LIMIT, opener=opener, pause=pause, payload_base=payload_base)
+            limit=JAR_LIMIT, opener=opener, pause=pause, payload_base=payload_base,
+            pinned_sha512=pinned_sha512["jar"] if pinned_sha512 is not None else None)
         validate_jar(jar)
         # Robolectric treats jar existence as the fetched marker: install last.
         for name in (pom_sha.name, pom.name, jar_sha.name, jar.name):
@@ -219,7 +240,7 @@ def main() -> None:
     started = time.monotonic()
     try:
         result = prefetch_with_mirror_fallback(sdk=args.sdk, gradle_file=args.gradle_file,
-                                               home=Path.home())
+                                               home=Path.home(), pinned_sha512=SDK_SHA512[args.sdk])
     except (PrefetchFailure, OSError) as exc:
         kind = exc.args[0] if isinstance(exc, PrefetchFailure) else "filesystem-error"
         print(f"CHUNKS_ROBOLECTRIC_PREFLIGHT: status=failed kind={kind}")
