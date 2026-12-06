@@ -24,10 +24,14 @@ class TestTreeProvider : DocumentsProvider() {
             .apply { addRow(arrayOf("share", "root")) }
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
-        cursor(projection).apply { row(this, documentId) }
+        cursor(projection).apply {
+            row(this, documentId)
+            if (documentId == "root") onRootRead()
+        }
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor =
         cursor(projection).apply {
+            onChildrenRead()
             (file(parentDocumentId).listFiles() ?: throw FileNotFoundException(parentDocumentId)).sortedBy { it.name }
                 .forEach { row(this, "$parentDocumentId/${it.name}") }
         }
@@ -64,12 +68,18 @@ class TestTreeProvider : DocumentsProvider() {
     companion object {
         const val AUTHORITY = "io.github.gamesbyian.chunks.test.tree"
         lateinit var root: File
+        private var onRootRead: () -> Unit = {}
+        private var onChildrenRead: () -> Unit = {}
         private val COLUMNS = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
 
         /** Registers the provider over [dir] and returns the tree URI of the whole share. */
-        fun install(dir: File): android.net.Uri {
+        fun install(
+            dir: File, afterRootRead: () -> Unit = {}, onChildrenQuery: () -> Unit = {}
+        ): android.net.Uri {
             root = dir
+            onRootRead = afterRootRead
+            onChildrenRead = onChildrenQuery
             Robolectric.buildContentProvider(TestTreeProvider::class.java).create(ProviderInfo().apply {
                 authority = AUTHORITY; exported = true; grantUriPermissions = true
                 readPermission = android.Manifest.permission.MANAGE_DOCUMENTS

@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,11 @@ internal fun LocalWatchedFolderPanel(
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(folderStore) {
-        folder = withContext(Dispatchers.IO) { folderStore.selected() }
+        val (selected, scheduled) = withContext(Dispatchers.IO) {
+            folderStore.selected() to LocalWatchedFolderBackground.sync(context, folderStore)
+        }
+        folder = selected
+        if (!scheduled) message = "Android could not schedule the folder check."
         loaded = true
     }
     val pickLocalTree = remember {
@@ -62,7 +67,9 @@ internal fun LocalWatchedFolderPanel(
         if (candidate != null && !busy) {
             busy = true
             scope.launch {
-                val confirmed = withContext(Dispatchers.IO) { folderStore.choose(candidate) }
+                val confirmed = withContext(Dispatchers.IO) {
+                    folderStore.choose(candidate).also { if (it) LocalWatchedFolderBackground.sync(context, folderStore) }
+                }
                 if (confirmed) {
                     folder = candidate
                     scan = null
@@ -76,16 +83,60 @@ internal fun LocalWatchedFolderPanel(
     }
 
     val selected = folder
+    var background by remember(selected) { mutableStateOf<LocalWatchedFolder.BackgroundStatus?>(null) }
+    DisposableEffect(folderStore, selected) {
+        val stop = selected?.let { folderStore.observeBackground(it) { status -> background = status } }
+        onDispose { stop?.invoke() }
+    }
+    val privacyRevision = TransferPrivacyPolicyStore.revision
+    val maySchedule = remember(context, privacyRevision) { LocalWatchedFolderBackground.allowed(context) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Watched folder", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
-        Text("Review .torrent files in one folder on this device. Chunks checks it when you tap Scan folder.",
+        Text("Review .torrent files in one folder on this device.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { picker.launch(null) }, enabled = loaded && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.options.watch_folder.choose")) {
             Text(if (selected == null) "Choose watched folder…" else "Choose another folder…")
         }
         if (selected != null) {
+            background?.let { status ->
+                Text(
+                    when {
+                        !maySchedule -> "Background checks pause while this device’s transfer privacy lock is enabled."
+                        !status.enabled -> "Optional background checks can find new files to review here."
+                        status.checked == null -> "Waiting for Android to run the first background check."
+                        !status.checked -> "The last background check could not read the complete folder."
+                        status.waiting == 0 -> "No new files from the last background check."
+                        status.waiting == 1 -> "1 new .torrent file to review."
+                        else -> "${status.waiting} new .torrent files to review."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+                OutlinedButton(onClick = {
+                    busy = true
+                    scope.launch {
+                        val (changed, scheduled) = withContext(Dispatchers.IO) {
+                            val saved = folderStore.setBackground(selected, !status.enabled)
+                            saved to (saved && LocalWatchedFolderBackground.sync(context, folderStore))
+                        }
+                        message = when {
+                            !changed -> "The background check setting could not be saved."
+                            !scheduled -> "Android could not schedule the folder check."
+                            else -> null
+                        }
+                        busy = false
+                    }
+                }, enabled = !busy && (status.enabled || maySchedule),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (status.enabled) "Stop background folder checks" else "Check folder in background")
+                }
+                if (status.enabled && maySchedule) Text(
+                    "Android decides when to check. Open this panel to review any new files and choose what to add.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             scan?.folderName?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
@@ -96,8 +147,7 @@ internal fun LocalWatchedFolderPanel(
                 scope.launch {
                     val visibility = folderDisclosure(context)
                     val result = withContext(Dispatchers.IO) {
-                        if (currentFolderDisclosure(context, visibility)) folderStore.scan(selected)
-                        else LocalWatchedFolder.Scan.Unavailable
+                        folderStore.scan(selected) { currentFolderDisclosure(context, visibility) }
                     }
                     busy = false
                     if (!currentFolderDisclosure(context, visibility)) {
@@ -112,6 +162,7 @@ internal fun LocalWatchedFolderPanel(
                                 result.files.isEmpty() -> "No eligible .torrent files were found in this folder."
                                 else -> null
                             }
+                            withContext(Dispatchers.IO) { folderStore.acknowledgeDisplayed(selected, result) }
                         }
                         LocalWatchedFolder.Scan.Unavailable -> message = "The folder could not be read. Choose it again to restore access."
                     }
@@ -121,7 +172,9 @@ internal fun LocalWatchedFolderPanel(
             OutlinedButton(onClick = {
                 busy = true
                 scope.launch {
-                    if (withContext(Dispatchers.IO) { folderStore.forget() }) {
+                    if (withContext(Dispatchers.IO) {
+                        folderStore.forget().also { if (it) LocalWatchedFolderBackground.sync(context, folderStore) }
+                    }) {
                         folder = null
                         scan = null
                         message = null

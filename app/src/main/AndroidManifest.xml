@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Android 10 only: writing Downloads/Chunks Downloads with legacy storage.
          Requested from an explicit button; Android 11+ needs neither. -->
@@ -31,6 +32,10 @@
              Enable Discovery is on; never adds or starts a transfer. -->
         <service
             android:name=".discovery.DiscoveryWatchJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name=".LocalWatchedFolderJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- #1786: one Chunks task. With singleTop, Open With/Share from another app

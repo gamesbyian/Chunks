@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.app.job.JobScheduler
 import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasClickAction
@@ -38,7 +39,9 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     private val directory get() = File(FixtureDocumentsProvider.baseDir(context), folderName)
 
     @After fun cleanFixture() {
-        LocalWatchedFolder(context).forget()
+        val store = LocalWatchedFolder(context)
+        store.forget()
+        LocalWatchedFolderBackground.sync(context, store)
         directory.deleteRecursively()
     }
 
@@ -59,31 +62,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
-            LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
-            LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
-
-            val device = UiDevice.getInstance(instrumentation)
-            val roots = By.res(Pattern.compile(".*:id/roots_list"))
-            if (device.findObject(roots) == null) {
-                requireNotNull(device.wait(Until.findObject(By.desc("Show roots")), 15_000L)) {
-                    "Android system folder chooser did not show its roots action"
-                }.click()
-                assertNotNull("Android folder chooser roots must be open",
-                    device.wait(Until.findObject(roots), 15_000L))
-            }
-            requireNotNull(device.wait(Until.findObject(By.text("Chunks debug fixture")), 15_000L)) {
-                "The local fixture provider was absent from Android folder chooser"
-            }.click()
-            requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
-                "The exact fixture folder was absent from its provider"
-            }.click()
-            requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^use this folder$"))), 15_000L)) {
-                "Android did not offer the selected folder"
-            }.click()
-            requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^allow$"))), 15_000L)) {
-                "Android did not ask for confirmation of this folder grant"
-            }.click()
+            chooseFixtureFolder()
 
             rule.waitUntil(15_000) { LocalWatchedFolder(context).selected() == tree }
             val grant = context.contentResolver.persistedUriPermissions.single { it.uri == tree }
@@ -112,5 +91,83 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
             assertArrayEquals(torrent.torrent, document.readBytes())
         }
+    }
+
+    @Test fun androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation() {
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.forget())
+        assertTrue(directory.isDirectory || directory.mkdirs())
+        val existing = File(directory, "Before.torrent").apply { writeText("existing fixture bytes") }
+        val tree = DocumentsContract.buildTreeDocumentUri(
+            FixtureDocumentsProvider.authority(context), "root/$folderName")
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val jobId = LocalWatchedFolderBackground.JOB_ID
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+            chooseFixtureFolder()
+            rule.waitUntil(15_000) { store.selected() == tree }
+            assertNull(scheduler.getPendingJob(jobId))
+            LazyComposeActions.activateOnce(rule, hasText("Check folder in background") and hasClickAction())
+            rule.waitUntil(15_000) { scheduler.getPendingJob(jobId)?.isPersisted == true }
+            runScheduledCheck(jobId)
+            rule.waitUntil(15_000) { store.backgroundStatus(tree).checked == true }
+            assertEquals(0, store.backgroundStatus(tree).waiting)
+            val device = UiDevice.getInstance(instrumentation)
+            rule.waitUntil(10_000) {
+                val state = device.executeShellCommand("cmd jobscheduler get-job-state -u current ${context.packageName} $jobId")
+                Regex("\\bactive\\b").find(state) == null
+            }
+
+            // A list-only check finds a document candidate without opening or parsing its contents.
+            val added = File(directory, "After.torrent").apply { writeText("new fixture bytes") }
+            runScheduledCheck(jobId)
+            rule.waitUntil(15_000) { store.backgroundStatus(tree).waiting == 1 }
+            LazyComposeActions.activateOnce(rule, hasText("Stop background folder checks") and hasClickAction())
+            rule.waitUntil(15_000) { scheduler.getPendingJob(jobId) == null }
+            assertFalse(store.backgroundStatus(tree).enabled)
+            assertTrue(AndroidTreeReadGrants.hasRead(context, tree))
+            assertEquals("existing fixture bytes", existing.readText())
+            assertEquals("new fixture bytes", added.readText())
+            scenario.onActivity {
+                val owner = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
+                assertNull(owner.reviewedTorrent.value)
+                assertNull(owner.session.attemptedTicket)
+            }
+        }
+    }
+
+    private fun runScheduledCheck(jobId: Int) {
+        val output = UiDevice.getInstance(instrumentation)
+            .executeShellCommand("cmd jobscheduler run -f -u current ${context.packageName} $jobId")
+        assertTrue("Android did not start the scheduled watched-folder check", output.contains("Running job"))
+    }
+
+    private fun chooseFixtureFolder() {
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+        LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
+
+        val device = UiDevice.getInstance(instrumentation)
+        val roots = By.res(Pattern.compile(".*:id/roots_list"))
+        if (device.findObject(roots) == null) {
+            requireNotNull(device.wait(Until.findObject(By.desc("Show roots")), 15_000L)) {
+                "Android system folder chooser did not show its roots action"
+            }.click()
+            assertNotNull("Android folder chooser roots must be open",
+                device.wait(Until.findObject(roots), 15_000L))
+        }
+        requireNotNull(device.wait(Until.findObject(By.text("Chunks debug fixture")), 15_000L)) {
+            "The local fixture provider was absent from Android folder chooser"
+        }.click()
+        requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
+            "The exact fixture folder was absent from its provider"
+        }.click()
+        requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^use this folder$"))), 15_000L)) {
+            "Android did not offer the selected folder"
+        }.click()
+        requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^allow$"))), 15_000L)) {
+            "Android did not ask for confirmation of this folder grant"
+        }.click()
     }
 }
