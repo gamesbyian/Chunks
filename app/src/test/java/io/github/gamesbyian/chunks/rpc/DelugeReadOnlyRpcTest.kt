@@ -63,6 +63,37 @@ class DelugeReadOnlyRpcTest {
         assertNull(client.nativeBandwidth())
     }
 
+    @Test fun trackerReportReadsOnlyTheExactDaemonTorrentAndRefusesAnotherHash() = runBlocking {
+        val other = "b".repeat(40)
+        var reply = """{"$hash":{"tracker_status":"Error: private details"}}"""
+        var reads = 0
+        val client = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon, DelugeReadOnlyRpc.Wire { request ->
+            val call = org.json.JSONObject(request.body.decodeToString())
+            val id = call.getInt("id")
+            when (val method = call.getString("method")) {
+                "auth.login" -> login()
+                "web.get_hosts" -> result(id, """[["$daemon","127.0.0.1",58846,"fixture"]]""")
+                "web.get_host_status" -> result(id, """["$daemon","Connected","2.1.1"]""")
+                "web.connected" -> result(id, "true")
+                "daemon.get_method_list" -> result(id, """["core.get_torrents_status"]""")
+                "core.get_torrents_status" -> {
+                    assertEquals("""[{"id":["$hash"]},["tracker_status"]]""", call.getJSONArray("params").toString())
+                    reads++
+                    result(id, reply)
+                }
+                else -> error("Unexpected fixture method $method")
+            }
+        })
+        assertEquals(io.github.gamesbyian.chunks.model.LatestTrackerAnnounce.ERROR, client.latestTrackerAnnounce(hash))
+        reply = """{"$other":{"tracker_status":"Announce OK"}}"""
+        val mismatch = runCatching { client.latestTrackerAnnounce(hash) }.exceptionOrNull()
+        assertEquals("Unexpected or ambiguous exact client identity", mismatch?.message)
+        assertTrue(mismatch is java.io.IOException)
+        reply = "{}"
+        assertNull(client.latestTrackerAnnounce(hash))
+        assertEquals(3, reads)
+    }
+
     private class Scripted(vararg responses: DelugeReadOnlyRpc.Response) : DelugeReadOnlyRpc.Wire {
         val calls = mutableListOf<DelugeReadOnlyRpc.Request>()
         private val pending = ArrayDeque(responses.toList())
