@@ -163,6 +163,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt'
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'

@@ -720,6 +720,8 @@ class SharedDebugRouteTests(unittest.TestCase):
         self.assertEqual({"native"}, choose(self.routes, "pull_request", "", event, "fixture/repo", mixed_fetch)[0])
         caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         self.assertIn("github.event_name == 'pull_request' && 'installed-cross-seed' || 'installed-cross-seed-pilot'", caller)
+        docs = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
+        self.assertIn(cross_seed, docs.split("  pull_request:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
 
 
 if __name__ == "__main__":
