@@ -2,7 +2,9 @@ package io.github.gamesbyian.chunks
 
 import android.app.job.JobScheduler
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -62,7 +64,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            chooseFixtureFolder()
+            chooseFixtureFolder(scenario)
 
             rule.waitUntil(15_000) { LocalWatchedFolder(context).selected() == tree }
             val grant = context.contentResolver.persistedUriPermissions.single { it.uri == tree }
@@ -105,7 +107,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            chooseFixtureFolder()
+            chooseFixtureFolder(scenario)
             rule.waitUntil(15_000) { store.selected() == tree }
             assertNull(scheduler.getPendingJob(jobId))
             LazyComposeActions.activateOnce(rule, hasText("Check folder in background") and hasClickAction())
@@ -143,16 +145,36 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         assertTrue("Android did not start the scheduled watched-folder check", output.contains("Running job"))
     }
 
-    private fun chooseFixtureFolder() {
+    private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
         LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
+        val device = UiDevice.getInstance(instrumentation)
+        fun activityFocused(): Boolean {
+            var focused = false
+            scenario.onActivity { focused = it.hasWindowFocus() }
+            return focused
+        }
+        val focusDeadline = SystemClock.elapsedRealtime() + 15_000L
+        while (!activityFocused() && SystemClock.elapsedRealtime() < focusDeadline) SystemClock.sleep(100)
+        if (!activityFocused()) {
+            pickerWitness(device, stage = "before-launch")
+            error("Chunks did not acquire window focus before the system folder chooser")
+        }
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
 
-        val device = UiDevice.getInstance(instrumentation)
         val roots = By.res(Pattern.compile(".*:id/roots_list"))
+        val showRoots = By.desc("Show roots")
+        // DocumentsUI restores the drawer state asynchronously. Wait for either
+        // the drawer itself or the action that opens it after a cold launch.
+        val deadline = SystemClock.elapsedRealtime() + 15_000L
+        while (SystemClock.elapsedRealtime() < deadline &&
+            device.findObject(roots) == null && device.findObject(showRoots) == null) {
+            SystemClock.sleep(100)
+        }
         if (device.findObject(roots) == null) {
-            requireNotNull(device.wait(Until.findObject(By.desc("Show roots")), 15_000L)) {
-                "Android system folder chooser did not show its roots action"
+            requireNotNull(device.findObject(showRoots)) {
+                pickerWitness(device, stage = "roots")
+                "Android system folder chooser roots were unavailable"
             }.click()
             assertNotNull("Android folder chooser roots must be open",
                 device.wait(Until.findObject(roots), 15_000L))
@@ -169,5 +191,14 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^allow$"))), 15_000L)) {
             "Android did not ask for confirmation of this folder grant"
         }.click()
+    }
+
+    private fun pickerWitness(device: UiDevice, stage: String) {
+        val surface = when (device.currentPackageName) {
+            "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
+            context.packageName -> "chunks"
+            else -> "other"
+        }
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-picker stage=$stage surface=$surface")
     }
 }
