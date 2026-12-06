@@ -146,20 +146,42 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     }
 
     private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
-        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
-        LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
         val device = UiDevice.getInstance(instrumentation)
+        var launcherWaitClicked = false
         fun activityFocused(): Boolean {
             var focused = false
             scenario.onActivity { focused = it.hasWindowFocus() }
             return focused
         }
-        val focusDeadline = SystemClock.elapsedRealtime() + 15_000L
-        while (!activityFocused() && SystemClock.elapsedRealtime() < focusDeadline) SystemClock.sleep(100)
-        if (!activityFocused()) {
-            pickerWitness(device, stage = "before-launch")
-            error("Chunks did not acquire window focus before the system folder chooser")
+        // Accessibility can navigate an unfocused Activity. Demand genuine
+        // focus before navigation as well as before the single picker launch.
+        // Match the existing #1974 external Pixel Launcher recovery exactly;
+        // never dismiss an unknown dialog, app ANR or permission prompt.
+        fun requireForeground(stage: String) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            var nextProbeAt = 0L
+            while (!activityFocused() && SystemClock.elapsedRealtime() < deadline) {
+                val now = SystemClock.elapsedRealtime()
+                if (!launcherWaitClicked && now >= nextProbeAt) {
+                    nextProbeAt = now + 500L
+                    val launcher = device.findObject(By.text("Pixel Launcher isn't responding"))
+                    val wait = if (launcher != null) device.findObject(By.text("Wait")) else null
+                    if (wait != null) {
+                        launcherWaitClicked = true
+                        wait.click()
+                    }
+                }
+                SystemClock.sleep(100)
+            }
+            if (!activityFocused()) {
+                pickerWitness(device, stage, launcherWaitClicked)
+                error("Chunks did not acquire window focus for the system folder chooser")
+            }
         }
+        requireForeground("before-navigation")
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+        LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
+        requireForeground("before-launch")
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
 
         val roots = By.res(Pattern.compile(".*:id/roots_list"))
@@ -173,7 +195,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         }
         if (device.findObject(roots) == null) {
             requireNotNull(device.findObject(showRoots)) {
-                pickerWitness(device, stage = "roots")
+                pickerWitness(device, stage = "roots", launcherWaitClicked = launcherWaitClicked)
                 "Android system folder chooser roots were unavailable"
             }.click()
             assertNotNull("Android folder chooser roots must be open",
@@ -193,12 +215,15 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         }.click()
     }
 
-    private fun pickerWitness(device: UiDevice, stage: String) {
+    private fun pickerWitness(device: UiDevice, stage: String, launcherWaitClicked: Boolean) {
         val surface = when (device.currentPackageName) {
             "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
+            "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
             context.packageName -> "chunks"
             else -> "other"
         }
-        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-picker stage=$stage surface=$surface")
+        val launcherAnr = device.findObject(By.text("Pixel Launcher isn't responding")) != null
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-picker stage=$stage surface=$surface " +
+            "launcherAnr=$launcherAnr waitClicked=$launcherWaitClicked")
     }
 }
