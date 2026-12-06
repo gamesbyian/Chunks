@@ -93,6 +93,7 @@ import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.organize.Classifier
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
 import io.github.gamesbyian.chunks.rpc.requireRemoteConnectIdentityEvidence
@@ -131,6 +132,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // A2611-02: the connection form and the classic rTorrent screens, moved unchanged out of MainActivity.kt.
+/** One Options action may open settings only for the client it identified at the tap. */
+internal sealed interface NativeClientSettingsTarget {
+    data class Protocol(val profileId: String) : NativeClientSettingsTarget
+    data class RTorrent(val remote: RTorrentRemote) : NativeClientSettingsTarget
+
+    companion object {
+        fun capture(protocolId: String?, remote: RTorrentRemote?, verified: Boolean): NativeClientSettingsTarget? =
+            protocolId?.let(::Protocol) ?: remote?.takeIf {
+                verified && it.readAuthenticationEvidence() == RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
+            }?.let(::RTorrent)
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ConnectionScreen(
@@ -180,12 +194,13 @@ internal fun ConnectionScreen(
     onConnectReadOnlyBackend: () -> Unit = {},
     readOnlyBackendError: String? = null,
     readOnlySavedProfiles: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
+    connectedTransientProtocolProfile: CombinedReadOnlyProtocolProfile? = null,
     readOnlyConnectedProfileId: String? = null,
     onViewReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
     onRenameReadOnlyProfile: suspend (RememberedRemoteProtocolProfiles.Profile, String) -> Boolean = { _, _ -> false },
     onForgetReadOnlyProfile: (RememberedRemoteProtocolProfiles.Profile) -> Unit = {},
     /** One-shot request from Options search: open the connected client's settings directly. */
-    openClientSettings: Boolean = false,
+    openClientSettings: NativeClientSettingsTarget? = null,
     onClientSettingsOpened: () -> Unit = {}
 ) {
     // Submitting the form closes the keyboard, as forms conventionally do,
@@ -256,16 +271,41 @@ internal fun ConnectionScreen(
     LaunchedEffect(showNewConnectionForm, managedProfileId) { connectionList.scrollToItem(0) }
     // Only a verified connected client has readable settings; otherwise the roster is shown as before.
     // Navigation only: no read or write is sent until the settings section itself loads.
-    var settingsOpenFor by remember { mutableStateOf<String?>(null) }
+    val transientProtocol = connectedTransientProtocolProfile?.takeIf { profile ->
+        profile.id == readOnlyConnectedProfileId && readOnlySavedProfiles.none { it.id == profile.id }
+    }
+    val managedProtocolIds = readOnlySavedProfiles.map { it.id } + listOfNotNull(transientProtocol?.id)
+    var settingsOpenFor by remember { mutableStateOf<NativeClientSettingsTarget?>(null) }
+    LaunchedEffect(readOnlyConnectedProfileId, managedProtocolIds, managedProfileId, activeCardId,
+        connectedSessionName, savedProfiles) {
+        val managed = managedProfileId ?: return@LaunchedEffect
+        val target = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId
+        val currentConnection = managed == activeCardId && connectedSessionName != null
+        val savedConnection = savedProfiles.count { it.id == managed } == 1
+        val typedConnection = managedProtocolIds.count { it == managed } == 1
+        if ((!currentConnection && !savedConnection && !typedConnection) ||
+            (target == managed && target != readOnlyConnectedProfileId)) {
+            managedProfileId = null
+            settingsOpenFor = null
+        }
+    }
     LaunchedEffect(openClientSettings) {
-        if (!openClientSettings) return@LaunchedEffect
-        val target = readOnlyConnectedProfileId
-            ?: activeCardId.takeIf { connectedSessionName != null && connectedSessionVerified }
+        val request = openClientSettings ?: return@LaunchedEffect
+        val target = when (request) {
+            is NativeClientSettingsTarget.Protocol -> readOnlyConnectedProfileId?.takeIf { id ->
+                id == request.profileId && managedProtocolIds.count { it == id } == 1
+            }
+            is NativeClientSettingsTarget.RTorrent -> activeCardId.takeIf {
+                readOnlyConnectedProfileId == null && connectedSessionName != null &&
+                    connectedSessionVerified && remoteForDefaultFolder === request.remote &&
+                    request.remote.readAuthenticationEvidence() == RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
+            }
+        }
         if (target != null) {
             showNewConnectionForm = false
             pendingForget = null
             managedProfileId = target
-            settingsOpenFor = target
+            settingsOpenFor = request
         }
         onClientSettingsOpened()
     }
@@ -413,7 +453,7 @@ internal fun ConnectionScreen(
                     }
                     if (connectedSessionVerified && connectedSessionName != null && remoteForDefaultFolder != null) {
                         RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder,
-                            initiallyOpen = settingsOpenFor == activeCardId)
+                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.RTorrent)?.remote === remoteForDefaultFolder)
                     }
                     OutlinedButton(onClick = { currentServerToolsOpen = !currentServerToolsOpen },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -564,6 +604,16 @@ internal fun ConnectionScreen(
                 }
             }
         }
+        if (transientProtocol != null && managedProfileId == transientProtocol.id) {
+            item(key = "manage-transient-protocol-${transientProtocol.id}") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(transientProtocol.label, style = MaterialTheme.typography.titleMedium)
+                    Text("Connected without saving this login.", style = MaterialTheme.typography.bodySmall)
+                    ProtocolBandwidthSettingsEntry(transientProtocol,
+                        initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == transientProtocol.id)
+                }
+            }
+        }
         if (managedProfileId != null) {
             items(readOnlySavedProfiles.filter { it.id == managedProfileId },
                 key = { "manage-readonly-profile-" + it.id }) { profile ->
@@ -576,7 +626,8 @@ internal fun ConnectionScreen(
                         Text("View transfers")
                     }
                     if (readOnlyConnectedProfileId == profile.id)
-                        ProtocolBandwidthSettingsEntry(profile, initiallyOpen = settingsOpenFor == profile.id)
+                        ProtocolBandwidthSettingsEntry(profile,
+                            initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
