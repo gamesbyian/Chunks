@@ -137,9 +137,10 @@ class LocalDetailsOperationsInstrumentedTest {
 
     @Test fun importedDefinitionComparesAgainstTheSelectedStoppedTransferWithoutCreatingAnotherJob() {
         val payload = File(work, "cross-seed.bin")
-        val bytes = ByteArray(95_000).also { Random(41).nextBytes(it) }
+        // Beyond the original capture ceiling, with a non-aligned final piece.
+        val bytes = ByteArray(9 * 1024 * 1024 + 123).also { Random(41).nextBytes(it) }
         payload.writeBytes(bytes)
-        fun definition(privateTorrent: Boolean) = TorrentBuilder().path(payload).pieceSize(16 * 1024)
+        fun definition(privateTorrent: Boolean) = TorrentBuilder().path(payload).pieceSize(256 * 1024)
             .flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent).generate().entry().bencode()
         val original = definition(true)
         val candidate = definition(false)
@@ -180,7 +181,7 @@ class LocalDetailsOperationsInstrumentedTest {
             rule.onNodeWithText("Review definition layouts").performScrollTo().performClick()
             waitText("Selected definition")
             waitText("Imported definition")
-            waitText("Offset 0 bytes · length 95000 bytes")
+            waitText("Offset 0 bytes · length ${bytes.size} bytes")
             waitText("Private torrent")
             waitText("Public torrent")
             rule.onNodeWithText("Hide definition layouts").performScrollTo().performClick()

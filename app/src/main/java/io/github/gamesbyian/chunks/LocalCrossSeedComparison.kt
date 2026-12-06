@@ -31,11 +31,13 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 
 /** Offline definition evidence for one exact Local registration. No disk-payload assertion is made. */
@@ -85,7 +87,8 @@ internal object LocalCrossSeedComparison {
         override fun toString() = "CrossSeedReport(${result.name})"
     }
 
-    // Only matching single-file v1 definitions qualify for this bounded slice.
+    // Only matching single-file v1 definitions qualify. The byte budget is
+    // shared with the existing bounded pinned reader, not a memory budget.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
     // or any tracker credentials. This ticket confers no mutation authority.
     class VerificationTicket internal constructor(
@@ -130,7 +133,7 @@ internal object LocalCrossSeedComparison {
             val observed = compareDefinitions(preview, original, candidate)
             val ticket = if (observed == Result.MATCHING_LAYOUT &&
                 preview.files.isEmpty() && candidate.preview.files.isEmpty() &&
-                preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_CAPTURE.toLong() &&
+                preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 preview.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
                 VerificationTicket(source, preview.name, preview.sizeBytes, preview.pieceLength.toInt(),
                     TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
@@ -145,7 +148,8 @@ internal object LocalCrossSeedComparison {
     }
 
     /** Independent point-in-time comparison of actual disk bytes, not native have-bits.
-     *  The existing pinned reader checks the complete file twice. No Start, recheck,
+     *  Two pinned SHA-256 passes must agree; the third streamed pass must match
+     *  that same digest and every candidate SHA-1 piece. No Start, recheck,
      *  flush, write, tracker request, or registration is performed here.
      */
     fun verify(port: LocalDetailsPort, hash: String, ticket: VerificationTicket,
@@ -162,15 +166,20 @@ internal object LocalCrossSeedComparison {
                 LocalFileDiskCheck.Status.PRESENT
             if (!onDisk()) return Verification.UNAVAILABLE
             val canonical = root.canonicalFile
-            val captured = LocalPinnedPayloadRead.read(canonical, File(canonical, file.path),
-                ticket.length, ticket.length.toInt(), cancelled).captured
-            if (cancelled()) return Verification.CANCELLED
-            val matches = pieceHashesMatch(captured, ticket.pieceLength, ticket.hashes)
+            val backing = File(canonical, file.path)
+            val before = android.system.Os.lstat(backing.absolutePath)
+            val identity = LocalPinnedReadIdentity.from(before)
+            if (!identity.matches(before) || identity.size != ticket.length) return Verification.UNAVAILABLE
+            val result = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing,
+                ticket.length, cancelled) { input, pinnedSha256 ->
+                verifyPieceStream(input, ticket.length, ticket.pieceLength, ticket.hashes, pinnedSha256, cancelled)
+            }
             if (cancelled()) return Verification.CANCELLED
             if (current() == null || port.files(hash)?.singleOrNull() != file)
                 return Verification.CHANGED
-            if (root.canonicalFile != canonical || !onDisk()) return Verification.UNAVAILABLE
-            if (matches) Verification.MATCH else Verification.MISMATCH
+            if (root.canonicalFile != canonical || !onDisk() ||
+                !identity.matches(android.system.Os.lstat(backing.absolutePath))) return Verification.UNAVAILABLE
+            result
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -178,20 +187,51 @@ internal object LocalCrossSeedComparison {
         }
     }
 
-    internal fun pieceHashesMatch(bytes: ByteArray, pieceLength: Int, expected: ByteArray): Boolean {
-        if (bytes.isEmpty() || pieceLength <= 0 || expected.isEmpty() || expected.size % 20 != 0 ||
-            (bytes.size - 1) / pieceLength + 1 != expected.size / 20) return false
+    // The third read is independently bound to the preceding pinned read.
+    // Even a piece mismatch must finish the bounded stream before it can be
+    // reported as a stable mismatch rather than a changed/unavailable file.
+    internal fun verifyPieceStream(input: InputStream, length: Long, pieceLength: Int,
+                                   expected: ByteArray, pinnedSha256: String,
+                                   cancelled: () -> Boolean = { false }): Verification {
+        if (cancelled()) return Verification.CANCELLED
+        if (length !in 1L..LocalPinnedPayloadRead.MAX_BYTES || pieceLength <= 0 ||
+            expected.isEmpty() || expected.size % 20 != 0 ||
+            (length - 1) / pieceLength + 1 != (expected.size / 20).toLong() ||
+            !pinnedSha256.matches(Regex("[0-9a-f]{64}"))) return Verification.UNAVAILABLE
         val sha1 = MessageDigest.getInstance("SHA-1")
-        var offset = 0
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        var remaining = length
         var index = 0
-        while (offset < bytes.size) {
-            val length = minOf(pieceLength, bytes.size - offset)
-            sha1.update(bytes, offset, length)
-            if (!sha1.digest().contentEquals(expected.copyOfRange(index, index + 20))) return false
-            offset += length
+        var mismatch = false
+        while (remaining > 0) {
+            var pieceRemaining = minOf(pieceLength.toLong(), remaining)
+            while (pieceRemaining > 0) {
+                if (cancelled()) return Verification.CANCELLED
+                val want = minOf(buffer.size.toLong(), pieceRemaining).toInt()
+                val count = input.read(buffer, 0, want)
+                if (count !in 1..want) return Verification.UNAVAILABLE
+                sha1.update(buffer, 0, count)
+                sha256.update(buffer, 0, count)
+                pieceRemaining -= count
+                remaining -= count
+            }
+            if (!MessageDigest.isEqual(sha1.digest(), expected.copyOfRange(index, index + 20))) mismatch = true
             index += 20
         }
-        return true
+        if (cancelled()) return Verification.CANCELLED
+        if (input.read() != -1) return Verification.UNAVAILABLE
+        val observedSha256 = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (cancelled()) return Verification.CANCELLED
+        if (observedSha256 != pinnedSha256) return Verification.UNAVAILABLE
+        return if (mismatch) Verification.MISMATCH else Verification.MATCH
+    }
+
+    internal fun pieceHashesMatch(bytes: ByteArray, pieceLength: Int, expected: ByteArray): Boolean {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return verifyPieceStream(bytes.inputStream(), bytes.size.toLong(), pieceLength, expected, digest) ==
+            Verification.MATCH
     }
 
     private fun compareDefinitions(base: TorrentMetainfoPreview, definition: ByteArray,
@@ -222,6 +262,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
     var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
     var showLayouts by remember(infoHash) { mutableStateOf(false) }
     var verification by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Verification?>(null) }
+    var verificationJob by remember(infoHash) { mutableStateOf<Job?>(null) }
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
             override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -279,26 +320,43 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             }
             val ticket = observed.verification
             if (ticket != null) {
-                Text("For this single-file definition, you can compare the actual file with every candidate piece hash while the transfer is stopped.",
+                Text("For this single-file definition, you can compare the actual file with every candidate piece hash while the transfer is stopped. This reads the file three times (${ticket.length} bytes per pass); nothing is uploaded.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = {
                     working = true
                     verification = null
-                    scope.launch {
-                        verification = withContext(Dispatchers.IO) {
-                            val port = engine() ?: return@withContext LocalCrossSeedComparison.Verification.CHANGED
-                            val checkContext = currentCoroutineContext()
-                            LocalCrossSeedComparison.verify(port, infoHash, ticket) { !checkContext.isActive }
+                    verificationJob = scope.launch {
+                        try {
+                            verification = withContext(Dispatchers.IO) {
+                                val port = engine() ?: return@withContext LocalCrossSeedComparison.Verification.CHANGED
+                                val checkContext = currentCoroutineContext()
+                                LocalCrossSeedComparison.verify(port, infoHash, ticket) { !checkContext.isActive }
+                            }
+                        } finally {
+                            working = false
+                            verificationJob = null
                         }
-                        working = false
                     }
                 }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Check file against candidate piece hashes")
+                }
+                verificationJob?.let { job ->
+                    Text("Checking file bytes…", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    OutlinedButton(onClick = {
+                        verification = LocalCrossSeedComparison.Verification.CANCELLED
+                        job.cancel()
+                    }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cancel verification")
+                    }
                 }
                 verification?.let {
                     Text(it.message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
+            } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT) {
+                Text("Independent byte verification currently supports matching single-file torrents up to 64 GiB.",
+                    style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
             val imported = observed.imported
