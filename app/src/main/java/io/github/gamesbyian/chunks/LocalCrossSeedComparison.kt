@@ -65,18 +65,48 @@ internal object LocalCrossSeedComparison {
         null
     }
 
-    fun compare(port: LocalDetailsPort, hash: String, source: Source, candidate: SharedTorrentDocument.Reviewed): Result {
+    // Definition paths can be private. These evidence objects are deliberately not loggable.
+    data class LayoutRow(val path: String, val offset: Long, val length: Long, val padding: Boolean) {
+        override fun toString() = "LayoutRow(private)"
+    }
+
+    data class LayoutSummary(val totalBytes: Long, val pieceLength: Long, val privateTorrent: Boolean,
+                             val fileCount: Int, val rows: List<LayoutRow>) {
+        override fun toString() = "LayoutSummary(private)"
+    }
+
+    data class Report(val result: Result, val selected: LayoutSummary? = null, val imported: LayoutSummary? = null) {
+        override fun toString() = "CrossSeedReport(${result.name})"
+    }
+
+    private const val MAX_PREVIEW_ROWS = 8
+
+    internal fun layoutSummary(preview: TorrentMetainfoPreview): LayoutSummary {
+        val files = layout(preview)
+        var offset = 0L
+        val rows = files.take(MAX_PREVIEW_ROWS).map { file ->
+            LayoutRow(file.path, offset, file.sizeBytes, file.padding).also { offset += file.sizeBytes }
+        }
+        return LayoutSummary(preview.sizeBytes, preview.pieceLength, preview.isPrivate, files.size, rows)
+    }
+
+    fun compare(port: LocalDetailsPort, hash: String, source: Source, candidate: SharedTorrentDocument.Reviewed): Result =
+        compareReport(port, hash, source, candidate).result
+
+    fun compareReport(port: LocalDetailsPort, hash: String, source: Source,
+                      candidate: SharedTorrentDocument.Reviewed): Report {
         return try {
-            if (!source.current(port.status(hash))) return Result.SOURCE_CHANGED
-            val original = port.metainfo(hash) ?: return Result.SOURCE_UNAVAILABLE
+            if (!source.current(port.status(hash))) return Report(Result.SOURCE_CHANGED)
+            val original = port.metainfo(hash) ?: return Report(Result.SOURCE_UNAVAILABLE)
             val preview = TorrentMetainfoReader.preview(original)
-            if (preview.infoHashV1 != hash) return Result.SOURCE_UNAVAILABLE
+            if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
             val observed = compareDefinitions(preview, original, candidate)
-            if (source.current(port.status(hash))) observed else Result.SOURCE_CHANGED
+            val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview))
+            if (source.current(port.status(hash))) report else Report(Result.SOURCE_CHANGED)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            Result.SOURCE_UNAVAILABLE
+            Report(Result.SOURCE_UNAVAILABLE)
         }
     }
 
@@ -105,7 +135,8 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
     val scope = rememberCoroutineScope()
     var captured by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Source?>(null) }
     var working by remember(infoHash) { mutableStateOf(false) }
-    var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Result?>(null) }
+    var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
+    var showLayouts by remember(infoHash) { mutableStateOf(false) }
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
             override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -124,10 +155,10 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    return@withContext LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE
+                    return@withContext LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
                 }
-                val port = engine() ?: return@withContext LocalCrossSeedComparison.Result.SOURCE_CHANGED
-                LocalCrossSeedComparison.compare(port, infoHash, source, candidate)
+                val port = engine() ?: return@withContext LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.SOURCE_CHANGED)
+                LocalCrossSeedComparison.compareReport(port, infoHash, source, candidate)
             }
             working = false
         }
@@ -137,17 +168,18 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
         OutlinedButton(onClick = {
             working = true
             result = null
+            showLayouts = false
             scope.launch {
                 captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash) }
                 if (captured == null) {
-                    result = LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE
+                    result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE)
                     working = false
                 } else {
                     try {
                         picker.launch(arrayOf("*/*"))
                     } catch (_: android.content.ActivityNotFoundException) {
                         captured = null
-                        result = LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE
+                        result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
                         working = false
                     }
                 }
@@ -155,10 +187,48 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
         }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare a .torrent for cross-seeding") }
         result?.let { observed ->
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(observed.message)
+                Text(observed.result.message)
                 Text("This comparison uses torrent definitions. Files on disk still need verification.",
                     style = MaterialTheme.typography.bodySmall)
             }
+            val selected = observed.selected
+            val imported = observed.imported
+            if (selected != null && imported != null) {
+                if (selected.privateTorrent != imported.privateTorrent) {
+                    Text("The definitions differ in tracker privacy. No tracker was contacted.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(onClick = { showLayouts = !showLayouts },
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (showLayouts) "Hide definition layouts" else "Review definition layouts")
+                }
+                if (showLayouts) {
+                    Text("Declared file order and byte offsets only. These are not verified backing paths or an approved file mapping.",
+                        style = MaterialTheme.typography.bodySmall)
+                    CrossSeedLayoutSummary("Selected definition", selected)
+                    CrossSeedLayoutSummary("Imported definition", imported)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrossSeedLayoutSummary(label: String, summary: LocalCrossSeedComparison.LayoutSummary) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.titleSmall)
+        Text("${summary.fileCount} declared entries · ${summary.totalBytes} bytes · piece length ${summary.pieceLength} bytes",
+            style = MaterialTheme.typography.bodySmall)
+        Text(if (summary.privateTorrent) "Private torrent" else "Public torrent",
+            style = MaterialTheme.typography.bodySmall)
+        for (row in summary.rows) {
+            Text(row.path, style = MaterialTheme.typography.bodyMedium)
+            Text("Offset ${row.offset} bytes · length ${row.length} bytes" + if (row.padding) " · padding" else "",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (summary.rows.size < summary.fileCount) {
+            Text("First ${summary.rows.size} of ${summary.fileCount} declared entries; remaining entries are not shown.",
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
