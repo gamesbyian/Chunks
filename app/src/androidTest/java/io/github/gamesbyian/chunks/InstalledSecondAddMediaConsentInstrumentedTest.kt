@@ -305,11 +305,13 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
             var phase = "UNAVAILABLE"
             var ticket = "unavailable"
+            var reviewedSourceExact = "unavailable"
             runCatching {
                 scenario.onActivity {
-                    val session = ViewModelProvider(it)[LocalAddAttemptOwner::class.java].session
-                    phase = session.coordinator.phase.name
-                    ticket = (session.attemptedTicket != null).toString()
+                    val owner = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
+                    phase = owner.session.coordinator.phase.name
+                    ticket = (owner.session.attemptedTicket != null).toString()
+                    reviewedSourceExact = (owner.reviewedTorrent.value?.preview?.infoHashV1 == expectedHash).toString()
                 }
             }
             val native = runCatching {
@@ -323,9 +325,26 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
             fun tagVisible(tag: String) = runCatching {
                 rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty().toString()
             }.getOrDefault("unavailable")
+            val submitEnabled = runCatching {
+                rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_SUBMIT) and isEnabled())
+                    .fetchSemanticsNodes().isNotEmpty().toString()
+            }.getOrDefault("unavailable")
+            val visibleReason = runCatching {
+                listOf(
+                    "PRIOR_NATIVE_ACTION" to "A prior native action needs a fresh confirmed transfer list",
+                    "ADMISSION_REFUSED" to "This local Add cannot be authorized",
+                    "CLIENT_BUSY" to "Another local Add is still settling",
+                    "PLACE_REFUSED" to "Choose a verified local download location before Add",
+                    "ARTWORK_PERSISTENCE" to "The artwork exclusion could not be saved",
+                    "DUPLICATE" to "This exact torrent already exists on this device"
+                ).firstOrNull { (_, text) ->
+                    rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }?.first ?: "NONE"
+            }.getOrDefault("UNAVAILABLE")
             throw AssertionError("Controlled stopped Add was not observed: phase=$phase ticket=$ticket native=$native " +
                 "submitVisible=${tagVisible(ChunksSemantics.ADD_SUBMIT)} " +
-                "continuationVisible=${tagVisible(ChunksSemantics.ADD_ANOTHER)}", timeout)
+                "continuationVisible=${tagVisible(ChunksSemantics.ADD_ANOTHER)} " +
+                "reviewedSourceExact=$reviewedSourceExact submitEnabled=$submitEnabled visibleReason=$visibleReason", timeout)
         }
     }
 
