@@ -13,7 +13,9 @@ sealed class FeedRefreshState {
         val atMillis: Long,
         val truncated: Boolean,
         val authority: FeedSubscriptionStore.SourceTicket? = null
-    ) : FeedRefreshState()
+    ) : FeedRefreshState() {
+        override fun toString(): String = "FeedRefreshState.Updated(count=${entries.size}, truncated=$truncated)"
+    }
     /** [previous] keeps the last good list visible, labelled as older, after a failed refresh. */
     data class Failed(
         val message: String,
@@ -36,7 +38,9 @@ data class DiscoverRow(
     val entry: FeedEntry,
     val feedLabels: List<String>,
     val authority: FeedSubscriptionStore.SourceTicket?
-)
+) {
+    override fun toString(): String = "DiscoverRow(private)"
+}
 
 /**
  * Release attributes read from a title alone (F06.14). Each is what the title *says*, not a
