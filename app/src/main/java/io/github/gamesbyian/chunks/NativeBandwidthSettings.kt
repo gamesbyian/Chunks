@@ -43,6 +43,7 @@ import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
@@ -145,6 +146,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             }
         }) { client.nativeSeedingLimits() }
         NativeNetworkSettings(profile.label, kind, networkEditor) { client.nativeNetwork() }
+        if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
         }

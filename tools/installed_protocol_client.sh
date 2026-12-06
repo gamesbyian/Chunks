@@ -145,6 +145,10 @@ run_one() {
       echo "::error::Missing installed $kind screen-driven bandwidth edit and exact restore witness"
       return 1
     fi
+    if [ "$kind" = QBITTORRENT ] && ! grep -Fxq 'INSTRUMENTATION_STATUS: chunks_stage=native-peer-connection-state-qbittorrent' "$stages"; then
+      echo '::error::Missing installed qBittorrent peer connection state witness'
+      return 1
+    fi
   fi
   if [ "$mode" = fault ]; then
     for fault in drop timeout; do

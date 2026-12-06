@@ -1,17 +1,24 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.NativeNetwork
 import io.github.gamesbyian.chunks.rpc.NetworkField
 import io.github.gamesbyian.chunks.rpc.NetworkTarget
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,5 +72,48 @@ class NativeNetworkEditTest {
         rule.onNodeWithText("Apply change").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("DHT · on")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(NetworkField.DHT to NetworkTarget.Switch(true)), daemon.writes)
+    }
+
+    @Test fun qbittorrentPeerStatusIsOneReadPerActionWithExactValuesOrUnknown() {
+        val reply = AtomicReference("{}")
+        val reads = AtomicInteger()
+        val session = "a".repeat(32)
+        val client = QBittorrentClient(RemoteCredentials("https://fixture.example/", "fixture", "password")) { request ->
+            assertEquals("fixture.example", request.url.host)
+            when (request.url.path) {
+                "/api/v2/auth/login" -> {
+                    assertEquals("POST", request.method)
+                    QBittorrentReadOnlyRpc.Response(200, "Ok.", mapOf("Set-Cookie" to listOf("SID=$session")))
+                }
+                "/api/v2/transfer/info" -> {
+                    assertEquals("GET", request.method)
+                    assertEquals("SID=$session", request.cookie)
+                    assertEquals(null, request.url.query)
+                    assertEquals(16_384, request.maxResponseBytes)
+                    reads.incrementAndGet()
+                    QBittorrentReadOnlyRpc.Response(200, reply.get())
+                }
+                else -> error("Unexpected qBittorrent request")
+            }
+        }
+        rule.setContent { ChunksTheme { QBittorrentPeerConnectionCheck(client) } }
+        val button = rule.onNodeWithText("Check peer connection status")
+        button.assertHeightIsAtLeast(48.dp)
+        assertEquals(0, reads.get())
+
+        val cases = listOf(
+            """{"connection_status":"firewalled","tracker":"private fixture"}""" to "qBittorrent reports Firewalled.",
+            """{"connection_status":"connected"}""" to "qBittorrent reports Connected.",
+            """{"connection_status":"disconnected"}""" to "qBittorrent reports Disconnected.",
+            """{"connection_status":"connected","connection_status":"firewalled"}""" to
+                "qBittorrent's peer connection status could not be confirmed.")
+        cases.forEachIndexed { index, (body, expected) ->
+            reply.set(body)
+            button.performClick()
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("External port reachability remains unverified.").assertExists()
+            rule.onNodeWithText("private fixture").assertDoesNotExist()
+            assertEquals(index + 1, reads.get())
+        }
     }
 }
