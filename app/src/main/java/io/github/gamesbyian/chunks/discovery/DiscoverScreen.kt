@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -590,7 +591,8 @@ private fun FeedsSection(
                             Text("Remove feed")
                         }
                         if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")) { Text("Replace key…") }
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
+                                .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
                     }
                     if (indexer && replacing == sub.id) {
                         Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
