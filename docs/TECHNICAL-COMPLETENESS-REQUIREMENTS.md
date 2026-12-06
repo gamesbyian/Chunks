@@ -6,7 +6,7 @@ Owner-authorized 2026-11-27 after the product specification review. This is the 
 
 ## Product and specialist outcomes
 
-[Search matching](SEARCH-MATCHING.md) now covers Options and the per-torrent and selected-transfer file paths through a shared offline matcher ([#2378](https://github.com/gamesbyian/Chunks/pull/2378)). Exact-head integration and real-peer gates passed. Individual and combined Transfers search and physical accessibility qualification remain open.
+[Search matching](SEARCH-MATCHING.md) now covers Options and the per-torrent and selected-transfer file paths through a shared offline matcher ([#2378](https://github.com/gamesbyian/Chunks/pull/2378)). Exact-head integration and real-peer gates passed. Individual and Combined Transfers use the shared matcher ([#2380](https://github.com/gamesbyian/Chunks/pull/2380)). Exact hash lookup and private profile boundaries remain authoritative. The revised candidate passed the installed Android, DEX and real-peer gates. Physical accessibility qualification remains open.
 
 | Cohort | Outcome | Canonical contracts | Initial | Boundary to verify / deliver |
 | --- | --- | --- | --- | --- |
