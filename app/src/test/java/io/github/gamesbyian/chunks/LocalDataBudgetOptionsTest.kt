@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -35,6 +37,10 @@ class LocalDataBudgetOptionsTest {
 
     @Before fun clean() { prefs.edit().clear().commit() }
 
+    private fun enabledLimitSwitch() = (hasTestTag("chunks.options.data_budget") and isEnabled()).also { ready ->
+        rule.waitUntil(5_000) { rule.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
+    }
+
     @Test fun offByDefaultEnablingStartsAFreshCountAndUnreadableMeansOff() {
         val store = LocalDataBudgetStore(context)
         assertFalse("no limit without consent", store.read().settings.enabled)
@@ -53,8 +59,7 @@ class LocalDataBudgetOptionsTest {
 
     @Test fun switchLimitCountingAndResetDayAreAccessibleAndSaved() {
         rule.setContent { LocalDataBudgetOptions() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("chunks.options.data_budget").assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNode(enabledLimitSwitch()).assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { LocalDataBudgetStore(context).read().settings.enabled }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.limit").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("chunks.options.data_budget").assertIsOn()
@@ -72,8 +77,7 @@ class LocalDataBudgetOptionsTest {
 
     @Test fun aTapChangesTheStoredSettingsNeverAStaleCopyOfThem() {
         rule.setContent { LocalDataBudgetOptions() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("chunks.options.data_budget").performClick()
+        rule.onNode(enabledLimitSwitch()).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.all").fetchSemanticsNodes().isNotEmpty() }
         // Another writer changes the limit; the panel has not reread it yet when the next tap lands.
         val store = LocalDataBudgetStore(context)

@@ -631,9 +631,9 @@ internal fun LocalFileSelection(
     var fileSearch by rememberSaveable(transferKey) { mutableStateOf("") }
     var requestedPage by remember(transferKey, files.size) { mutableStateOf(0) }
     // Keep the native file index on every matching row; never renumber a priority target.
-    val matchedIndices = remember(files, fileSearch) {
-        matchingFileIndices(files.map { it.path }, fileSearch)
-    }
+    val paths = remember(files) { files.map { it.path } }
+    val searchResult = rememberMatchingFileIndices(paths, fileSearch)
+    val matchedIndices = searchResult.orEmpty()
     val pageCount = ((matchedIndices.size + pageSize - 1) / pageSize).coerceAtLeast(1)
     val page = requestedPage.coerceIn(0, pageCount - 1)
     val pageFiles = matchedIndices.drop(page * pageSize).take(pageSize).map { files[it] }
@@ -668,10 +668,12 @@ internal fun LocalFileSelection(
             onValueChange = { fileSearch = it; requestedPage = 0 },
             label = "Search this transfer's files"
         )
-        Text("Showing ${matchedIndices.size} of ${files.size} file paths" +
-            if (fileSearch.isNotBlank()) " · filtered" else "",
-            style = MaterialTheme.typography.bodySmall)
-        if (matchedIndices.isEmpty()) Text(
+        Text(if (searchResult == null) "Searching file paths…" else
+            "Showing ${matchedIndices.size} of ${files.size} file paths" +
+                if (fileSearch.isNotBlank()) " · filtered" else "",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (searchResult?.isEmpty() == true) Text(
             "No files match this search. Clear it to see the full list.",
             style = MaterialTheme.typography.bodySmall)
     }
