@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -336,9 +337,26 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals("Bandwidth view preserved exact transfer inventory", inventory,
             runBlocking { witness.torrents().map { it.hash }.toSet() })
         stage("native-bandwidth-confirmed-" + kind.name.lowercase())
+
+        val before = runBlocking { requireNotNull(witness.nativeBandwidth()) }
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+        typeInto("Search options", "native bandwidth")
+        val option = hasText("Remote client settings") and hasClickAction() and isEnabled()
+        waitFor("remote client settings in Options") {
+            runCatching { scrollToNode(option); true }.getOrDefault(false)
+        }
+        LazyComposeActions.activateOnce(rule, option)
+        waitFor("Options opens the exact client's native settings") {
+            runCatching { scrollToNode(rate); true }.getOrDefault(false) &&
+                rule.onAllNodes(rate).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("Opening settings from Options preserved bandwidth", before, runBlocking { witness.nativeBandwidth() })
+        assertEquals("Opening settings from Options preserved exact transfer inventory", inventory,
+            runBlocking { witness.torrents().map { it.hash }.toSet() })
+        stage("native-bandwidth-options-exact-" + kind.name.lowercase())
+
         // One explicit, reviewed client-wide change through the screen. The witness reads it back
         // independently, then restores the disposable daemon's original limits exactly.
-        val before = runBlocking { requireNotNull(witness.nativeBandwidth()) }
         val step = before.nativeStepBytes ?: 1024L
         val steps = before.upload.bytesPerSecond / step + 29
         val change = hasText("Change upload limit") and isEnabled()
@@ -1000,6 +1018,7 @@ class ProtocolClientInstalledJourneyTest {
             val switch = io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch(targetContext)
             try {
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+                typeInto("Search options", "")
                 clickOnce(OptionsCategory.SEEDING.tag, "Seeding options category")
                 val seedingRules = hasText("Seeding rules…") and androidx.compose.ui.test.hasClickAction()
                 waitFor("Seeding rules entry") { runCatching { scrollToNode(seedingRules); true }.getOrDefault(false) }
