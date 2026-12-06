@@ -87,14 +87,14 @@ internal object LocalCrossSeedComparison {
         override fun toString() = "CrossSeedReport(${result.name})"
     }
 
-    // Only same-path, same-length single-file v1 layouts qualify. The
-    // imported definition owns the piece geometry, even when it differs.
+    // Exact ordered unpadded v1 layouts qualify. The imported definition
+    // owns the piece geometry, even when it differs.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
     // or any tracker credentials. This ticket confers no mutation authority.
     class VerificationTicket internal constructor(
         internal val source: Source,
-        internal val path: String,
+        internal val members: List<TorrentMetainfoFile>,
         internal val length: Long,
         internal val pieceLength: Int,
         internal val hashes: ByteArray
@@ -111,6 +111,7 @@ internal object LocalCrossSeedComparison {
     }
 
     private const val MAX_PREVIEW_ROWS = 8
+    private const val MAX_VERIFY_MEMBERS = 256
 
     internal fun layoutSummary(preview: TorrentMetainfoPreview): LayoutSummary {
         val files = layout(preview)
@@ -133,12 +134,15 @@ internal object LocalCrossSeedComparison {
             if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
             val observed = compareDefinitions(preview, original, candidate)
             val imported = candidate.preview
+            val members = layout(preview)
             val ticket = if ((observed == Result.MATCHING_LAYOUT || observed == Result.DIFFERENT_PIECE_LENGTH) &&
-                preview.files.isEmpty() && imported.files.isEmpty() &&
-                preview.name == imported.name && preview.sizeBytes == imported.sizeBytes &&
+                preview.files.isEmpty() == imported.files.isEmpty() &&
+                members == layout(imported) && members.size in 1..MAX_VERIFY_MEMBERS &&
+                members.none { it.padding } &&
+                preview.sizeBytes == imported.sizeBytes &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
-                VerificationTicket(source, preview.name, preview.sizeBytes, imported.pieceLength.toInt(),
+                VerificationTicket(source, members, preview.sizeBytes, imported.pieceLength.toInt(),
                     TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
             } else null
             val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
@@ -161,28 +165,46 @@ internal object LocalCrossSeedComparison {
         return try {
             fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
             val status = current() ?: return Verification.CHANGED
-            val file = port.files(hash)?.singleOrNull()?.takeIf {
-                it.index == 0 && it.path == ticket.path && it.sizeBytes == ticket.length && it.wanted
-            } ?: return Verification.CHANGED
+            val files = port.files(hash) ?: return Verification.CHANGED
+            if (files.size != ticket.members.size ||
+                files.zip(ticket.members).withIndex().any { (index, pair) ->
+                    val (file, member) = pair
+                    file.index != index || file.path != member.path || file.sizeBytes != member.sizeBytes || !file.wanted
+                }) return Verification.CHANGED
             val root = File(status.savePath)
-            fun onDisk() = LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull()?.status ==
-                LocalFileDiskCheck.Status.PRESENT
+            fun onDisk() = LocalFileDiskCheck.check(root, files).results.all {
+                it.status == LocalFileDiskCheck.Status.PRESENT
+            }
             if (!onDisk()) return Verification.UNAVAILABLE
             val canonical = root.canonicalFile
-            val backing = File(canonical, file.path)
-            val before = android.system.Os.lstat(backing.absolutePath)
-            val identity = LocalPinnedReadIdentity.from(before)
-            if (!identity.matches(before) || identity.size != ticket.length) return Verification.UNAVAILABLE
-            val result = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing,
-                ticket.length, cancelled) { input, pinnedSha256 ->
-                verifyPieceStream(input, ticket.length, ticket.pieceLength, ticket.hashes, pinnedSha256, cancelled)
+            val backing = files.map { File(canonical, it.path) }
+            val identities = backing.map { file ->
+                val stat = android.system.Os.lstat(file.absolutePath)
+                LocalPinnedReadIdentity.from(stat).takeIf { it.matches(stat) }
+                    ?: return Verification.UNAVAILABLE
+            }
+            if (identities.map { it.dev to it.inode }.distinct().size != identities.size ||
+                identities.zip(ticket.members).any { (identity, member) -> identity.size != member.sizeBytes })
+                return Verification.UNAVAILABLE
+            val pieces = PieceAccumulator(ticket.length, ticket.pieceLength, ticket.hashes)
+            val buffer = ByteArray(64 * 1024)
+            for ((index, member) in ticket.members.withIndex()) {
+                if (cancelled()) return Verification.CANCELLED
+                if (current() == null) return Verification.CHANGED
+                if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
+                    return Verification.UNAVAILABLE
+                val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
+                    member.sizeBytes, cancelled) { input, pinnedSha256 ->
+                    consumeMember(input, member.sizeBytes, pinnedSha256, pieces, buffer, cancelled)
+                }
+                if (!verified) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
             }
             if (cancelled()) return Verification.CANCELLED
-            if (current() == null || port.files(hash)?.singleOrNull() != file)
-                return Verification.CHANGED
+            if (current() == null || port.files(hash) != files) return Verification.CHANGED
             if (root.canonicalFile != canonical || !onDisk() ||
-                !identity.matches(android.system.Os.lstat(backing.absolutePath))) return Verification.UNAVAILABLE
-            result
+                backing.indices.any { !identities[it].matches(android.system.Os.lstat(backing[it].absolutePath)) })
+                return Verification.UNAVAILABLE
+            pieces.finish()
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -190,44 +212,78 @@ internal object LocalCrossSeedComparison {
         }
     }
 
-    // The third read is independently bound to the preceding pinned read.
-    // Even a piece mismatch must finish the bounded stream before it can be
-    // reported as a stable mismatch rather than a changed/unavailable file.
+    // Piece state crosses member boundaries. Per-member SHA-256 does not.
+    // A digest mismatch still consumes the entire bounded roster before a
+    // stable mismatch can be distinguished from unavailable evidence.
+    internal class PieceAccumulator(private val length: Long, private val pieceLength: Int,
+                                    private val expected: ByteArray) {
+        private val sha1 = MessageDigest.getInstance("SHA-1")
+        private var remaining = length
+        private var inPiece = 0
+        private var index = 0
+        private var mismatch = false
+
+        init {
+            require(length in 1L..LocalPinnedPayloadRead.MAX_BYTES && pieceLength > 0 &&
+                expected.isNotEmpty() && expected.size % 20 == 0 &&
+                (length - 1) / pieceLength + 1 == (expected.size / 20).toLong())
+        }
+
+        fun accept(buffer: ByteArray, count: Int): Boolean {
+            if (count !in 1..buffer.size || count.toLong() > remaining) return false
+            var offset = 0
+            while (offset < count) {
+                val take = minOf(count - offset, pieceLength - inPiece)
+                sha1.update(buffer, offset, take)
+                offset += take
+                remaining -= take
+                inPiece += take
+                if (inPiece == pieceLength || remaining == 0L) {
+                    if (!MessageDigest.isEqual(sha1.digest(), expected.copyOfRange(index, index + 20)))
+                        mismatch = true
+                    index += 20
+                    inPiece = 0
+                }
+            }
+            return true
+        }
+
+        fun finish(): Verification =
+            if (remaining != 0L || index != expected.size) Verification.UNAVAILABLE
+            else if (mismatch) Verification.MISMATCH else Verification.MATCH
+    }
+
+    internal fun consumeMember(input: InputStream, length: Long, pinnedSha256: String,
+                               pieces: PieceAccumulator, buffer: ByteArray,
+                               cancelled: () -> Boolean): Boolean {
+        if (length !in 0L..LocalPinnedPayloadRead.MAX_BYTES || buffer.isEmpty() ||
+            !pinnedSha256.matches(Regex("[0-9a-f]{64}"))) return false
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        var remaining = length
+        while (remaining > 0) {
+            if (cancelled()) return false
+            val want = minOf(buffer.size.toLong(), remaining).toInt()
+            val count = input.read(buffer, 0, want)
+            if (count !in 1..want || !pieces.accept(buffer, count)) return false
+            sha256.update(buffer, 0, count)
+            remaining -= count
+        }
+        if (cancelled() || input.read() != -1) return false
+        val observed = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return !cancelled() && observed == pinnedSha256
+    }
+
     internal fun verifyPieceStream(input: InputStream, length: Long, pieceLength: Int,
                                    expected: ByteArray, pinnedSha256: String,
                                    cancelled: () -> Boolean = { false }): Verification {
         if (cancelled()) return Verification.CANCELLED
         if (length !in 1L..LocalPinnedPayloadRead.MAX_BYTES || pieceLength <= 0 ||
             expected.isEmpty() || expected.size % 20 != 0 ||
-            (length - 1) / pieceLength + 1 != (expected.size / 20).toLong() ||
-            !pinnedSha256.matches(Regex("[0-9a-f]{64}"))) return Verification.UNAVAILABLE
-        val sha1 = MessageDigest.getInstance("SHA-1")
-        val sha256 = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(64 * 1024)
-        var remaining = length
-        var index = 0
-        var mismatch = false
-        while (remaining > 0) {
-            var pieceRemaining = minOf(pieceLength.toLong(), remaining)
-            while (pieceRemaining > 0) {
-                if (cancelled()) return Verification.CANCELLED
-                val want = minOf(buffer.size.toLong(), pieceRemaining).toInt()
-                val count = input.read(buffer, 0, want)
-                if (count !in 1..want) return Verification.UNAVAILABLE
-                sha1.update(buffer, 0, count)
-                sha256.update(buffer, 0, count)
-                pieceRemaining -= count
-                remaining -= count
-            }
-            if (!MessageDigest.isEqual(sha1.digest(), expected.copyOfRange(index, index + 20))) mismatch = true
-            index += 20
-        }
-        if (cancelled()) return Verification.CANCELLED
-        if (input.read() != -1) return Verification.UNAVAILABLE
-        val observedSha256 = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        if (cancelled()) return Verification.CANCELLED
-        if (observedSha256 != pinnedSha256) return Verification.UNAVAILABLE
-        return if (mismatch) Verification.MISMATCH else Verification.MATCH
+            (length - 1) / pieceLength + 1 != (expected.size / 20).toLong()) return Verification.UNAVAILABLE
+        val pieces = PieceAccumulator(length, pieceLength, expected)
+        val verified = consumeMember(input, length, pinnedSha256, pieces, ByteArray(64 * 1024), cancelled)
+        return if (cancelled()) Verification.CANCELLED
+            else if (!verified) Verification.UNAVAILABLE else pieces.finish()
     }
 
     internal fun pieceHashesMatch(bytes: ByteArray, pieceLength: Int, expected: ByteArray): Boolean {
@@ -323,7 +379,9 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             }
             val ticket = observed.verification
             if (ticket != null) {
-                Text("For this single-file definition, you can compare the actual file with every candidate piece hash while the transfer is stopped. This reads the file three times (${ticket.length} bytes per pass); nothing is uploaded.",
+                val single = ticket.members.size == 1
+                Text("Compare the actual " + (if (single) "file" else "${ticket.members.size} files") +
+                    " with every candidate piece hash while the transfer is stopped. Three passes (${ticket.length} bytes per pass); nothing is uploaded.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = {
                     working = true
@@ -341,7 +399,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                         }
                     }
                 }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Check file against candidate piece hashes")
+                    Text(if (single) "Check file against candidate piece hashes" else "Check files against candidate piece hashes")
                 }
                 verificationJob?.let { job ->
                     Text("Checking file bytes…", style = MaterialTheme.typography.bodySmall,
@@ -354,12 +412,19 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                     }
                 }
                 verification?.let {
-                    Text(it.message, style = MaterialTheme.typography.bodySmall,
+                    val message = if (single) it.message else when (it) {
+                        LocalCrossSeedComparison.Verification.MATCH ->
+                            "All candidate piece hashes matched the independently read files at the time of checking. No new transfer was added."
+                        LocalCrossSeedComparison.Verification.MISMATCH ->
+                            "The files' bytes do not match the candidate piece hashes. Nothing was changed."
+                        else -> it.message
+                    }
+                    Text(message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH) {
-                Text("Independent byte verification currently supports single-file torrents with the same declared path and length, up to 64 GiB.",
+                Text("Independent byte verification currently supports identical ordered, unpadded layouts up to 256 files and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
