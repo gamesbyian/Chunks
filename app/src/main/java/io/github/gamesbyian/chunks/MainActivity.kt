@@ -1725,6 +1725,7 @@ internal fun ChunksApp(
                 expectedTransient = transientReadOnlyProfile
             )
         }
+        val connectedScreenRemote = server
         if (section == Section.ARCHIVES) {
             LocalTransferPrivacyGate(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
@@ -2002,7 +2003,7 @@ internal fun ChunksApp(
                 destinationPicker = addDestinationPicker,
                 onBack = ::returnFromAdd
             )
-        } else if (server == null || section == Section.SERVER) {
+        } else if (connectedScreenRemote == null || section == Section.SERVER) {
             ConnectionScreen(
                 loginRequested = savedAddReconnect.awaitingAuthentication,
                 openClientSettings = clientSettingsRequested,
@@ -2580,7 +2581,7 @@ internal fun ChunksApp(
                 }
             )
         } else {
-            val connectedRemote = requireNotNull(server)
+            val connectedRemote = connectedScreenRemote
             val remotePrivacyScope = remember(aliasScope) {
                 RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope)
             }
