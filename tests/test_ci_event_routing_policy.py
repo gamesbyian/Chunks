@@ -234,12 +234,29 @@ class CiDispatchRelevance(unittest.TestCase):
         events = block(source, "on")
         self.assertNotIn("  push:", events)
         self.assertIn("options: [full, clients, prowlarr]", events)
-        self.assertIn("CHUNKS_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}", source)
-        self.assertIn("format('interop-{0}', inputs.scope)", source)
+        self.assertIn("REQUESTED_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}", source)
+        self.assertIn("format('interop-{0}{1}', needs.select-interop.outputs.scope, github.event_name == 'workflow_dispatch' && '-pilot' || '')", source)
         self.assertIn("name: Start loopback daemons\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
         self.assertIn("name: Start disposable Prowlarr with a Torznab fixture\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
         self.assertIn("name: Require the real Prowlarr journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
         self.assertIn("name: Require the real remote path mapping journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
+
+    def test_interop_routes_verified_exclusive_changes_and_fails_to_full(self):
+        from tools.ci_real_client_scope import APP, choose
+        qb = {"filename": APP + "rpc/QBittorrentClient.kt"}
+        prow = {"filename": APP + "discovery/ProwlarrConnect.kt"}
+        for records, count, expected in (
+            ([qb], 1, "clients"), ([prow], 1, "prowlarr"),
+            ([qb, prow], 2, "full"), ([qb], 2, "full"),
+            ([dict(qb, previous_filename=prow["filename"])], 1, "full"),
+            ([qb, {"filename": APP + "rpc/TorrentClient.kt"}], 2, "full"),
+        ):
+            status = {"head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}, "changed_files": count}
+            def fetch(path):
+                return records if "/files?" in path else status
+            self.assertEqual(expected, choose("pull_request", "clients",
+                {"number": 4, "pull_request": status}, "fixture/repo", fetch))
+        self.assertEqual("full", choose("workflow_dispatch", "full", {}, "fixture/repo"))
 
     def test_real_client_campaigns_wait_for_ready_and_ignore_snapshot_only_folder_fixture(self):
         docs = workflow("documentation-validation.yml")

@@ -58,19 +58,35 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: chunks-real-client-interop-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, inputs.scope || 'full') }}
   cancel-in-progress: true
 
 jobs:
-  interop:
-    name: ${{ (!inputs.scope || inputs.scope == 'full') && 'interop' || format('interop-{0}', inputs.scope) }}
+  select-interop:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve exact interop family
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}
+        run: python3 -m tools.ci_real_client_scope
+
+  interop:
+    needs: select-interop
+    name: ${{ needs.select-interop.outputs.scope == 'full' && 'interop' || format('interop-{0}{1}', needs.select-interop.outputs.scope, github.event_name == 'workflow_dispatch' && '-pilot' || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CHUNKS_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}
+      CHUNKS_INTEROP_SCOPE: ${{ needs.select-interop.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
       - name: Require reviewed cancellation inventory before expensive qualification

@@ -163,6 +163,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'tools/ci_real_client_scope.py'
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'
