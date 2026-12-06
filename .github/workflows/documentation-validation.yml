@@ -5,6 +5,7 @@ on:
     branches:
       - docs/reconcile-specs-main-20261029
     paths:
+      - 'tools/ci_real_client_scope.py'
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'
