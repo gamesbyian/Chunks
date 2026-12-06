@@ -184,6 +184,18 @@ class LocalDetailsOperationsInstrumentedTest {
             waitText("Private torrent")
             waitText("Public torrent")
             rule.onNodeWithText("Hide definition layouts").performScrollTo().performClick()
+            val verify = "Check file against candidate piece hashes"
+            rule.onNodeWithText(verify).performScrollTo().performClick()
+            waitText("All candidate piece hashes matched the independently read file")
+            assertArrayEquals(bytes, payload.readBytes())
+            // The engine's stopped registration remains unchanged. Same length
+            // and unchanged metainfo must not make corrupt on-disk bytes match.
+            val changed = bytes.copyOf().also { it[it.lastIndex] = it[it.lastIndex].inc() }
+            payload.writeBytes(changed)
+            rule.onNodeWithText(verify).performScrollTo().performClick()
+            waitText("The file's bytes do not match the candidate piece hashes.")
+            assertArrayEquals(changed, payload.readBytes())
+            payload.writeBytes(bytes)
             rule.runOnIdle { assertEquals(1, opened) }
             assertEquals(listOf(hash), engine.completeIdentityInventory())
             assertTrue(requireNotNull(engine.status(hash)).stopped)

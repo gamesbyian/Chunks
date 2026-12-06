@@ -163,6 +163,24 @@ class LocalMetainfoReviewTest {
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
     }
 
+    @Test fun independentPieceComparisonChecksEveryPieceIncludingShortFinalPiece() {
+        val bytes = ByteArray(95_000).also { Random(55).nextBytes(it) }
+        val file = File(temp.newFolder("piece-check"), "single.bin").apply { writeBytes(bytes) }
+        val definition = TorrentBuilder().path(file).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
+        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(definition)
+        val length = preview.pieceLength.toInt()
+        assertTrue(LocalCrossSeedComparison.pieceHashesMatch(bytes, length, hashes))
+        for (index in listOf(0, length, bytes.lastIndex)) {
+            val changed = bytes.copyOf().also { it[index] = it[index].inc() }
+            assertFalse(LocalCrossSeedComparison.pieceHashesMatch(changed, length, hashes))
+        }
+        assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes.copyOf(bytes.size - 1), length, hashes))
+        assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes, length, hashes.copyOf(hashes.size - 20)))
+        assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes, 0, hashes))
+    }
+
     @Test fun definitionLayoutPreviewIsBoundedAndIncludesPaddingAndZeroLengthOffsets() {
         val files = (0 until 12).map { index ->
             io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("root/file-$index",
