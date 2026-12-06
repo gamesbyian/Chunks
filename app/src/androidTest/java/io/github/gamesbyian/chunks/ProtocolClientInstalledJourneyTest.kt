@@ -357,7 +357,7 @@ class ProtocolClientInstalledJourneyTest {
         stage("native-bandwidth-options-exact-" + kind.name.lowercase())
 
         if (witness is QBittorrentClient) {
-            requireNotNull(runBlocking { witness.peerConnectionStatus() }) { "The daemon did not report peer connection status" }
+            val beforeCheck = requireNotNull(runBlocking { witness.peerConnectionStatus() })
             val check = hasText("Check peer connection status") and hasClickAction() and isEnabled()
             waitFor("qBittorrent peer connection check") { runCatching { scrollToNode(check); true }.getOrDefault(false) }
             LazyComposeActions.activateOnce(rule, check)
@@ -365,6 +365,12 @@ class ProtocolClientInstalledJourneyTest {
                 rule.onAllNodes(hasText("qBittorrent reports Connected.") or hasText("qBittorrent reports Firewalled.") or
                     hasText("qBittorrent reports Disconnected.")).fetchSemanticsNodes().isNotEmpty()
             }
+            val afterCheck = requireNotNull(runBlocking { witness.peerConnectionStatus() })
+            assertTrue("The displayed state must agree with the selected daemon before or after reading",
+                setOf(beforeCheck, afterCheck).any { state ->
+                    val label = state.name.lowercase().replaceFirstChar { it.uppercase() }
+                    rule.onAllNodes(hasText("qBittorrent reports $label.")).fetchSemanticsNodes().isNotEmpty()
+                })
             assertEquals(inventory, runBlocking { witness.torrents().map { it.hash }.toSet() })
             assertEquals(before, runBlocking { witness.nativeBandwidth() })
             stage("native-peer-connection-state-qbittorrent")
