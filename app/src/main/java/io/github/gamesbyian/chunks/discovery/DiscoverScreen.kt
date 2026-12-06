@@ -657,9 +657,11 @@ private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSo
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.discover.review_add")) { Text("Review in Add") }
-            } else Text(if (e.insecureLinkOnly)
-                "This item only has an http:// torrent link. Chunks fetches HTTPS only."
-            else "This item has no magnet or HTTPS .torrent link.", style = MaterialTheme.typography.bodySmall)
+            } else Text(when {
+                e.conflictingIdentity -> "This source lists conflicting torrent hashes. Check the original listing before adding."
+                e.insecureLinkOnly -> "This item only has an http:// torrent link. Chunks fetches HTTPS only."
+                else -> "This item has no usable magnet or HTTPS .torrent link."
+            }, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

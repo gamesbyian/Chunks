@@ -35,7 +35,8 @@ data class FeedEntry(
     val insecureLinkOnly: Boolean = false,
     /** Indexer-reported (Torznab) swarm counts at search time; not a live observation. */
     val seeders: Int? = null,
-    val peers: Int? = null
+    val peers: Int? = null,
+    val conflictingIdentity: Boolean = false
 ) {
     // Provider IDs, links and title fallbacks are meaningful only within their source.
     internal fun reviewKey(sourceId: String): String = infoHash?.let { "btih:$it" }
@@ -92,9 +93,9 @@ object FeedParser {
     private class Draft {
         var title: String? = null
         val links = mutableListOf<Pair<String, String?>>() // url, type
-        var guid: String? = null
-        var magnetUri: String? = null
-        var infoHash: String? = null
+        val ids = mutableListOf<String>()
+        val magnetUris = mutableListOf<String>()
+        val reportedHashes = mutableSetOf<String>()
         var size: Long? = null
         var published: Long? = null
         var category: String? = null
@@ -159,9 +160,9 @@ object FeedParser {
                 p.getAttributeValue(null, "url")?.let { d.links += it.trim() to p.getAttributeValue(null, "type") }
                 p.getAttributeValue(null, "length")?.toLongOrNull()?.takeIf { it > 0 }?.let { if (d.size == null) d.size = it }
             }
-            "guid", "id" -> d.guid = clean(text(p), MAX_FIELD)
-            "magneturi" -> d.magnetUri = text(p).trim()
-            "infohash" -> d.infoHash = text(p).trim()
+            "guid", "id" -> d.ids += clean(text(p), MAX_FIELD)
+            "magneturi" -> d.magnetUris += text(p).trim()
+            "infohash" -> normalizeHash(text(p))?.let(d.reportedHashes::add)
             "contentlength" -> text(p).trim().toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
             "size" -> parseSize(text(p))?.let { d.size = it }
             "pubdate", "published", "updated", "date" -> if (d.published == null) d.published = parseDate(text(p))
@@ -174,8 +175,8 @@ object FeedParser {
             when (p.getAttributeValue(null, "name")?.lowercase(Locale.ROOT)) {
                 "seeders" -> d.seeders = value.toIntOrNull()?.takeIf { it >= 0 }
                 "peers" -> d.peers = value.toIntOrNull()?.takeIf { it >= 0 }
-                "infohash" -> if (d.infoHash == null) d.infoHash = value
-                "magneturl" -> if (d.magnetUri == null) d.magnetUri = value
+                "infohash" -> normalizeHash(value)?.let(d.reportedHashes::add)
+                "magneturl" -> d.magnetUris += value
                 "size" -> value.toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
             }
         }
@@ -198,11 +199,16 @@ object FeedParser {
 
     private fun finish(d: Draft): FeedEntry? {
         val candidates = buildList {
-            d.magnetUri?.let { add(it to null) }
+            d.magnetUris.forEach { add(it to null) }
             addAll(d.links)
-            d.guid?.let { add(it to null) }
+            d.ids.forEach { add(it to null) }
         }
-        val magnet = candidates.firstNotNullOfOrNull { (url, _) -> magnetOf(url) }
+        val checkedMagnets = candidates.mapNotNull { (url, _) ->
+            magnetOf(url)?.let { it to MagnetDraftCheck.inspect(it) }
+        }
+        val magnets = checkedMagnets.mapNotNull { (magnet, checked) ->
+            (checked as? MagnetDraftCheck.Valid)?.let { magnet to it.infoHash }
+        }
         var insecure = false
         val link = candidates.firstNotNullOfOrNull { (url, type) ->
             val torrentish = type.equals("application/x-bittorrent", ignoreCase = true) ||
@@ -214,14 +220,19 @@ object FeedParser {
                 TorrentLinkCheck.NotALink -> null
             }
         }
-        val hash = normalizeHash(d.infoHash) ?: magnet?.let(::btihOf)
+        val hashes = d.reportedHashes + magnets.map { it.second }
+        val conflictingIdentity = hashes.size > 1 ||
+            checkedMagnets.any { (_, checked) -> checked == MagnetDraftCheck.Problem(MagnetDraftCheck.SEVERAL_HASHES) }
+        val hash = if (conflictingIdentity) null else hashes.singleOrNull()
         val title = d.title?.takeIf { it.isNotBlank() } ?: return null
         val key = hash?.let { "btih:$it" }
-            ?: d.guid?.takeIf { it.isNotBlank() }?.let { "id:" + it.take(512) }
+            ?: d.ids.lastOrNull { it.isNotBlank() }?.let { "id:" + it.take(512) }
             ?: (link ?: d.links.firstOrNull()?.first)?.let { "link:" + it.take(512) }
             ?: ("title:" + title)
-        return FeedEntry(key, title, magnet, link, hash, d.size, d.published, d.category,
-            insecureLinkOnly = magnet == null && link == null && insecure, seeders = d.seeders, peers = d.peers)
+        val magnet = magnets.firstOrNull()?.first.takeUnless { conflictingIdentity }
+        return FeedEntry(key, title, magnet, link.takeUnless { conflictingIdentity }, hash, d.size, d.published, d.category,
+            insecureLinkOnly = magnet == null && link == null && insecure && !conflictingIdentity,
+            seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity)
     }
 
     private fun clean(value: String, max: Int): String =
@@ -233,13 +244,6 @@ object FeedParser {
         if (candidate.any { it.isISOControl() || it == ' ' }) return null
         return "magnet:?" + candidate.substring("magnet:?".length)
     }
-
-    internal fun btihOf(magnet: String): String? =
-        magnet.substringAfter('?').split('&').firstNotNullOfOrNull { param ->
-            val value = param.substringAfter('=', "")
-            if (param.substringBefore('=').equals("xt", true) && value.startsWith("urn:btih:", true))
-                normalizeHash(value.substring("urn:btih:".length)) else null
-        }
 
     /** 40 hex or 32 base32 characters to lower-case hex; anything else is unknown. */
     internal fun normalizeHash(raw: String?): String? {
