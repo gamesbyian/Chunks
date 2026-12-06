@@ -87,8 +87,9 @@ internal object LocalCrossSeedComparison {
         override fun toString() = "CrossSeedReport(${result.name})"
     }
 
-    // Only matching single-file v1 definitions qualify. The byte budget is
-    // shared with the existing bounded pinned reader, not a memory budget.
+    // Only same-path, same-length single-file v1 layouts qualify. The
+    // imported definition owns the piece geometry, even when it differs.
+    // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
     // or any tracker credentials. This ticket confers no mutation authority.
     class VerificationTicket internal constructor(
@@ -131,11 +132,13 @@ internal object LocalCrossSeedComparison {
             val preview = TorrentMetainfoReader.preview(original)
             if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
             val observed = compareDefinitions(preview, original, candidate)
-            val ticket = if (observed == Result.MATCHING_LAYOUT &&
-                preview.files.isEmpty() && candidate.preview.files.isEmpty() &&
+            val imported = candidate.preview
+            val ticket = if ((observed == Result.MATCHING_LAYOUT || observed == Result.DIFFERENT_PIECE_LENGTH) &&
+                preview.files.isEmpty() && imported.files.isEmpty() &&
+                preview.name == imported.name && preview.sizeBytes == imported.sizeBytes &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
-                preview.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
-                VerificationTicket(source, preview.name, preview.sizeBytes, preview.pieceLength.toInt(),
+                imported.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
+                VerificationTicket(source, preview.name, preview.sizeBytes, imported.pieceLength.toInt(),
                     TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
             } else null
             val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
@@ -354,8 +357,9 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                     Text(it.message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
-            } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT) {
-                Text("Independent byte verification currently supports matching single-file torrents up to 64 GiB.",
+            } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
+                observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH) {
+                Text("Independent byte verification currently supports single-file torrents with the same declared path and length, up to 64 GiB.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
