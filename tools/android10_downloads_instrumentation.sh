@@ -33,20 +33,33 @@ if printf '%s\n' "$remaining" | tr -d '\r' | grep -Fxq 'package:io.github.gamesb
 fi
 
 install_checked() {
-  local output
-  output="$(adb install "$@" 2>&1)" || {
-    echo "CHUNKS_ANDROID10_DOWNLOADS: adb install command failed" >&2
-    exit 1
-  }
+  local stage="$1" output exit_status=0
+  shift
+  output="$(adb install "$@" 2>&1)" || exit_status=$?
   # adb variants may exit zero while the package manager prints Failure.
-  if ! printf '%s\n' "$output" | tr -d '\r' | grep -qx 'Success' ||
-     printf '%s\n' "$output" | grep -qiE '(^|[[:space:]])Failure'; then
-    echo "CHUNKS_ANDROID10_DOWNLOADS: package manager did not confirm install" >&2
-    exit 1
+  if (( exit_status == 0 )) &&
+     grep -qx 'Success' <<<"${output//$'\r'/}" &&
+     ! grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<<"$output"; then
+    return 0
   fi
+  # Install output can include raw paths or package metadata. Emit one fixed
+  # reason instead of copying adb's message into hosted logs.
+  local reason=unclassified
+  case "$output" in
+    *"Can't find service: package"*|*"Failure calling service package"*) reason=package-service ;;
+    *"Can't find service: activity"*|*"Failure calling service activity"*) reason=activity-service ;;
+    *"device offline"*|*"device not found"*|*"no devices/emulators found"*) reason=adb-device ;;
+    *"Broken pipe"*|*"Connection reset by peer"*) reason=broken-transport ;;
+    *"INSTALL_FAILED_INSUFFICIENT_STORAGE"*) reason=insufficient-storage ;;
+    *"INSTALL_FAILED_INVALID_APK"*|*"INSTALL_PARSE_FAILED_"*) reason=invalid-apk ;;
+    *"INSTALL_FAILED_UPDATE_INCOMPATIBLE"*|*"INSTALL_FAILED_VERSION_DOWNGRADE"*) reason=package-conflict ;;
+    *"INSTALL_FAILED_"*|*"Failure ["*) reason=package-manager-refusal ;;
+  esac
+  printf 'CHUNKS_ANDROID10_INSTALL_FAILURE: stage=%s adb_exit=%d reason=%s\n' "$stage" "$exit_status" "$reason" >&2
+  exit 1
 }
-install_checked app/build/outputs/apk/debug/app-debug.apk
-install_checked -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+install_checked app app/build/outputs/apk/debug/app-debug.apk
+install_checked instrumentation -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label

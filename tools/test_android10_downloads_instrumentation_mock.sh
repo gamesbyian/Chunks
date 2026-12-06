@@ -18,10 +18,19 @@ case "$1" in
     echo 'Success'
     ;;
   install)
-    if [[ "$MOCK_INSTALL_FAIL" == 1 ]]; then
-      echo 'Failure [INSTALL_FAILED_INVALID_APK]'
-      exit 0
-    fi
+    case "$MOCK_INSTALL_FAIL" in
+      1)
+        printf 'Success\nFailure [INSTALL_FAILED_INVALID_APK: secret-fixture-sentinel]\n'
+        exit 0 ;;
+      2)
+        echo 'adb: failed after Broken pipe secret-fixture-sentinel'
+        exit 1 ;;
+      3)
+        if [[ "$2" == -r ]]; then
+          echo "cmd: Can't find service: package secret-fixture-sentinel"
+          exit 1
+        fi ;;
+    esac
     : > "$MOCK_DIR/installed"
     printf 'Performing Streamed Install\nSuccess\n'
     ;;
@@ -104,8 +113,17 @@ refuse_before_tests() {
     echo 'Instrumentation launched after unreliable install/device state' >&2
     exit 1
   }
+  if grep -Fq 'secret-fixture-sentinel' "$temp/rejected.log"; then
+    echo 'Raw setup output leaked' >&2
+    exit 1
+  fi
 }
 refuse_before_tests env MOCK_INSTALL_FAIL=1
+grep -Fxq 'CHUNKS_ANDROID10_INSTALL_FAILURE: stage=app adb_exit=0 reason=invalid-apk' "$temp/rejected.log"
+refuse_before_tests env MOCK_INSTALL_FAIL=2
+grep -Fxq 'CHUNKS_ANDROID10_INSTALL_FAILURE: stage=app adb_exit=1 reason=broken-transport' "$temp/rejected.log"
+refuse_before_tests env MOCK_INSTALL_FAIL=3
+grep -Fxq 'CHUNKS_ANDROID10_INSTALL_FAILURE: stage=instrumentation adb_exit=1 reason=package-service' "$temp/rejected.log"
 refuse_before_tests env MOCK_PM_LIST_FAIL=1
 refuse_before_tests env MOCK_GETPROP_FAIL=1
 : > "$MOCK_DIR/installed"
