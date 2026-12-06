@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkResult
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
+import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import java.io.IOException
 import java.net.InetAddress
@@ -38,7 +39,7 @@ class DiscoveryFeedFetcher internal constructor(
     private val maxRedirects: Int = 5,
     private val timeoutMs: Int = 15_000
 ) {
-    constructor(gate: DiscoveryGate) : this(gate, { InetAddress.getAllByName(it).toList() },
+    constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(),
         defaultTorrentLinkTransport(), System::currentTimeMillis)
 
     fun refresh(feedUrl: String): FeedFetch {

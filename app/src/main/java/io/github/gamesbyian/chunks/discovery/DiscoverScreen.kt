@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -38,6 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import kotlinx.coroutines.CoroutineStart
@@ -466,8 +472,40 @@ private fun BackgroundChecksSection(
                 java.text.DateFormat.SHORT).format(java.util.Date(it))
         } ?: "No background check has run yet.", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("chunks.discover.watch_status"))
+        if (settings.enabled) FeedNotificationAccess()
     }
 }
+
+@Composable
+private fun FeedNotificationAccess() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) } ?: return
+    var notificationState by remember(manager) { mutableStateOf(feedNotificationState(manager)) }
+    var settingsUnavailable by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationState = feedNotificationState(manager) }
+    val (appBlocked, channelBlocked) = notificationState
+    if (!appBlocked && !channelBlocked) return
+
+    Text("Feed notifications are blocked in Android settings. Background results are still available in Discover.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    OutlinedButton(onClick = {
+        val destination = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, DiscoveryWatch.CHANNEL_ID)
+        settingsUnavailable = try {
+            context.startActivity(destination.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            false
+        } catch (_: ActivityNotFoundException) { true } catch (_: SecurityException) { true }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open feed notification settings") }
+    if (settingsUnavailable) Text("Android notification settings could not be opened.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+private fun feedNotificationState(manager: NotificationManager): Pair<Boolean, Boolean> =
+    !manager.areNotificationsEnabled() to
+        (manager.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
 
 /**
  * Saved filters as chips: each says how many current results it matches that the person has
