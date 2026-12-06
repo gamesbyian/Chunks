@@ -137,6 +137,10 @@ run_one() {
       echo "::error::Missing installed $kind native bandwidth witness"
       return 1
     fi
+    if ! grep -Fxq "INSTRUMENTATION_STATUS: chunks_stage=native-bandwidth-options-exact-${kind,,}" "$stages"; then
+      echo "::error::Missing installed $kind exact-client Options settings and no-write witness"
+      return 1
+    fi
     if ! grep -Fxq "INSTRUMENTATION_STATUS: chunks_stage=native-bandwidth-edit-verified-and-restored-${kind,,}" "$stages"; then
       echo "::error::Missing installed $kind screen-driven bandwidth edit and exact restore witness"
       return 1
