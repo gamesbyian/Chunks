@@ -86,6 +86,10 @@ class RemoteSwarmHealthInteropTest {
         }
         val ops = ClientOperations(remote, 60, 500)
         val caps = ops.session().capabilities
+        if (remote is QBittorrentClient) {
+            val state = requireNotNull(remote.peerConnectionStatus()) { "qBittorrent did not report its peer connection status" }
+            println("CHUNKS_QBITTORRENT_NATIVE_CONNECTIVITY state=${state.name}")
+        }
         val random = SecureRandom()
         val name = "chunks-swarm-" + System.currentTimeMillis().toString(36) + "-" + Integer.toHexString(random.nextInt())
         val root = File(payloadDir, name)

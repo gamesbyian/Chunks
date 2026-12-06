@@ -51,6 +51,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -354,6 +355,20 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals("Opening settings from Options preserved exact transfer inventory", inventory,
             runBlocking { witness.torrents().map { it.hash }.toSet() })
         stage("native-bandwidth-options-exact-" + kind.name.lowercase())
+
+        if (witness is QBittorrentClient) {
+            requireNotNull(runBlocking { witness.peerConnectionStatus() }) { "The daemon did not report peer connection status" }
+            val check = hasText("Check peer connection status") and hasClickAction() and isEnabled()
+            waitFor("qBittorrent peer connection check") { runCatching { scrollToNode(check); true }.getOrDefault(false) }
+            LazyComposeActions.activateOnce(rule, check)
+            waitFor("qBittorrent reports its native peer connection status") {
+                rule.onAllNodes(hasText("qBittorrent reports Connected.") or hasText("qBittorrent reports Firewalled.") or
+                    hasText("qBittorrent reports Disconnected.")).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(inventory, runBlocking { witness.torrents().map { it.hash }.toSet() })
+            assertEquals(before, runBlocking { witness.nativeBandwidth() })
+            stage("native-peer-connection-state-qbittorrent")
+        }
 
         // One explicit, reviewed client-wide change through the screen. The witness reads it back
         // independently, then restores the disposable daemon's original limits exactly.

@@ -33,6 +33,19 @@ internal class QBittorrentClient(
     private var cookie: String? = null
     private var webApi: List<Int>? = null
 
+    enum class PeerConnectionStatus { CONNECTED, FIREWALLED, DISCONNECTED }
+
+    /** The daemon's session-wide opinion. This reads no peer addresses and performs no port test. */
+    suspend fun peerConnectionStatus(): PeerConnectionStatus? = optionalRead {
+        val response = ExactRpcJson.objectBody(request("GET", "transfer/info", maxResponseBytes = 16_384))
+        when (response.opt("connection_status")) {
+            "connected" -> PeerConnectionStatus.CONNECTED
+            "firewalled" -> PeerConnectionStatus.FIREWALLED
+            "disconnected" -> PeerConnectionStatus.DISCONNECTED
+            else -> null
+        }
+    }
+
     override suspend fun session(): ClientSessionInfo {
         val version = text(request("GET", "app/version"), 128)
         val api = text(request("GET", "app/webapiVersion"), 64)
