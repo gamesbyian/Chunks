@@ -37,6 +37,10 @@ data class FeedEntry(
     val seeders: Int? = null,
     val peers: Int? = null
 ) {
+    // Provider IDs, links and title fallbacks are meaningful only within their source.
+    internal fun reviewKey(sourceId: String): String = infoHash?.let { "btih:$it" }
+        ?: "source:${sourceId.length}:$sourceId:$key"
+
     val addable: Boolean get() = magnet != null || torrentLink != null
     override fun toString(): String = "FeedEntry(private)"
 }

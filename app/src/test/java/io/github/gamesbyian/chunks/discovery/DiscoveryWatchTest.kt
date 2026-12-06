@@ -52,7 +52,8 @@ class DiscoveryWatchTest {
             { requests++; fetched() })
         assertEquals("not due: no request", 0, requests); assertEquals(first.states, notDue.states)
 
-        val later = DiscoveryWatchPolicy.run(listOf(feed), first.states, listOf("distro -beta"), hour, hour, { it == "d" },
+        val reviewedKey = entry("d", "").reviewKey(feed.id)
+        val later = DiscoveryWatchPolicy.run(listOf(feed), first.states, listOf("distro -beta"), hour, hour, { it == reviewedKey },
             { fetched(entry("a", "Distro 1.0"), entry("c", "Distro 2.0"), entry("d", "Distro 2.1"), entry("e", "Distro 3 beta"), entry("f", "Other")) })
         assertEquals("only c: d was reviewed, e and f do not match the filter", 1, later.newMatches)
         val again = DiscoveryWatchPolicy.run(listOf(feed), later.states, emptyList(), hour, 2 * hour, { false },
@@ -171,6 +172,47 @@ class DiscoveryWatchTest {
         onRequest = { DiscoveryRuntime.gate(context).setEnabled(false) }
         assertEquals(0, pass(2 * hour)); assertEquals(listOf(1), notified)
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
+    }
+
+    @Test fun notificationsCountMatchingHashesOnceAndProviderIdsSeparately() {
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val duplicateHash = "a".repeat(40)
+        val filteredHash = "b".repeat(40)
+        val reviewedHash = "c".repeat(40)
+        var newItems = false
+        val notices = mutableListOf<Int>()
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            val source = uri.host
+            val release = if (source == "feeds.example") "Excluded copy" else "Distro copy"
+            val xml = if (newItems) """
+                <rss><channel>
+                <item><title>Distro mirror</title><link>magnet:?xt=urn:btih:$duplicateHash</link></item>
+                <item><title>$release</title><link>magnet:?xt=urn:btih:$filteredHash</link></item>
+                <item><title>Distro GUID at $source</title><guid>234</guid></item>
+                <item><title>Distro reviewed</title><link>magnet:?xt=urn:btih:$reviewedHash</link></item>
+                </channel></rss>
+            """.trimIndent() else rss()
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(xml.toByteArray())
+                override fun close() {}
+            }
+        }
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport, { now }) },
+            subscriptions = { listOf(feed, other) }, savedFilters = { listOf("distro") }, notifier = { notices += it })
+
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true))
+        DiscoverySeenStore(context).markSeen(listOf("btih:$reviewedHash"))
+        assertEquals(0, pass(0))
+        newItems = true
+        assertEquals(4, pass(hour))
+        assertEquals(listOf(4), notices)
+        assertEquals(0, pass(2 * hour))
+        assertEquals(listOf(4), notices)
     }
 
     @Test fun aPassRevokedWhileLoadingSubscriptionsMakesNoRequest() {

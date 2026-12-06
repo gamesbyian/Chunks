@@ -200,7 +200,8 @@ class DiscoveryFeedTest {
         assertEquals("private-item-name", entry.title)
         val updated = FeedRefreshState.Updated(parsed.feedTitle, parsed.entries, 0, false)
         val labels = listOf("private-source-label")
-        listOf(parsed, entry, updated, DiscoverRow(entry, labels, authority = null)).forEach { value ->
+        listOf(parsed, entry, updated,
+            DiscoverRow(entry, labels, authority = null, reviewKey = entry.reviewKey("private-source"))).forEach { value ->
             assertFalse(value.toString().contains("private-"))
         }
     }
@@ -444,6 +445,27 @@ class DiscoveryFeedTest {
         val f = DiscoveryFilter.parse("distro -beta")
         assertEquals(listOf("btih:$hashA"), rows.filter { f.matches(it.entry.title) }.map { it.entry.key })
         assertTrue(DiscoveryFilter.parse("  ").isEmpty)
+    }
+
+    @Test fun providerIdsKeepSeparateRowsAndReviewHistory() {
+        val subscriptions = listOf(
+            FeedSubscription("first", "Feed A", "https://a.example/rss", 0),
+            FeedSubscription("second", "Feed B", "https://b.example/rss", 0))
+        val states = subscriptions.associate { sub ->
+            val xml = "<rss><channel><item><title>${sub.label}</title><guid>234</guid></item></channel></rss>"
+            val parsed = FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed
+            sub.id to FeedRefreshState.Updated(null, parsed.entries, 1, false)
+        }
+        val rows = DiscoveryResults.rows(subscriptions, states)
+        assertEquals(listOf("Feed A", "Feed B"), rows.map { it.entry.title })
+        assertEquals(listOf(listOf("Feed A"), listOf("Feed B")), rows.map { it.feedLabels })
+        assertEquals(listOf("id:234"), rows.map { it.entry.key }.distinct())
+        val seen = DiscoverySeenStore(context)
+        seen.clear()
+        seen.markSeen(listOf("id:234"))
+        assertTrue(rows.none { seen.isSeen(it.reviewKey) })
+        seen.markSeen(listOf(rows.first().reviewKey))
+        assertEquals(listOf(true, false), rows.map { seen.isSeen(it.reviewKey) })
     }
 
     @Test fun savedFiltersAreSealedNormalizedBoundedAndTamperReadsEmpty() {

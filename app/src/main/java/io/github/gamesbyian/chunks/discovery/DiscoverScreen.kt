@@ -230,7 +230,7 @@ internal fun DiscoverScreen(
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
     val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
-        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.entry.key) == true) }
+        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.reviewKey) == true) }
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -418,13 +418,13 @@ internal fun DiscoverScreen(
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
             }
         }
-        items(shownRows, key = { it.entry.key }) { row ->
+        items(shownRows, key = { it.reviewKey }) { row ->
             val owner = row.authority
-            ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = review@{ source ->
+            ResultCard(row, seen = seenStore?.isSeen(row.reviewKey) == true && seenRevision >= 0, onReview = review@{ source ->
                 if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
                 owner?.publish {
                     if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@publish
-                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
+                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.reviewKey)) }; seenRevision++ } }
                     onReviewAdd(source)
                 }
             })
@@ -488,7 +488,7 @@ private fun SavedFiltersRow(
     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         saved.forEach { text ->
             val filter = DiscoveryFilter.parse(text)
-            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.entry.key) }
+            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.reviewKey) }
             androidx.compose.material3.FilterChip(selected = current == text,
                 onClick = { onApply(if (current == text) "" else text) },
                 label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
