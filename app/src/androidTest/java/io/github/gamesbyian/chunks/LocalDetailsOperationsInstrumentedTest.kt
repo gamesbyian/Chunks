@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Intent
+import android.provider.DocumentsContract
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -9,8 +16,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -124,5 +133,56 @@ class LocalDetailsOperationsInstrumentedTest {
         assertFalse(File(root, "a.bin").exists())
         assertFalse(File(root, "b.bin").exists())
         assertTrue("unrelated sibling kept", sibling.isFile && sibling.readText() == "keep me")
+    }
+
+    @Test fun importedDefinitionComparesAgainstTheSelectedStoppedTransferWithoutCreatingAnotherJob() {
+        val payload = File(work, "cross-seed.bin")
+        val bytes = ByteArray(95_000).also { Random(41).nextBytes(it) }
+        payload.writeBytes(bytes)
+        fun definition(privateTorrent: Boolean) = TorrentBuilder().path(payload).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent).generate().entry().bencode()
+        val original = definition(true)
+        val candidate = definition(false)
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
+        val selected = File(FixtureDocumentsProvider.baseDir(context), "cross-seed-compare-witness.torrent")
+        val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context), "root/${selected.name}")
+        var opened = 0
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                                             options: ActivityOptionsCompat?) {
+                    val intent = contract.createIntent(context, input)
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                    opened++
+                    dispatchResult(requestCode, uri)
+                }
+            }
+        }
+        try {
+            selected.parentFile?.mkdirs()
+            selected.writeBytes(candidate)
+            rule.setContent {
+                ChunksTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            LocalDetailsOperations(hash, current = true, stale = false, engine = { EngineLocalDetailsPort(engine) })
+                        }
+                    }
+                }
+            }
+            rule.onNodeWithText("Compare a .torrent for cross-seeding").performScrollTo().performClick()
+            waitText("Needs verification. The definitions agree on v1 piece hashes and file paths.")
+            waitText("Files on disk still need verification.")
+            rule.runOnIdle { assertEquals(1, opened) }
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+            assertArrayEquals(bytes, payload.readBytes())
+            assertArrayEquals(candidate, selected.readBytes())
+        } finally {
+            selected.delete()
+        }
     }
 }

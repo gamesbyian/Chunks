@@ -216,6 +216,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash)
             LocalDetailsMetainfoReview(infoHash, engine)
+            if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
         outcome?.let {
