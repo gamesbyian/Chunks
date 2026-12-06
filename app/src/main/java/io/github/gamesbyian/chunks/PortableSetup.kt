@@ -44,7 +44,24 @@ internal object PortableSetup {
     const val MAX_PROFILES = 24
     const val MAX_TEXT = 32_000
 
-    data class Entry(val client: RemoteBackendKind, val label: String, val address: String)
+    data class Entry(val client: RemoteBackendKind, val label: String, val address: String) {
+        override fun toString() = "PortableSetup.Entry(private)"
+    }
+
+    data class ExportPlan(val entries: List<Entry>, val omitted: Int) {
+        override fun toString() = "PortableSetup.ExportPlan(count=${entries.size}, omitted=$omitted)"
+    }
+
+    enum class TemplateConflict { NONE, IDENTICAL_TEMPLATE, SAME_ADDRESS, SAME_NAME }
+
+    // An endpoint and friendly label are not authenticated profile identity.
+    // Only exact nonsecret templates can be deduplicated before a fresh sign-in.
+    fun conflict(entry: Entry, saved: List<Entry>): TemplateConflict = when {
+        entry in saved -> TemplateConflict.IDENTICAL_TEMPLATE
+        saved.any { it.client == entry.client && it.address == entry.address } -> TemplateConflict.SAME_ADDRESS
+        saved.any { it.label.equals(entry.label, ignoreCase = true) } -> TemplateConflict.SAME_NAME
+        else -> TemplateConflict.NONE
+    }
 
     sealed interface Parsed {
         data class Ok(val entries: List<Entry>, val skipped: Int) : Parsed
@@ -65,9 +82,19 @@ internal object PortableSetup {
 
     fun clientKey(kind: RemoteBackendKind) = kind.name.lowercase(Locale.ROOT)
 
+    fun exportPlan(entries: List<Entry>): ExportPlan {
+        val included = entries.mapNotNull { entry ->
+            val label = entry.label.trim()
+            val safeAddress = address(entry.address)
+            if (safeAddress == null || !RememberedRemoteProfileRoster.validFriendlyName(label)) null
+            else Entry(entry.client, label, safeAddress)
+        }.distinct().take(MAX_PROFILES)
+        return ExportPlan(included, entries.size - included.size)
+    }
+
     fun export(entries: List<Entry>): String {
         val profiles = JSONArray()
-        entries.distinctBy { it.client to it.address }.take(MAX_PROFILES).forEach {
+        exportPlan(entries).entries.forEach {
             profiles.put(JSONObject().put("client", clientKey(it.client)).put("label", it.label).put("address", it.address))
         }
         return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles).toString(2)
@@ -95,7 +122,7 @@ internal object PortableSetup {
             if (row == null || client == null || address == null ||
                 !RememberedRemoteProfileRoster.validFriendlyName(label)) { skipped++; continue }
             val entry = Entry(client, label, address)
-            if (entries.none { it.client == entry.client && it.address == entry.address }) entries += entry else skipped++
+            if (entry !in entries) entries += entry else skipped++
         }
         return Parsed.Ok(entries, skipped)
     }
@@ -120,23 +147,27 @@ internal fun PortableSetupPanel(
     var pasted by rememberSaveable { mutableStateOf("") }
     var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val exportPlan = remember(saved) { PortableSetup.exportPlan(saved) }
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { exporting = !exporting; importing = false; notice = null },
-                enabled = saved.isNotEmpty(),
+                enabled = exportPlan.entries.isNotEmpty(),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
             OutlinedButton(onClick = { importing = !importing; exporting = false; notice = null },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
         }
         if (exporting) {
-            val text = remember(saved) { PortableSetup.export(saved) }
+            val text = remember(exportPlan) { PortableSetup.export(exportPlan.entries) }
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
-            saved.forEach { Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
+            exportPlan.entries.forEach { Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
                 style = MaterialTheme.typography.bodySmall) }
+            if (exportPlan.omitted > 0) Text(
+                "${exportPlan.omitted} entries are not included (invalid, repeated or beyond the export limit).",
+                style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     try {
@@ -169,12 +200,23 @@ internal fun PortableSetupPanel(
                         if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     result.entries.forEach { entry ->
-                        val already = saved.any { it.client == entry.client && it.address == entry.address }
+                        val conflict = PortableSetup.conflict(entry, saved)
                         val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
-                        Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}" +
-                            when { already -> " (already saved here)"; !available -> " (not available in this version)"; else -> "" },
+                        Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
                             style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { onUse(entry) }, enabled = available && !already,
+                        val explanation = when {
+                            !available -> "This client is not available in this version."
+                            conflict == PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE ->
+                                "The same nonsecret template is already saved here. Use Add connection for another account."
+                            conflict == PortableSetup.TemplateConflict.SAME_ADDRESS ->
+                                "This address is already saved for another template. Sign in to confirm the account."
+                            conflict == PortableSetup.TemplateConflict.SAME_NAME ->
+                                "This name is already used. Choose a unique name before saving."
+                            else -> null
+                        }
+                        explanation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        OutlinedButton(onClick = { onUse(entry) },
+                            enabled = available && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
                             Text("Set up ${entry.label}…")
                         }
