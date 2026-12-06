@@ -154,6 +154,10 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.watch").assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) != null }
         assertEquals(60 * 60_000L, scheduler.getPendingJob(DiscoveryWatch.JOB_ID)!!.intervalMillis)
+        // JobScheduler becomes observable before the settings readback reaches Compose.
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chunks.discover.watch_status").fetchSemanticsNodes().size == 1
+        }
         rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
         assertEquals("choosing background checks sends nothing now", 1, requests.size)
 

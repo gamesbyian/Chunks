@@ -15,6 +15,7 @@ internal fun CoroutineScope.launchDiscoveryRequest(
     states: MutableMap<String, FeedRefreshState>,
     sourceId: String,
     previous: FeedRefreshState.Updated?,
+    source: FeedSubscriptionStore.SourceTicket? = null,
     read: suspend (DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch
 ) {
     val ticket = gate.begin() ?: return
@@ -27,21 +28,29 @@ internal fun CoroutineScope.launchDiscoveryRequest(
         states[sourceId] = FeedRefreshState.Refreshing
         try {
             previousJob?.cancel()
-            val result = read(ticket) { owner.isActive }
+            fun allowed() = owner.isActive && source?.current != false
+            if (!allowed()) return@launch
+            val result = read(ticket, ::allowed)
             if (jobs[jobKey] !== owner || !gate.stillAllowed(ticket)) return@launch
-            when (result) {
-                is FeedFetch.Fetched -> states[sourceId] = FeedRefreshState.Updated(
-                    result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated)
-                is FeedFetch.Refused -> states[sourceId] = FeedRefreshState.Failed(result.message, previous)
-                FeedFetch.Stopped -> states.remove(sourceId)
+            val publish = {
+                when (result) {
+                    is FeedFetch.Fetched -> states[sourceId] = FeedRefreshState.Updated(
+                        result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated, source)
+                    is FeedFetch.Refused -> states[sourceId] = FeedRefreshState.Failed(result.message, previous, source)
+                    FeedFetch.Stopped -> { states.remove(sourceId); Unit }
+                }
             }
+            if (source != null) source.publish(publish) else publish()
         } finally {
             // A canceled request can finish after a replacement starts for this source.
             if (jobs[jobKey] === owner) {
                 jobs.remove(jobKey)
                 if (states[sourceId] == FeedRefreshState.Refreshing) {
-                    if (previous != null && gate.stillAllowed(ticket)) states[sourceId] = previous
-                    else states.remove(sourceId)
+                    states.remove(sourceId)
+                    if (previous != null && gate.stillAllowed(ticket)) {
+                        if (source != null) source.publish { states[sourceId] = previous }
+                        else states[sourceId] = previous
+                    }
                 }
             }
         }

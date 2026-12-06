@@ -7,14 +7,36 @@ import java.util.Locale
 /** What one feed's last manual refresh produced, held in process memory only. */
 sealed class FeedRefreshState {
     object Refreshing : FeedRefreshState()
-    data class Updated(val feedTitle: String?, val entries: List<FeedEntry>, val atMillis: Long, val truncated: Boolean) :
-        FeedRefreshState()
+    data class Updated(
+        val feedTitle: String?,
+        val entries: List<FeedEntry>,
+        val atMillis: Long,
+        val truncated: Boolean,
+        val authority: FeedSubscriptionStore.SourceTicket? = null
+    ) : FeedRefreshState()
     /** [previous] keeps the last good list visible, labelled as older, after a failed refresh. */
-    data class Failed(val message: String, val previous: Updated?) : FeedRefreshState()
+    data class Failed(
+        val message: String,
+        val previous: Updated?,
+        val authority: FeedSubscriptionStore.SourceTicket? = null
+    ) : FeedRefreshState()
+}
+
+internal fun FeedRefreshState?.fromCurrentSource(sub: FeedSubscription): FeedRefreshState? {
+    val authority = when (this) {
+        is FeedRefreshState.Updated -> authority
+        is FeedRefreshState.Failed -> authority
+        else -> null
+    }
+    return takeIf { authority == null || (authority.current && authority.source == sub) }
 }
 
 /** One result row: an item, deduplicated across feeds by its key (info-hash when known). */
-data class DiscoverRow(val entry: FeedEntry, val feedLabels: List<String>)
+data class DiscoverRow(
+    val entry: FeedEntry,
+    val feedLabels: List<String>,
+    val authority: FeedSubscriptionStore.SourceTicket?
+)
 
 /**
  * Release attributes read from a title alone (F06.14). Each is what the title *says*, not a
@@ -269,28 +291,37 @@ object DiscoveryResults {
         subscriptions: List<FeedSubscription>, states: Map<String, FeedRefreshState>,
         sort: DiscoverSort = DiscoverSort.NEWEST
     ): List<DiscoverRow> {
-        val byKey = LinkedHashMap<String, Pair<FeedEntry, MutableList<String>>>()
+        data class Collected(
+            val entry: FeedEntry,
+            val labels: MutableList<String>,
+            val authority: FeedSubscriptionStore.SourceTicket?
+        )
+        val byKey = LinkedHashMap<String, Collected>()
         subscriptions.forEach { sub ->
-            val updated = when (val s = states[sub.id]) {
+            val updated = when (val s = states[sub.id].fromCurrentSource(sub)) {
                 is FeedRefreshState.Updated -> s
                 is FeedRefreshState.Failed -> s.previous
                 else -> null
             } ?: return@forEach
+            val authority = updated.authority
+            if (authority != null && (!authority.current || authority.source != sub)) return@forEach
             updated.entries.forEach { entry ->
                 val existing = byKey[entry.key]
-                if (existing == null) byKey[entry.key] = entry to mutableListOf(sub.label)
+                if (existing == null) byKey[entry.key] = Collected(entry, mutableListOf(sub.label), authority)
                 else {
-                    if (sub.label !in existing.second) existing.second += sub.label
+                    if (sub.label !in existing.labels) existing.labels += sub.label
                     // Prefer the copy that can actually be added (magnet over link over neither).
                     // Different indexers report different swarm counts; show the highest reported.
-                    val best = if (rank(entry) > rank(existing.first)) entry else existing.first
-                    val seeders = listOfNotNull(entry.seeders, existing.first.seeders).maxOrNull()
-                    val peers = listOfNotNull(entry.peers, existing.first.peers).maxOrNull()
-                    byKey[entry.key] = best.copy(seeders = seeders, peers = peers) to existing.second
+                    val useNew = rank(entry) > rank(existing.entry)
+                    val best = if (useNew) entry else existing.entry
+                    val seeders = listOfNotNull(entry.seeders, existing.entry.seeders).maxOrNull()
+                    val peers = listOfNotNull(entry.peers, existing.entry.peers).maxOrNull()
+                    byKey[entry.key] = Collected(best.copy(seeders = seeders, peers = peers),
+                        existing.labels, if (useNew) authority else existing.authority)
                 }
             }
         }
-        val rows = byKey.values.map { DiscoverRow(it.first, it.second.toList()) }
+        val rows = byKey.values.map { DiscoverRow(it.entry, it.labels.toList(), it.authority) }
         return when (sort) {
             DiscoverSort.NEWEST -> rows.sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
             DiscoverSort.SEEDERS -> rows.sortedWith(compareByDescending<DiscoverRow> { it.entry.seeders ?: -1 }

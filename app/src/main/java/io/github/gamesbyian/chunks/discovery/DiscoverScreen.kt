@@ -60,7 +60,7 @@ internal fun DiscoverScreen(
     onBack: () -> Unit,
     onReviewAdd: (ExternalAddSource) -> Unit,
     fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
-    storeFactory: (android.content.Context) -> FeedSubscriptionStore = { FeedSubscriptionStore(it) },
+    storeFactory: (android.content.Context) -> FeedSubscriptionStore = DiscoveryRuntime::sources,
     filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
     searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
     syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) },
@@ -186,14 +186,15 @@ internal fun DiscoverScreen(
     ) {
         val g = gate ?: return
         if (DiscoveryResults.changingEnabled.value) return
-        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous) { ticket, active ->
+        val source = store?.ticket(sub) ?: return
+        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source) { ticket, active ->
             withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, active) }
         }
     }
 
     fun refresh(sub: FeedSubscription) {
         if (jobs[sub.id]?.isActive == true) return
-        val previous = when (val s = DiscoveryResults.states[sub.id]) {
+        val previous = when (val s = DiscoveryResults.states[sub.id].fromCurrentSource(sub)) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
             else -> null
@@ -220,7 +221,7 @@ internal fun DiscoverScreen(
     val subs = subscriptions.orEmpty()
     val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
     val activeQuery = DiscoveryResults.searchQuery.value
-    val allRows = remember(subs, activeQuery, sort, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+    val allRows = remember(subs, activeQuery, sort, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
         if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates, sort)
         else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
     }
@@ -259,12 +260,18 @@ internal fun DiscoverScreen(
         item {
             FeedsSection(subs, enabled, jobs.keys, onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
-                scope.launch {
-                    jobs.remove(sub.id)?.cancel()
-                    val removed = withContext(Dispatchers.IO) { s.remove(sub.id) }
-                    DiscoveryResults.states.remove(sub.id)
-                    subscriptions = withContext(Dispatchers.IO) { s.list() }
-                    notice = if (removed) null else "The feed could not be removed."
+                jobs.remove(sub.id)?.cancel()
+                jobs.remove(SEARCH + sub.id)?.cancel()
+                DiscoveryResults.states.remove(sub.id)
+                DiscoveryResults.searchStates.remove(sub.id)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) {
+                        val (removed, current) = withContext(Dispatchers.IO) { s.remove(sub.id) to s.list() }
+                        DiscoveryResults.states.remove(sub.id)
+                        DiscoveryResults.searchStates.remove(sub.id)
+                        subscriptions = current
+                        notice = if (removed) null else "The feed’s removal could not be confirmed on disk."
+                    }
                 }
             }, onAdd = { label, url, kind, apiKey, done ->
                 val s = store ?: return@FeedsSection
@@ -281,20 +288,22 @@ internal fun DiscoverScreen(
                 }
             }, onReplaceKey = { sub, key, done ->
                 val s = store ?: return@FeedsSection
-                scope.launch {
-                    val saved = withContext(Dispatchers.IO) { s.replaceApiKey(sub.id, key) }
-                    notice = when (saved) {
-                        is FeedSubscriptionStore.Saved.Persisted -> "The key for ${sub.label} was replaced."
-                        is FeedSubscriptionStore.Saved.MemoryOnly ->
-                            "The new key could not be saved securely, so it is kept only until Chunks closes."
-                        is FeedSubscriptionStore.Saved.Refused -> saved.message
+                jobs.remove(SEARCH + sub.id)?.cancel()
+                DiscoveryResults.searchStates.remove(sub.id)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) {
+                        val (saved, current) = withContext(Dispatchers.IO) { s.replaceApiKey(sub.id, key) to s.list() }
+                        notice = when (saved) {
+                            is FeedSubscriptionStore.Saved.Persisted -> "The key for ${sub.label} was replaced."
+                            is FeedSubscriptionStore.Saved.MemoryOnly ->
+                                "The new key is active until Chunks closes. Its replacement on disk could not be confirmed."
+                            is FeedSubscriptionStore.Saved.Refused -> saved.message
+                        }
+                        if (saved !is FeedSubscriptionStore.Saved.Refused) {
+                            done()
+                        }
+                        subscriptions = current
                     }
-                    if (saved !is FeedSubscriptionStore.Saved.Refused) {
-                        done()
-                        // Results from the old key no longer describe this source.
-                        DiscoveryResults.searchStates.remove(sub.id)
-                    }
-                    subscriptions = withContext(Dispatchers.IO) { s.list() }
                 }
             })
         }
@@ -344,8 +353,9 @@ internal fun DiscoverScreen(
                     }
                 }
                 if (activeQuery != null) indexers.forEach { sub ->
-                    Text(sub.label + ": " + searchStatus(DiscoveryResults.searchStates[sub.id]), style = MaterialTheme.typography.bodySmall,
-                        color = if (DiscoveryResults.searchStates[sub.id] is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
+                    val state = DiscoveryResults.searchStates[sub.id].fromCurrentSource(sub)
+                    Text(sub.label + ": " + searchStatus(state), style = MaterialTheme.typography.bodySmall,
+                        color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
@@ -409,10 +419,14 @@ internal fun DiscoverScreen(
             }
         }
         items(shownRows, key = { it.entry.key }) { row ->
+            val owner = row.authority
             ResultCard(row, seen = seenStore?.isSeen(row.entry.key) == true && seenRevision >= 0, onReview = review@{ source ->
                 if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
-                seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
-                onReviewAdd(source)
+                owner?.publish {
+                    if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@publish
+                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.entry.key)) }; seenRevision++ } }
+                    onReviewAdd(source)
+                }
             })
         }
     }
@@ -512,7 +526,7 @@ private fun FeedsSection(
         Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (subs.isEmpty()) Text("No feeds yet. Add an RSS or Atom feed address below.", style = MaterialTheme.typography.bodySmall)
         subs.forEach { sub ->
-            val state = DiscoveryResults.states[sub.id]
+            val state = DiscoveryResults.states[sub.id].fromCurrentSource(sub)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val indexer = sub.kind == FeedSubscription.Kind.TORZNAB

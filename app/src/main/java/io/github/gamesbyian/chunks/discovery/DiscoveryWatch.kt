@@ -186,21 +186,27 @@ internal object DiscoveryWatch {
     /** One background pass with production dependencies; returns the number of new matching items. */
     fun runOnce(context: Context, cancelled: () -> Boolean = { false }, now: Long = System.currentTimeMillis(),
         fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
-        subscriptions: () -> List<FeedSubscription> = { FeedSubscriptionStore(context).list() },
+        subscriptions: (() -> List<FeedSubscription>)? = null,
         savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
         notifier: (Int) -> Unit = { notify(context, it) },
-        publishRows: (() -> Unit) -> Unit = { it() }): Int {
+        publishRows: (() -> Unit) -> Unit = { it() },
+        sourceStore: FeedSubscriptionStore = DiscoveryRuntime.sources(context)): Int {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
         val (watchTicket, settings) = store.beginWatch()
         val ticket = gate.begin() ?: return 0
-        fun active() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
-        if (!settings.enabled || !active()) return 0
+        fun watchActive() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
+        if (!settings.enabled || !watchActive()) return 0
+        val feeds = (subscriptions?.invoke() ?: sourceStore.list()).filter { it.kind == FeedSubscription.Kind.FEED }
+        val sourceTickets = if (subscriptions == null) {
+            feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
+        } else emptyMap()
+        fun active() = watchActive() && sourceTickets.values.all { it.current }
         val seen = DiscoverySeenStore(context)
         val f = fetcher(gate)
         val observations = mutableListOf<Pair<String, FeedRefreshState.Updated>>()
         val outcome = DiscoveryWatchPolicy.run(
-            subs = subscriptions(),
+            subs = feeds,
             previous = store.states(),
             filters = savedFilters(),
             intervalMs = settings.intervalMinutes * 60_000L,
@@ -208,34 +214,40 @@ internal object DiscoveryWatch {
             isSeen = seen::isSeen,
             fetch = { sub -> f.refresh(sub.url, ticket, ::active) },
             onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
-                fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated) })
+                fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
+                sourceTickets[sub.id]) })
         if (outcome.stopped || !active()) return 0
 
         var publishedCount = 0
         var committed = false
         gate.publishIfAllowed(ticket) {
             store.commitIfCurrent(watchTicket) {
-                if (!active()) return@commitIfCurrent
-                // Once a baseline commit begins, finish its matching notification as well.
-                // Dropping only the notification would silently consume those items.
-                if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@commitIfCurrent
-                if (outcome.newMatches > 0) notifier(outcome.newMatches)
-                publishedCount = outcome.newMatches
-                committed = true
+                sourceStore.publishIfCurrent(sourceTickets.values) {
+                    if (!active()) return@publishIfCurrent
+                    // Pair the baseline update with the matching notification.
+                    if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@publishIfCurrent
+                    if (outcome.newMatches > 0) notifier(outcome.newMatches)
+                    publishedCount = outcome.newMatches
+                    committed = true
+                }
             }
         }
         publishRows {
             if (!committed || !active()) return@publishRows
             observations.forEach { (id, update) ->
-                val current = DiscoveryResults.states[id]
-                val last = when (current) {
-                    is FeedRefreshState.Updated -> current
-                    is FeedRefreshState.Failed -> current.previous
-                    else -> null
+                val publishRow = {
+                    val current = DiscoveryResults.states[id]
+                    val last = when (current) {
+                        is FeedRefreshState.Updated -> current
+                        is FeedRefreshState.Failed -> current.previous
+                        else -> null
+                    }
+                    if (current !== FeedRefreshState.Refreshing && (last == null || last.atMillis < update.atMillis)) {
+                        DiscoveryResults.states[id] = update
+                    }
                 }
-                if (current !== FeedRefreshState.Refreshing && (last == null || last.atMillis < update.atMillis)) {
-                    DiscoveryResults.states[id] = update
-                }
+                val source = sourceTickets[id]
+                if (source != null) source.publish(publishRow) else publishRow()
             }
         }
         return publishedCount
