@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.LocalCrossSeedComparison
+import io.github.gamesbyian.chunks.SharedTorrentDocument
 import io.github.gamesbyian.chunks.model.MetainfoReview
 import io.github.gamesbyian.chunks.model.MetainfoShareCopy
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
@@ -7,6 +10,7 @@ import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import java.io.File
 import kotlin.random.Random
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,6 +89,45 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.any { it.startsWith("Private: no.") })
         assertTrue(lines.contains("1 file, ${io.github.gamesbyian.chunks.model.Units.bytes(20_000)} in total."))
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
+    }
+
+    @Test fun comparesImportedDefinitionsAgainstTheExactStoppedNativeRegistration() {
+        val (torrent, save) = privateTorrent()
+        val payload = File(save, "payload")
+        val originalBytes = File(payload, "a.bin").readBytes()
+        val renamed = File(temp.newFolder("candidate"), "different-root")
+        assertTrue(payload.copyRecursively(renamed))
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(torrent, save) as LocalAddResult.AddedStopped).status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+
+        fun imported(root: File, pieceLength: Int = 64 * 1024) = TorrentBuilder().path(root).pieceSize(pieceLength)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        fun compare(bytes: ByteArray) = LocalCrossSeedComparison.compare(port, hash, source,
+            SharedTorrentDocument.readStream(bytes.inputStream()))
+
+        assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT, compare(torrent))
+        val sameLayout = imported(payload)
+        assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, compare(sameLayout))
+        assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(imported(renamed)))
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, compare(imported(payload, 32 * 1024)))
+        File(renamed, "a.bin").writeBytes(originalBytes.copyOf().also { it[0] = it[0].inc() })
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(imported(renamed)))
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.status(hash)).stopped)
+        assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
+
+        engine.close()
+        engines.remove(engine)
+        val restarted = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val replacement = restarted.addStopped(torrent, save) as LocalAddResult.AddedStopped
+        assertEquals(hash, replacement.status.infoHash)
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED,
+            LocalCrossSeedComparison.compare(EngineLocalDetailsPort(restarted), hash, source,
+                SharedTorrentDocument.readStream(sameLayout.inputStream())))
+        assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
+        println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
     }
 
     @Test fun theShareCopyKeepsTheInfoHashAndLeavesOutEveryTrackerAndPasskey() {
