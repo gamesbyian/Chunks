@@ -119,8 +119,6 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledOpenWithHandoffInstrumentedTest.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledQrAddSourceInstrumentedTest.kt"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledWatchedFolderPickerInstrumentedTest.kt"
-      - "app/src/androidTest/java/io/github/gamesbyian/chunks/discovery/InstalledDiscoveryWatchInstrumentedTest.kt"
-      - "app/src/main/java/io/github/gamesbyian/chunks/discovery/*.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/LocalDownloadPlace*.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/BoundedRead.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/RuTorrentDirectoryListing.kt"
