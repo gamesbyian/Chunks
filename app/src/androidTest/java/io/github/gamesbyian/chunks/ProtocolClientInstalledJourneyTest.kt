@@ -251,7 +251,10 @@ class ProtocolClientInstalledJourneyTest {
         throw AssertionError("Could not locate $what to click", last)
     }
 
-    private fun connect(kind: RemoteBackendKind, appUrl: String, user: String, pass: String) {
+    private fun connect(
+        kind: RemoteBackendKind, appUrl: String, user: String, pass: String,
+        recordStage: (String) -> Unit = ::stage
+    ) {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
         waitFor("Connections") {
@@ -277,7 +280,7 @@ class ProtocolClientInstalledJourneyTest {
         }
         typeInto("Password", pass)
         clickOnce(ChunksSemantics.CONNECTION_CONNECT, "Connect")
-        stage("connect-dispatched-once")
+        recordStage("connect-dispatched-once")
     }
 
     private fun fixture(tag: String): TorrentMetainfoBuilder.Result {
@@ -343,10 +346,10 @@ class ProtocolClientInstalledJourneyTest {
             val exported = requireNotNull(runBlocking { direct.metainfo(hash) })
             assertEquals(hash, TorrentMetainfoReader.preview(exported).infoHashV1)
             val inventory = runBlocking { direct.torrents().map { it.hash }.toSet() }
-            stage("qbit-mapping-real-complete-export")
+            mappingStage("qbit-mapping-real-complete-export")
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                connect(kind, appUrl, user, password)
+                connect(kind, appUrl, user, password, ::mappingStage)
                 val profiles = RememberedRemoteProtocolProfiles(context)
                 waitFor("Connect saved the exact disposable mapping client") {
                     profiles.list().any { it.id == clientId && it.backend == kind && it.credentials.endpoint == appUrl }
@@ -367,7 +370,7 @@ class ProtocolClientInstalledJourneyTest {
                     }
                 }
                 openDetails()
-                stage("qbit-mapping-exact-details-open")
+                mappingStage("qbit-mapping-exact-details-open")
                 activate("setup")
                 waitFor("the daemon's exact download directory is shown") {
                     val root = hasTestTag("$REMOTE_PATHS_TAG.root")
@@ -400,7 +403,7 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))
                 assertFalse("Choosing the folder alone does not persist its grant", AndroidTreeReadGrants.hasRead(context, tree))
-                stage("qbit-mapping-tree-chosen-uncommitted")
+                mappingStage("qbit-mapping-tree-chosen-uncommitted")
                 activate("test")
                 awaitStatus("4 pieces match")
                 val saved = (store.read(clientId) as RemotePathRuleStore.Read.Rules).rules.single()
@@ -411,7 +414,7 @@ class ProtocolClientInstalledJourneyTest {
                 assertTrue(grant.isReadPermission)
                 assertFalse(grant.isWritePermission)
                 assertBothResults()
-                stage("qbit-mapping-saved-after-pieces-read-only")
+                mappingStage("qbit-mapping-saved-after-pieces-read-only")
 
                 // The fixed footer is outside the scrollable Details panel.
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
@@ -423,7 +426,7 @@ class ProtocolClientInstalledJourneyTest {
                 activate("find")
                 awaitStatus("Found 2 files here; 4 pieces match")
                 assertBothResults()
-                stage("qbit-mapping-reopened-exact-results")
+                mappingStage("qbit-mapping-reopened-exact-results")
 
                 val first = File(localRoot, "$name/disc/first.bin")
                 val original = members.getValue("disc/first.bin")
@@ -432,7 +435,7 @@ class ProtocolClientInstalledJourneyTest {
                 awaitStatus("do not match this torrent")
                 assertNoResults()
                 first.writeBytes(original)
-                stage("qbit-mapping-same-name-decoy-refused")
+                mappingStage("qbit-mapping-same-name-decoy-refused")
 
                 context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 assertFalse(AndroidTreeReadGrants.hasRead(context, tree))
@@ -441,7 +444,7 @@ class ProtocolClientInstalledJourneyTest {
                 assertNoResults()
                 assertTrue("Refusal leaves the exact saved rule unchanged",
                     store.read(clientId) == RemotePathRuleStore.Read.Rules(listOf(saved)))
-                stage("qbit-mapping-revoked-grant-refused")
+                mappingStage("qbit-mapping-revoked-grant-refused")
             }
             val fresh = QBittorrentClient(RemoteCredentials(url, user, password))
             assertEquals(inventory, runBlocking { fresh.torrents().map { it.hash }.toSet() })
@@ -450,13 +453,18 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals(ClientRunState.SEEDING, after.runState)
             assertEquals(metainfo.totalBytes, after.completedBytes)
             members.forEach { (path, bytes) -> assertArrayEquals(bytes, File(localRoot, "$name/$path").readBytes()) }
-            stage("qbit-mapping-daemon-and-device-bytes-unchanged")
+            mappingStage("qbit-mapping-daemon-and-device-bytes-unchanged")
         } finally {
             store.remove(clientId, remoteRoot)
             AndroidTreeReadGrants.releaseUnused(context, tree)
             localRoot.deleteRecursively()
             runBlocking { operations.remove(hash, deleteData = false) }
         }
+    }
+
+    private fun mappingStage(name: String) {
+        // The dedicated phase parses the strict AndroidJUnitRunner case stream.
+        android.util.Log.i("ChunksMappingJourney", name)
     }
 
     /** The same loopback endpoint spelled with `localhost` instead of `127.0.0.1` (a separate owner key). */

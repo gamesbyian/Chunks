@@ -180,10 +180,11 @@ run_pair() {
 # The fixture can preload via the direct daemon, but the installed app uses
 # only the independently counted, read-only relay for this profile.
 run_qbittorrent_mapping() {
-  local root phase raw status=0 relay_status=0
+  local root phase raw stages status=0 relay_status=0
   root="$RUNNER_TEMP/interop/dl/chunks-qbit-mapping"
   phase=io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant
   raw="$out/instrumentation-QBITTORRENT-mapping.txt"
+  stages="$out/stages-QBITTORRENT-mapping.txt"
   mkdir "$root" || return 1
   python3 - "$root" <<'PYFIXTURE' || return 1
 import sys
@@ -200,13 +201,15 @@ PYFIXTURE
   start_proxy qbittorrent 18181 --read-only-mapping || return 1
   adb reverse tcp:18181 tcp:18181 >/dev/null || return 1
   adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -qx Success || return 1
+  adb logcat -c || return 1
   echo 'CHUNKS_INSTALLED_PROTOCOL: QBITTORRENT mapping started (6m instrumentation deadline)'
   timeout --signal=TERM --kill-after=15s 6m adb shell am instrument --user 0 -w -r \
     -e class "$phase" -e chunks_qbit_mapping authorized \
     -e chunks_protocol_custom_folder_b64 "$(b64 "$root")" \
     -e chunks_protocol_user_b64 "$(b64 chunks)" \
     -e chunks_protocol_pass_b64 "$(b64 chunkspass)" "$runner" >"$raw" 2>&1 || status=$?
-  tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' | tee "$out/stages-QBITTORRENT-mapping.txt" || true
+  timeout 8s adb logcat -d -v raw -s 'ChunksMappingJourney:I' '*:S' 2>/dev/null |
+    tr -d '\r' | grep -E '^(qbit-mapping-[a-z-]{4,50}|connect-dispatched-once)$' | tee "$stages" || true
   abort_on_instrument_timeout "$status" "QBITTORRENT-mapping"
   curl -fsS --max-time 5 'http://127.0.0.1:18181/__chunks_add_response_fault/counts' |
     python3 -c '
@@ -227,12 +230,17 @@ if blocked != 0 or exports < 5 or logins < 1 or inventory < 1:
     echo '::error::The exact qBittorrent mapping case did not pass'
     return 1
   fi
-  local witness
-  for witness in real-complete-export exact-details-open tree-chosen-uncommitted \
-    saved-after-pieces-read-only reopened-exact-results \
-    same-name-decoy-refused revoked-grant-refused daemon-and-device-bytes-unchanged; do
-    test "$(grep -Fxc "INSTRUMENTATION_STATUS: chunks_stage=qbit-mapping-$witness" "$out/stages-QBITTORRENT-mapping.txt")" = 1 || return 1
-  done
+  diff -u - "$stages" <<'WITNESSES' || return 1
+qbit-mapping-real-complete-export
+connect-dispatched-once
+qbit-mapping-exact-details-open
+qbit-mapping-tree-chosen-uncommitted
+qbit-mapping-saved-after-pieces-read-only
+qbit-mapping-reopened-exact-results
+qbit-mapping-same-name-decoy-refused
+qbit-mapping-revoked-grant-refused
+qbit-mapping-daemon-and-device-bytes-unchanged
+WITNESSES
   after=$(cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum) || return 1
   test "$before" = "$after" || { echo '::error::Disposable daemon backing bytes changed'; return 1; }
   test "$relay_status" = 0 || return 1
