@@ -25,7 +25,7 @@ internal class DebugFixtureFolderPicker(
     private var awaitingLauncherClear = false
 
     private fun recoverKnownLauncher(stage: String) {
-        if (awaitingLauncherClear || launcherWaitClicks >= 2 || device.currentPackageName != "android") return
+        if (awaitingLauncherClear || launcherWaitClicks >= 3 || device.currentPackageName != "android") return
         if (device.findObject(launcherTitle) == null) return
         val wait = device.findObject(By.res("android", "aerr_wait").text("Wait").clickable(true)) ?: return
         launcherWaitClicks++
@@ -137,7 +137,17 @@ internal class DebugFixtureFolderPicker(
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
         if (!folderAlreadyOpen) {
-            requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
+            val exactFolder = By.text(folderName)
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            var folder: androidx.test.uiautomator.UiObject2? = null
+            while (folder == null && SystemClock.elapsedRealtime() < deadline) {
+                if (pickerForeground()) {
+                    observeForegroundRecovery()
+                    folder = device.findObject(exactFolder)
+                } else recoverKnownLauncher("folder-row")
+                if (folder == null) SystemClock.sleep(100)
+            }
+            requireNotNull(folder) {
                 folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicks > 0)
                 "The exact fixture folder was absent from its provider"
             }.click()
