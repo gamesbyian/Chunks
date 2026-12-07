@@ -33,7 +33,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -414,8 +413,11 @@ class ProtocolClientInstalledJourneyTest {
                 assertBothResults()
                 stage("qbit-mapping-saved-after-pieces-read-only")
 
-                val device = UiDevice.getInstance(instrumentation)
-                assertTrue(device.pressBack())
+                clickOnce(ChunksSemantics.FOOTER_TRANSFERS, "return to Transfers")
+                waitFor("the first Details route has closed") {
+                    rule.onAllNodes(hasTestTag(ChunksSemantics.DETAILS_SCREEN), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isEmpty()
+                }
                 openDetails()
                 activate("find")
                 awaitStatus("Found 2 files here; 4 pieces match")
