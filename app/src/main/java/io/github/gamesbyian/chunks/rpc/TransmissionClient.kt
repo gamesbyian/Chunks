@@ -297,6 +297,14 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
+    /** One exact torrent-get read. Transmission reports zero-based global queue positions. */
+    suspend fun queuePosition(hash: String): Int? {
+        val exact = ClientHashes.requireHash(hash)
+        val row = readFileRow(exact, listOf("hashString", "queuePosition"), searchBounded = true)
+        return exactWireInteger(row.opt("queuePosition"))?.takeIf { it in 0 until Int.MAX_VALUE.toLong() }
+            ?.toInt()?.plus(1)
+    }
+
     override val reportsPeerDirections: Boolean get() = true
 
     /** Transmission's `peers` field for one exact transfer; each peer reports `isIncoming`. */
