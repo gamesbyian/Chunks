@@ -1,0 +1,100 @@
+package io.github.gamesbyian.chunks
+
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.FileNotFoundException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MappingProviderBinderCancellationProbeTest {
+    @Test fun heldDocumentOpenNeedsAnExplicitPlatformCancellationSignal() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val authority = context.packageName + ".debug.mappingcancelprobe"
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, "held-open")
+        val uri = DocumentsContract.buildDocumentUri(authority, "held-open")
+        val node = MappedTree.Node("held-open", "held-open.bin", false, 1, uri.toString(), null)
+        val worker = Executors.newSingleThreadExecutor()
+        fun awaitProvider(): Bundle {
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            do {
+                val state = requireNotNull(resolver.call(uri, "observe", null, null))
+                assertNotEquals("The provider must be in its own process", Process.myPid(), state.getInt("pid"))
+                if (state.getBoolean("entered")) return state
+                SystemClock.sleep(20)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            error("The fixture never reached its provider open")
+        }
+        try {
+            val existing = worker.submit<Boolean> {
+                try {
+                    SafMappedTree(context, tree).open(node, 0, 1).close()
+                    false
+                } catch (_: FileNotFoundException) { true }
+            }
+            assertFalse(awaitProvider().getBoolean("supports_cancel"))
+            assertFalse(existing.isDone)
+            resolver.call(uri, "release", null, null)
+            assertTrue(existing.get(3, TimeUnit.SECONDS))
+
+            val signal = CancellationSignal()
+            val controlled = worker.submit<Boolean> {
+                try {
+                    resolver.openAssetFileDescriptor(uri, "r", signal)?.close()
+                    false
+                } catch (_: OperationCanceledException) { true }
+            }
+            assertTrue(awaitProvider().getBoolean("supports_cancel"))
+            signal.cancel()
+            assertTrue(controlled.get(3, TimeUnit.SECONDS))
+            assertTrue(requireNotNull(resolver.call(uri, "observe", null, null)).getBoolean("cancelled"))
+        } finally {
+            resolver.call(uri, "release", null, null)
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun cancellationAfterOpenDoesNotReleaseAnAlreadyObtainedPipe() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val authority = context.packageName + ".debug.mappingcancelprobe"
+        val uri = DocumentsContract.buildDocumentUri(authority, "held-stream")
+        val opened = CancellationSignal()
+        val worker = Executors.newSingleThreadExecutor()
+        val reading = CountDownLatch(1)
+        try {
+            val asset = requireNotNull(resolver.openAssetFileDescriptor(uri, "r", opened))
+            val bytes = worker.submit<Int> {
+                ParcelFileDescriptor.AutoCloseInputStream(asset.parcelFileDescriptor).use {
+                    reading.countDown()
+                    it.read()
+                }
+            }
+            assertTrue(reading.await(3, TimeUnit.SECONDS))
+            opened.cancel()
+            assertThrows(TimeoutException::class.java) { bytes.get(150, TimeUnit.MILLISECONDS) }
+            resolver.call(uri, "release-stream", null, null)
+            assertEquals(33, bytes.get(3, TimeUnit.SECONDS))
+        } finally {
+            resolver.call(uri, "release-stream", null, null)
+            worker.shutdownNow()
+        }
+    }
+}
