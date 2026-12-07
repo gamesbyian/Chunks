@@ -1,18 +1,24 @@
 package io.github.gamesbyian.chunks.engine
 
+import android.database.sqlite.SQLiteDatabase
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 import java.io.File
+import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentInfo
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -252,6 +258,79 @@ class LocalResumeEventStoreInstrumentedTest {
             assertEquals(1, store.problems().size)
         }
         for ((name, bytes) in originals) assertArrayEquals(bytes, dir.resolve(name).toFile().readBytes())
+    }
+
+    @Test fun androidResumeIdentityUpgradeRestoresExactV1AndRefusesAConflictingFullDigest() {
+        val fixture = root().toFile()
+        val state = File(fixture, "state").apply { check(mkdir()) }
+        val place = File(fixture, "place").apply { check(mkdir()) }
+        val bytes = ByteArray(32_769) { (it % 251).toByte() }
+        val payload = File(place, "payload.bin").apply { writeBytes(bytes) }
+        val info = TorrentInfo(TorrentBuilder().path(payload).pieceSize(16_384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode())
+        val expected = TorrentIdentity(info.infoHash().toHex(), null)
+        val key = requireNotNull(expected.v1)
+        val retired = "c".repeat(40)
+        assertFalse(retired == key)
+        val params = AddTorrentParams().apply {
+            setTorrentInfo(info)
+            setSavePath(place.absolutePath)
+        }
+        val snapshot = AddTorrentParams.writeResumeDataBuf(params)
+        val checksum = MessageDigest.getInstance("SHA-256").digest(snapshot).toHexString()
+        fun openStore() = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state))
+        openStore().close()
+        val dbPath = File(File(state, LocalResumeDatabase.DIRECTORY), LocalResumeDatabase.DATABASE).absolutePath
+        fun fixtureDb() = SQLiteDatabase.openDatabase(dbPath, null,
+            SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+        fixtureDb().use { db ->
+            db.beginTransaction()
+            try {
+                db.execSQL("DROP TABLE resumes")
+                db.execSQL("CREATE TABLE resumes (hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, " +
+                    "payload BLOB, digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL)")
+                db.execSQL("INSERT INTO resumes VALUES (?, 'SAVED', ?, ?, ?, NULL, 5)",
+                    arrayOf(key, snapshot, checksum, "$key.resume"))
+                db.execSQL("INSERT INTO resumes VALUES (?, 'REMOVE_INTENT', NULL, NULL, ?, NULL, 1)",
+                    arrayOf(retired, "$retired.resume-event"))
+                db.version = 1
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+        openStore().use {
+            assertArrayEquals(snapshot, it.current(key))
+            assertNull(it.boundIdentity(key))
+            assertEquals(listOf(retired), it.pendingRemovals())
+        }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertEquals(place.canonicalPath, engine.status(key)?.savePath?.let { File(it).canonicalPath })
+            assertTrue(engine.status(key)?.stopped == true)
+            assertNull(engine.status(retired))
+            val verified = engine.recheckStopped(key)
+            assertEquals(LocalCommandOutcome.VERIFIED, verified.outcome)
+            assertEquals(1_000_000, verified.status?.progressPpm)
+        }
+        openStore().use {
+            assertEquals(expected, it.boundIdentity(key))
+            assertTrue(it.pendingRemovals().isEmpty())
+        }
+        val conflicting = TorrentIdentity(null, key + "e".repeat(24))
+        fixtureDb().use { db ->
+            db.execSQL("UPDATE resumes SET identity=? WHERE hash=?", arrayOf(conflicting.encode(), key))
+        }
+        val preserved = openStore().use { requireNotNull(it.current(key)) }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertNull(engine.status(key))
+            assertTrue(engine.restoreProblems.isNotEmpty())
+        }
+        openStore().use {
+            assertEquals(conflicting, it.boundIdentity(key))
+            assertArrayEquals(preserved, it.current(key))
+        }
+        assertArrayEquals(bytes, payload.readBytes())
     }
 
     @Test fun androidCorruptDatabaseIsPreservedWithoutFallingBackToOldLegacyResume() {
