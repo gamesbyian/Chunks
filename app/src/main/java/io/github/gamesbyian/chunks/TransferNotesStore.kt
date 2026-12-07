@@ -7,7 +7,7 @@ import java.util.Locale
 /**
  * Private, device-local user notes. Exact authenticated account scope + verified
  * infohash; no transfer metadata, engine, tracker, file or provider mutation.
- * A note is deliberately not a display alias, backend field or export payload.
+ * A note is a separate Chunks field. Sharing requires an enabled exact owner and a fresh review of the note.
  */
 internal class TransferNotesStore(context: Context) {
     companion object {
@@ -32,6 +32,30 @@ internal class TransferNotesStore(context: Context) {
     fun read(scope: String, hash: String): Observation = synchronized(lock) {
         val key = key(scope, hash)
         Observation(readKey(key), key in unverifiedKeys)
+    }
+
+    fun sharingAllowed(scope: String): Boolean = synchronized(lock) {
+        val key = sharingKey(scope)
+        key !in unverifiedKeys && prefs.getBoolean(key, false)
+    }
+
+    fun setSharingAllowed(scope: String, allowed: Boolean): Boolean = synchronized(lock) {
+        val key = sharingKey(scope)
+        unverifiedKeys.add(key)
+        val editor = prefs.edit()
+        if (allowed) editor.putBoolean(key, true) else editor.remove(key)
+        val verified = editor.commit() && prefs.getBoolean(key, false) == allowed
+        if (verified) unverifiedKeys.remove(key)
+        verified
+    }
+
+    /** The bytes contain exactly the user's reviewed saved text, with no transfer or account metadata added. */
+    fun reviewedShareBytes(scope: String, hash: String, reviewed: String): ByteArray? = synchronized(lock) {
+        if (reviewed.isEmpty() || !sharingAllowed(scope) || !Charsets.UTF_8.newEncoder().canEncode(reviewed))
+            return@synchronized null
+        val note = read(scope, hash)
+        if (note.writeUnverified || note.text != reviewed) return@synchronized null
+        reviewed.toByteArray(Charsets.UTF_8)
     }
 
     /** Compare the last reviewed value, commit explicitly, then observe the same key. */
@@ -67,8 +91,15 @@ internal class TransferNotesStore(context: Context) {
         require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash)) {
             "Invalid exact transfer identity"
         }
-        val identity = scope + "\u0000" + hash.uppercase(Locale.ROOT)
-        return "note_" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "note_" + digest(scope + "\u0000" + hash.uppercase(Locale.ROOT))
     }
+
+    private fun sharingKey(scope: String): String {
+        require(scope.isNotBlank() && scope.length <= 8192) { "Invalid exact client scope" }
+        return "note_share_" + digest(scope)
+    }
+
+    private fun digest(value: String): String =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }

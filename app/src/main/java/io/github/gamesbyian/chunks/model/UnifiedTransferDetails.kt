@@ -27,7 +27,8 @@ data class UnifiedTransferDetail(
     val readState: TransferDetailReadState,
     val observation: UnifiedTransferObservation?,
     val observedAtEpochMillis: Long?,
-    val operations: List<TransferDetailOperation>
+    val operations: List<TransferDetailOperation>,
+    val readContinuity: InventoryReadContinuity? = null
 )
 
 /**
@@ -118,7 +119,9 @@ object UnifiedTransferDetails {
                 state == TransferDetailReadState.OFFLINE ||
                 state == TransferDetailReadState.NOT_IN_CURRENT_LIST) null else observed,
             observedAtEpochMillis = if (state == TransferDetailReadState.LOCKED) null else timestamp,
-            operations = operations
+            operations = operations,
+            readContinuity = source?.readContinuity?.takeIf { observed != null &&
+                (state == TransferDetailReadState.CURRENT || state == TransferDetailReadState.STALE && currentTime) }
         )
     }
 }
