@@ -83,6 +83,16 @@ class RunnerCostTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Negative job duration"):
                 cost_report([run(1, "cancelled", [uncertain])])
 
+    def test_cancelled_record_with_explicit_zero_runner_does_not_charge_its_timer(self):
+        queued = dict(job(2, 1, 2, "cancelled"), runner_id=0, runner_name="", steps=[])
+        observed = cost_report([run(1, "cancelled", [queued])])
+        self.assertEqual(0, observed["runner_minutes"])
+        self.assertIsNone(observed["details"][0]["job_window_minutes"])
+        for uncertain in (dict(queued, runner_name=None), dict(queued, runner_id=False),
+                          dict(queued, steps=[{"name": "setup"}])):
+            observed = cost_report([run(1, "cancelled", [uncertain])])
+            self.assertEqual(1, observed["runner_minutes"])
+
     def test_head_sha_aggregates_multiple_events_and_no_runner_cancellations(self):
         same = "a" * 40
         other = "b" * 40
