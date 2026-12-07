@@ -180,6 +180,27 @@ class TransmissionReadOnlyRpcTest {
         assertEquals(75L, snapshot.torrents.single().completedBytes)
     }
 
+    @Test fun authenticatedLegacyParserRefusalAllowsOneInventoryReadInTheLegacyDialect() = runBlocking {
+        val challenge = response(401, headers = mapOf("WWW-Authenticate" to listOf("Basic realm=\"Transmission\"")))
+        val refusesModern = response(200, """{"arguments":0,"result":"no method name"}""")
+        val script = Scripted(challenge, legacySession(18), challenge, refusesModern, challenge,
+            legacyTorrents(legacyRow(hashA)))
+        val result = client(script).inspect()
+        assertEquals(TransmissionReadOnlyRpc.Dialect.LEGACY, result.dialect)
+        assertTrue(result.challengedAuthentication)
+        assertEquals(hashA, result.torrents.single().hash)
+        assertEquals(listOf("session-get", "session-get", "torrent_get", "torrent_get", "torrent-get", "torrent-get"),
+            script.seen.map { JSONObject(it.body.decodeToString()).getString("method") })
+        assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
+
+        val unproven = Scripted(legacySession(18), refusesModern)
+        try {
+            client(unproven).inspect()
+            fail("Unauthenticated refusal permitted a fallback")
+        } catch (_: IOException) { }
+        assertEquals(2, unproven.seen.size)
+    }
+
     @Test fun valid409TokenOnlyRetriesSameExactEndpointForRead() = runBlocking {
         val token = "opaque-session-token"
         val script = Scripted(
