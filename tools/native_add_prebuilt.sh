@@ -23,6 +23,43 @@ adb install -r -t "$dir/chunks-app.apk"
 adb install -r -t "$dir/chunks-test.apk"
 adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
+safe_focus_diagnostics() {
+  # Accept only fixed test-only labels and Boolean fields. Do not print
+  # logcat lines, package/window dumps or arbitrary assertion messages.
+  timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|other) showRootsVisible=(true|false))$' |
+    tail -n 4 || true
+}
+
+# Execute each real watched-folder journey once, on the freshly installed
+# app before unrelated tests accumulate activity/provider/engine state.
+# Keep its exact JUnit alongside the same shard's full remaining suite;
+# the final verifier requires both identities, with no skip allowance.
+picker_class=io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest
+if (( index == 0 )); then
+  picker_method=selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview
+else
+  picker_method=androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation
+fi
+picker_case="$picker_class#$picker_method"
+picker_raw="$RUNNER_TEMP/chunks-watched-picker-$index.txt"
+picker_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-watched-picker-$index.xml"
+set +e
+timeout 180 adb shell am instrument -w -r -e class "$picker_case" \
+  io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$picker_raw" 2>&1
+picker_adb_status=$?
+python3 tools/parse_instrumentation_stream.py --raw "$picker_raw" --junit "$picker_junit" --require-case "$picker_case"
+picker_receipt_status=$?
+set -e
+if (( picker_adb_status != 0 || picker_receipt_status != 0 )); then
+  echo "CHUNKS_PREBUILT_INSTRUMENT: watched-picker shard=$index adb_exit=$picker_adb_status receipt_exit=$picker_receipt_status"
+  safe_focus_diagnostics
+  exit 1
+fi
+# Same disposable emulator and exact APKs, no replay. Restore the original
+# clean app starting state before the remaining independent journeys.
+adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+
 # The controlled HTTPS first-positive and opt-out is an independent hard
 # requirement. Test it first, before the expensive main shard, then restore
 # the shard's original clean app-data starting point. Same APK bytes.
@@ -34,7 +71,7 @@ raw="$RUNNER_TEMP/chunks-prebuilt-status-$index.txt"
 junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-chunks-prebuilt-$index.xml"
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest \
+  -e notClass io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?
@@ -45,11 +82,7 @@ if (( adb_status != 0 || junit_status != 0 )); then
   state="$(timeout 5s adb get-state 2>/dev/null || true)"
   case "$state" in device|offline|unauthorized) ;; *) state=unknown ;; esac
   echo "CHUNKS_PREBUILT_INSTRUMENT: shard=$index adb_exit=$adb_status receipt_exit=$junit_status adb_state=$state"
-  # Accept only fixed test-only labels and Boolean fields. Do not print
-  # logcat lines, package/window dumps or arbitrary assertion messages.
-  timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
-    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|other) showRootsVisible=(true|false))$' |
-    tail -n 4 || true
+  safe_focus_diagnostics
 fi
 mkdir -p "$RUNNER_TEMP/chunks-add-native-review"
 # Retrying screenshot retrieval is allowed; never rerun test mutations.
