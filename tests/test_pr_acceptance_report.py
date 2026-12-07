@@ -231,6 +231,54 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertEqual([], checks)
         self.assertFalse(r.evaluate(checks, ["build"], CONFIG, {})["acceptable"])
 
+    def superseded_native_fixture(self):
+        sha = "a" * 40
+        run = {"id": 20, "head_sha": sha, "path": ".github/workflows/native-add-instrumentation.yml",
+               "event": "pull_request", "run_attempt": 1, "status": "completed", "conclusion": "cancelled"}
+        common = {"head_sha": sha, "run_id": 20, "run_attempt": 1, "status": "completed"}
+        build = dict(common, id=30, name="build-once", conclusion="cancelled", steps=[
+            {"name": "Compile immutable installed debug app/test APK pair once", "conclusion": "skipped"}])
+        matrix = dict(common, id=31, name="add-review-device-test", conclusion="cancelled", steps=[])
+        verifier = dict(common, id=32, name="verify-complete-native-add", conclusion="failure", steps=[
+            {"name": "Resolve newest attempt per shard, preserving every original receipt", "conclusion": "failure"}])
+        return run, {"total_count": 3, "jobs": [build, matrix, verifier]}, {"total_count": 0, "artifacts": []}
+
+    def test_disclosed_cancelled_duplicate_does_not_override_real_exact_success(self):
+        run, inventory, artifacts = self.superseded_native_fixture()
+        repo = "gamesbyian/Chunks"
+        gate = "add-review-device-test (0)"
+        exact = dict(check(gate), id=22, details_url=f"https://github.com/{repo}/actions/runs/19/job/22")
+        duplicate = dict(check("add-review-device-test", "cancelled"), id=31,
+                         details_url=f"https://github.com/{repo}/actions/runs/20/job/31")
+        self.assertFalse(r.evaluate([exact, duplicate], [gate], CONFIG, {})["acceptable"])
+        with patch.object(r, "_get", side_effect=[run, inventory, artifacts]):
+            remaining = r.exclude_superseded_native_pr_run(repo, run["head_sha"], [exact, duplicate], 20)
+        self.assertEqual([exact], remaining)
+        self.assertTrue(r.evaluate(remaining, [gate], CONFIG, {})["acceptable"])
+        self.assertFalse(r.evaluate(remaining, [gate, "build-once"], CONFIG, {})["acceptable"])
+
+    def test_cannot_exclude_a_run_with_ambiguous_identity_or_observed_work(self):
+        for condition in ("different SHA", "retry", "partial inventory",
+                          "compiled or interrupted build", "executed shard", "artifact"):
+            with self.subTest(condition=condition):
+                run, inventory, artifacts = self.superseded_native_fixture()
+                build, matrix, _ = inventory["jobs"]
+                if condition == "different SHA":
+                    run["head_sha"] = "b" * 40
+                elif condition == "retry":
+                    run["run_attempt"] = 2
+                elif condition == "partial inventory":
+                    inventory["total_count"] += 1
+                elif condition == "compiled or interrupted build":
+                    build["steps"][0]["conclusion"] = "cancelled"
+                elif condition == "executed shard":
+                    matrix["steps"] = [{"name": "Installed journey", "conclusion": "success"}]
+                else:
+                    artifacts = {"total_count": 1, "artifacts": [{"id": 123}]}
+                with patch.object(r, "_get", side_effect=[run, inventory, artifacts]):
+                    with self.assertRaises(ValueError):
+                        r.exclude_superseded_native_pr_run("gamesbyian/Chunks", "a" * 40, [], 20)
+
     def test_offline_fixture_is_explicitly_not_live_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory) / "checks.json"
