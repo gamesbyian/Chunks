@@ -69,7 +69,7 @@ class LocalInventoryFirstViewportTest {
     }
 
     @Test fun aGenuinelyEmptyFirstRunShowsWelcomeNotAnEmptyTransferCount() {
-        rule.waitForIdle()
+        waitForWelcome()
         rule.onNodeWithTag(ChunksSemantics.WELCOME_HEADING).assertIsDisplayed()
         rule.onNodeWithText("Your transfers will appear here").assertDoesNotExist()
         rule.onNodeWithTag(ChunksSemantics.WELCOME_ADD).assertIsDisplayed()
