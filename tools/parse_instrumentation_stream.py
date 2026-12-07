@@ -509,14 +509,12 @@ def main() -> None:
             print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         raise SystemExit("Android instrumentation receipt could not be verified")
     write_junit(cases, args.junit, focus_diagnostics(raw))
-    if args.require_case and (len(cases) != 1 or cases[0].outcome != "passed" or
-                              f"{cases[0].classname}#{cases[0].method}" != args.require_case):
-        raise SystemExit("Required exact Android instrumentation case did not pass alone")
     values = {kind: sum(x.outcome == kind for x in cases)
               for kind in ("passed", "failed", "error", "skipped")}
     print("CHUNKS_PREBUILT_INSTRUMENT: " + " ".join(
         f"{kind}={values[kind]}" for kind in ("passed", "failed", "error", "skipped")))
-    if values["failed"] or values["error"] or not values["passed"]:
+    failed = values["failed"] or values["error"] or not values["passed"]
+    if failed:
         for location in failure_locations(raw):
             print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         safe_recheck = safe_stopped_magnet_failure(raw)
@@ -537,6 +535,10 @@ def main() -> None:
         safe_clipboard = safe_clipboard_focus_failure(raw)
         if safe_clipboard is not None:
             print("CHUNKS_PREBUILT_SAFE_CLIPBOARD_FOCUS: " + safe_clipboard)
+    if args.require_case and (len(cases) != 1 or cases[0].outcome != "passed" or
+                              f"{cases[0].classname}#{cases[0].method}" != args.require_case):
+        raise SystemExit("Required exact Android instrumentation case did not pass alone")
+    if failed:
         raise SystemExit("Android instrumentation has failed or no executed tests")
 
 
