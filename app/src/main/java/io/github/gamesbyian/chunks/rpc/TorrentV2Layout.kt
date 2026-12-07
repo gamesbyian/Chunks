@@ -4,21 +4,65 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.security.MessageDigest
 
 /** A validated definition and its protocol geometry. This does not verify payload bytes. */
-internal data class TorrentV2Definition(
+internal class TorrentV2Definition(
     val identity: TorrentIdentity,
     val name: String,
     val pieceLength: Long,
-    val files: List<TorrentV2File>
-)
+    val files: List<TorrentV2File>,
+    private val pieceLayers: Map<String, ByteArray>
+) {
+    /** Expected hash of a complete piece. The file index refers to [files], excluding hybrid padding. */
+    fun piece(payloadFileIndex: Int, ordinal: Long): TorrentV2Piece? {
+        val file = files.getOrNull(payloadFileIndex) ?: return null
+        val root = file.piecesRoot ?: return null
+        if (ordinal < 0L || ordinal > (file.length - 1) / pieceLength) return null
+        val offset = ordinal * pieceLength
+        val length = minOf(pieceLength, file.length - offset).toInt()
+        if (file.length <= pieceLength) {
+            val blocks = (length - 1) / TorrentV2Merkle.BLOCK_BYTES + 1
+            return TorrentV2Piece(offset, length, TorrentV2Merkle.paddedCount(blocks), root.hexToByteArray())
+        }
+        val layer = pieceLayers[root] ?: return null
+        val start = (ordinal * TorrentV2Merkle.HASH_BYTES).toInt()
+        val hash = layer.copyOfRange(start, start + TorrentV2Merkle.HASH_BYTES)
+        return TorrentV2Piece(offset, length, (pieceLength / TorrentV2Merkle.BLOCK_BYTES).toInt(), hash)
+    }
+}
 
 internal data class TorrentV2File(val path: String, val length: Long, val offset: Long, val piecesRoot: String?)
 
+/** Verifies caller-supplied bytes for one declared piece. Backing and write authority are separate. */
+internal class TorrentV2Piece(
+    val offsetInFile: Long,
+    val length: Int,
+    private val leaves: Int,
+    private val expectedRoot: ByteArray
+) {
+    fun matches(bytes: ByteArray): Boolean {
+        if (bytes.size != length) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hashes = Array(leaves) { index ->
+            val offset = index * TorrentV2Merkle.BLOCK_BYTES
+            if (offset >= bytes.size) ByteArray(TorrentV2Merkle.HASH_BYTES) else {
+                digest.update(bytes, offset, minOf(TorrentV2Merkle.BLOCK_BYTES, bytes.size - offset))
+                digest.digest()
+            }
+        }
+        return MessageDigest.isEqual(expectedRoot, TorrentV2Merkle.root(hashes, digest))
+    }
+}
+
 internal object TorrentV2Layout {
-    private const val BLOCK_BYTES = 16_384L
-    private const val HASH_BYTES = 32
     private const val MAX_FILES = 20_000
 
-    fun read(tree: Any?, layers: Any?, pieceLength: Long, cleanPart: (Any?) -> String): List<TorrentV2File> {
+    fun read(
+        identity: TorrentIdentity,
+        name: String,
+        tree: Any?,
+        layers: Any?,
+        pieceLength: Long,
+        cleanPart: (Any?) -> String
+    ): TorrentV2Definition {
         val files = ArrayList<TorrentV2File>()
         val expectedLayers = HashMap<String, Long>()
         var offset = 0L
@@ -35,7 +79,9 @@ internal object TorrentV2Layout {
                 require(length >= 0) { "Negative v2 file length" }
                 requireOrdinaryFile(fields)
                 val piecesRoot = fields["pieces root"] as? ByteArray
-                require(if (length > 0) piecesRoot?.size == HASH_BYTES else !fields.containsKey("pieces root")) {
+                val validRoot = if (length > 0) piecesRoot?.size == TorrentV2Merkle.HASH_BYTES
+                    else !fields.containsKey("pieces root")
+                require(validRoot) {
                     "Invalid v2 file pieces root"
                 }
                 if (length > 0) offset = checkedAdd(offset, gap(offset, pieceLength))
@@ -58,16 +104,20 @@ internal object TorrentV2Layout {
         walk(tree, "")
         val layerMap = layers as? Map<*, *> ?: error("Missing v2 piece layers dictionary")
         require(layerMap.keys == expectedLayers.keys) { "Missing or unrelated v2 piece layer" }
+        val verifiedLayers = HashMap<String, ByteArray>()
         for ((root, count) in expectedLayers) {
             val layer = layerMap[root] as? ByteArray ?: error("Invalid v2 piece layer")
-            require(layer.size % HASH_BYTES == 0 && layer.size / HASH_BYTES.toLong() == count) {
+            val hashBytes = TorrentV2Merkle.HASH_BYTES
+            require(layer.size % hashBytes == 0 && layer.size / hashBytes.toLong() == count) {
                 "Incorrect v2 piece layer length"
             }
-            require(layerRoot(layer, pieceLength).contentEquals(root.toByteArray(Charsets.ISO_8859_1))) {
+            val expectedRoot = root.toByteArray(Charsets.ISO_8859_1)
+            require(TorrentV2Merkle.layerRoot(layer, pieceLength).contentEquals(expectedRoot)) {
                 "V2 piece layer does not match its root"
             }
+            verifiedLayers[expectedRoot.toHexString()] = layer
         }
-        return files.toList()
+        return TorrentV2Definition(identity, name, pieceLength, files.toList(), verifiedLayers)
     }
 
     fun requireHybridMatch(
@@ -133,23 +183,35 @@ internal object TorrentV2Layout {
         require(b <= Long.MAX_VALUE - a) { "V2 file layout size overflow" }
         return a + b
     }
+}
 
-    private fun layerRoot(layer: ByteArray, pieceLength: Long): ByteArray {
+private object TorrentV2Merkle {
+    const val BLOCK_BYTES = 16_384
+    const val HASH_BYTES = 32
+
+    fun paddedCount(count: Int): Int = if (count == 1) 1 else Integer.highestOneBit(count - 1) shl 1
+
+    private fun parent(digest: MessageDigest, left: ByteArray, right: ByteArray): ByteArray {
+        digest.update(left)
+        return digest.digest(right)
+    }
+
+    fun layerRoot(layer: ByteArray, pieceLength: Long): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
-        fun parent(left: ByteArray, right: ByteArray): ByteArray {
-            digest.update(left)
-            return digest.digest(right)
-        }
         var zero = ByteArray(HASH_BYTES)
-        repeat(java.lang.Long.numberOfTrailingZeros(pieceLength / BLOCK_BYTES)) { zero = parent(zero, zero) }
+        repeat(java.lang.Long.numberOfTrailingZeros(pieceLength / BLOCK_BYTES)) { zero = parent(digest, zero, zero) }
         val count = layer.size / HASH_BYTES
-        val width = Integer.highestOneBit(count - 1) shl 1
-        var level = Array(width) { index ->
+        val level = Array(paddedCount(count)) { index ->
             if (index < count) layer.copyOfRange(index * HASH_BYTES, (index + 1) * HASH_BYTES) else zero
         }
+        return root(level, digest)
+    }
+
+    fun root(leaves: Array<ByteArray>, digest: MessageDigest): ByteArray {
+        var level = leaves
         while (level.size > 1) {
             val children = level
-            level = Array(children.size / 2) { index -> parent(children[2 * index], children[2 * index + 1]) }
+            level = Array(children.size / 2) { index -> parent(digest, children[2 * index], children[2 * index + 1]) }
         }
         return level.single()
     }

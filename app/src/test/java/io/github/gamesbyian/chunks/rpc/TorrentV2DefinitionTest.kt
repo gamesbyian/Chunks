@@ -74,6 +74,33 @@ class TorrentV2DefinitionTest {
         }
     }
 
+    @Test fun destinationPieceProofUsesExactFileRangesIncludingTheShortPaddedTail() {
+        val payloads = listOf("abc".toByteArray(), ByteArray(65537) { (it % 251).toByte() })
+        for (format in listOf("v2", "hybrid")) {
+            val definition = TorrentMetainfoReader.inspectV2(fixture(format))
+            assertNull(definition.piece(-1, 0))
+            assertNull(definition.piece(2, 0))
+            assertNull(definition.piece(1, -1))
+            assertNull(definition.piece(1, Long.MAX_VALUE))
+            assertNull(definition.piece(0, 1))
+            assertNull(definition.piece(1, 3))
+            for ((fileIndex, lengths) in listOf(listOf(3), listOf(32768, 32768, 1)).withIndex()) {
+                for ((ordinal, length) in lengths.withIndex()) {
+                    val piece = requireNotNull(definition.piece(fileIndex, ordinal.toLong()))
+                    val offset = ordinal * 32768
+                    assertEquals(offset.toLong(), piece.offsetInFile)
+                    assertEquals(length, piece.length)
+                    val bytes = payloads[fileIndex].copyOfRange(offset, offset + length)
+                    assertTrue(piece.matches(bytes))
+                    assertFalse(piece.matches(bytes.copyOf(bytes.size - 1)))
+                    assertFalse(piece.matches(bytes.copyOf(bytes.size + 1)))
+                    bytes[0] = (bytes[0].toInt() xor 1).toByte()
+                    assertFalse(piece.matches(bytes))
+                }
+            }
+        }
+    }
+
     @Test fun refusesChangedHybridPaddingAndPathEvenWhenV1PieceCountIsPlausible() {
         val bytes = fixture("hybrid")
         for ((old, replacement) in listOf(

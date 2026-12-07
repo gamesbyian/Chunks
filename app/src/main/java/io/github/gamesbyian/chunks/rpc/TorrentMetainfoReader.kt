@@ -113,12 +113,14 @@ object TorrentMetainfoReader {
         }
         val hasV1 = listOf("pieces", "files", "length").any(info::containsKey)
         val identity = reader.identity(v1 = hasV1, v2 = true)
-        val files = TorrentV2Layout.read(info["file tree"], root["piece layers"], pieceLength, ::cleanPart)
+        val definition = TorrentV2Layout.read(
+            identity, name, info["file tree"], root["piece layers"], pieceLength, ::cleanPart
+        )
         if (hasV1) {
             val v1 = v1Preview(root, info, identity)
-            TorrentV2Layout.requireHybridMatch(name, v1, info, files)
+            TorrentV2Layout.requireHybridMatch(name, v1, info, definition.files)
         }
-        return TorrentV2Definition(identity, name, pieceLength, files)
+        return definition
     }
 
     private fun v1Preview(root: Map<*, *>, info: Map<*, *>, identity: TorrentIdentity): TorrentMetainfoPreview {
