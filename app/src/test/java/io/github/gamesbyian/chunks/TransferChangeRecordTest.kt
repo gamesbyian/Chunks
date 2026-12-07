@@ -1,14 +1,19 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.ObservedTransferState
+import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import io.github.gamesbyian.chunks.model.TransferChangeRecords
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
@@ -17,6 +22,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,6 +94,119 @@ class TransferChangeRecordTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText(": Stopped.", substring = true).fetchSemanticsNodes().isNotEmpty() }
         current.value = detail(3_000, false, ppm = 1_000_000)
         rule.waitUntil(5_000) { rule.onAllNodesWithText(": Completed.", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Not proof of who or what made a change", substring = true).assertExists()
+        rule.onNodeWithText("their cause is unknown", substring = true).assertExists()
+    }
+
+    @Test fun savedObservationsAreOptInScopedFilteredBoundedAndExpired() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val owner = "exact-account-one"
+        val otherOwner = "exact-account-two"
+        val hash = key.infoHash
+        var now = 1_000_000L
+        val store = TransferObservationHistoryStore(context) { now }
+        assertNull(store.observe(owner, hash, now, listOf(ObservedChange(now, "Started"))))
+        requireNotNull(store.edit(owner, hash, null, TransferObservationHistoryStore.Edit.ENABLE))
+        assertEquals(emptyList<ObservedChange>(), store.observe(owner, hash, now,
+            listOf(ObservedChange(now, "Started")))?.changes)
+        now++
+        val row = ObservedChange(now, "Stopped")
+        val untrusted = ObservedChange(now, "announce.example/private-passkey")
+        store.observe(owner, hash, now, listOf(row, row, untrusted))
+        val reopened = TransferObservationHistoryStore(context) { now }
+        assertEquals(listOf(row), reopened.observe(owner, hash.uppercase(), null, emptyList())?.changes)
+        assertNull(reopened.observe(otherOwner, hash, now, listOf(row)))
+        assertNull(reopened.observe(owner, "13".repeat(20), null, emptyList()))
+        repeat(60) {
+            now++
+            reopened.observe(owner, hash, now, listOf(ObservedChange(now, "Completed")))
+        }
+        val stored = requireNotNull(reopened.observe(owner, hash, null, emptyList()))
+        assertEquals(50, stored.changes.size)
+        assertEquals(now - 49, stored.changes.first().atEpochMillis)
+        val persisted = context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all
+            .entries.joinToString()
+        assertFalse(persisted.contains(owner))
+        assertFalse(persisted.contains(hash))
+        assertFalse(persisted.contains("private-passkey"))
+        now += TransferObservationHistoryStore.RETENTION_MILLIS + 1
+        assertNull(reopened.observe(owner, hash, null, emptyList()))
+        assertTrue(context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test fun pruningExpiresUnopenedHistoriesAndMakesRoomWithoutDroppingARecentAccount() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE)
+        var now = 1_000_000L
+        val store = TransferObservationHistoryStore(context) { now }
+        val abandoned = (1 until TransferObservationHistoryStore.MAX_HISTORIES).map { "removed-account-$it" }
+        for (scope in abandoned + "active-account") {
+            store.edit(scope, key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+            now += 2
+            store.observe(scope, key.infoHash, now, listOf(ObservedChange(now, "Stopped")))
+        }
+        assertEquals(TransferObservationHistoryStore.MAX_HISTORIES, prefs.all.size)
+        assertTrue(runCatching { store.edit("new-account", key.infoHash, null,
+            TransferObservationHistoryStore.Edit.ENABLE) }.isFailure)
+        now += TransferObservationHistoryStore.RETENTION_MILLIS / 2
+        val recent = ObservedChange(now, "Started")
+        store.observe("active-account", key.infoHash, now, listOf(recent))
+        now += TransferObservationHistoryStore.RETENTION_MILLIS / 2 + 100L
+        TransferObservationHistoryStore(context) { now }.pruneExpired()
+        assertEquals(1, prefs.all.size)
+        assertEquals(listOf(recent), store.observe("active-account", key.infoHash, null, emptyList())?.changes)
+        store.edit("new-account", key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+        assertEquals(2, prefs.all.size)
+    }
+
+    @Test fun clearedHistoryRejectsAnOlderObservationAndAStaleEdit() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var now = 1_000L
+        val store = TransferObservationHistoryStore(context) { now }
+        val owner = "clear-history-test"
+        val initial = requireNotNull(store.edit(owner, key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE))
+        now += 10
+        val old = ObservedChange(now, "Completed")
+        store.observe(owner, key.infoHash, now, listOf(old))
+        val cleared = requireNotNull(store.edit(owner, key.infoHash, initial.generation,
+            TransferObservationHistoryStore.Edit.CLEAR))
+        now++
+        val fresh = ObservedChange(now, "Started")
+        store.observe(owner, key.infoHash, old.atEpochMillis, listOf(old))
+        store.observe(owner, key.infoHash, now, listOf(fresh))
+        assertTrue(runCatching { store.edit(owner, key.infoHash, initial.generation,
+            TransferObservationHistoryStore.Edit.DISABLE) }.isFailure)
+        assertEquals(cleared.copy(changes = listOf(fresh)), store.observe(owner, key.infoHash, null, emptyList()))
+    }
+
+    @Test fun detailsCanSaveAndStopSavingHistoryForItsExactAccount() {
+        val scope = "details-history-test"
+        val current = mutableStateOf(detail(System.currentTimeMillis() - 10_000, true))
+        rule.setContent {
+            ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}, privateOwnerScope = scope) } }
+        }
+        fun waitFor(text: String) = rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor("Save future observations")
+        rule.onNodeWithText("Save future observations").performScrollTo().performClick()
+        waitFor("New observations will be saved")
+        val store = TransferObservationHistoryStore(ApplicationProvider.getApplicationContext())
+        val started = requireNotNull(store.observe(scope, key.infoHash, null, emptyList()))
+        rule.waitUntil(5_000) { System.currentTimeMillis() > started.enabledAfter }
+        current.value = detail(System.currentTimeMillis(), false)
+        waitFor(": Stopped.")
+        assertEquals(listOf("Stopped"), store.observe(scope, key.infoHash, null, emptyList())?.changes?.map { it.text })
+        rule.onNodeWithText("Stop saving observations…").performScrollTo().performClick()
+        val newer = requireNotNull(store.edit(scope, key.infoHash, started.generation, TransferObservationHistoryStore.Edit.CLEAR))
+        rule.waitUntil(5_000) { System.currentTimeMillis() > newer.enabledAfter }
+        current.value = detail(System.currentTimeMillis(), false, ppm = 1_000_000)
+        waitFor(": Completed.")
+        rule.onNodeWithText("Stop and clear").performScrollTo().performClick()
+        waitFor("The saved history change could not be confirmed.")
+        assertEquals(newer.enabledAfter, store.observe(scope, key.infoHash, null, emptyList())?.enabledAfter)
+        rule.onNodeWithText("Stop saving observations…").performScrollTo().performClick()
+        rule.onNodeWithText("Stop and clear").performScrollTo().performClick()
+        waitFor("Saving stopped and saved observations cleared.")
+        assertNull(store.observe(scope, key.infoHash, null, emptyList()))
     }
 }
