@@ -33,6 +33,25 @@ internal object LocalPayloadCollisionSurvey {
 
     fun supportsNativeFileCount(count: Int): Boolean = count in 1..MAX_NATIVE_PATHS
 
+    /** Compare the namespace of already surveyed paths across native jobs.
+     *  Resolve OS-managed root aliases and conservatively fold case/Unicode.
+     *  Null is unknown, never evidence of disjoint ownership.
+     */
+    fun ownershipKeys(root: File, relativePaths: List<String>): Set<String>? {
+        if (!root.isAbsolute || relativePaths.isEmpty() ||
+            inspect(root, relativePaths) is Result.Unknown) return null
+        return try {
+            val lexical = root.toPath().toAbsolutePath()
+            if (Files.isSymbolicLink(lexical) ||
+                !Files.isDirectory(lexical, LinkOption.NOFOLLOW_LINKS)) return null
+            val real = lexical.toRealPath()
+            relativePaths.mapTo(HashSet()) { relative ->
+                Normalizer.normalize(real.resolve(relative).toString(), Normalizer.Form.NFKC)
+                    .uppercase(Locale.ROOT).lowercase(Locale.ROOT)
+            }
+        } catch (_: Exception) { null }
+    }
+
     fun inspect(root: File, relativePaths: List<String>, maxPaths: Int = MAX_NATIVE_PATHS): Result {
         if (maxPaths <= 0 || relativePaths.size > maxPaths)
             return Result.Unknown("Payload path count is unsupported")

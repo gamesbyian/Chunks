@@ -178,4 +178,21 @@ class LocalPayloadCollisionSurveyTest {
             temp.root, listOf("a".repeat(4097)))
             is LocalPayloadCollisionSurvey.Result.Unknown)
     }
+
+    @Test fun ownershipKeysEquateRealRootAliasesAndConservativeUnicodeNames() {
+        val physical = temp.newFolder("ownership-physical")
+        val root = File(physical, "download").apply { mkdirs() }
+        val parent = temp.newFolder("ownership-alias")
+        Files.createSymbolicLink(File(parent, "indirect").toPath(), physical.toPath())
+        val alias = File(parent, "indirect/download")
+        val keys = LocalPayloadCollisionSurvey.ownershipKeys(root, listOf("Café/Weiß.bin"))
+        assertTrue(keys != null)
+        assertEquals(keys, LocalPayloadCollisionSurvey.ownershipKeys(alias, listOf("Cafe\u0301/WEISS.BIN")))
+        assertTrue(LocalPayloadCollisionSurvey.ownershipKeys(alias, listOf("unrelated.bin"))!!.none { it in keys!! })
+        assertEquals(null, LocalPayloadCollisionSurvey.ownershipKeys(alias, listOf("../escape.bin")))
+        assertEquals(null, LocalPayloadCollisionSurvey.ownershipKeys(File(parent, "indirect"), listOf("ordinary.bin")))
+        assertEquals(null, LocalPayloadCollisionSurvey.ownershipKeys(File(root, "absent"), listOf("ordinary.bin")))
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+    }
+
 }

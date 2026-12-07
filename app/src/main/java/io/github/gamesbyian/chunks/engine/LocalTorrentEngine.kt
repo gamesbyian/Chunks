@@ -2732,14 +2732,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (relatives.isEmpty())
             return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "No payload files")
         val root = File(expectedSavePath)
-        if (LocalPayloadCollisionSurvey.inspect(root, relatives) is LocalPayloadCollisionSurvey.Result.Unknown)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsafe payload path")
-        fun absolute(save: String, relative: String) =
-            File(save, relative).absoluteFile.toPath().normalize().toString()
-                .lowercase(Locale.ROOT)
-        val selected = relatives.map { absolute(expectedSavePath, it) }.toSet()
-        // Other registered native jobs could reference the same physical files.
-        // An unreadable competing inventory cannot be interpreted as no conflict.
+        val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, relatives)
+            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsafe payload path")
+        // Other registered native jobs could reference the same backing
+        // namespace through an OS-managed root alias or case/Unicode alias.
+        // An unreadable competing inventory is not proof of disjointness.
         for ((otherKey, otherHandle) in synchronized(handles) { handles.toList() }) {
             if (otherKey == key) continue
             val otherInfo = try { otherHandle.torrentFile()?.files() } catch (_: Exception) { null }
@@ -2748,14 +2745,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Other transfer inventory unsupported")
             val otherSave = try { otherHandle.savePath() } catch (_: Exception) { null }
                 ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Other transfer destination unknown")
-            try {
-                for (i in 0 until otherInfo.numFiles()) {
-                    if (!otherInfo.padFileAt(i) && absolute(otherSave, otherInfo.filePath(i)) in selected)
-                        return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload shared by another transfer")
-                }
+            val otherPaths = try {
+                (0 until otherInfo.numFiles()).asSequence().filterNot { otherInfo.padFileAt(it) }
+                    .map { otherInfo.filePath(it) }.toList()
             } catch (_: Exception) {
                 return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Other transfer file list unavailable")
             }
+            val otherKeys = LocalPayloadCollisionSurvey.ownershipKeys(File(otherSave), otherPaths)
+                ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Other transfer backing paths unavailable")
+            if (otherKeys.any { it in selected })
+                return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload shared by another transfer")
         }
         val targets = relatives.map { File(root, it) }
         val completion = AtomicReference<Boolean?>(null)
