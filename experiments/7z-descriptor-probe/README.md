@@ -21,3 +21,13 @@ bash experiments/7z-descriptor-probe/qualify.sh /path/to/7zz /path/to/jdk17 /pat
 On Java 17 and Debian 13, the ordinary LZMA2 and AES header-encrypted inputs matched independent payload hashes. Wrong password, truncation, a real Unix symlink entry and an expanded-byte limit below the member size all refused without returning a digest. The fixture archives and input payload kept their original hashes. The test used a 1 MiB input bound, a decoder-reported 32 MiB memory limit and a separate streamed output limit. Decoder limits still require process containment and resource measurements with broader inputs.
 
 Android compatibility, isolated descriptor transport, cancellation and memory containment, secure interactive password handling, format breadth, output manifests and owned publication/recovery remain open. Java 17 source-file execution and the synthetic CLI password handling are fixture techniques. No production dependencies or extraction behavior change.
+
+## API 29 DEX feasibility
+
+Build-tools 36.0.0 R8 shrank the same probe and its four pinned jars against the Android 29 SDK. Java 11 bytecode was used for the probe. The DEX was 82,392 bytes with SHA-256 `deb94a695c8d015cfe82491060608f62b74142e785d5a57abdd7d330b75d1785`.
+
+```sh
+bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk17 /path/to/Android/SDK /path/to/jars
+```
+
+This exercise measures the reachable decoder footprint and checks missing class resolution with the minimum API library. It leaves Android execution, isolated service transport, memory enforcement, and production license and notice packaging open.

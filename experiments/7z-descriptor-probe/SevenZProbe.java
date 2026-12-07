@@ -1,10 +1,10 @@
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
-import java.util.HexFormat;
+import java.util.Locale;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
 
 /** Host witness for a single, nonempty, verified regular member. Produces a digest and no files. */
@@ -12,7 +12,7 @@ class SevenZProbe {
     public static void main(String[] args) throws Exception {
         if (args.length != 3) throw new IllegalArgumentException("Pass archive, expected member, and byte limit");
         char[] password = System.getenv().getOrDefault("CHUNKS_7Z_FIXTURE_PASSWORD", "").toCharArray();
-        try (var channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.READ)) {
+        try (var channel = FileChannel.open(Paths.get(args[0]), StandardOpenOption.READ)) {
             long inputBytes = channel.size();
             if (inputBytes > 1024 * 1024) throw new IOException("Fixture input limit");
             var reader = SevenZFile.builder()
@@ -46,7 +46,9 @@ class SevenZProbe {
                 }
                 if (count != entry.getSize() || channel.size() != inputBytes)
                     throw new IOException("Read size changed");
-                System.out.println(HexFormat.of().formatHex(digest.digest()));
+                var hex = new StringBuilder();
+                for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
+                System.out.println(hex);
             }
         } finally {
             Arrays.fill(password, '\0');
