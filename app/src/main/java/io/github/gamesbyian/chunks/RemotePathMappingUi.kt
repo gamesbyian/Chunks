@@ -6,8 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -225,7 +228,22 @@ internal fun RemoteFilesOnThisDevice(
 
     fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    DisposableEffect(clientId, hash) {
+        Log.i("ChunksMappingProbe", "panel-attached")
+        onDispose { Log.i("ChunksMappingProbe", "panel-detached") }
+    }
+    val contract = object : ActivityResultContract<Uri?, Uri?>() {
+        private val platform = ActivityResultContracts.OpenDocumentTree()
+
+        override fun createIntent(context: Context, input: Uri?): Intent = platform.createIntent(context, input)
+
+        override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+            platform.parseResult(resultCode, intent).also { uri ->
+                Log.i("ChunksMappingProbe", "parse-result ok=${resultCode == android.app.Activity.RESULT_OK} uri=${uri != null}")
+            }
+    }
+    val picker = rememberLauncherForActivityResult(contract) { uri ->
+        Log.i("ChunksMappingProbe", "result-callback uri=${uri != null} setup=$setup root_present=${rootText.isNotBlank()}")
         if (uri != null) chosenTree = uri
     }
 
@@ -309,7 +327,10 @@ internal fun RemoteFilesOnThisDevice(
                 style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(rootText, { rootText = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
-            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy,
+            OutlinedButton(onClick = {
+                Log.i("ChunksMappingProbe", "launch setup=$setup root_present=${rootText.isNotBlank()}")
+                picker.launch(null)
+            }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.choose")) {
                 Text(if (chosenTree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
             }
