@@ -31,3 +31,5 @@ bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk17 /path/to/And
 ```
 
 This exercise measures the reachable decoder footprint and checks missing class resolution with the minimum API library. It leaves Android execution, isolated service transport, memory enforcement, and production license and notice packaging open.
+
+The three pinned Apache Commons jars carry separate Apache License 2.0 LICENSE and NOTICE files. XZ for Java publishes 0BSD in its versioned Maven metadata. The shrink command emits DEX only, so production packaging still needs to collect the applicable notices from the pinned inputs. [XZ for Java 1.10 metadata](https://repo.maven.apache.org/maven2/org/tukaani/xz/1.10/xz-1.10.pom)
