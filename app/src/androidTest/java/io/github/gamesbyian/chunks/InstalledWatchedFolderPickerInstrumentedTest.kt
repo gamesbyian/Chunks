@@ -149,6 +149,15 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
         val device = UiDevice.getInstance(instrumentation)
         var launcherWaitClicked = false
+        fun recoverKnownLauncherOnce() {
+            if (launcherWaitClicked) return
+            val launcher = device.findObject(By.text("Pixel Launcher isn't responding"))
+            val wait = if (launcher != null) device.findObject(By.text("Wait")) else null
+            if (wait != null) {
+                launcherWaitClicked = true
+                wait.click()
+            }
+        }
         fun activityFocused(): Boolean {
             var focused = false
             scenario.onActivity { focused = it.hasWindowFocus() }
@@ -165,12 +174,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
                 val now = SystemClock.elapsedRealtime()
                 if (!launcherWaitClicked && now >= nextProbeAt) {
                     nextProbeAt = now + 500L
-                    val launcher = device.findObject(By.text("Pixel Launcher isn't responding"))
-                    val wait = if (launcher != null) device.findObject(By.text("Wait")) else null
-                    if (wait != null) {
-                        launcherWaitClicked = true
-                        wait.click()
-                    }
+                    recoverKnownLauncherOnce()
                 }
                 SystemClock.sleep(100)
             }
@@ -187,46 +191,83 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
         val roots = By.res(Pattern.compile(".*:id/roots_list"))
         val showRoots = By.desc("Show roots")
-        // DocumentsUI restores the drawer state asynchronously. Wait for either
-        // the drawer itself or the action that opens it after a cold launch.
-        val deadline = SystemClock.elapsedRealtime() + 15_000L
-        while (SystemClock.elapsedRealtime() < deadline &&
-            device.findObject(roots) == null && device.findObject(showRoots) == null) {
+        val toolbar = By.res(Pattern.compile(".*:id/toolbar"))
+        fun pickerForeground() = device.currentPackageName in
+            setOf("com.android.documentsui", "com.google.android.documentsui")
+        // DocumentsUI can close a restored drawer after the first visible
+        // frame. Only dispatch the provider navigation once, but permit
+        // bounded drawer opening when the real Show roots action is visible
+        // and the drawer is absent on successive observations.
+        val providerDeadline = SystemClock.elapsedRealtime() + 25_000L
+        var selectedProvider = false
+        var folderAlreadyOpen = false
+        var drawerOpens = 0
+        var nextOpenAt = 0L
+        var closedSince = 0L
+        while (!selectedProvider && SystemClock.elapsedRealtime() < providerDeadline) {
+            val now = SystemClock.elapsedRealtime()
+            if (!pickerForeground()) {
+                recoverKnownLauncherOnce()
+                closedSince = 0L
+                SystemClock.sleep(100)
+                continue
+            }
+            val drawer = device.findObject(roots)
+            if (drawer != null) {
+                closedSince = 0L
+                val row = try {
+                    drawer.findObject(By.text("Chunks debug fixture"))
+                } catch (_: StaleObjectException) {
+                    null
+                }
+                if (row != null) {
+                    // An uncertain provider click remains a failure.
+                    row.click()
+                    selectedProvider = true
+                    continue
+                }
+            } else {
+                // An actual picker can restore the last visited provider or
+                // directory. Do not force a redundant trip through roots.
+                // The exact returned tree and persisted read-only grant are
+                // still independently asserted in both caller journeys.
+                val bar = device.findObject(toolbar)
+                val atFolder = try {
+                    bar?.findObject(By.text(folderName)) != null &&
+                        device.findObject(By.text(Pattern.compile("(?i)^use this folder$"))) != null
+                } catch (_: StaleObjectException) { false }
+                val atRoot = try {
+                    bar?.findObject(By.text("Chunks debug fixture")) != null &&
+                        device.findObject(By.text(folderName)) != null
+                } catch (_: StaleObjectException) { false }
+                if (atFolder || atRoot) {
+                    folderAlreadyOpen = atFolder
+                    selectedProvider = true
+                    continue
+                }
+                if (closedSince == 0L) closedSince = now
+                if (now - closedSince >= 500L && now >= nextOpenAt && drawerOpens < 2) {
+                    val action = device.findObject(showRoots)
+                    if (action != null && device.findObject(roots) == null) {
+                        action.click()
+                        drawerOpens++
+                        nextOpenAt = now + 2_000L
+                        closedSince = 0L
+                    }
+                }
+            }
             SystemClock.sleep(100)
         }
-        if (device.findObject(roots) == null) {
-            requireNotNull(device.findObject(showRoots)) {
-                pickerWitness(device, stage = "roots", launcherWaitClicked = launcherWaitClicked)
-                "Android system folder chooser roots were unavailable"
-            }.click()
-            assertNotNull("Android folder chooser roots must be open",
-                device.wait(Until.findObject(roots), 15_000L))
-        }
-        // Scope the root row to the actual drawer, not a matching toolbar
-        // title or breadcrumb left over from a previous DocumentsUI visit.
-        val providerDeadline = SystemClock.elapsedRealtime() + 15_000L
-        var selectedProvider = false
-        while (!selectedProvider && SystemClock.elapsedRealtime() < providerDeadline) {
-            val row = try {
-                device.findObject(roots)?.findObject(By.text("Chunks debug fixture"))
-            } catch (_: StaleObjectException) {
-                null
-            }
-            if (row == null) SystemClock.sleep(100) else {
-                // Dispatch once only. An uncertain click is a test failure,
-                // never a reason to navigate a second time.
-                row.click()
-                selectedProvider = true
-            }
-        }
         if (!selectedProvider) {
-            folderWitness(device, "provider-row", roots)
+            folderWitness(device, "provider-row", roots, drawerOpens)
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
-        requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
-            folderWitness(device, "folder-row", roots)
-            "The exact fixture folder was absent from its provider"
-        }.click()
+        if (!folderAlreadyOpen) {
+            requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
+                folderWitness(device, "folder-row", roots, drawerOpens)
+                "The exact fixture folder was absent from its provider"
+            }.click()
+        }
         requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^use this folder$"))), 15_000L)) {
             "Android did not offer the selected folder"
         }.click()
@@ -237,7 +278,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
     // Only coarse fixture-specific state is exported. Never dump provider
     // rows, document names, paths, URIs or the accessibility hierarchy.
-    private fun folderWitness(device: UiDevice, stage: String, roots: androidx.test.uiautomator.BySelector) {
+    private fun folderWitness(device: UiDevice, stage: String, roots: androidx.test.uiautomator.BySelector, drawerOpens: Int) {
         val providerRow = try {
             val uri = DocumentsContract.buildChildDocumentsUri(FixtureDocumentsProvider.authority(context), "root")
             val id = DocumentsContract.Document.COLUMN_DOCUMENT_ID
@@ -253,13 +294,21 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         } catch (_: Exception) {
             "unavailable"
         }
+        val surface = when (device.currentPackageName) {
+            "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
+            "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
+            context.packageName -> "chunks"
+            else -> "other"
+        }
+        val showRootsVisible = device.findObject(By.desc("Show roots")) != null
         val drawerOpen = device.findObject(roots) != null
         val folderVisible = device.findObject(By.text(folderName)) != null
         val childVisible = listOf("Review this file.torrent", "Before.torrent", "Ignore.txt").any {
             device.findObject(By.text(it)) != null
         }
         Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-root stage=$stage providerRow=$providerRow " +
-            "drawerOpen=$drawerOpen folderVisible=$folderVisible childVisible=$childVisible")
+            "drawerOpen=$drawerOpen folderVisible=$folderVisible childVisible=$childVisible drawerOpens=$drawerOpens " +
+            "surface=$surface showRootsVisible=$showRootsVisible")
     }
 
     private fun pickerWitness(device: UiDevice, stage: String, launcherWaitClicked: Boolean) {
