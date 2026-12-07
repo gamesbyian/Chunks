@@ -19,6 +19,7 @@ DEDICATED = {
     "SystemFontScaleComposeInstrumentedTest.kt": "compose-system-font-200pct.yml",
     "ExperimentalTypefaceNativeInstrumentedTest.kt": "experimental-font-android-render.yml",
     "AndroidNativeLowStorageRecoveryInstrumentedTest.kt": "android-native-low-storage-repro.yml",
+    "LocalSpaceHoldServiceInstrumentedTest.kt": "android-fgs-timeout-repro.yml",
     "SourceTorrentArchiveInstrumentedTest.kt": "installed-source-archive.yml",
     "engine/LocalPartialResumeProcessDeathInstrumentedTest.kt": "installed-partial-resume-death.yml",
     "RemoteDeleteDataInstalledInstrumentedTest.kt": "installed-remote-delete-data.yml",
@@ -35,6 +36,7 @@ OWNER_EXECUTION = {
     "SystemFontScaleComposeInstrumentedTest.kt": "tools/run_compose_system_font_200pct.sh",
     "ExperimentalTypefaceNativeInstrumentedTest.kt": "tools/run_native_font_acceptance.sh",
     "AndroidNativeLowStorageRecoveryInstrumentedTest.kt": "tools/android_native_low_storage_repro.sh",
+    "LocalSpaceHoldServiceInstrumentedTest.kt": "tools/installed_local_space_hold.sh",
     "SourceTorrentArchiveInstrumentedTest.kt": "tools/installed_source_archive.sh",
     "engine/LocalPartialResumeProcessDeathInstrumentedTest.kt": "tools/installed_partial_resume_death.sh",
     "RemoteDeleteDataInstalledInstrumentedTest.kt": "tools/installed_remote_delete_data.sh",
@@ -166,6 +168,13 @@ class CiDispatchRelevance(unittest.TestCase):
                     native, (path, "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt")))
                 self.assertTrue(dispatches_for_changed_paths(
                     native, (path, APP_TEST_ROOT + "NewSharedInstrumentedTest.kt")))
+
+    def test_installed_space_hold_runs_when_its_policy_or_notice_changes(self):
+        owner = workflow("android-fgs-timeout-repro.yml")
+        for filename in ("LocalSpaceGuard.kt", "LocalSpaceGuardOptions.kt"):
+            with self.subTest(filename=filename):
+                path = "app/src/main/java/io/github/gamesbyian/chunks/" + filename
+                self.assertTrue(dispatches_for_changed_paths(owner, (path,)))
 
     def test_numbered_seedhost_readonly_probes_select_only_account_generic_case(self):
         generic = "actualKotlinAdapterListsOwnerApprovedDevSeedbox"
