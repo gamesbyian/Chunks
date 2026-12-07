@@ -275,4 +275,58 @@ class LocalDetailsOperationsInstrumentedTest {
         assertTrue(empty.isFile && empty.length() == 0L)
     }
 
+
+    @Test fun verifiesDeclaredPaddingWithoutCreatingOrReadingPaddingFiles() {
+        val root = File(work, "cross-seed-padded").apply { mkdirs() }
+        val a = ByteArray(9_001).also { Random(63).nextBytes(it) }
+        val b = ByteArray(20_123).also { Random(64).nextBytes(it) }
+        val first = File(root, "a.bin").apply { writeBytes(a) }
+        val second = File(root, "z.bin").apply { writeBytes(b) }
+        val paddingLength = 7_383
+        val padFile = File(root, ".pad/$paddingLength")
+        fun definition(privateTorrent: Boolean, nonzeroPadding: Boolean = false): ByteArray {
+            val padding = ByteArray(paddingLength)
+            if (nonzeroPadding) padding[1] = 1
+            val pieces = (a + padding + b).asList().chunked(16 * 1024).flatMap { chunk ->
+                java.security.MessageDigest.getInstance("SHA-1").digest(chunk.toByteArray()).asList()
+            }.toByteArray()
+            val rows = "d6:lengthi${a.size}e4:pathl5:a.binee" +
+                "d4:attr1:p6:lengthi${paddingLength}e4:pathl4:.pad${paddingLength.toString().length}:$paddingLength" +
+                "ee" + "d6:lengthi${b.size}e4:pathl5:z.binee"
+            val prefix = "d4:infod5:filesl" + rows + "e4:name${root.name.length}:${root.name}" +
+                "12:piece lengthi16384e6:pieces${pieces.size}:"
+            return prefix.toByteArray() + pieces + (if (privateTorrent) "7:privatei1eee" else "ee").toByteArray()
+        }
+        val original = definition(true)
+        val candidate = definition(false)
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        fun report(bytes: ByteArray) = LocalCrossSeedComparison.compareReport(port, hash, source,
+            SharedTorrentDocument.readStream(bytes.inputStream()))
+        val matching = report(candidate)
+        assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, matching.result)
+        val ticket = requireNotNull(matching.verification)
+        assertEquals(listOf(false, true, false), ticket.members.map { it.padding })
+        assertEquals(listOf(0, 2), requireNotNull(port.files(hash)).map { it.index })
+        assertFalse(padFile.exists())
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertFalse(padFile.exists())
+        // A contradictory same-geometry definition is refused before reading.
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, report(definition(false, true)).result)
+        assertNull(report(definition(false, true)).verification)
+        val changed = b.copyOf().also { it[0] = it[0].inc() }
+        second.writeBytes(changed)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertArrayEquals(changed, second.readBytes())
+        second.writeBytes(b)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.status(hash)).stopped)
+        assertArrayEquals(a, first.readBytes())
+        assertArrayEquals(b, second.readBytes())
+        assertFalse(padFile.exists())
+    }
+
 }

@@ -87,7 +87,8 @@ internal object LocalCrossSeedComparison {
         override fun toString() = "CrossSeedReport(${result.name})"
     }
 
-    // Exact ordered unpadded v1 layouts qualify. The imported definition
+    // Exact ordered v1 layouts qualify, including declared BEP 47 zero padding.
+    // The imported definition
     // owns the piece geometry, even when it differs.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
@@ -138,7 +139,7 @@ internal object LocalCrossSeedComparison {
             val ticket = if ((observed == Result.MATCHING_LAYOUT || observed == Result.DIFFERENT_PIECE_LENGTH) &&
                 preview.files.isEmpty() == imported.files.isEmpty() &&
                 members == layout(imported) && members.size in 1..MAX_VERIFY_MEMBERS &&
-                members.none { it.padding } &&
+                members.any { !it.padding && it.sizeBytes > 0L } &&
                 preview.sizeBytes == imported.sizeBytes &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
@@ -166,10 +167,13 @@ internal object LocalCrossSeedComparison {
             fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
             val status = current() ?: return Verification.CHANGED
             val files = port.files(hash) ?: return Verification.CHANGED
-            if (files.size != ticket.members.size ||
-                files.zip(ticket.members).withIndex().any { (index, pair) ->
-                    val (file, member) = pair
-                    file.index != index || file.path != member.path || file.sizeBytes != member.sizeBytes || !file.wanted
+            // Native files() omits pad files, but preserves their original
+            // indexes. An absent ordinary file must never become padding.
+            val physical = ticket.members.withIndex().filterNot { it.value.padding }
+            if (files.size != physical.size ||
+                files.zip(physical).any { (file, declared) ->
+                    file.index != declared.index || file.path != declared.value.path ||
+                        file.sizeBytes != declared.value.sizeBytes || !file.wanted
                 }) return Verification.CHANGED
             val root = File(status.savePath)
             fun onDisk() = LocalFileDiskCheck.check(root, files).results.all {
@@ -184,20 +188,27 @@ internal object LocalCrossSeedComparison {
                     ?: return Verification.UNAVAILABLE
             }
             if (identities.map { it.dev to it.inode }.distinct().size != identities.size ||
-                identities.zip(ticket.members).any { (identity, member) -> identity.size != member.sizeBytes })
+                identities.zip(physical).any { (identity, member) -> identity.size != member.value.sizeBytes })
                 return Verification.UNAVAILABLE
             val pieces = PieceAccumulator(ticket.length, ticket.pieceLength, ticket.hashes)
             val buffer = ByteArray(64 * 1024)
-            for ((index, member) in ticket.members.withIndex()) {
+            var physicalIndex = 0
+            for (member in ticket.members) {
                 if (cancelled()) return Verification.CANCELLED
                 if (current() == null) return Verification.CHANGED
-                if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
-                    return Verification.UNAVAILABLE
-                val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
-                    member.sizeBytes, cancelled) { input, pinnedSha256 ->
-                    consumeMember(input, member.sizeBytes, pinnedSha256, pieces, buffer, cancelled)
+                if (member.padding) {
+                    if (!consumePadding(member.sizeBytes, pieces, buffer, cancelled))
+                        return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
+                } else {
+                    val index = physicalIndex++
+                    if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
+                        return Verification.UNAVAILABLE
+                    val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
+                        member.sizeBytes, cancelled) { input, pinnedSha256 ->
+                        consumeMember(input, member.sizeBytes, pinnedSha256, pieces, buffer, cancelled)
+                    }
+                    if (!verified) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 }
-                if (!verified) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
             }
             if (cancelled()) return Verification.CANCELLED
             if (current() == null || port.files(hash) != files) return Verification.CHANGED
@@ -251,6 +262,22 @@ internal object LocalCrossSeedComparison {
         fun finish(): Verification =
             if (remaining != 0L || index != expected.size) Verification.UNAVAILABLE
             else if (mismatch) Verification.MISMATCH else Verification.MATCH
+    }
+
+    /** Only explicit metainfo padding, never a missing or skipped physical file. */
+    internal fun consumePadding(length: Long, pieces: PieceAccumulator, buffer: ByteArray,
+                                cancelled: () -> Boolean): Boolean {
+        if (length !in 0L..LocalPinnedPayloadRead.MAX_BYTES || buffer.isEmpty()) return false
+        // The shared buffer may still contain ordinary file bytes.
+        buffer.fill(0)
+        var remaining = length
+        while (remaining > 0L) {
+            if (cancelled()) return false
+            val count = minOf(remaining, buffer.size.toLong()).toInt()
+            if (!pieces.accept(buffer, count)) return false
+            remaining -= count
+        }
+        return !cancelled()
     }
 
     internal fun consumeMember(input: InputStream, length: Long, pinnedSha256: String,
@@ -379,9 +406,15 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             }
             val ticket = observed.verification
             if (ticket != null) {
-                val single = ticket.members.size == 1
-                Text("Compare the actual " + (if (single) "file" else "${ticket.members.size} files") +
-                    " with every candidate piece hash while the transfer is stopped. Three passes (${ticket.length} bytes per pass); nothing is uploaded.",
+                val physicalCount = ticket.members.count { !it.padding }
+                val single = physicalCount == 1
+                val physicalBytes = ticket.members.filterNot { it.padding }.sumOf { it.sizeBytes }
+                val paddingBytes = ticket.length - physicalBytes
+                Text("Compare the actual " + (if (single) "file" else "$physicalCount files") +
+                    " with every candidate piece hash while the transfer is stopped. Three file reads ($physicalBytes bytes per pass); nothing is uploaded.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (paddingBytes > 0L) Text(
+                    "$paddingBytes declared padding bytes are checked as zeros, without reading or creating padding files.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = {
                     working = true
@@ -424,7 +457,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 }
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH) {
-                Text("Independent byte verification currently supports identical ordered, unpadded layouts up to 256 files and 64 GiB total.",
+                Text("Independent byte verification currently supports identical ordered layouts up to 256 declared entries and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
