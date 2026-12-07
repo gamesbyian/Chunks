@@ -2,13 +2,25 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.LocalCrossSeedComparison
+import io.github.gamesbyian.chunks.LocalDetailsPort
 import io.github.gamesbyian.chunks.SharedTorrentDocument
 import io.github.gamesbyian.chunks.model.MetainfoReview
 import io.github.gamesbyian.chunks.model.MetainfoShareCopy
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.io.FilterInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -18,7 +30,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.Entry
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.Vectors
 
 /**
  * F08.13 against real libtorrent: the review of a private transfer's definition, read back from the engine, names
@@ -45,6 +59,16 @@ class LocalMetainfoReviewTest {
             .comment("Downloaded from https://tracker.example.org/details?id=7&passkey=$passkey")
             .setPrivate(true).generate().entry().bencode()
         return bytes to requireNotNull(root.parentFile)
+    }
+
+    private fun publicComparisonDefinition(torrent: ByteArray, rootName: String? = null): ByteArray {
+        // Keep the declared order and piece hashes from the real definition.
+        // Scanning a copied folder can enumerate its members in a different order.
+        val original = Entry.bdecode(torrent)
+        val info = requireNotNull(original.dictionary()["info"])
+        info.dictionary()["private"] = Entry(0L)
+        if (rootName != null) info.dictionary()["name"] = Entry(rootName)
+        return Entry.fromMap(mapOf("info" to info)).bencode()
     }
 
     @Test fun thePrivateDefinitionShowsHostsAndPrivacyButNeverThePasskey() {
@@ -95,8 +119,6 @@ class LocalMetainfoReviewTest {
         val (torrent, save) = privateTorrent()
         val payload = File(save, "payload")
         val originalBytes = File(payload, "a.bin").readBytes()
-        val renamed = File(temp.newFolder("candidate"), "different-root")
-        assertTrue(payload.copyRecursively(renamed))
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
         val hash = (engine.addStopped(torrent, save) as LocalAddResult.AddedStopped).status.infoHash
         val port = EngineLocalDetailsPort(engine)
@@ -108,9 +130,32 @@ class LocalMetainfoReviewTest {
             SharedTorrentDocument.readStream(bytes.inputStream()))
 
         assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT, compare(torrent))
-        val sameLayout = imported(payload)
+        val sameLayout = publicComparisonDefinition(torrent)
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, compare(sameLayout))
-        val renamedDefinition = SharedTorrentDocument.readStream(imported(renamed).inputStream())
+        var reads = 0
+        val tooMany = LocalCrossSeedComparison.compareBatch({ port }, hash, source,
+            LocalCrossSeedComparison.MAX_BATCH_CANDIDATES + 1) { error("Must not read") }
+        assertEquals(LocalCrossSeedComparison.Batch.TooMany, tooMany)
+        val batch = LocalCrossSeedComparison.compareBatch({ port }, hash, source, 3) { index ->
+            reads++
+            when (index) {
+                0 -> SharedTorrentDocument.readStream(torrent.inputStream())
+                1 -> throw java.io.IOException("Invalid disposable document")
+                else -> SharedTorrentDocument.readStream(sameLayout.inputStream())
+            }
+        } as LocalCrossSeedComparison.Batch.Compared
+        assertEquals(3, reads)
+        assertEquals(listOf(1, 2, 3), batch.candidates.map { it.ordinal })
+        assertEquals(listOf(LocalCrossSeedComparison.Result.SAME_TORRENT,
+            LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE, LocalCrossSeedComparison.Result.MATCHING_LAYOUT),
+            batch.candidates.map { it.report.result })
+        assertEquals(null, batch.candidates[1].name)
+        assertEquals(null, batch.candidates[1].report.verification)
+        assertTrue(batch.candidates[2].report.verification != null)
+        assertEquals(LocalCrossSeedComparison.Batch.Cancelled,
+            LocalCrossSeedComparison.compareBatch({ port }, hash, source, 2, cancelled = { true }) { error("Must not read") })
+        val renamedDefinition = SharedTorrentDocument.readStream(publicComparisonDefinition(torrent,
+            rootName = "different-root").inputStream())
         assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(renamedDefinition.bytes))
         val report = LocalCrossSeedComparison.compareReport(port, hash, source, renamedDefinition)
         val selectedLayout = requireNotNull(report.selected)
@@ -148,8 +193,10 @@ class LocalMetainfoReviewTest {
         assertFalse(selectedLayout.toString().contains("payload"))
         assertFalse(selectedLayout.rows.first().toString().contains("payload"))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, compare(imported(payload, 32 * 1024)))
-        File(renamed, "a.bin").writeBytes(originalBytes.copyOf().also { it[0] = it[0].inc() })
-        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(imported(renamed)))
+        val changed = Entry.bdecode(sameLayout)
+        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(sameLayout).also { it[0] = it[0].inc() }
+        requireNotNull(changed.dictionary()["info"]).swig().set("pieces", Vectors.bytes2byte_vector(pieceHashes))
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(changed.bencode()))
         assertEquals(listOf(hash), engine.completeIdentityInventory())
         assertTrue(requireNotNull(engine.status(hash)).stopped)
         assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
@@ -162,12 +209,149 @@ class LocalMetainfoReviewTest {
         val staleReport = LocalCrossSeedComparison.compareReport(EngineLocalDetailsPort(restarted), hash, source,
             SharedTorrentDocument.readStream(sameLayout.inputStream()))
         assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED, staleReport.result)
+        assertEquals(LocalCrossSeedComparison.Batch.SourceChanged, LocalCrossSeedComparison.compareBatch(
+            { EngineLocalDetailsPort(restarted) }, hash, source, 2) { error("Stale source must not read") })
         assertEquals(null, staleReport.selected)
         assertEquals(null, staleReport.imported)
         assertEquals(LocalCrossSeedComparison.Verification.CHANGED,
             LocalCrossSeedComparison.verify(EngineLocalDetailsPort(restarted), hash, mapping))
         assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
+    }
+
+    @Test fun batchDiscardsCompletedCandidateWhenTheLiveRegistrationChanges() {
+        val fixture = batchFixture()
+        val replacement = newStoppedPort(fixture.torrent, fixture.place)
+        val earlier = requireNotNull(fixture.port.status(fixture.hash))
+        val later = requireNotNull(replacement.status(fixture.hash))
+        assertEquals(earlier.infoHash, later.infoHash)
+        assertEquals(earlier.savePath, later.savePath)
+        assertFalse(earlier.nativeReviewToken == later.nativeReviewToken)
+        var livePort = fixture.port
+        val opened = mutableListOf<Int>()
+        val result = LocalCrossSeedComparison.compareBatch({ livePort }, fixture.hash, fixture.source, 3) { index ->
+            opened += index
+            if (index == 1) livePort = replacement
+            fixture.candidate()
+        }
+        // The old port still serves the stopped job and could otherwise let the scan finish.
+        assertEquals(earlier.nativeReviewToken, fixture.port.status(fixture.hash)?.nativeReviewToken)
+        assertEquals(LocalCrossSeedComparison.Batch.SourceChanged, result)
+        assertEquals(listOf(0, 1), opened)
+    }
+
+    @Test fun batchDiscardsCompletedCandidateWhenOnlyThePlaceChanges() {
+        val fixture = batchFixture()
+        val newPlace = temp.newFolder("other-place").absolutePath
+        var placeChanged = false
+        val port = object : LocalDetailsPort by fixture.port {
+            override fun status(infoHash: String) = fixture.port.status(infoHash)?.let { status ->
+                if (placeChanged) status.copy(savePath = newPlace) else status
+            }
+        }
+        val opened = mutableListOf<Int>()
+        val result = LocalCrossSeedComparison.compareBatch({ port }, fixture.hash, fixture.source, 3) { index ->
+            opened += index
+            if (index == 1) placeChanged = true
+            fixture.candidate()
+        }
+        assertEquals(LocalCrossSeedComparison.Batch.SourceChanged, result)
+        assertEquals(listOf(0, 1), opened)
+    }
+
+    @Test fun cancellingAfterAReadSkipsItsComparisonAndAnyLaterOpen() {
+        val fixture = batchFixture()
+        var metainfoReads = 0
+        val port = object : LocalDetailsPort by fixture.port {
+            override fun metainfo(infoHash: String): ByteArray? {
+                metainfoReads++
+                return fixture.port.metainfo(infoHash)
+            }
+        }
+        var cancelled = false
+        val opened = mutableListOf<Int>()
+        val result = LocalCrossSeedComparison.compareBatch({ port }, fixture.hash, fixture.source, 3,
+            cancelled = { cancelled }) { index ->
+            opened += index
+            fixture.candidate().also { if (index == 1) cancelled = true }
+        }
+        assertEquals(LocalCrossSeedComparison.Batch.Cancelled, result)
+        assertEquals(listOf(0, 1), opened)
+        assertEquals(1, metainfoReads)
+    }
+
+    @Test fun disposingBatchScopeWhileReadIsBlockedClosesItWithoutComparingOrPublishing() = runBlocking {
+        val fixture = batchFixture()
+        val enteredRead = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        var closed = false
+        var metainfoReads = 0
+        val port = object : LocalDetailsPort by fixture.port {
+            override fun metainfo(infoHash: String): ByteArray? {
+                metainfoReads++
+                return fixture.port.metainfo(infoHash)
+            }
+        }
+        val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+        val opened = mutableListOf<Int>()
+        var published: LocalCrossSeedComparison.Batch? = null
+        val batchJob = scope.launch {
+            published = LocalCrossSeedComparison.compareSelectedBatch({ port }, fixture.hash, fixture.source, 2) { index ->
+                opened += index
+                SharedTorrentDocument.readStream(object : FilterInputStream(fixture.candidateBytes.inputStream()) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        enteredRead.countDown()
+                        assertTrue("The test must release the blocked read", releaseRead.await(10, TimeUnit.SECONDS))
+                        return super.read(buffer, offset, length)
+                    }
+
+                    override fun close() {
+                        super.close()
+                        closed = true
+                    }
+                })
+            }
+        }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { enteredRead.await(10, TimeUnit.SECONDS) })
+        } finally {
+            // rememberCoroutineScope cancels the owner when Details leaves composition.
+            scope.cancel()
+            releaseRead.countDown()
+            batchJob.join()
+        }
+        assertTrue(batchJob.isCancelled)
+        assertTrue(closed)
+        assertEquals(listOf(0), opened)
+        assertEquals(0, metainfoReads)
+        assertEquals(null, published)
+    }
+
+    private class BatchFixture(val torrent: ByteArray, val place: File, val port: LocalDetailsPort,
+                               val hash: String, val source: LocalCrossSeedComparison.Source,
+                               val candidateBytes: ByteArray) {
+        fun candidate() = SharedTorrentDocument.readStream(candidateBytes.inputStream())
+    }
+
+    private fun batchFixture(): BatchFixture {
+        val (torrent, place) = privateTorrent()
+        val port = newStoppedPort(torrent, place)
+        val hash = requireNotNull(TorrentMetainfoReader.preview(torrent).infoHashV1)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val candidate = publicComparisonDefinition(torrent)
+        val positive = LocalCrossSeedComparison.compareReport(port, hash, source,
+            SharedTorrentDocument.readStream(candidate.inputStream()))
+        assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, positive.result)
+        requireNotNull(positive.verification)
+        return BatchFixture(torrent, place, port, hash, source, candidate)
+    }
+
+    private fun newStoppedPort(torrent: ByteArray, place: File): LocalDetailsPort {
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        engines += engine
+        engine.start()
+        assertTrue(engine.addStopped(torrent, place) is LocalAddResult.AddedStopped)
+        return EngineLocalDetailsPort(engine)
     }
 
     @Test fun ordinalMappingRefusesSplitJoinChangedPaddingAndReorderedLengths() {
