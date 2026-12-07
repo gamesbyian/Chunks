@@ -112,12 +112,18 @@ internal object LazyComposeActions {
             val node = nodes.singleOrNull()
             if (node != null && SemanticsActions.OnClick in node.config &&
                 SemanticsProperties.Disabled !in node.config) {
+                val sameEnabledNode = target and isEnabled() and
+                    SemanticsMatcher("same click target") { it.id == node.id }
+                var dispatched = false
                 try {
-                    rule.onNode(target, useUnmergedTree).performSemanticsAction(SemanticsActions.OnClick)
+                    rule.onNode(sameEnabledNode, useUnmergedTree).performSemanticsAction(SemanticsActions.OnClick) { click ->
+                        dispatched = true
+                        if (!click()) throw AssertionError("The one-shot click action returned false")
+                    }
                     return
                 } catch (failure: Throwable) {
                     // Only a re-fetch failure, raised before the click, may be re-located.
-                    if (!undispatched(failure)) throw failure
+                    if (dispatched || !undispatched(failure)) throw failure
                     detached = failure
                 }
             }

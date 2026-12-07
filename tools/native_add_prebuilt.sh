@@ -23,6 +23,15 @@ adb install -r -t "$dir/chunks-app.apk"
 adb install -r -t "$dir/chunks-test.apk"
 adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
+
+# Preserve the established clean emulator starting conditions for the controlled
+# HTTPS journey. Run the system picker after that journey on shard 0, but before
+# the broad suites on both shards.
+if (( index == 0 )); then
+  bash tools/installed_second_add_media_consent.sh
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+fi
+
 safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
@@ -31,8 +40,8 @@ safe_focus_diagnostics() {
     tail -n 4 || true
 }
 
-# Execute each real watched-folder journey once, on the freshly installed
-# app before unrelated tests accumulate activity/provider/engine state.
+# Execute each real watched-folder journey once with clean app data before
+# the broad invocation can accumulate activity/provider/engine state.
 # Keep its exact JUnit alongside the same shard's full remaining suite;
 # the final verifier requires both identities, with no skip allowance.
 picker_class=io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest
@@ -60,13 +69,6 @@ fi
 # clean app starting state before the remaining independent journeys.
 adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 
-# The controlled HTTPS first-positive and opt-out is an independent hard
-# requirement. Test it first, before the expensive main shard, then restore
-# the shard's original clean app-data starting point. Same APK bytes.
-if (( index == 0 )); then
-  bash tools/installed_second_add_media_consent.sh
-  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
-fi
 raw="$RUNNER_TEMP/chunks-prebuilt-status-$index.txt"
 junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-chunks-prebuilt-$index.xml"
 set +e
