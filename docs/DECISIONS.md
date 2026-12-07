@@ -6,7 +6,7 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 ## D-APP-WIDE-COPYABILITY-20261207 | Owner, binding; implementation pending
 
-Information reasonably useful elsewhere is selectable or directly copyable. Native selection where safe, full exact values, temporary contextual Select text mode for gesture conflicts, accessible actions and existing privacy/consent fences. [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) defines behavior and acceptance; functional coverage before elective refinement.
+Information reasonably useful elsewhere is selectable or directly copyable. Native selection where safe, full exact values, temporary contextual Select text mode for gesture conflicts, accessible actions and existing privacy/consent fences. [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) defines behavior and acceptance for the follow-on C1 milestone.
 
 ## D-PROTOCOL-CLIENT-EXPANSION-20261207 | Owner-authorized planning scope
 
