@@ -666,11 +666,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * observed survey (null if not reached) and a refusal reason, if any.
      */
     private fun firstStartSurvey(
-        pending: CheckedFirstStart, handle: TorrentHandle
+        key: String, pending: CheckedFirstStart, handle: TorrentHandle
     ): Pair<LocalPayloadCollisionSurvey.Result?, String?> {
         if (File(handle.savePath()).absolutePath != pending.saveDirectory.absolutePath)
             return null to "Download destination changed since Add; Start refused"
+        val currentPaths = try {
+            val storage = handle.torrentFile()?.files() ?: return null to "Native file layout unavailable before Start"
+            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
+                return null to "Native file layout unsupported before Start"
+            (0 until storage.numFiles()).filterNot { storage.padFileAt(it) }.map { storage.filePath(it) }
+        } catch (_: Exception) {
+            return null to "Native file layout unavailable before Start"
+        }
+        if (currentPaths != pending.paths)
+            return null to "Download file layout changed since Add; Start refused"
         val survey = LocalPayloadCollisionSurvey.inspect(pending.saveDirectory, pending.paths)
+        if (survey !is LocalPayloadCollisionSurvey.Result.Unknown) {
+            // The lexical save path can stay identical while a parent alias
+            // changes the real directory. Never reacquire a different claim
+            // or create a missing claim at the first-Start boundary.
+            if (!checkedPayloadReservations.hasReservation(key) ||
+                checkedPayloadReservations.reserve(key, pending.saveDirectory, currentPaths,
+                    allowExistingOwner = true) != LocalCheckedPayloadReservations.Result.Reserved)
+                return survey to "Download path reservation changed since Add; Start refused"
+        }
         return survey to when (survey) {
             is LocalPayloadCollisionSurvey.Result.ClearAtObservation -> null
             is LocalPayloadCollisionSurvey.Result.ExistingPaths ->
@@ -699,7 +718,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val state = handle.status(TorrentHandle.QUERY_NAME)
                 if (!state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
                     !state.hasMetadata() || awaitingMetadata.contains(key)) return false
-                val (survey, problem) = firstStartSurvey(pending, handle)
+                val (survey, problem) = firstStartSurvey(key, pending, handle)
                 if (problem != null || survey !is LocalPayloadCollisionSurvey.Result.ExistingPaths)
                     return false
                 // Claim the one-shot request BEFORE any native mutation. Even
@@ -1421,7 +1440,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // during a later Start. Re-survey the exact recorded native
                 // destination while the handle's Start and metadata callback
                 // share this monitor. Unknown also refuses.
-                val problem = firstStartSurvey(pending, handle).second
+                val problem = firstStartSurvey(key, pending, handle).second
                 if (problem != null) {
                     checkedStartProblems[key] = problem
                     return@command false
@@ -1684,7 +1703,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // A never-started checked Add reads through its recorded paths only
                 // when the same survey that guards its first Start admits them.
                 checkedFirstStarts[key]?.let { pending ->
-                    if (firstStartSurvey(pending, exact).second != null)
+                    if (firstStartSurvey(key, pending, exact).second != null)
                         return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
                 }
                 // A stopped Add over existing files (or an adopted partial set)

@@ -82,6 +82,19 @@ class LocalCheckedPayloadReservationsTest {
             is LocalCheckedPayloadReservations.Result.Refused)
     }
 
+    @Test fun fullCaseFoldMatchesTheCollisionAndDeletionNamespace() {
+        val root = temp.newFolder("unicode-full-fold")
+        val index = LocalCheckedPayloadReservations()
+        assertEquals(LocalCheckedPayloadReservations.Result.Reserved,
+            index.reserve("a", root, listOf("Weiß/episode.bin")))
+        assertTrue(index.reserve("b", root, listOf("WEISS/EPISODE.BIN"))
+            is LocalCheckedPayloadReservations.Result.Refused)
+        assertTrue(index.reserve("c", root, listOf("WEISS/episode.bin/child"))
+            is LocalCheckedPayloadReservations.Result.Refused)
+        assertFalse(index.hasReservation("b"))
+        assertFalse(index.hasReservation("c"))
+    }
+
     @Test fun independentPhysicalRootsDoNotShareReservations() {
         val first = temp.newFolder("first")
         val second = temp.newFolder("second")

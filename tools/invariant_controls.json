@@ -237,7 +237,7 @@
       "id": "reservation-no-case-folding",
       "invariant": "Provider namespaces are compared case/Unicode-folded so aliases cannot slip past",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",
-      "old": "Normalizer.normalize(path, Normalizer.Form.NFKC).lowercase(Locale.ROOT)",
+      "old": "LocalPayloadCollisionSurvey.aliasKey(path)",
       "new": "path",
       "tests": [
         "*LocalCheckedPayloadReservationsTest"

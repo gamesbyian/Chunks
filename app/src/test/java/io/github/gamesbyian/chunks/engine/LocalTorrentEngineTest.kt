@@ -478,6 +478,37 @@ class LocalTorrentEngineTest {
         assertTrue("The planted link must not be deleted", Files.isSymbolicLink(link.toPath()))
     }
 
+    @Test fun checkedFirstStartAndStoppedCheckRefuseRetargetedRootAncestorAlias() {
+        val source = fixture(v1Only = true)
+        val oldParent = temp.newFolder("first-start-old-parent")
+        val newParent = temp.newFolder("first-start-new-parent")
+        val oldRoot = File(oldParent, "download").apply { mkdirs() }
+        val newRoot = File(newParent, "download").apply { mkdirs() }
+        val aliasParent = temp.newFolder("first-start-alias")
+        val link = File(aliasParent, "indirect")
+        Files.createSymbolicLink(link.toPath(), oldParent.toPath())
+        val root = File(link, "download")
+        // Both destinations hold identical disposable bytes. A content match
+        // cannot authorize the different resolved path after the alias changes.
+        assertTrue(source.root.copyRecursively(File(oldRoot, source.root.name)))
+        assertTrue(source.root.copyRecursively(File(newRoot, source.root.name)))
+        val instance = engine()
+        val job = added(instance.addStoppedChecked(source.torrent, root))
+        assertEquals(root.absolutePath, requireNotNull(instance.status(job.infoHash)).savePath)
+        assertTrue(Files.deleteIfExists(link.toPath()))
+        Files.createSymbolicLink(link.toPath(), newParent.toPath())
+        assertFalse(instance.beginStoppedVerification(job.infoHash))
+        assertEquals(LocalCommandOutcome.REFUSED, instance.recheckStopped(job.infoHash).outcome)
+        val result = instance.resume(job.infoHash)
+        assertEquals(LocalCommandOutcome.REFUSED, result.outcome)
+        assertTrue(requireNotNull(result.status).stopped)
+        assertTrue(result.status?.error.orEmpty().contains("reservation changed"))
+        for ((name, bytes) in source.files) {
+            assertArrayEquals(bytes, File(oldRoot, "${source.root.name}/$name").readBytes())
+            assertArrayEquals(bytes, File(newRoot, "${source.root.name}/$name").readBytes())
+        }
+    }
+
     @Test fun checkedTorrentFirstStartDownloadsAndHashesNormalBytes() {
         val fixture = fixture()
         val seeder = engine()

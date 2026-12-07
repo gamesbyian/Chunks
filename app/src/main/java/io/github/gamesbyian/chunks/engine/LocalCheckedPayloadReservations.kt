@@ -3,8 +3,6 @@ package io.github.gamesbyian.chunks.engine
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.text.Normalizer
-import java.util.Locale
 import java.util.TreeMap
 
 /**
@@ -116,5 +114,5 @@ internal class LocalCheckedPayloadReservations {
     }
 
     private fun fold(path: String): String =
-        Normalizer.normalize(path, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        LocalPayloadCollisionSurvey.aliasKey(path)
 }
