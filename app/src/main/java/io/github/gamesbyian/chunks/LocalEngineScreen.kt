@@ -75,6 +75,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
 import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
@@ -2752,6 +2753,13 @@ internal fun LocalEngineScreen(
                         revision = moveRevision
                     )
                 },
+                previewRemoveData = if (transfer.metadataKnown && transfer.infoHash.length == 40 &&
+                    !inventoryStale) { reviewed ->
+                    withContext(Dispatchers.IO) {
+                        LocalEngineHolder.current()?.previewDeleteWithData(reviewed)
+                            ?: LocalDeleteDataPreview.Blocked("The Local engine is unavailable")
+                    }
+                } else null,
                 onRemoveData = if (transfer.metadataKnown && transfer.infoHash.length == 40 &&
                     !inventoryStale) { {
                     performLocalMutation {

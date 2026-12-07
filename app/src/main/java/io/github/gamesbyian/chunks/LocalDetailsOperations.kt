@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
 import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
@@ -51,6 +52,8 @@ internal interface LocalDetailsPort {
     fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan): LocalFileBatchOutcome
     fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String): Boolean
     fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String): LocalDeleteDataReceipt
+    fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
+        LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -96,6 +99,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.removeKeepingDataIfMatching(infoHash, name, savePath, token)
     override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
         engine.removeWithDataIfMatching(infoHash, name, savePath, token)
+    override fun previewDeleteWithData(review: LocalTransferStatus) = engine.previewDeleteWithData(review)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -351,6 +355,7 @@ private fun LocalDetailsRemove(
 ) {
     // The exact identity shown in the confirmation is the identity removed.
     var reviewed by remember(infoHash) { mutableStateOf<LocalTransferStatus?>(null) }
+    var dataReview by remember(infoHash) { mutableStateOf<LocalDeleteDataPreview?>(null) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -364,6 +369,17 @@ private fun LocalDetailsRemove(
                     val port = withContext(Dispatchers.IO) { engine() }
                     val status = if (port == null) null
                         else withContext(Dispatchers.IO) { runCatching { port.status(infoHash) }.getOrNull() }
+                    dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                port.previewDeleteWithData(status)
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
+                            }
+                        }
+                    } else null
                     reviewed = status
                     problem = when {
                         port == null -> LocalDetailsRuns.ENGINE_UNAVAILABLE
@@ -400,7 +416,7 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
-    val dataRemovable = shown.metadataKnown && shown.infoHash.length == 40
+    val dataRemovable = dataReview is LocalDeleteDataPreview.Reviewed
     OutlinedButton(
         onClick = {
             reviewed = null
@@ -416,13 +432,18 @@ private fun LocalDetailsRemove(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA)
     ) { Text(if (dataRemovable) "Remove transfer and data" else "Remove transfer and data (unavailable)") }
-    Text(if (!dataRemovable)
-        "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. Keeping data remains available."
-        else "This removes the transfer and deletes its exact torrent files in this folder, including matching " +
-            "files that were already there before Add. Unrelated files are kept. This cannot be undone. The result " +
-            "is independently checked; an interrupted or partial cleanup will not be described as successful.",
-        style = MaterialTheme.typography.bodySmall)
+    Text(localDeleteBackingText(dataReview), style = MaterialTheme.typography.bodySmall)
 }
+
+internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): String =
+    when (observation) {
+        is LocalDeleteDataPreview.Blocked -> "${observation.reason}. You can remove the transfer and keep its data."
+        is LocalDeleteDataPreview.Reviewed -> "Reviewed ${observation.fileCount} torrent file paths for shared backing. " +
+            "Space reclaimed is unknown. This deletes the torrent's files in this folder, including matching files that were " +
+            "already there before Add. Unrelated files are kept. This cannot be undone. Chunks checks the result."
+        null -> "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. " +
+            "Keeping data remains available."
+    }
 
 /** Bounded, suspending wait for the asynchronous native deletion's independent readback (never a retry). */
 internal suspend fun awaitDeleteReadback(receipt: LocalDeleteDataReceipt, timeoutMs: Long = 15_000L): LocalDeleteDataReadback {
