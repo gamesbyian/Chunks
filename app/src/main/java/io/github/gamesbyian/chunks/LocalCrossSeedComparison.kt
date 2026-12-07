@@ -119,6 +119,57 @@ internal object LocalCrossSeedComparison {
         CANCELLED("File verification was cancelled. Nothing was changed.")
     }
 
+    const val MAX_BATCH_CANDIDATES = 8
+
+    data class Candidate(val ordinal: Int, val name: String?, val report: Report) {
+        override fun toString() = "CrossSeedCandidate(private)"
+    }
+
+    sealed interface Batch {
+        data class Compared(val candidates: List<Candidate>) : Batch {
+            override fun toString() = "CrossSeedBatch(private)"
+        }
+        data object TooMany : Batch
+        data object SourceChanged : Batch
+        data object Cancelled : Batch
+    }
+
+    /** Explicit local selection only. Retain reports, never original documents
+     * or URIs; a source change invalidates the entire batch, not just its tail.
+     */
+    fun compareBatch(port: LocalDetailsPort, hash: String, source: Source, count: Int,
+                     cancelled: () -> Boolean = { false },
+                     read: (Int) -> SharedTorrentDocument.Reviewed): Batch {
+        if (count !in 1..MAX_BATCH_CANDIDATES) return Batch.TooMany
+        try {
+            if (!source.current(port.status(hash))) return Batch.SourceChanged
+            val rows = ArrayList<Candidate>(count)
+            for (index in 0 until count) {
+                if (cancelled()) return Batch.Cancelled
+                if (!source.current(port.status(hash))) return Batch.SourceChanged
+                val candidate = try {
+                    read(index)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+                if (cancelled()) return Batch.Cancelled
+                val report = if (candidate == null) Report(Result.DOCUMENT_UNAVAILABLE)
+                    else compareReport(port, hash, source, candidate)
+                if (report.result == Result.SOURCE_CHANGED || !source.current(port.status(hash)))
+                    return Batch.SourceChanged
+                rows += Candidate(index + 1, candidate?.preview?.name, report)
+            }
+            if (cancelled()) return Batch.Cancelled
+            return if (source.current(port.status(hash))) Batch.Compared(rows) else Batch.SourceChanged
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return Batch.SourceChanged
+        }
+    }
+
     private const val MAX_PREVIEW_ROWS = 8
     private const val MAX_VERIFY_MEMBERS = 256
 
@@ -420,6 +471,9 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
     var captured by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Source?>(null) }
     var working by remember(infoHash) { mutableStateOf(false) }
     var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
+    var batch by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Batch?>(null) }
+    var selectedCandidate by remember(infoHash) { mutableStateOf<Int?>(null) }
+    var batchJob by remember(infoHash) { mutableStateOf<Job?>(null) }
     var showLayouts by remember(infoHash) { mutableStateOf(false) }
     var showMapping by remember(infoHash) { mutableStateOf(false) }
     var verification by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Verification?>(null) }
@@ -451,13 +505,52 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
         }
     }
 
+    val multiContract = remember {
+        object : ActivityResultContracts.OpenMultipleDocuments() {
+            override fun createIntent(context: Context, input: Array<String>): Intent =
+                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+    }
+    val multiPicker = rememberLauncherForActivityResult(multiContract) { documents: List<Uri> ->
+        val source = captured
+        captured = null
+        if (source == null || documents.isEmpty()) {
+            working = false
+        } else if (documents.size > LocalCrossSeedComparison.MAX_BATCH_CANDIDATES) {
+            batch = LocalCrossSeedComparison.Batch.TooMany
+            working = false
+        } else {
+            batchJob = scope.launch {
+                try {
+                    batch = withContext(Dispatchers.IO) {
+                        val port = engine() ?: return@withContext LocalCrossSeedComparison.Batch.SourceChanged
+                        val job = currentCoroutineContext()
+                        LocalCrossSeedComparison.compareBatch(port, infoHash, source, documents.size,
+                            cancelled = { !job.isActive }) { index ->
+                            SharedTorrentDocument.read(context.contentResolver, documents[index])
+                        }
+                    }
+                } finally {
+                    working = false
+                    batchJob = null
+                }
+            }
+        }
+    }
+
+    fun clearComparison() {
+        result = null
+        batch = null
+        selectedCandidate = null
+        showLayouts = false
+        showMapping = false
+        verification = null
+    }
+
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = {
             working = true
-            result = null
-            showLayouts = false
-            showMapping = false
-            verification = null
+            clearComparison()
             scope.launch {
                 captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash) }
                 if (captured == null) {
@@ -474,6 +567,65 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 }
             }
         }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare a .torrent for cross-seeding") }
+        OutlinedButton(onClick = {
+            working = true
+            clearComparison()
+            scope.launch {
+                captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash) }
+                if (captured == null) {
+                    batch = LocalCrossSeedComparison.Batch.SourceChanged
+                    working = false
+                } else {
+                    try {
+                        multiPicker.launch(arrayOf("*/*"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        captured = null
+                        result = LocalCrossSeedComparison.Report(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE)
+                        working = false
+                    }
+                }
+            }
+        }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Compare several .torrent files")
+        }
+        batchJob?.let { job ->
+            Text("Comparing selected definitions…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            OutlinedButton(onClick = {
+                batch = LocalCrossSeedComparison.Batch.Cancelled
+                job.cancel()
+            }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel comparison")
+            }
+        }
+        when (val compared = batch) {
+            LocalCrossSeedComparison.Batch.TooMany ->
+                Text("Select between 1 and ${LocalCrossSeedComparison.MAX_BATCH_CANDIDATES} torrent documents. No documents were read.")
+            LocalCrossSeedComparison.Batch.SourceChanged ->
+                Text("The selected transfer changed or is unavailable. Compare the current transfer again.")
+            LocalCrossSeedComparison.Batch.Cancelled -> Text("Comparison cancelled.")
+            is LocalCrossSeedComparison.Batch.Compared -> {
+                Text("${compared.candidates.size} selected definitions compared. No payload was verified or added by this scan.",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                for (candidate in compared.candidates) {
+                    Text("Candidate ${candidate.ordinal}: ${candidate.name ?: "Unreadable document"}")
+                    Text(candidate.report.result.message, style = MaterialTheme.typography.bodySmall)
+                    if (candidate.report.selected != null && candidate.report.imported != null) {
+                        OutlinedButton(onClick = {
+                            result = candidate.report
+                            selectedCandidate = candidate.ordinal
+                            showLayouts = false
+                            showMapping = false
+                            verification = null
+                        }, enabled = !working && selectedCandidate != candidate.ordinal,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (selectedCandidate == candidate.ordinal) "Reviewing candidate ${candidate.ordinal}"
+                                else "Review candidate ${candidate.ordinal}")
+                        }
+                    }
+                }
+            }
+            null -> Unit
+        }
         result?.let { observed ->
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(observed.result.message)

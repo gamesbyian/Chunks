@@ -110,6 +110,28 @@ class LocalMetainfoReviewTest {
         assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT, compare(torrent))
         val sameLayout = imported(payload)
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, compare(sameLayout))
+        var reads = 0
+        val tooMany = LocalCrossSeedComparison.compareBatch(port, hash, source,
+            LocalCrossSeedComparison.MAX_BATCH_CANDIDATES + 1) { error("Must not read") }
+        assertEquals(LocalCrossSeedComparison.Batch.TooMany, tooMany)
+        val batch = LocalCrossSeedComparison.compareBatch(port, hash, source, 3) { index ->
+            reads++
+            when (index) {
+                0 -> SharedTorrentDocument.readStream(torrent.inputStream())
+                1 -> throw java.io.IOException("Invalid disposable document")
+                else -> SharedTorrentDocument.readStream(sameLayout.inputStream())
+            }
+        } as LocalCrossSeedComparison.Batch.Compared
+        assertEquals(3, reads)
+        assertEquals(listOf(1, 2, 3), batch.candidates.map { it.ordinal })
+        assertEquals(listOf(LocalCrossSeedComparison.Result.SAME_TORRENT,
+            LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE, LocalCrossSeedComparison.Result.MATCHING_LAYOUT),
+            batch.candidates.map { it.report.result })
+        assertEquals(null, batch.candidates[1].name)
+        assertEquals(null, batch.candidates[1].report.verification)
+        assertTrue(batch.candidates[2].report.verification != null)
+        assertEquals(LocalCrossSeedComparison.Batch.Cancelled,
+            LocalCrossSeedComparison.compareBatch(port, hash, source, 2, cancelled = { true }) { error("Must not read") })
         val renamedDefinition = SharedTorrentDocument.readStream(imported(renamed).inputStream())
         assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(renamedDefinition.bytes))
         val report = LocalCrossSeedComparison.compareReport(port, hash, source, renamedDefinition)
@@ -162,6 +184,8 @@ class LocalMetainfoReviewTest {
         val staleReport = LocalCrossSeedComparison.compareReport(EngineLocalDetailsPort(restarted), hash, source,
             SharedTorrentDocument.readStream(sameLayout.inputStream()))
         assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED, staleReport.result)
+        assertEquals(LocalCrossSeedComparison.Batch.SourceChanged, LocalCrossSeedComparison.compareBatch(
+            EngineLocalDetailsPort(restarted), hash, source, 2) { error("Stale source must not read") })
         assertEquals(null, staleReport.selected)
         assertEquals(null, staleReport.imported)
         assertEquals(LocalCrossSeedComparison.Verification.CHANGED,
