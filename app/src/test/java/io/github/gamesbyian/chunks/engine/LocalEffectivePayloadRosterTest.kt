@@ -71,6 +71,21 @@ class LocalEffectivePayloadRosterTest {
         assertTrue(place.list().orEmpty().isEmpty())
     }
 
+    @Test fun mappedBackingMustBePresentWithTheReviewedLengthAndOneLink() {
+        val place = temp.newFolder("mapped-backing")
+        val map = mapOf(0 to "mapped.bin")
+        assertThrows(IllegalArgumentException::class.java) { survey(place, map) }
+        val recovery = write(place, "mapped.bin", "short")
+        assertThrows(IllegalArgumentException::class.java) { survey(place, map) }
+        recovery.writeText("elevenbytes")
+        assertEquals("mapped.bin", survey(place, map).files.first().backingPath)
+        val alias = File(place, "other.bin")
+        Files.createLink(alias.toPath(), recovery.toPath())
+        assertThrows(IllegalArgumentException::class.java) { survey(place, map) }
+        assertEquals("elevenbytes", recovery.readText())
+        assertEquals("elevenbytes", alias.readText())
+    }
+
     private fun survey(place: File, map: Map<Int, String>) =
         LocalEffectivePayloadRoster.surveyed(place, declared, map, map)
 

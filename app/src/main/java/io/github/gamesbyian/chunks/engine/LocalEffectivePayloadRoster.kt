@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /** Bind a resume map to declared file indices and geometry before using any backing path. */
 internal class LocalEffectivePayloadRoster private constructor(
@@ -59,7 +63,26 @@ internal class LocalEffectivePayloadRoster private constructor(
             require(backingPaths.isNotEmpty()) { "No physical payload paths are available" }
             val survey = LocalPayloadCollisionSurvey.inspect(place, backingPaths)
             if (survey is LocalPayloadCollisionSurvey.Result.Unknown) throw IllegalArgumentException(survey.problem)
+            for (index in observedMap.keys) {
+                val entry = files[index]
+                requireExclusiveMappedBacking(place, requireNotNull(entry.backingPath), entry.declared.size)
+            }
             return LocalEffectivePayloadRoster(files, backingPaths, survey)
+        }
+
+        // Repeat this observation at dispatch. The size and link count do
+        // not grant byte, ownership or reattachment authority by themselves.
+        private fun requireExclusiveMappedBacking(place: File, relativePath: String, length: Long) {
+            val target = place.toPath().resolve(relativePath)
+            val attributes = try {
+                Files.readAttributes(target, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: IOException) {
+                throw IllegalArgumentException("The mapped backing file is unavailable")
+            }
+            require(attributes.isRegularFile && attributes.size() == length) {
+                "Reattachment requires an existing regular file of the reviewed length"
+            }
+            require(PayloadLinkCount.of(target) == 1) { "The mapped file has shared or unverified backing" }
         }
     }
 }
