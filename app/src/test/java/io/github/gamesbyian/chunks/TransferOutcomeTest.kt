@@ -130,6 +130,16 @@ class TransferOutcomeTest {
         }
     }
 
+    @Test fun aCheckpointUsesOnlySettledProgressEvenWhenTheCurrentReadReportsComplete() {
+        val start = TransferOutcome.start(1)
+        for (unsettled in listOf(read(1_000_000, checking = true), read(1_000_000, error = true))) {
+            assertNull(unsettled.settledProgressPpm)
+            assertEquals(OutcomeCheckpoint("Check playback", 5, null),
+                start.withNextStep("Check playback", unsettled, 5).checkpoint)
+        }
+        assertEquals(1_000_000, start.withNextStep("Check playback", read(1_000_000), 5).checkpoint?.progressPpm)
+    }
+
     private val key = UnifiedTransferKey.of(EnvironmentId("outcome-details-test"), hash)
     private fun detail(ppm: Int) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment,
         EnvironmentAvailability.LIVE, true, 100L, listOf(UnifiedTransferObservation(key, "Film", "Film", 100L, ppm,

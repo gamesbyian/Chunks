@@ -65,8 +65,8 @@ internal fun dataMilestoneLines(outcome: TransferOutcome, observation: OutcomeOb
         observation.metadataPending == true -> "Waiting for the torrent's metadata."
         observation.checkingExistingData == true -> "The client is checking existing data."
         observation.hasError -> "The client reports an error for this transfer."
-        observation.progressPpm == null -> "The client does not report verified progress."
-        else -> "${observation.progressPpm / 10_000}% verified so far."
+        else -> observation.settledProgressPpm?.let { "${it / 10_000}% verified so far." }
+            ?: "The client does not report verified progress."
     })
 }
 
@@ -252,9 +252,11 @@ private fun TransferTaskCheckpoint(
             Text("Your next step: ${checkpoint.nextStep}")
             Text("Saved on this device ${outcomeTime(checkpoint.savedAtMillis)}.")
             val before = checkpoint.progressPpm
-            val now = observation.progressPpm.takeIf { observation.current && observation.metadataPending != true }
+            val now = observation.settledProgressPpm
             Text(when {
                 !observation.current -> "Reconnect to this client or refresh it to check current progress."
+                observation.checkingExistingData == true -> "The client is checking existing data."
+                observation.hasError -> "The client reports an error for this transfer."
                 now == null -> "The client has not reported current verified progress."
                 before == null -> "The client now reports ${now / 10_000}% verified."
                 before == now -> "The client still reports ${now / 10_000}% verified."

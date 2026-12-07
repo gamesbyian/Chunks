@@ -30,8 +30,11 @@ internal data class OutcomeObservation(
     val source: OutcomeEvidenceSource
 ) {
     /** Only an affirmative, current, settled 100% read counts; unknown is never complete. */
-    val verifiesData: Boolean get() = current && progressPpm == 1_000_000 && metadataPending != true &&
-        checkingExistingData != true && !hasError
+    val verifiesData: Boolean get() = settledProgressPpm == 1_000_000
+
+    val settledProgressPpm: Int? get() = progressPpm?.takeIf {
+        current && metadataPending != true && checkingExistingData != true && !hasError && it in 0..1_000_000
+    }
 
     companion object {
         fun of(transfer: UnifiedTransferObservation, current: Boolean, local: Boolean) = OutcomeObservation(
@@ -99,8 +102,7 @@ internal data class TransferOutcome(
 
     fun withNextStep(step: String?, observation: OutcomeObservation, now: Long): TransferOutcome {
         val action = step?.trim()?.takeIf { it.isNotEmpty() }
-        val progress = observation.progressPpm.takeIf { observation.current && observation.metadataPending != true }
-        return copy(checkpoint = action?.let { OutcomeCheckpoint(it, now, progress) },
+        return copy(checkpoint = action?.let { OutcomeCheckpoint(it, now, observation.settledProgressPpm) },
             updatedAtMillis = maxOf(updatedAtMillis, now))
     }
 
