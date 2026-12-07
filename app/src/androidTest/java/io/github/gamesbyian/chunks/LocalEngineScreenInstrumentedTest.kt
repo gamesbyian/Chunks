@@ -5,7 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.content.ContentValues
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -182,8 +186,9 @@ class LocalEngineScreenInstrumentedTest {
             val deleteLabel = "Remove transfer and data"
             rule.waitUntil(5_000) { rule.onAllNodesWithText(deleteLabel).fetchSemanticsNodes().size == 1 }
             rule.onNodeWithText(deleteLabel).performScrollTo().assertIsEnabled()
-            Files.createLink(sibling.toPath(), payload.toPath())
+            linkDisposableFixture(payload, sibling)
             assertTrue(Files.isSameFile(sibling.toPath(), payload.toPath()))
+            assertEquals(2L, Os.lstat(payload.absolutePath).st_nlink)
             rule.onNodeWithText(deleteLabel).performClick()
             assertEquals(LocalDeleteDataDispatch.REFUSED, dispatched)
             assertEquals(listOf(review.infoHash), local.completeIdentityInventory())
@@ -204,6 +209,29 @@ class LocalEngineScreenInstrumentedTest {
             local.close()
             root.deleteRecursively()
         }
+    }
+
+    private fun linkDisposableFixture(payload: File, sibling: File) {
+        try {
+            Os.link(payload.absolutePath, sibling.absolutePath)
+            return
+        } catch (denial: ErrnoException) {
+            if (denial.errno != OsConstants.EACCES && denial.errno != OsConstants.EPERM) throw denial
+            android.util.Log.i("ChunksLocalRemove", "CHUNKS_LOCAL_DELETE_FIXTURE app_link_denied errno=${denial.errno}")
+        }
+        // An app-domain denial cannot exercise Chunks' guard. Use the
+        // debug emulator's fixture-only shell to plant the competing name.
+        fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        ).bufferedReader().use { it.readText().trim() }
+        assertEquals("1", shell("getprop ro.kernel.qemu"))
+        assertEquals("1", shell("getprop ro.debuggable"))
+        val safeFixturePath = Regex("/data/(user/[0-9]+|data)/io\\.github\\.gamesbyian\\.chunks/files/" +
+            "local-remove-review-[0-9]+/(payload|second-name)\\.bin")
+        check(safeFixturePath.matches(payload.absolutePath) && safeFixturePath.matches(sibling.absolutePath))
+        assertEquals("Debug emulator could not plant the real second name", "0", shell(
+            "su 0 /system/bin/ln ${payload.absolutePath} ${sibling.absolutePath} >/dev/null 2>&1; echo \$?"
+        ))
     }
 
     @Test fun transferCardRequiresConfirmationBeforeSessionOnlyRemoval() {
