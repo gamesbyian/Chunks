@@ -413,7 +413,8 @@ class ProtocolClientInstalledJourneyTest {
                 assertBothResults()
                 stage("qbit-mapping-saved-after-pieces-read-only")
 
-                clickOnce(ChunksSemantics.FOOTER_TRANSFERS, "return to Transfers")
+                // The fixed footer is outside the scrollable Details panel.
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
                 waitFor("the first Details route has closed") {
                     rule.onAllNodes(hasTestTag(ChunksSemantics.DETAILS_SCREEN), useUnmergedTree = true)
                         .fetchSemanticsNodes().isEmpty()
