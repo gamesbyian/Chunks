@@ -167,13 +167,13 @@ class TransferChangeRecordTest {
         now += 10
         val old = ObservedChange(now, "Completed")
         store.observe(owner, key.infoHash, now, listOf(old))
-        val cleared = requireNotNull(store.edit(owner, key.infoHash, initial.enabledAfter,
+        val cleared = requireNotNull(store.edit(owner, key.infoHash, initial.generation,
             TransferObservationHistoryStore.Edit.CLEAR))
         now++
         val fresh = ObservedChange(now, "Started")
         store.observe(owner, key.infoHash, old.atEpochMillis, listOf(old))
         store.observe(owner, key.infoHash, now, listOf(fresh))
-        assertTrue(runCatching { store.edit(owner, key.infoHash, initial.enabledAfter,
+        assertTrue(runCatching { store.edit(owner, key.infoHash, initial.generation,
             TransferObservationHistoryStore.Edit.DISABLE) }.isFailure)
         assertEquals(cleared.copy(changes = listOf(fresh)), store.observe(owner, key.infoHash, null, emptyList()))
     }
@@ -191,13 +191,13 @@ class TransferChangeRecordTest {
         rule.onNodeWithText("Save future observations").performScrollTo().performClick()
         waitFor("New observations will be saved")
         val store = TransferObservationHistoryStore(ApplicationProvider.getApplicationContext())
-        val started = requireNotNull(store.observe(scope, key.infoHash, null, emptyList())).enabledAfter
-        rule.waitUntil(5_000) { System.currentTimeMillis() > started }
+        val started = requireNotNull(store.observe(scope, key.infoHash, null, emptyList()))
+        rule.waitUntil(5_000) { System.currentTimeMillis() > started.enabledAfter }
         current.value = detail(System.currentTimeMillis(), false)
         waitFor(": Stopped.")
         assertEquals(listOf("Stopped"), store.observe(scope, key.infoHash, null, emptyList())?.changes?.map { it.text })
         rule.onNodeWithText("Stop saving observations…").performScrollTo().performClick()
-        val newer = requireNotNull(store.edit(scope, key.infoHash, started, TransferObservationHistoryStore.Edit.CLEAR))
+        val newer = requireNotNull(store.edit(scope, key.infoHash, started.generation, TransferObservationHistoryStore.Edit.CLEAR))
         rule.waitUntil(5_000) { System.currentTimeMillis() > newer.enabledAfter }
         current.value = detail(System.currentTimeMillis(), false, ppm = 1_000_000)
         waitFor(": Completed.")

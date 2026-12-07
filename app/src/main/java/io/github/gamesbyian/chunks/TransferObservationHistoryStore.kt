@@ -6,11 +6,12 @@ import io.github.gamesbyian.chunks.model.ObservedTransferState
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import org.json.JSONArray
 
 /** Opt-in durable observations for an authorized owner and exact transfer. No torrent metadata is stored. */
 internal class TransferObservationHistoryStore(context: Context, private val clock: () -> Long = System::currentTimeMillis) {
-    data class History(val enabledAfter: Long, val changes: List<ObservedChange>)
+    data class History(val enabledAfter: Long, val changes: List<ObservedChange>, val generation: String)
 
     enum class Edit { ENABLE, CLEAR, DISABLE }
 
@@ -36,20 +37,20 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     }
 
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
-    fun edit(scope: String, hash: String, expectedEnabledAfter: Long?, edit: Edit): History? = synchronized(lock) {
+    fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit): History? = synchronized(lock) {
         val key = key(scope, hash)
         val now = clock()
         pruneExpired(now)
         val before = readKey(key)
-        check(before?.enabledAfter == expectedEnabledAfter) { "History changed before the edit" }
+        check(before?.generation == expectedGeneration) { "History changed before the edit" }
         val next = when (edit) {
             Edit.ENABLE -> {
                 check(before == null && prefs.all.size < MAX_HISTORIES) { "History slots are full" }
-                History(nextGeneration(now), emptyList())
+                History(now, emptyList(), UUID.randomUUID().toString())
             }
             Edit.CLEAR -> {
                 check(before != null) { "History is not enabled" }
-                History(nextGeneration(now, before.enabledAfter), emptyList())
+                History(maxOf(now, before.enabledAfter), emptyList(), UUID.randomUUID().toString())
             }
             Edit.DISABLE -> null
         }
@@ -72,12 +73,6 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         }
     }
 
-    private fun nextGeneration(now: Long, before: Long = 0L): Long {
-        val previous = maxOf(lastGeneration, before)
-        check(previous < Long.MAX_VALUE - 1 && now in 0 until Long.MAX_VALUE)
-        return maxOf(previous + 1, now).also { lastGeneration = it }
-    }
-
     private fun History.expired(now: Long): Boolean =
         (changes.lastOrNull()?.atEpochMillis ?: enabledAfter) < now - RETENTION_MILLIS
 
@@ -89,7 +84,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         if (history == null) editor.remove(key)
         else editor.putString(key, JSONArray().put(history.enabledAfter).put(JSONArray().apply {
             history.changes.forEach { put(JSONArray().put(it.atEpochMillis).put(it.text)) }
-        }).toString())
+        }).put(history.generation).toString())
         check(editor.commit() && decode(prefs.getString(key, null)) == history) { "History write could not be confirmed" }
         unverified.remove(key)
     }
@@ -103,8 +98,10 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         if (packed == null) return null
         check(packed.length <= MAX_PACKED)
         val root = JSONArray(packed)
-        check(root.length() == 2)
+        check(root.length() in 2..3)
         val enabledAfter = timestamp(root, 0)
+        val generation = if (root.length() == 2) "legacy-$enabledAfter" else root.getString(2)
+        check(generation == "legacy-$enabledAfter" || generationPattern.matches(generation))
         val rows = root.getJSONArray(1)
         check(rows.length() <= TransferChangeRecord.MAX_CHANGES)
         val changes = List(rows.length()) { i ->
@@ -117,7 +114,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         }
         check(changes.zipWithNext().all { (before, after) -> before.atEpochMillis <= after.atEpochMillis } &&
             changes.distinct().size == changes.size)
-        return History(enabledAfter, changes)
+        return History(enabledAfter, changes, generation)
     }
 
     private fun timestamp(row: JSONArray, index: Int): Long = when (val value = row.get(index)) {
@@ -138,10 +135,10 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         private const val MAX_PACKED = 8192
         internal const val PREFS = "chunks_observed_transfer_history_v1"
         private val lock = Any()
-        private var lastGeneration = 0L
         private val unverified = mutableSetOf<String>()
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
         private val digestPattern = Regex("[0-9a-f]{64}")
+        private val generationPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         private val absent = ObservedTransferState(false, false, false, false, false)
         private val present = ObservedTransferState(true, true, true, true, true)
         private val labels = (TransferChangeRecord.differences(absent, present) +

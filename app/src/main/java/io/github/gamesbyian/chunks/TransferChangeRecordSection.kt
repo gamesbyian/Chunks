@@ -33,7 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class HistoryPrompt(val edit: TransferObservationHistoryStore.Edit, val generation: Long)
+private data class HistoryPrompt(val edit: TransferObservationHistoryStore.Edit, val generation: String)
 
 /** Plain-language lines, newest change first. [time] formats an epoch time for display. */
 internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (Long) -> String = ::outcomeTime): List<String> {
@@ -76,7 +76,7 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             notice = "Saved observations could not be read."
         }
     }
-    fun edit(action: TransferObservationHistoryStore.Edit, expected: Long?) {
+    fun edit(action: TransferObservationHistoryStore.Edit, expected: String?) {
         val scope = ownerScope ?: return
         if (!loaded || writing) return
         writing = true
@@ -124,12 +124,12 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
                     }
                 } else {
                     if (saved.changes.isNotEmpty()) {
-                        OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.CLEAR, saved.enabledAfter) },
+                        OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.CLEAR, saved.generation) },
                             enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("Clear saved observations…")
                         }
                     }
-                    OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.DISABLE, saved.enabledAfter) },
+                    OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.DISABLE, saved.generation) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Stop saving observations…")
                     }
