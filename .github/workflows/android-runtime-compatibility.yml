@@ -1,0 +1,116 @@
+name: Android API 37 runtime comparison
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-runtime-compatibility.yml'
+      - 'tools/android_runtime_compatibility.sh'
+      - 'tools/android_runtime_compatibility.init.gradle'
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chunks-runtime-comparison-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build-runtime-apks:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact-name: ${{ steps.freeze.outputs.artifact-name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the exact instrumentation receipt before Android setup
+        run: |
+          bash -n tools/android_runtime_compatibility.sh
+          python3 -m unittest discover -s tests -p test_instrumentation_stream.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Install pinned Android compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Build one source-bound app and test APK pair
+        id: freeze
+        env:
+          CHUNKS_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gradle --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
+            :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+          apks="$RUNNER_TEMP/shared-debug-apks"
+          mkdir -p "$apks"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apks/app.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$apks/test.apk"
+          git rev-parse HEAD > "$apks/source-sha"
+          git rev-parse HEAD^{tree} > "$apks/source-tree"
+          (cd "$apks" && sha256sum app.apk test.apk > SHA256SUMS && sha256sum --strict --check SHA256SUMS)
+          echo "artifact-name=chunks-shared-debug-apks-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.freeze.outputs.artifact-name }}
+          path: ${{ runner.temp }}/shared-debug-apks/
+          if-no-files-found: error
+          retention-days: 14
+
+  runtime-comparison:
+    needs: build-runtime-apks
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: '35'
+            image: '35'
+          - api: '37'
+            image: '37.0'
+    env:
+      CHUNKS_RUNTIME_API: ${{ matrix.api }}
+      CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse the exact APK pair across both runtimes
+        uses: ./.github/actions/reuse-installed-apks
+        with:
+          run-id: ${{ github.run_id }}
+          same-run: 'true'
+          artifact-name: ${{ needs.build-runtime-apks.outputs.artifact-name }}
+          github-token: ${{ github.token }}
+      - name: Enable Android emulator KVM
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Run the same installed journeys
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.image }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash tools/android_runtime_compatibility.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-runtime-api${{ matrix.api }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-runtime-compatibility/
+          if-no-files-found: warn
+          retention-days: 14
