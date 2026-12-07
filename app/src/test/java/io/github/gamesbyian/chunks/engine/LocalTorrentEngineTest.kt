@@ -265,6 +265,28 @@ class LocalTorrentEngineTest {
         for ((name, bytes) in first.files) assertArrayEquals(name, bytes, File(first.root, name).readBytes())
     }
 
+    @Test fun removeWithDataRefusesAnotherRegistrationThroughResolvedRootAlias() {
+        val source = fixture()
+        val destination = source.root.parentFile
+        val aliasParent = temp.newFolder("shared-delete-alias")
+        val aliasTarget = File(aliasParent, "indirect")
+        Files.createSymbolicLink(aliasTarget.toPath(), destination.parentFile.toPath())
+        val alias = File(aliasTarget, destination.name)
+        val other = TorrentBuilder().path(source.root).pieceSize(32 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).setPrivate(true).generate().entry().bencode()
+        val instance = engine()
+        val first = added(instance.addStopped(source.torrent, destination))
+        val second = added(instance.addStopped(other, alias))
+        assertTrue(first.infoHash != second.infoHash)
+        val status = requireNotNull(instance.status(first.infoHash))
+        val receipt = instance.removeWithDataIfMatching(status.infoHash, status.name, status.savePath, status.nativeReviewToken)
+        assertEquals(LocalDeleteDataDispatch.REFUSED, receipt.dispatch)
+        assertEquals("Payload shared by another transfer", receipt.reason)
+        assertNotNull(instance.status(first.infoHash))
+        assertNotNull(instance.status(second.infoHash))
+        for ((name, bytes) in source.files) assertArrayEquals(name, bytes, File(source.root, name).readBytes())
+    }
+
     /** Invariant control `local-delete-ignores-unsafe-path`: a payload path that cannot be proven contained is never deleted. */
     @Test fun removeWithDataRefusesWhenAPayloadDirectoryWasSwappedForASymlinkAfterReview() {
         val source = fixture()
