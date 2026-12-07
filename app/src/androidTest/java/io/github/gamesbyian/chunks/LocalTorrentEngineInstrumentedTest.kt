@@ -220,6 +220,9 @@ class LocalTorrentEngineInstrumentedTest {
             val checked = cold.recheckStopped(key)
             assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
             assertEquals(1_000_000, checked.status?.progressPpm)
+            cold.exportTorrentFile(key)?.let { exported ->
+                assertEquals(definition.identity, TorrentMetainfoReader.inspectV2(exported).identity)
+            }
             if (!hybrid) {
                 val review = requireNotNull(cold.status(key))
                 val removal = cold.removeWithDataIfMatching(key, review.name, review.savePath,

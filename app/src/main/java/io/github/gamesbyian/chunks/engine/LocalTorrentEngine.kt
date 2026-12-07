@@ -1914,10 +1914,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         params.setTrackerTiers(trackers.map { it.tier() })
         val seeds = handle.urlSeeds()
         if (seeds.isNotEmpty()) params.setUrlSeeds(seeds)
+        val expected = try { LocalResumeIdentity.read(info) } catch (_: Exception) { return null }
+        if (expected.legacyLocator() != normal(infoHash)) return null
+        if (expected.v2 != null) {
+            // The native info hash can survive a sparse restart that loses
+            // layers during export. Check the emitted bytes against the live
+            // full identity, geometry and verified layers before exposing them.
+            val bytes = LocalResumeIdentity.exportNativeMetainfo(params) ?: return null
+            return bytes.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected }
+        }
         val bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
-        // Never hand out a document whose identity drifted from this transfer.
         val check = TorrentInfo.bdecode(bytes)
-        return bytes.takeIf { check.isValid && identity(check) == normal(infoHash) }
+        return bytes.takeIf { check.isValid && identity(check) == expected.v1 }
     }
 
     /**
