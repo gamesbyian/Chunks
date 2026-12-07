@@ -52,15 +52,19 @@ class TransmissionReadOnlyRpcTest {
           "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,
           "alt-speed-down":17,"alt-speed-up":3}"""
         fun reply(args: String) = response(200, """{"result":"success","arguments":$args}""")
-        val script = Scripted(reply(native), reply(native.replace(":1024", ":1090")),
+        val script = Scripted(reply(native), reply(native.replace(":75", ":75.0").replace(":4,", ":4.0,")),
+            reply(native.replace(":75", ":75.00000000000000001")),
+            reply(native.replace(":75", ":\"75.0\"")),
+            reply(native.replace(":1024", ":1090")),
             reply(native.replace(":75", ":9223372036854775807")),
             reply(native.replace(":true", ":1")),
             reply(native.replace("\"alt-speed-up\":3", "\"alt-speed-up\":3,\"alt-speed-up\":4")))
         val adapter: TorrentClient = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
-        assertEquals(NativeBandwidth(NativeBandwidth.Limit(false, 76800),
-            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024),
-            adapter.nativeBandwidth())
-        repeat(3) { assertNull(adapter.nativeBandwidth()) }
+        val expected = NativeBandwidth(NativeBandwidth.Limit(false, 76800),
+            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024)
+        assertEquals(expected, adapter.nativeBandwidth())
+        assertEquals(expected, adapter.nativeBandwidth())
+        repeat(5) { assertNull(adapter.nativeBandwidth()) }
         try {
             adapter.nativeBandwidth()
             fail("Ambiguous fields must be rejected")

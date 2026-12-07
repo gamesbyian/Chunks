@@ -546,7 +546,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/TransmissionClient.kt",
   "kind": "broad-catch",
-  "fingerprint": "48c9f5b303851e94a3e3e2e4",
+  "fingerprint": "7f34b3228d2d679329a46a6d",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "The try performs synchronous JSON parsing and reads the already-built arguments object to choose strict parsing for speed units; the suspending wire exchange is outside it. No cancellation point added."
