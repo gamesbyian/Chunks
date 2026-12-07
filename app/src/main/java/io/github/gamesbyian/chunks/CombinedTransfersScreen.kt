@@ -1071,11 +1071,9 @@ internal fun CombinedTransfersScreen(
     // Capture only actual size changes and use stable scroll state for visibility.
     val viewportHeightPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val focusedKey = detailKey
-    val latestServer = rememberUpdatedState(server)
-    val latestServerId = rememberUpdatedState(serverId)
-    val latestMoveFocus = rememberUpdatedState(focusedKey)
-    val latestLocalPrivacy = rememberUpdatedState(localPrivacy.mayShow)
-    val latestServerPrivacy = rememberUpdatedState(serverPrivacy?.mayShow == true)
+    val latestDetailScope = rememberUpdatedState(CombinedDetailActionScope(
+        server, serverId, focusedKey, localPrivacy.mayShow, serverPrivacy?.mayShow == true
+    ))
     val detailProbes = remember(batchScope) { CombinedDetailProbeOwner(batchScope) }
     val probeBinding = detailProbes.bind(
         session = verifiedCombinedLifecycleOwner(server, serverId),
@@ -1163,7 +1161,7 @@ internal fun CombinedTransfersScreen(
         }
         val localMoveConnection = if (localPrivacy.mayShow)
             ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
-                aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestLocalPrivacy.value },
+                aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestDetailScope.value.localMayShow },
                 createOperations = localTargetOperations) else null
         val localMoveTarget = localMoveConnection?.takeUnless { localRunning && localFrame.stale }
         val rtorrentMoveConnection = (server?.authenticatedSession as? RTorrentRemote)?.takeIf {
@@ -1172,8 +1170,8 @@ internal fun CombinedTransfersScreen(
             ProtocolMoveTarget(requireNotNull(serverId).value,
                 labels[serverId]?.removePrefix("Remote · ") ?: "rTorrent", aliasScopes[serverId],
                 connectionWitness = remote, ownerCurrent = {
-                    latestServer.value?.authenticatedSession === remote &&
-                        latestServerId.value == serverId && latestServerPrivacy.value
+                    latestDetailScope.value.server?.authenticatedSession === remote &&
+                        latestDetailScope.value.serverId == serverId && latestDetailScope.value.serverMayShow
                 }) {
                 io.github.gamesbyian.chunks.rpc.ClientOperations(
                     io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
@@ -1339,7 +1337,7 @@ internal fun CombinedTransfersScreen(
                             sourceGeneration = EnvironmentSnapshots.LOCAL.value,
                             canReconcile = localMoveReadable,
                             isOwnerCurrent = {
-                                latestMoveFocus.value == focusedKey && latestLocalPrivacy.value &&
+                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&
                                     LocalEngineHolder.current() === localSource
                             }
                         )
@@ -1454,9 +1452,9 @@ internal fun CombinedTransfersScreen(
                             sourceGeneration = boundRemote.commandGeneration,
                             canReconcile = serverMoveReadable,
                             isOwnerCurrent = {
-                                latestMoveFocus.value == focusedKey && latestServerId.value == serverId &&
-                                    latestServerPrivacy.value &&
-                                    verifiedCombinedLifecycleOwner(latestServer.value, serverId) === boundRemote
+                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.serverId == serverId &&
+                                    latestDetailScope.value.serverMayShow &&
+                                    verifiedCombinedLifecycleOwner(latestDetailScope.value.server, serverId) === boundRemote
                             }
                         )
                     }
@@ -1490,19 +1488,9 @@ internal fun CombinedTransfersScreen(
                         sortOptionsVisible = showingViewOptions && showingSortOptions))
                 }
             }) else null,
-            copyOwner = detailCopyOwner(
-                detail = details,
-                localEngine = localSource,
-                remote = verifiedOwner.takeIf { focusedKey.environment == serverId },
-                protocol = focusedProtocol,
-                isCurrent = { latestMoveFocus.value == focusedKey },
-                localCurrent = { latestLocalPrivacy.value && LocalEngineHolder.current() === localSource },
-                remoteCurrent = {
-                    latestServerId.value == serverId && latestServerPrivacy.value &&
-                        verifiedCombinedLifecycleOwner(latestServer.value, serverId) === verifiedOwner
-                },
-                protocolCurrent = { profile -> protocolOwnerCurrent(profile) }
-            ),
+            copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
+                verifiedOwner.takeIf { focusedKey.environment == serverId },
+                focusedProtocol, protocolOwnerCurrent),
             onCheckCapabilities = readOnlyProbe?.let { probe ->
                 { detailProbes.requestCapabilities(probeBinding, probe) }
             },

@@ -7,19 +7,50 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 
 internal class DetailCopyOwner(val generation: Any, val current: () -> Boolean)
+
+internal data class CombinedDetailActionScope(
+    val server: CombinedServerSource?,
+    val serverId: EnvironmentId?,
+    val focus: UnifiedTransferKey?,
+    val localMayShow: Boolean,
+    val serverMayShow: Boolean
+)
+
+internal fun combinedDetailCopyOwner(
+    detail: UnifiedTransferDetail,
+    current: State<CombinedDetailActionScope>,
+    localEngine: Any?,
+    server: RTorrentRemote?,
+    protocol: CombinedReadOnlyProtocolProfile?,
+    protocolCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+): DetailCopyOwner? = detailCopyOwner(
+    detail, localEngine, server, protocol,
+    isCurrent = { current.value.focus == detail.key },
+    localCurrent = { current.value.localMayShow && LocalEngineHolder.current() === localEngine },
+    remoteCurrent = {
+        val observed = current.value
+        observed.serverMayShow && observed.serverId == detail.key.environment &&
+            verifiedCombinedLifecycleOwner(observed.server, observed.serverId) === server
+    },
+    protocolCurrent = protocolCurrent
+)
 
 /** Bind to the exact observed transfer and active client. No connection or engine reads. */
 internal fun detailCopyOwner(
