@@ -121,8 +121,10 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
 
     def test_failure_keeps_only_the_latest_exact_callback_stages(self):
         method = "phaseB_restoredExclusionAndFreshPositiveControl"
-        marker = "CHUNKS_LOCAL_ADD_STAGE fixture-submit\n"
-        trace = marker + "CHUNKS_LOCAL_ADD_STAGE native-boundary-entered\n" + marker + (
+        marker = f"CHUNKS_LOCAL_ADD_STAGE fixture-submit phase={method}\n"
+        previous = ("CHUNKS_LOCAL_ADD_STAGE fixture-submit phase=phaseA_submitTwoSourcesAndRefreshInventory\n"
+                    "CHUNKS_LOCAL_ADD_STAGE native-boundary-entered\n")
+        trace = previous + marker + "CHUNKS_LOCAL_ADD_STAGE operation-started\n" + marker + (
             "CHUNKS_LOCAL_ADD_STAGE click-received\n"
             "CHUNKS_LOCAL_ADD_STAGE review-stale https://private.invalid\n"
             "CHUNKS_LOCAL_ADD_STAGE mutation-blocked\n")
@@ -134,6 +136,8 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
 
         _, files = self.run_phase(method, raw_stream(method, -2), marker)
         self.assertEqual("CHUNKS_LOCAL_ADD_STAGE callback-not-observed\n", files[f"{method}-admission.txt"])
+        _, files = self.run_phase(method, raw_stream(method, -2), previous)
+        self.assertEqual("CHUNKS_LOCAL_ADD_STAGE fixture-submit-not-observed\n", files[f"{method}-admission.txt"])
 
 
 if __name__ == "__main__":
