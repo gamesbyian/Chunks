@@ -78,7 +78,7 @@ class LaneTests(unittest.TestCase):
         for kind in ("TRANSMISSION", "QBITTORRENT", "DELUGE"):
             self.assertEqual(1, runner.count("run_pair " + kind + " "))
         for call in ("run_rtorrent_faults", "run_rtorrent_death", "run_transmission_stop_death", "run_transmission_remove_death",
-                     "run_local_add_death",
+                     "run_local_add_death", "run_qbittorrent_mapping",
                      "bash tools/installed_external_document_process_loss.sh"):
             self.assertEqual(1, runner.count(call + " || failed=1"))
 
@@ -91,6 +91,17 @@ class LaneTests(unittest.TestCase):
         self.assertIn("'chunks-protocol-diagnostic' || 'chunks-protocol-lane'", workflow)
         self.assertIn("if: always() && !inputs.diagnostic_local_document", workflow)
         self.assertIn("pattern: chunks-protocol-lane-*", workflow)
+
+    def test_mapping_method_has_a_dedicated_executed_case_without_a_broad_skip(self):
+        exact = ("io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#"
+                 "qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant")
+        for name in ("native_add_prebuilt.sh", "native_add_review.sh"):
+            runner = (ROOT / "tools" / name).read_text()
+            self.assertIn("qb_mapping='" + exact + "'", runner)
+            self.assertIn(",$qb_mapping", runner)
+        protocol = (ROOT / "tools/installed_protocol_client.sh").read_text()
+        self.assertIn("phase=" + exact, protocol)
+        self.assertIn('--require-case "$phase"', protocol)
 
 
 if __name__ == "__main__":

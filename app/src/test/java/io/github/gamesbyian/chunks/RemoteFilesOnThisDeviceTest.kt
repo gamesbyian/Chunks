@@ -9,6 +9,9 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -31,6 +34,8 @@ import java.io.File
 import java.util.Random
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -49,6 +54,7 @@ class RemoteFilesOnThisDeviceTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val tag = REMOTE_PATHS_TAG
     private val picked = Uri.parse("content://com.example.share/tree/home")
+    private val pickerRequest = AtomicInteger(-1)
 
     @Before fun clean() { context.getSharedPreferences(RemotePathRuleStore.PREFS, 0).edit().clear().commit() }
 
@@ -74,13 +80,19 @@ class RemoteFilesOnThisDeviceTest {
         override suspend fun recheck(hash: String) = error("no write")
     }
 
-    /** The folder picker answers with [picked], as a person choosing a share would. */
+    /** Capture the request so the real registry can deliver the result while the controls are hidden. */
     private val registry = object : ActivityResultRegistryOwner {
         override val activityResultRegistry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
-                dispatchResult(requestCode, android.app.Activity.RESULT_OK, Intent().setData(picked))
+                check(pickerRequest.compareAndSet(-1, requestCode))
             }
         }
+    }
+
+    private fun returnSelectedFolder() {
+        val request = pickerRequest.getAndSet(-1)
+        check(request >= 0)
+        registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK, Intent().setData(picked))
     }
 
     private fun waitForStatus(text: String) = rule.waitUntil(10_000) {
@@ -101,11 +113,13 @@ class RemoteFilesOnThisDeviceTest {
         val client = Client(ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes, 0, 0,
             "/downloads/tv"), fx.torrent)
         val trees = ArrayList<String>()
+        var admitted by mutableStateOf<Boolean?>(true)
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                 ChunksTheme {
-                    RemoteFilesOnThisDevice(fx.infoHashV1, "Studio", "qb-studio", current = true, client = client,
-                        treeFactory = { _, uri -> trees += uri; FileMappedTree(folder) })
+                    val picker = rememberRemotePathFolderPicker(admitted)
+                    if (admitted == true) RemoteFilesOnThisDevice(fx.infoHashV1, "Studio", "qb-studio", current = true, client = client,
+                        treeFactory = { _, uri -> trees += uri; FileMappedTree(folder) }, folderPicker = picker)
                 }
             }
         }
@@ -115,6 +129,11 @@ class RemoteFilesOnThisDeviceTest {
         rule.onNodeWithTag("$tag.test").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.root").performTextReplacement("/downloads")
         rule.onNodeWithTag("$tag.choose").assertHeightIsAtLeast(48.dp).performClick()
+        rule.runOnIdle { admitted = null }
+        rule.onNodeWithTag(tag).assertDoesNotExist()
+        rule.runOnIdle { returnSelectedFolder() }
+        assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), RemotePathRuleStore(context).read("qb-studio"))
+        rule.runOnIdle { admitted = true }
         rule.onNodeWithTag("$tag.test").assertIsEnabled().assertHeightIsAtLeast(48.dp)
 
         // A folder with the same names but other bytes is refused and nothing is saved.
@@ -151,5 +170,30 @@ class RemoteFilesOnThisDeviceTest {
         waitForStatus("no longer mapped")
         assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), RemotePathRuleStore(context).read("qb-studio"))
         assertTrue("client reads stay off the main thread", !client.readOnMain)
+    }
+
+    @Test fun anActualPrivacyDenialDiscardsTheDraftAndTheOutstandingPickerResult() {
+        var admitted by mutableStateOf<Boolean?>(true)
+        lateinit var picker: RemotePathFolderPicker
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                picker = rememberRemotePathFolderPicker(admitted)
+            }
+        }
+        rule.runOnIdle {
+            picker.draft.expanded = true
+            picker.draft.remoteRoot = "/downloads"
+            picker.choose()
+            admitted = false
+        }
+        rule.runOnIdle {
+            returnSelectedFolder()
+            admitted = true
+        }
+        rule.runOnIdle {
+            assertFalse(picker.draft.expanded)
+            assertEquals("", picker.draft.remoteRoot)
+            assertNull(picker.draft.tree)
+        }
     }
 }
