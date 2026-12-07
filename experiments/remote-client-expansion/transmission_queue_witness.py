@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from aria2_queue_witness import metainfo, wait_for
 
 
-def qualify(binary, scratch):
+def qualify(binary, scratch, *, overnight=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -33,11 +33,21 @@ def qualify(binary, scratch):
         "download-queue-enabled": True,
         "download-queue-size": 1,
     }))
-    zone = ZoneInfo("Pacific/Kiritimati")
+    if overnight:
+        # Put the daemon near 00:30 without modifying the host time. The
+        # chosen offset is within 12 hours and stays fixed for this run.
+        utc = datetime.now(timezone.utc)
+        offset = (30 - (utc.hour * 60 + utc.minute) + 720) % 1440 - 720
+        hours, minutes = divmod(abs(offset), 60)
+        zone = timezone(timedelta(minutes=offset))
+        tz = f"FIX{'-' if offset >= 0 else '+'}{hours:02d}:{minutes:02d}"
+    else:
+        zone = ZoneInfo("Pacific/Kiritimati")
+        tz = zone.key
     process = subprocess.Popen([
         binary, "-f", "-g", str(config), "-p", str(port), "-w", str(payload_dir),
         "-O", "-Y", "-M", "-C", "--no-incomplete-dir",
-    ], cwd=scratch, env={**os.environ, "TZ": zone.key},
+    ], cwd=scratch, env={**os.environ, "TZ": tz},
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     session_id = None
@@ -108,31 +118,35 @@ def qualify(binary, scratch):
         call("queue-move-top", {"ids": [missing]})
         assert roster() == before, "An absent hash must never reorder another job"
 
-        # Qualify the daemon calendar independently of the Android editor.
-        # The UTC time of day is well outside this window in the daemon's TZ.
         local = datetime.now(zone)
-        minute = local.hour * 60 + local.minute
-        utc = local.astimezone(timezone.utc)
-        utc_minute = utc.hour * 60 + utc.minute
-        begin = max(0, minute - 2)
-        end = min(1439, minute + 3)
-        if begin <= utc_minute < end:
-            raise AssertionError("Fixture must distinguish daemon time from UTC")
-        # A launch during the final minute can safely test the overnight form.
-        if minute == 1439:
-            end = 3
-        schedule = {
-            "alt-speed-time-begin": begin,
-            "alt-speed-time-end": end,
-            "alt-speed-time-day": 1 << ((local.weekday() + 1) % 7),
-        }
-        if end < begin:
-            schedule["alt-speed-time-day"] |= 1 << (((local + timedelta(days=1)).weekday() + 1) % 7)
-        call("session-set", {**schedule, "alt-speed-enabled": False, "alt-speed-time-enabled": False})
-        assert call("session-get", {"fields": ["alt-speed-enabled"]})["alt-speed-enabled"] is False
-        call("session-set", {"alt-speed-time-enabled": True})
-        wait_for(lambda: call("session-get", {"fields": ["alt-speed-enabled"]})["alt-speed-enabled"] is True)
-        assert call("session-get", {"fields": list(schedule)}) == schedule
+        today = 1 << ((local.weekday() + 1) % 7)
+
+        def verify_schedule(begin, end, day, expected):
+            schedule = {"alt-speed-time-begin": begin, "alt-speed-time-end": end, "alt-speed-time-day": day}
+            call("session-set", {"alt-speed-time-enabled": False})
+            call("session-set", {**schedule, "alt-speed-enabled": not expected})
+            assert call("session-get", {"fields": ["alt-speed-enabled"]})["alt-speed-enabled"] is not expected
+            call("session-set", {"alt-speed-time-enabled": True})
+            wait_for(lambda: call("session-get", {"fields": ["alt-speed-enabled"]})["alt-speed-enabled"] is expected)
+            assert call("session-get", {"fields": list(schedule)}) == schedule
+
+        if overnight:
+            assert local.hour == 0
+            yesterday = 1 << (local.weekday() % 7)
+            # At 00:30 the active 23:00–01:00 interval began on yesterday's date.
+            verify_schedule(23 * 60, 60, yesterday, True)
+            verify_schedule(23 * 60, 60, today, False)
+        else:
+            minute = local.hour * 60 + local.minute
+            utc = local.astimezone(timezone.utc)
+            utc_minute = utc.hour * 60 + utc.minute
+            begin = max(0, minute - 2)
+            end = (minute + 3) % 1440
+            if end > begin:
+                assert not begin <= utc_minute < end
+            else:
+                assert end <= utc_minute < begin
+            verify_schedule(begin, end, today, True)
         assert roster() == before
 
     finally:
@@ -143,8 +157,9 @@ def qualify(binary, scratch):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+    calendar = "overnight start-day selection" if overnight else "daemon-local calendar time"
     print(f"Transmission {version}: exact stopped queue move, stable bystanders, absent-hash no-op, "
-          "and daemon-local alternate-speed schedule passed")
+          f"and {calendar} passed")
 
 
 def main():
@@ -153,6 +168,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="chunks-transmission-") as scratch:
         qualify(args.daemon, Path(scratch))
+    with tempfile.TemporaryDirectory(prefix="chunks-transmission-overnight-") as scratch:
+        qualify(args.daemon, Path(scratch), overnight=True)
 
 
 if __name__ == "__main__":

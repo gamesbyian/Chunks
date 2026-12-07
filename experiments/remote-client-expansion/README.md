@@ -27,7 +27,7 @@ Download `GitHub_BiglyBT.jar` from [v4.2.0.0](https://github.com/BiglySoftware/B
 python3 webui_fixture_probe.py bigly /path/to/GitHub_BiglyBT.jar /path/to/xmwebui_1.3.3.zip /path/to/jdk-17
 ```
 
-Observed a 401 without credentials, a 409 session challenge after authentication, and successful legacy `session-get` and JSON-RPC 2.0 `session_get` replies. Both wire envelopes are real. Verify field meanings and write behavior independently before reusing Transmission logic. BiglyBT's upstream repository documents its GPL licensing. Review the plugin and any distributed fixture components before redistribution.
+Observed a 401 without credentials, a 409 session challenge after authentication, and successful legacy `session-get` and JSON-RPC 2.0 `session_get` replies. Two paused Adds returned the independently computed hashes, and the full roster corroborated their stopped state and shared Place. The lowercase-hash Remove received success with an unchanged roster. On the same pinned version, Remove by the unique numeric ID in the freshly read exact-hash row removed only the reviewed session. Independent reads confirmed the bystander's row and both preexisting files were unchanged with `delete-local-data=false`. These results cover the fixture and leave queue order, live peer transfer and restart open. BiglyBT's upstream repository documents its GPL licensing. Review the plugin and any distributed fixture components before redistribution.
 
 ## BitComet
 
@@ -37,7 +37,7 @@ The [vendor guide](https://wiki.bitcomet.com/bitcomet-installation-guide-for-lin
 python3 webui_fixture_probe.py bitcomet
 ```
 
-Observed a 401 without credentials, a local authenticated redirect, and an authenticated 200 for the resulting WebUI page. This proves isolated provisioning and authentication. The stable read/write contract, torrent result and unsupported operations remain to be qualified. Use vendor-distributed packages and review proprietary distribution terms before deriving or publishing an image.
+Observed a 401 without credentials, a local authenticated redirect and protected HTML task-list and statistics reads. The task list also refused the wrong password. The beta landing page is served, but its JSON task-list route returned `APP_ACCESS_DISABLED` inside HTTP 200 with and without the legacy Basic credentials. The pinned fixture therefore proves legacy read access and explicit JSON capability refusal. A supported way to enable token-authenticated app access, exact torrent results and writes still needs qualification. Use vendor-distributed packages and review proprietary distribution terms before deriving or publishing an image.
 
 ## Transmission native queue
 
@@ -45,4 +45,4 @@ The companion `transmission_queue_witness.py` ran against Debian 13's `transmiss
 
 The exact-hash top and bottom operations changed the selected stopped job's position. Bystanders retained relative order, ID, stopped state, Place and payload bytes. The daemon acknowledged the absent-hash call and did nothing, so acknowledgment cannot prove a job moved. This proves stopped native semantics on that version. A Chunks writer still needs exact owner admission, reviewed global order, bystander checks, one dispatch and uncertainty reconciliation before enabling writes.
 
-The same daemon used `TZ=Pacific/Kiritimati` to exercise a custom-day alternate-speed window that excluded the current UTC time of day. Fresh RPC readback observed alternate speed turn on and independently confirmed the saved window and unchanged stopped roster. This covers daemon-local timezone selection. It leaves Android editing, overnight and DST transitions, and temporary override expiry as separate evidence.
+One fresh daemon used `TZ=Pacific/Kiritimati` to exercise a custom-day alternate-speed window that excluded the current UTC time of day. A second daemon used a fixed offset to read between midnight and 01:00 without changing the host clock. Its 23:00–01:00 schedule activated for the previous day's bit and turned off for the current day's bit. Fresh RPC readback confirmed each saved window and the unchanged stopped rosters. Android editing, DST transitions and temporary override expiry remain separate evidence.
