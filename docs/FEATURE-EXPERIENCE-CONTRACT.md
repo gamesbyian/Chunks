@@ -4,6 +4,8 @@
 
 ## Decide applicability before implementation
 
+Every new informational surface must meet [app-wide copyability](TEXT-SELECTION-AND-COPYING.md): selectable prose or accessible exact-value copy, no gesture conflicts or privacy bypass. Include the relevant clipboard and selection evidence in functional/experience acceptance.
+
 - **No visible effect:** Pure engine/protocol/test/internal work records `experience impact: none` and its reasoning in the PR/issue. Normal functional/security evidence still applies. Do not generate decorative screenshots.
 - **Visible state, action or navigation affected:** Deliver the smallest coherent **experience slice** alongside its engine or adapter change. Reuse existing canonical screens, components, terms, state owners and entry points; don't invent a second Add, Details, list, dialog or settings store merely to expose a new capability.
 - **Dedicated design overhaul:** Follow the approved reference and its migration contract, inspect all affected screens and interactions together, then conduct broader visual comparison. Normal feature PRs must not opportunistically redesign unrelated UI.

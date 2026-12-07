@@ -1,3 +1,5 @@
+**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. Apply to all eligible screens and future features; functional entry points precede elective visual refinement.
+
 **2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
 
 > **Deferred owner-requested visual audit plan (future only):** [Visual specimen atlas](VISUAL-SPECIMEN-ATLAS-PLAN.md) specifies a reproducible, source-derived 10–20-image Compose screenshot set, including phone-width tall scrolling captures, component coverage, fixtures and provenance. This is a plan, not captured evidence or a second work queue.
