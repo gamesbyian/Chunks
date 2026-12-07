@@ -289,7 +289,9 @@ class LocalEngineService : Service() {
             LocalEngineHolder.current()?.let { engine ->
                 retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
                     engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
-                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)).waiting
+                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)) {
+                    LocalWatchdog.unmetered(this)
+                }.waiting
             }
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(observed, retriesWaiting)
