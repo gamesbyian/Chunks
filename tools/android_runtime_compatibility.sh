@@ -5,6 +5,8 @@ set -euo pipefail
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
+case "$scope" in smoke|storage|remote|resume-death) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -47,6 +49,7 @@ if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
     exit 1
 fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
+printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
     'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
@@ -55,6 +58,19 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
 )
+if [[ "$scope" == storage ]]; then
+    cases+=(
+        'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
+        'LocalPublicDownloadsPlaceInstrumentedTest#nativeEngineWritesResumesAndSeedsFromPublicChunksDownloads'
+        'LocalPublicDownloadsPlaceInstrumentedTest#twoCheckedHashesCannotReserveOneEmptyPublicDownloadsBackingPath'
+        'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
+        'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
+        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
+        'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
+        'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
+        'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
+    )
+fi
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
@@ -79,6 +95,11 @@ PY
 }
 failed=0
 for name in "${cases[@]}"; do
+    # The real picker has its own system task. Give each picker method the
+    # same cold application precondition used by the ordinary native shards.
+    if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
+    fi
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
@@ -99,4 +120,36 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == remote ]] && (( failed == 0 )); then
+    # The paired job already verified both installed APKs and the guest API.
+    # The established runner reuses those APKs and independently checks each
+    # exact remote outcome, including interruption and refused replay.
+    for lane in transmission-rtorrent qbittorrent-deluge; do
+        lane_status=0
+        bash tools/installed_protocol_client.sh "$lane" || lane_status=$?
+        evidence="$RUNNER_TEMP/interop/evidence"
+        printf 'CHUNKS_RUNTIME_PROTOCOL: api=%s lane=%s status=%s\n' "$api" "$lane" "$lane_status"
+        if [[ -d "$evidence" ]]; then
+            mv -- "$evidence" "$out/protocol-$lane"
+        fi
+        if (( lane_status != 0 )); then
+            exit "$lane_status"
+        fi
+        [[ "$(cat "$out/protocol-$lane/passed-lane")" == "$lane" ]]
+        [[ "$(cat "$out/protocol-$lane/source-sha")" == "$source_sha" ]]
+        [[ "$(cat "$out/protocol-$lane/source-tree")" == "$source_tree" ]]
+    done
+fi
+if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
+    # The deliberate kill requires a clean disposable Local registration.
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    resume_status=0
+    bash tools/installed_partial_resume_death.sh "$api" || resume_status=$?
+    evidence="$RUNNER_TEMP/chunks-resume-death-api$api"
+    if [[ -d "$evidence" ]]; then
+        mv -- "$evidence" "$out/resume-death"
+    fi
+    printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
+    exit "$resume_status"
+fi
 exit "$failed"

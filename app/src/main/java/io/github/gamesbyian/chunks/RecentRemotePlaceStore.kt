@@ -33,6 +33,16 @@ internal class RecentRemotePlaceStore(context: Context) {
         decode(prefs.getString(key(scope), null))
     }
 
+    /** Clear only this account's recent suggestions. Its saved default has a separate key. */
+    fun clearRecent(scope: String): Boolean = synchronized(lock) {
+        val prefKey = key(scope)
+        try {
+            prefs.edit().remove(prefKey).commit() && !prefs.contains(prefKey)
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     /**
      * Called only after exact-hash/destination readback of a custom Add.
      * Return false on persistence failure; no optimistic phantom recent.

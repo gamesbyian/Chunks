@@ -21,6 +21,12 @@ on:
     # on review-ready transitions and subsequent ready-PR revisions.
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      runtime_api:
+        description: 'Disposable Android runtime for the QA R8 smoke'
+        type: choice
+        options: ['35', '37']
+        default: '35'
 
 permissions:
   contents: read
@@ -35,6 +41,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      CHUNKS_R8_API: ${{ inputs.runtime_api || '35' }}
+      CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - name: Require reviewed cancellation inventory before expensive qualification
@@ -59,7 +68,12 @@ jobs:
           # Keep the same Gradle 9.3.1 daemon warm for the connected smoke.
           # The old --no-daemon path had to launch Gradle again after emulator boot.
           start=$SECONDS
-          gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+          if [[ "$CHUNKS_R8_API" == 37 ]]; then
+            gradle --daemon --init-script tools/android_runtime_compatibility.init.gradle \
+              -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+          else
+            gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+          fi
           duration=$((SECONDS - start))
           echo "CHUNKS_R8_BUILD_SECONDS=$duration"
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -82,7 +96,7 @@ jobs:
       - name: Run the smoke test on the shrunk build
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ inputs.runtime_api == '37' && '37.0' || '35' }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
@@ -114,6 +128,7 @@ jobs:
             app/build/outputs/androidTest-results/
             app/build/outputs/qaminified-logcat.txt
             app/build/outputs/qaminified-gradle.txt
+            app/build/outputs/qaminified-installed-identity.txt
             ${{ runner.temp }}/chunks-r8-ci-digest.json
           retention-days: 14
           if-no-files-found: warn
