@@ -139,6 +139,11 @@ class LocalMetainfoReviewTest {
         }
         assertLayout(selectedLayout, torrent, "payload")
         assertLayout(importedLayout, renamedDefinition.bytes, "different-root")
+        val mapping = requireNotNull(report.verification)
+        assertTrue(mapping.mappingRequired)
+        assertEquals(selectedLayout.rows.map { it.path }, mapping.members.map { it.path })
+        assertEquals(importedLayout.rows.map { it.path }, mapping.candidateMembers.map { it.path })
+        assertFalse(mapping.toString().contains("payload"))
         assertFalse(report.toString().contains("payload"))
         assertFalse(selectedLayout.toString().contains("payload"))
         assertFalse(selectedLayout.rows.first().toString().contains("payload"))
@@ -159,8 +164,23 @@ class LocalMetainfoReviewTest {
         assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED, staleReport.result)
         assertEquals(null, staleReport.selected)
         assertEquals(null, staleReport.imported)
+        assertEquals(LocalCrossSeedComparison.Verification.CHANGED,
+            LocalCrossSeedComparison.verify(EngineLocalDetailsPort(restarted), hash, mapping))
         assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
+    }
+
+    @Test fun ordinalMappingRefusesSplitJoinChangedPaddingAndReorderedLengths() {
+        fun member(path: String, length: Long, padding: Boolean = false) =
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(path, length, padding)
+        val source = listOf(member("old/a", 10), member("old/pad", 6, true), member("old/b", 7))
+        val renamed = listOf(member("new/a", 10), member("new/pad", 6, true), member("new/b", 7))
+        assertTrue(LocalCrossSeedComparison.ordinalMappingCompatible(source, renamed))
+        assertFalse(LocalCrossSeedComparison.ordinalMappingCompatible(source, listOf(member("joined", 23))))
+        assertFalse(LocalCrossSeedComparison.ordinalMappingCompatible(source, renamed.reversed()))
+        assertFalse(LocalCrossSeedComparison.ordinalMappingCompatible(source, renamed.map { it.copy(padding = false) }))
+        assertFalse(LocalCrossSeedComparison.ordinalMappingCompatible(source, listOf(member("a", 9),
+            member("pad", 7, true), member("b", 7))))
     }
 
     @Test fun differentPieceLengthsUseTheImportedGeometryOnlyForTheSameSingleFileLayout() {
