@@ -3452,10 +3452,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val observed = LocalResumeIdentity.read(info)
         if (observed.legacyLocator() != key) return false
         val bound = store.boundIdentity(key)
-        if (bound != null) return bound == observed
-        if (store !is LocalResumeDatabase) return true
-        val verified = LocalResumeIdentity.verifyLegacyDefinition(params, observed) ?: return true
-        return store.bindVerifiedIdentity(key, bytes, verified)
+        if (bound != null && bound != observed) return false
+        if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return true
+        if (observed.v2 != null) {
+            val retained = store.retainedMetainfo(key)
+            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info) != null
+        }
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return true
+        // Keep legacy resume bytes that cannot be independently rebound. A valid
+        // native export may carry the exact info and layer bytes needed at the next cold restore.
+        return if (observed.v2 == null) {
+            val verified = LocalResumeIdentity.verifyLegacyV1Definition(metainfo, observed) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified)
+        } else {
+            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
+        }
     }
 
     /** Diagnostic: Starts that found saved pieces missing on disk and re-hashed first. */

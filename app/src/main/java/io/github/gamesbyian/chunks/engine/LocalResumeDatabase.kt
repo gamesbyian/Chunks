@@ -8,6 +8,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.ErrnoException
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -34,6 +35,7 @@ internal class LocalResumeDatabase private constructor(
         private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
         private const val APPLICATION_ID = 0x43484b53
         private const val IDENTITY_SCHEMA_VERSION = 2
+        private const val METAINFO_SCHEMA_VERSION = 3
         private val HASH = Regex("(?:[a-f0-9]{40}|[a-f0-9]{64})")
         private val PHASES = setOf("EMPTY", "SAVED", "REMOVE_INTENT", "REMOVED", "CORRUPT")
         private val MARKER = "CHUNKS-RESUME-SQLITE-1\n".toByteArray(Charsets.US_ASCII)
@@ -119,6 +121,7 @@ internal class LocalResumeDatabase private constructor(
                 val knownSchema = when (originalVersion) {
                     0 -> !authoritative && appId == 0 && tables.isEmpty()
                     1, IDENTITY_SCHEMA_VERSION -> appId == APPLICATION_ID && tables == setOf("resumes")
+                    METAINFO_SCHEMA_VERSION -> appId == APPLICATION_ID && tables == setOf("resumes", "resume_metainfo")
                     else -> false
                 }
                 if (!knownSchema)
@@ -146,21 +149,23 @@ internal class LocalResumeDatabase private constructor(
                             "digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL, identity TEXT)")
                         for (record in migrated) write(database, record)
                         database.execSQL("PRAGMA application_id=$APPLICATION_ID")
-                        database.version = IDENTITY_SCHEMA_VERSION
+                        createMetainfoTable(database)
+                        database.version = METAINFO_SCHEMA_VERSION
                         database.setTransactionSuccessful()
                     } finally { database.endTransaction() }
                     syncDirectory(directory)
                 }
-                val states = if (originalVersion == 1) {
+                val states = if (originalVersion in 1..IDENTITY_SCHEMA_VERSION) {
                     // Validate and migrate under the same write lock. Legacy locators,
                     // payloads, revisions and removal phases remain as stored.
                     database.beginTransaction()
                     try {
                         if (database.version != originalVersion)
                             throw IOException("Resume schema changed during upgrade; reopen to reconcile")
-                        val legacy = readStates(database, legacySchema = true)
-                        database.execSQL("ALTER TABLE resumes ADD COLUMN identity TEXT")
-                        database.version = IDENTITY_SCHEMA_VERSION
+                        val legacy = readStates(database, legacySchema = originalVersion == 1)
+                        if (originalVersion == 1) database.execSQL("ALTER TABLE resumes ADD COLUMN identity TEXT")
+                        createMetainfoTable(database)
+                        database.version = METAINFO_SCHEMA_VERSION
                         database.setTransactionSuccessful()
                         legacy
                     } finally { database.endTransaction() }
@@ -186,6 +191,11 @@ internal class LocalResumeDatabase private constructor(
                 throw failure
             }
         }
+
+        private fun createMetainfoTable(database: SQLiteDatabase) = database.execSQL(
+            "CREATE TABLE resume_metainfo (hash TEXT PRIMARY KEY NOT NULL, identity TEXT NOT NULL, " +
+                "definition BLOB NOT NULL, digest TEXT NOT NULL)"
+        )
 
         private fun readStates(database: SQLiteDatabase, legacySchema: Boolean): MutableMap<String, LocalResumeSnapshot> {
             val states = LinkedHashMap<String, LocalResumeSnapshot>()
@@ -264,14 +274,46 @@ internal class LocalResumeDatabase private constructor(
         healthy(); return states[key]?.identity
     }
 
+    /** A separate bounded read avoids loading the definitions for every cold resume at once. */
+    @Synchronized fun retainedMetainfo(key: String): ByteArray? {
+        healthy()
+        val state = states[key] ?: return null
+        if (state.phase != "SAVED") return null
+        database.rawQuery("SELECT identity, definition, digest, length(definition) FROM resume_metainfo WHERE hash=?",
+            arrayOf(key)).use { cursor ->
+            val limit = TorrentMetainfoReader.MAX_BYTES.toLong()
+            (cursor as SQLiteCursor).window = CursorWindow("Chunks metainfo", limit + 64 * 1024L)
+            if (!cursor.moveToFirst()) return null
+            val expectedIdentity = state.identity?.takeIf { it.v2 != null }?.encode()
+            if (cursor.getString(0) != expectedIdentity || cursor.getLong(3) !in 1L..limit)
+                throw IOException("Retained metainfo does not match the active resume record")
+            val metainfo = cursor.getBlob(1)
+            if (digest(metainfo) != cursor.getString(2)) throw IOException("Retained metainfo checksum differs")
+            return metainfo
+        }
+    }
+
     /** Bind only the same active bytes that the caller independently verified. */
-    @Synchronized fun bindVerifiedIdentity(key: String, bytes: ByteArray, identity: TorrentIdentity): Boolean {
+    @Synchronized fun bindVerifiedIdentity(
+        key: String, bytes: ByteArray, identity: TorrentIdentity, metainfo: ByteArray? = null
+    ): Boolean {
         healthy()
         val previous = states[key] ?: return false
         if (identity.legacyLocator() != key || previous.phase != "SAVED" ||
             previous.identity != null && previous.identity != identity ||
             previous.payload?.contentEquals(bytes) != true) return false
-        if (previous.identity == identity) return true
+        val verifiedMetainfo = if (metainfo == null) null else {
+            if (identity.v2 == null || metainfo.size !in 1..TorrentMetainfoReader.MAX_BYTES) return false
+            metainfo.copyOf()
+        }
+        if (verifiedMetainfo != null) {
+            val retained = retainedMetainfo(key)
+            if (retained != null) return retained.contentEquals(verifiedMetainfo)
+            val definition = try { TorrentMetainfoReader.inspectV2(verifiedMetainfo) }
+            catch (_: Exception) { return false }
+            if (definition.identity != identity) return false
+        }
+        if (previous.identity == identity && verifiedMetainfo == null) return true
         if (previous.revision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
         val next = previous.copy(revision = previous.revision + 1, identity = identity)
         transact(key, previous.revision) {
@@ -280,6 +322,10 @@ internal class LocalResumeDatabase private constructor(
                 statement.bindLong(2, next.revision)
                 statement.bindString(3, key)
                 if (statement.executeUpdateDelete() != 1) throw IOException("Resume identity binding was not recorded")
+            }
+            if (verifiedMetainfo != null) {
+                database.execSQL("INSERT INTO resume_metainfo (hash,identity,definition,digest) VALUES (?,?,?,?)",
+                    arrayOf(key, identity.encode(), verifiedMetainfo, digest(verifiedMetainfo)))
             }
         }
         states[key] = next
@@ -305,7 +351,10 @@ internal class LocalResumeDatabase private constructor(
         if (previousRevision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
         val record = LocalResumeSnapshot(key, phase, bytes?.copyOf(), "$key.resume-database",
             revision = (previousRevision ?: 0L) + 1, identity = identity)
-        transact(key, previousRevision) { if (!unchanged) write(database, record) }
+        transact(key, previousRevision) {
+            if (!unchanged) write(database, record)
+            if (phase == "REMOVED") database.execSQL("DELETE FROM resume_metainfo WHERE hash=?", arrayOf(key))
+        }
         if (!unchanged) states[key] = record
     }
 

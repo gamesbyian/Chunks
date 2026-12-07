@@ -114,7 +114,7 @@ object TorrentMetainfoReader {
         val hasV1 = listOf("pieces", "files", "length").any(info::containsKey)
         val identity = reader.identity(v1 = hasV1, v2 = true)
         val definition = TorrentV2Layout.read(
-            identity, name, info["file tree"], root["piece layers"], pieceLength, ::cleanPart
+            identity, name, info["file tree"], root["piece layers"], pieceLength, info["files"] != null, ::cleanPart
         )
         if (hasV1) {
             val v1 = v1Preview(root, info, identity)

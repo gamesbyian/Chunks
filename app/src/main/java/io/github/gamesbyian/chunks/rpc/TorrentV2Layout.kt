@@ -9,8 +9,11 @@ internal class TorrentV2Definition(
     val name: String,
     val pieceLength: Long,
     val files: List<TorrentV2File>,
+    private val rooted: Boolean,
     private val pieceLayers: Map<String, ByteArray>
 ) {
+    fun declaredBackingPath(file: TorrentV2File): String = if (rooted) "$name/${file.path}" else file.path
+
     /** Expected hash of a complete piece. The file index refers to [files], excluding hybrid padding. */
     fun piece(payloadFileIndex: Int, ordinal: Long): TorrentV2Piece? {
         val file = files.getOrNull(payloadFileIndex) ?: return null
@@ -61,6 +64,7 @@ internal object TorrentV2Layout {
         tree: Any?,
         layers: Any?,
         pieceLength: Long,
+        hasV1FileList: Boolean,
         cleanPart: (Any?) -> String
     ): TorrentV2Definition {
         val files = ArrayList<TorrentV2File>()
@@ -117,7 +121,8 @@ internal object TorrentV2Layout {
             }
             verifiedLayers[expectedRoot.toHexString()] = layer
         }
-        return TorrentV2Definition(identity, name, pieceLength, files.toList(), verifiedLayers)
+        val isRooted = hasV1FileList || files.size != 1 || files.single().path.contains('/')
+        return TorrentV2Definition(identity, name, pieceLength, files.toList(), isRooted, verifiedLayers)
     }
 
     fun requireHybridMatch(

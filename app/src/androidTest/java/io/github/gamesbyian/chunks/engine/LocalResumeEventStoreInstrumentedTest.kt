@@ -287,6 +287,7 @@ class LocalResumeEventStoreInstrumentedTest {
             db.beginTransaction()
             try {
                 db.execSQL("DROP TABLE resumes")
+                db.execSQL("DROP TABLE resume_metainfo")
                 db.execSQL("CREATE TABLE resumes (hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, " +
                     "payload BLOB, digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL)")
                 db.execSQL("INSERT INTO resumes VALUES (?, 'SAVED', ?, ?, ?, NULL, 5)",
@@ -329,6 +330,47 @@ class LocalResumeEventStoreInstrumentedTest {
         openStore().use {
             assertEquals(conflicting, it.boundIdentity(key))
             assertArrayEquals(preserved, it.current(key))
+        }
+        assertArrayEquals(bytes, payload.readBytes())
+    }
+
+    @Test fun androidRetainedV2MetainfoProvesNativeColdRestoreAndSurvivesTheNextCheckpoint() {
+        val fixture = root().toFile()
+        val state = File(fixture, "state").apply { check(mkdir()) }
+        val place = File(fixture, "place").apply { check(mkdir()) }
+        val bytes = ByteArray(16_385) { (it % 251).toByte() }
+        val payload = File(place, "payload.bin").apply { writeBytes(bytes) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val layer = digest.digest(bytes.copyOfRange(0, 16_384)) + digest.digest(byteArrayOf(bytes.last()))
+        val piecesRoot = digest.digest(layer)
+        val metainfo = "d4:infod9:file treed11:payload.bind0:d6:lengthi16385e11:pieces root32:".toByteArray() +
+            piecesRoot + "eee12:meta versioni2e4:name11:payload.bin12:piece lengthi16384ee12:piece layersd32:".toByteArray() +
+            piecesRoot + "64:".toByteArray() + layer + "ee".toByteArray()
+        val info = TorrentInfo(metainfo)
+        val identity = requireNotNull(LocalResumeIdentity.verifyV2Definition(metainfo, info)).identity
+        val key = identity.legacyLocator()
+        val params = AddTorrentParams().apply {
+            setTorrentInfo(info)
+            setSavePath(place.absolutePath)
+        }
+        val snapshot = AddTorrentParams.writeResumeDataBuf(params)
+        fun openStore() = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state))
+        openStore().use {
+            it.save(key, snapshot)
+            assertTrue(it.bindVerifiedIdentity(key, snapshot, identity, metainfo))
+        }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertTrue(engine.status(key)?.stopped == true)
+            val result = engine.recheckStopped(key)
+            assertEquals(LocalCommandOutcome.VERIFIED, result.outcome)
+            assertEquals(1_000_000, result.status?.progressPpm)
+        }
+        openStore().use {
+            assertEquals(identity, it.boundIdentity(key))
+            assertArrayEquals(metainfo, it.retainedMetainfo(key))
+            assertTrue(it.current(key)?.isNotEmpty() == true)
         }
         assertArrayEquals(bytes, payload.readBytes())
     }

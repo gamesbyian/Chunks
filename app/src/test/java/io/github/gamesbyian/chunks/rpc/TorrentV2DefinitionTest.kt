@@ -36,6 +36,8 @@ class TorrentV2DefinitionTest {
         assertFalse(native.hasV1())
         assertEquals(V2, native.infoHashes().swig().getV2().to_hex())
         assertEquals(V2.take(40), native.infoHashes().best.toHex())
+        assertEquals(definition.identity, LocalResumeIdentity.verifyV2Definition(bytes, native)?.identity)
+        assertNull(LocalResumeIdentity.verifyV2Definition(fixture("hybrid"), native))
         assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoReader.preview(bytes) }
     }
 
@@ -52,6 +54,7 @@ class TorrentV2DefinitionTest {
         val payload = (0 until files.numFiles()).filterNot(files::padFileAt)
         assertEquals(definition.files.map { it.offset }, payload.map(files::fileOffset))
         assertEquals(definition.files.map { it.length }, payload.map(files::fileSize))
+        assertEquals(definition.identity, LocalResumeIdentity.verifyV2Definition(bytes, native)?.identity)
         assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoReader.preview(bytes) }
     }
 
@@ -144,8 +147,9 @@ class TorrentV2DefinitionTest {
             val params = AddTorrentParams(libtorrent.load_torrent_file(metadata.absolutePath, loadError,
                 org.libtorrent4j.swig.load_torrent_limits()))
             assertEquals(0, loadError.value())
-            assertEquals(expected, LocalResumeIdentity.verifyLegacyDefinition(params, expected))
-            assertNull(LocalResumeIdentity.verifyLegacyDefinition(params, TorrentIdentity(expected.v1, "0".repeat(64))))
+            val originalNative = requireNotNull(params.torrentInfo)
+            val exported = requireNotNull(LocalResumeIdentity.exportNativeMetainfo(params))
+            assertEquals(expected, LocalResumeIdentity.verifyV2Definition(exported, originalNative)?.identity)
             val saved = AddTorrentParams.writeResumeDataBuf(params)
             val error = error_code()
             val restored = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(saved), error)
@@ -157,9 +161,33 @@ class TorrentV2DefinitionTest {
             assertEquals(expected.v2, native.swig().getV2().to_hex())
             assertEquals(40, native.best.toHex().length)
             assertEquals(expected, LocalResumeIdentity.read(info))
+            // The retained original definition still proves the exact readback and
+            // each file's native path, offset and root when re-export is incomplete.
+            assertEquals(expected, LocalResumeIdentity.verifyV2Definition(bytes, info)?.identity)
+            val corruptLayer = bytes.copyOf().apply { this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte() }
+            assertNull(LocalResumeIdentity.verifyV2Definition(corruptLayer, info))
             // The pinned writer retains the hashes but cannot re-export a valid
             // layer for these newly loaded, unverified resume records.
-            assertNull(LocalResumeIdentity.verifyLegacyDefinition(restoredParams, expected))
+            val restoredMetainfo = LocalResumeIdentity.exportNativeMetainfo(restoredParams)
+            assertNull(restoredMetainfo?.let { LocalResumeIdentity.verifyV2Definition(it, info) })
+        }
+    }
+
+    @Test fun validatesNativeSingleFileWithAnAdvisoryNameAndAnEmptyTrailingFile() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = requireNotNull(TorrentMetainfoReader.inspectV2(fixture("v2")).files.first().piecesRoot)
+        val leaf = "d0:d6:lengthi3e11:pieces root32:" + root.hexToByteArray().toString(Charsets.ISO_8859_1) + "ee"
+        val entries = listOf("5:a.bin$leaf", "5:a.bin${leaf}5:c.bind0:d6:lengthi0eee")
+        for ((index, tree) in entries.withIndex()) {
+            val bytes = ("d4:infod9:file treed${tree}e12:meta versioni2e4:name8:advisory" +
+                "12:piece lengthi32768ee12:piece layersdee").toByteArray(Charsets.ISO_8859_1)
+            val info = TorrentInfo(bytes)
+            val definition = requireNotNull(LocalResumeIdentity.verifyV2Definition(bytes, info))
+            assertEquals(if (index == 0) "a.bin" else "advisory/a.bin", info.files().filePath(0))
+            if (index == 1) {
+                assertEquals(0L, definition.files.last().length)
+                assertNull(definition.piece(1, 0))
+            }
         }
     }
 
@@ -174,7 +202,8 @@ class TorrentV2DefinitionTest {
         val restored = AddTorrentParams(libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(saved), error))
         assertEquals(0, error.value())
         assertEquals(expected, LocalResumeIdentity.read(requireNotNull(restored.torrentInfo)))
-        assertEquals(expected, LocalResumeIdentity.verifyLegacyDefinition(restored, expected))
+        val exported = requireNotNull(LocalResumeIdentity.exportNativeMetainfo(restored))
+        assertEquals(expected, LocalResumeIdentity.verifyLegacyV1Definition(exported, expected))
     }
 
     // BEP 52 reference creator, piece size 32768, empty tracker. a.bin = "abc",
