@@ -76,7 +76,7 @@ internal class TransmissionReadOnlyRpc(
     )
 
     /**
-     * Two read-only requests: legacy session-get first for safe version
+     * Legacy session-get first for safe version
      * negotiation, then the version-appropriate torrent-get. Transmission 4.1+
      * deliberately keeps the legacy request scheme for compatibility.
      */
@@ -85,16 +85,24 @@ internal class TransmissionReadOnlyRpc(
         val rpcVersion = integer(session, "rpc-version").toInt()
         if (rpcVersion !in 1..1000) throw IOException("Unsupported Transmission RPC version")
         val version = string(session, "version", 128)
-        val dialect = if (rpcVersion >= 18) Dialect.JSON_RPC_2 else Dialect.LEGACY
-        val fields = if (dialect == Dialect.JSON_RPC_2) listOf(
-            "id", "hash_string", "name", "total_size", "left_until_done",
-            "download_dir", "status", "rate_download", "rate_upload", "peers_connected"
-        ) else listOf(
-            "id", "hashString", "name", "totalSize", "leftUntilDone",
-            "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected"
-        )
-        val params = JSONObject().put("fields", JSONArray(fields))
-        val inventory = read("torrent-get", "torrent_get", params, dialect, 2)
+        var dialect = if (rpcVersion >= 18) Dialect.JSON_RPC_2 else Dialect.LEGACY
+        suspend fun inventoryFor(requested: Dialect): JSONObject {
+            val fields = if (requested == Dialect.JSON_RPC_2) listOf(
+                "id", "hash_string", "name", "total_size", "left_until_done",
+                "download_dir", "status", "rate_download", "rate_upload", "peers_connected"
+            ) else listOf(
+                "id", "hashString", "name", "totalSize", "leftUntilDone",
+                "downloadDir", "status", "rateDownload", "rateUpload", "peersConnected"
+            )
+            val params = JSONObject().put("fields", JSONArray(fields))
+            return read("torrent-get", "torrent_get", params, requested, 2)
+        }
+        val inventory = try {
+            inventoryFor(dialect)
+        } catch (_: LegacyInventoryRequired) {
+            dialect = Dialect.LEGACY
+            inventoryFor(dialect)
+        }
         val raw = inventory.opt("torrents") as? JSONArray
             ?: throw IOException("Transmission inventory was incomplete")
         if (raw.length() > 50_000) throw IOException("Transmission inventory exceeded safety limit")
@@ -134,6 +142,8 @@ internal class TransmissionReadOnlyRpc(
         }
         Snapshot(version, rpcVersion, dialect, torrents, challengedRead)
     }
+
+    private class LegacyInventoryRequired : IOException("Transmission expects a legacy inventory request")
 
     /**
      * Only HTTP 409 is a documented pre-execution session rejection. Retry
@@ -190,6 +200,14 @@ internal class TransmissionReadOnlyRpc(
                         }
                         root.opt("arguments") as? JSONObject
                     } else {
+                        // 4.1 betas may report RPC 18 before recognizing JSON-RPC 2.
+                        // Only the authenticated legacy refusal to parse this read allows fallback.
+                        if ((retriedAuth || challengedRead) && root.opt("result") == "no method name") {
+                            val exact = ExactRpcJson.objectBody(response.body)
+                            if (exact.length() == 2 && exact.opt("result") == "no method name" &&
+                                exactWireInteger(exact.opt("arguments")) == 0L)
+                                throw LegacyInventoryRequired()
+                        }
                         if (root.opt("jsonrpc") != "2.0" || root.opt("id") !is Number ||
                             root.opt("id").toString() != id.toString() ||
                             root.has("error") && !root.isNull("error")) {

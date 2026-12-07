@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,7 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The client's alternative-speed schedule: window and days shown, the switch changed after review. */
+/** The client's alternative-speed schedule, with separate review for each changed field. */
 @Composable
 internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor, load: suspend () -> NativeSchedule?) {
     var refresh by remember { mutableIntStateOf(0) }
@@ -88,7 +89,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                     }
                 }
             } else {
-                ScheduleEditReview(label, current, field, onCancel = { editing = null }) { target ->
+                ScheduleEditReview(label, current, field, editor.supportsCustomDaySets, onCancel = { editing = null }) { target ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -123,7 +124,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
 
 @Composable
 private fun ScheduleEditReview(
-    label: String, reviewed: NativeSchedule, field: ScheduleField,
+    label: String, reviewed: NativeSchedule, field: ScheduleField, supportsCustomDaySets: Boolean,
     onCancel: () -> Unit, onApply: (ScheduleTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
@@ -137,9 +138,10 @@ private fun ScheduleEditReview(
             ScheduleField.ENABLED -> Unit
             ScheduleField.START, ScheduleField.END -> {
                 val minute = parseTime(draft)
-                OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter { it.isDigit() || it == ':' }.take(5) },
+                OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter { it in '0'..'9' || it == ':' }.take(5) },
                     label = { Text("New ${if (field == ScheduleField.START) "start" else "end"} time (HH:MM, client time zone)") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true, keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
                     modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { target = ScheduleTarget.Minute(requireNotNull(minute)) }, enabled = minute != null,
@@ -147,16 +149,8 @@ private fun ScheduleEditReview(
                     OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 }
             }
-            ScheduleField.DAYS -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Offered identically on every client: each grouping and single day is expressible natively.
-                val choices = listOf(NativeSchedule.Days.EveryDay, NativeSchedule.Days.Weekdays, NativeSchedule.Days.Weekends) +
-                    (1..7).map { NativeSchedule.Days.Specific(listOf(it)) }
-                choices.forEach { days ->
-                    OutlinedButton(onClick = { target = ScheduleTarget.Days(days) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(daysText(days).replaceFirstChar { it.uppercase() })
-                    }
-                }
-                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            ScheduleField.DAYS -> ScheduleDaysChoice(reviewed.days, supportsCustomDaySets, onCancel) { days ->
+                target = ScheduleTarget.Days(days)
             }
         }
     } else {
@@ -178,6 +172,51 @@ private fun ScheduleEditReview(
     }
 }
 
+@Composable
+private fun ScheduleDaysChoice(
+    current: NativeSchedule.Days,
+    supportsCustomDaySets: Boolean,
+    onCancel: () -> Unit,
+    onReview: (NativeSchedule.Days) -> Unit
+) {
+    val presets = listOf(NativeSchedule.Days.EveryDay, NativeSchedule.Days.Weekdays, NativeSchedule.Days.Weekends)
+    val singleDays = if (supportsCustomDaySets) emptyList() else (1..7).map { NativeSchedule.Days.Specific(listOf(it)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (presets + singleDays).forEach { days ->
+            OutlinedButton(onClick = { onReview(days) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(daysText(days).replaceFirstChar { it.uppercase() })
+            }
+        }
+        if (!supportsCustomDaySets) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+    if (supportsCustomDaySets) {
+        var selected by remember(current) {
+            mutableStateOf(when (current) {
+                NativeSchedule.Days.EveryDay -> (1..7).toSet()
+                NativeSchedule.Days.Weekdays -> (1..5).toSet()
+                NativeSchedule.Days.Weekends -> setOf(6, 7)
+                is NativeSchedule.Days.Specific -> current.isoDays.toSet()
+            })
+        }
+        Text("Choose individual days")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            scheduleDayNames.forEachIndexed { index, name ->
+                val day = index + 1
+                FilterChip(selected = day in selected,
+                    onClick = { selected = if (day in selected) selected - day else selected + day },
+                    label = { Text(name) }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onReview(ClientScheduleEditor.normalized(NativeSchedule.Days.Specific(selected.sorted()))) },
+                enabled = selected.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Review days") }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    }
+}
+
 /** "HH:MM" with 00:00–23:59 only; anything else is not a time. */
 internal fun parseTime(text: String): Int? {
     val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(text.trim()) ?: return null
@@ -186,12 +225,14 @@ internal fun parseTime(text: String): Int? {
 
 private fun time(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
 
+private val scheduleDayNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
 private fun daysText(days: NativeSchedule.Days): String = when (days) {
     NativeSchedule.Days.EveryDay -> "every day"
     NativeSchedule.Days.Weekdays -> "weekdays"
     NativeSchedule.Days.Weekends -> "weekends"
     is NativeSchedule.Days.Specific -> days.isoDays.joinToString(", ") {
-        listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[it - 1]
+        scheduleDayNames[it - 1].take(3)
     }
 }
 
@@ -204,9 +245,7 @@ private fun windowText(schedule: NativeSchedule): String {
         NativeSchedule.Days.EveryDay -> "every day"
         NativeSchedule.Days.Weekdays -> "on weekdays"
         NativeSchedule.Days.Weekends -> "at weekends"
-        is NativeSchedule.Days.Specific -> "on " + d.isoDays.joinToString(", ") {
-            listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[it - 1]
-        }
+        is NativeSchedule.Days.Specific -> "on " + daysText(d)
     }
     return "from ${time(schedule.fromMinute)} to ${time(schedule.toMinute)} $days"
 }

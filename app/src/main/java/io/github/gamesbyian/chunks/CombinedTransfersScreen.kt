@@ -1097,6 +1097,21 @@ internal fun CombinedTransfersScreen(
             System.currentTimeMillis()
         )
         val verifiedOwner = verifiedCombinedLifecycleOwner(server, serverId)
+        // An Android picker temporarily backgrounds this Activity. The privacy
+        // read deliberately hides Details controls while its new epoch loads.
+        // Keep the in-flight chooser at the exact route above those controls.
+        val mappingProfile = protocolProfiles.singleOrNull {
+            it.environment == focusedKey.environment && it.operations != null &&
+                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT
+        }
+        val mappingOwner: Any? = mappingProfile?.identityWitness
+            ?: verifiedOwner.takeIf { focusedKey.environment == serverId }
+        val mappingFolderPicker = mappingOwner?.let { owner ->
+            val admitted = privacyEvidence?.let {
+                if (mappingProfile != null) focusedKey.environment in protocolAllowed else serverPrivacy?.mayShow == true
+            }
+            key(focusedKey, owner, policyRevision) { rememberRemotePathFolderPicker(admitted) }
+        }
         val readOnlyProbe = server?.lifecycle?.probe?.takeIf {
             focusedKey.environment == serverId &&
                 verifiedOwner != null &&
@@ -1246,7 +1261,8 @@ internal fun CombinedTransfersScreen(
                     sourceGeneration = profile.identityWitness,
                     canReconcile = focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true,
                     observedDownloadDirectory = details.observation?.reportedSaveFolder,
-                    isOwnerCurrent = { protocolOwnerCurrent(profile) }
+                    isOwnerCurrent = { protocolOwnerCurrent(profile) },
+                    remoteFolderPicker = mappingFolderPicker
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
@@ -1387,7 +1403,8 @@ internal fun CombinedTransfersScreen(
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
-                            metainfo = { boundRemote.readOriginalMetainfo(it) })
+                            metainfo = { boundRemote.readOriginalMetainfo(it) },
+                            folderPicker = requireNotNull(mappingFolderPicker))
                         if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },

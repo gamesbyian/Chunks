@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,7 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Speed schedule: the window is shown read-only, and turning it on is reviewed with its effect. */
+/** Native speed schedule edits are reviewed on the selected client before one verified write. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class NativeScheduleEditTest {
@@ -90,6 +91,39 @@ class NativeScheduleEditTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(listOf(ScheduleField.START to ScheduleTarget.Minute(450)), writes)
+    }
+
+    @Test fun transmissionCustomDaysStartFromTheNativeValueAndRequireAnExplicitReview() {
+        val writes = mutableListOf<Pair<ScheduleField, ScheduleTarget>>()
+        val original = NativeSchedule(true, 540, 1020, NativeSchedule.Days.Specific(listOf(1)))
+        val daemon = object : TorrentClient by Daemon(null) {
+            var value = original
+            override suspend fun nativeSchedule() = value
+            override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
+                assertEquals(original, reviewed)
+                writes += field to target
+                value = reviewed.copy(days = (target as ScheduleTarget.Days).days)
+            }
+        }
+        rule.setContent {
+            ChunksTheme { NativeScheduleSettings("Studio", "Transmission", ClientScheduleEditor(daemon, 2, 0)) { daemon.nativeSchedule() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Change days")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change days").performClick()
+        rule.onNodeWithText("Monday").performClick()
+        rule.onNodeWithText("Review days").assertIsNotEnabled()
+        rule.onNodeWithText("Tuesday").performClick()
+        rule.onNodeWithText("Thursday").performClick()
+        rule.onNodeWithText("Review days").performClick()
+        rule.onNodeWithText("Set the schedule days on Studio to Tue, Thu? The schedule is on, so this changes " +
+            "when every transfer switches limits.").assertExists()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Apply change").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Alternative limits from 09:00 to 17:00 on Tue, Thu (in the client's time zone)"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(ScheduleField.DAYS to ScheduleTarget.Days(NativeSchedule.Days.Specific(listOf(2, 4)))), writes)
     }
 
     @Test fun aClientWithoutAScheduleShowsNothing() {
