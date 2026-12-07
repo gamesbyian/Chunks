@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 _BOUNDS = re.compile(r"^\[(\d{1,5}),(\d{1,5})\]\[(\d{1,5}),(\d{1,5})\]$")
 
 
-def close_point(xml: str) -> tuple[int, int] | None:
+def _button_point(xml: str, resource_id: str, label: str) -> tuple[int, int] | None:
     if len(xml) > 262144:
         return None
     try:
@@ -26,8 +26,8 @@ def close_point(xml: str) -> tuple[int, int] | None:
               n.get("resource-id") == "android:id/alertTitle" and
               n.get("text") == "Pixel Launcher isn't responding"]
     buttons = [n for n in nodes if n.get("package") == "android" and
-               n.get("resource-id") == "android:id/aerr_close" and
-               n.get("text") == "Close app" and n.get("clickable") == "true"]
+              n.get("resource-id") == resource_id and
+              n.get("text") == label and n.get("clickable") == "true"]
     if len(titles) != 1 or len(buttons) != 1:
         return None
     match = _BOUNDS.fullmatch(buttons[0].get("bounds", ""))
@@ -42,15 +42,24 @@ def close_point(xml: str) -> tuple[int, int] | None:
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
+def close_point(xml: str) -> tuple[int, int] | None:
+    return _button_point(xml, "android:id/aerr_close", "Close app")
+
+
+def wait_point(xml: str) -> tuple[int, int] | None:
+    return _button_point(xml, "android:id/aerr_wait", "Wait")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xml", type=Path)
+    parser.add_argument("--wait", action="store_true", help="Select Wait instead of Close app")
     args = parser.parse_args()
     try:
         raw = args.xml.read_bytes()
         if len(raw) > 262144:
             return 1
-        candidate = close_point(raw.decode("utf-8"))
+        candidate = (wait_point if args.wait else close_point)(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError):
         return 1
     if candidate is None:

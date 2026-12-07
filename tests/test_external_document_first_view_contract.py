@@ -13,6 +13,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ForeignFirstViewHarnessContract(unittest.TestCase):
+    def test_only_one_exact_launcher_preflight_precedes_first_cross_uid_view(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        self.assertEqual(1, source.count("\nprepare_first_view_window ||"))
+        self.assertLess(source.index('export ANDROID_SERIAL="$serial"'), source.index("adb shell pm clear"))
+        self.assertLess(source.index("\nprepare_first_view_window ||"),
+                        source.index('\nopen_source "--ez fixture_keep_task true" ||'))
+        self.assertIn("native_atlas_launcher_anr.py --wait", source)
+        self.assertIn('"$out/document-launcher-preflight.txt"', source)
+
     def test_first_view_preserves_real_task_with_one_preexisting_data_clear(self):
         source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
         self.assertIn('adb shell pm clear --user 0 "$pkg"', source)
