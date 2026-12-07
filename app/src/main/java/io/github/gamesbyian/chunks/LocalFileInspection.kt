@@ -83,18 +83,13 @@ internal object LocalFileInspection {
             return refused("The inspection was cancelled or the reviewed file changed.")
         return try {
             val selectedRoot = File(review.savePath)
-            fun onDisk() = LocalFileDiskCheck.check(selectedRoot, listOf(file))
-                .results.singleOrNull()?.status == LocalFileDiskCheck.Status.PRESENT
-            if (!onDisk()) return refused("The exact regular file could not be found at its expected size.")
+            if (!present(selectedRoot, file)) return refused("The exact regular file could not be found at its expected size.")
             val root = selectedRoot.canonicalFile
-            val source = File(root, file.path)
             val preview = wantsPreview(file.path)
-            val observed = LocalPinnedPayloadRead.read(
-                root, source, file.sizeBytes,
-                captureLimit = if (preview) MAX_PREVIEW_BYTES else 0,
+            val observed = readFile(root, file, captureLimit = if (preview) MAX_PREVIEW_BYTES else 0,
                 cancelled = cancelled, includeLegacy = includeLegacy, onProgress = onProgress
             )
-            if (cancelled() || !stillReviewed() || !onDisk() || selectedRoot.canonicalFile != root)
+            if (cancelled() || !stillReviewed() || !present(selectedRoot, file) || selectedRoot.canonicalFile != root)
                 return refused("The inspection was cancelled or the source changed during reading.")
             Outcome.Observed(file, observed.sha256,
                 if (preview) inertText(observed.captured) else null,
@@ -103,6 +98,62 @@ internal object LocalFileInspection {
             refused("The file could not be read twice with matching bytes. No checksum was accepted.")
         }
     }
+
+    fun inspectManifest(engine: LocalTorrentEngine, review: Review, plan: LocalChecksumManifest.Plan,
+        cancelled: () -> Boolean, onProgress: (Long) -> Unit): LocalChecksumManifest.Outcome {
+        fun refused(reason: String) = LocalChecksumManifest.Outcome.Refused(reason)
+        val stale = "The inspection was cancelled or the reviewed transfer changed. Refresh the file review."
+        fun currentPlan(): Boolean {
+            val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
+            return fresh.nativeToken == review.nativeToken && fresh.savePath == review.savePath &&
+                LocalChecksumManifest.plan(plan.algorithm, plan.entries.map { it.row }, fresh.files) == plan
+        }
+        return try {
+            if (cancelled() || !plan.canRead || !currentPlan()) return refused(stale)
+            if (!engine.flushCompletedForLibraryRead(review.infoHash, 30_000L))
+                return refused("The native file cache could not be confirmed ready for reading.")
+            if (cancelled() || !currentPlan()) return refused(stale)
+            val selectedRoot = File(review.savePath)
+            val root = selectedRoot.canonicalFile
+            fun currentPlace() = !cancelled() && selectedRoot.canonicalFile == root &&
+                engine.status(review.infoHash)?.let { matches(it, review) } == true
+            var totalRead = 0L
+            val observations = plan.entries.map { (row, file) ->
+                if (!currentPlace()) return refused(stale)
+                val status = if (file == null) LocalChecksumManifest.Status.UNLISTED else {
+                    var fileRead = 0L
+                    val observed = try {
+                        if (present(selectedRoot, file)) readFile(root, file, 0, cancelled,
+                            plan.algorithm != LocalChecksumComparison.Algorithm.SHA256) { read ->
+                            fileRead = read
+                            onProgress(totalRead + read)
+                        } else null
+                    } catch (_: Exception) { null }
+                    totalRead += fileRead
+                    val digest = if (plan.algorithm == LocalChecksumComparison.Algorithm.SHA256)
+                        observed?.sha256 else observed?.legacy?.get(plan.algorithm)
+                    when {
+                        digest == null || !present(selectedRoot, file) -> LocalChecksumManifest.Status.UNREADABLE
+                        digest.equals(row.digest, ignoreCase = true) -> LocalChecksumManifest.Status.MATCH
+                        else -> LocalChecksumManifest.Status.DIFFERENT
+                    }
+                }
+                LocalChecksumManifest.Observation(row.path, status)
+            }
+            if (!currentPlace() || !currentPlan()) return refused(stale)
+            LocalChecksumManifest.Outcome.Compared(observations)
+        } catch (_: Exception) {
+            refused("The manifest comparison could not confirm the reviewed files.")
+        }
+    }
+
+    private fun present(root: File, file: LocalTransferFile) = LocalFileDiskCheck.check(root, listOf(file))
+        .results.singleOrNull()?.status == LocalFileDiskCheck.Status.PRESENT
+
+    private fun readFile(root: File, file: LocalTransferFile, captureLimit: Int,
+        cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =
+        LocalPinnedPayloadRead.read(root, File(root, file.path), file.sizeBytes, captureLimit,
+            cancelled, includeLegacy, onProgress)
 
     internal fun wantsPreview(path: String): Boolean =
         path.substringAfterLast('.', "").lowercase(Locale.ROOT) in
