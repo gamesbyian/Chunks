@@ -8,6 +8,10 @@ import android.provider.MediaStore
 import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.LocalDownloadPlaces
+import io.github.gamesbyian.chunks.LocalPlaceKind
+import io.github.gamesbyian.chunks.LocalReattachmentBackingProof
+import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -27,10 +31,11 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver get() = context.contentResolver
 
-    private fun createUniqueOwnedDownload(): Uri {
+    private fun createUniqueOwnedDownload(
+        displayName: String = "chunks-owned-fd-probe-" + System.nanoTime() + ".bin"
+    ): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME,
-                "chunks-owned-fd-probe-" + System.nanoTime() + ".bin")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
             put(MediaStore.MediaColumns.RELATIVE_PATH,
                 Environment.DIRECTORY_DOWNLOADS + "/Chunks Downloads/")
@@ -127,6 +132,31 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
         } finally {
             secondUri?.let { resolver.delete(it, null, null) }
             resolver.delete(firstUri, null, null)
+        }
+    }
+
+    @Test fun ownedPlatformDownloadDescriptorMatchesTheApprovedNativePlace() {
+        val name = "chunks-owned-place-proof-" + System.nanoTime() + ".bin"
+        val uri = createUniqueOwnedDownload(name)
+        try {
+            val payload = ByteArray(16_402) { (it * 17 + 3).toByte() }
+            requireNotNull(resolver.openOutputStream(uri, "w")).use { it.write(payload) }
+            assertEquals(1, resolver.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null))
+            exactRead(uri, 0L, payload)
+            val choice = LocalDownloadPlaces.choices(context).single { it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS }
+            assertTrue("Public Downloads must verify as a native Place", choice.verified)
+            val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(choice.place.root))
+            assertArrayEquals(payload, File(place.root, name).readBytes())
+            fun observe() = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
+                LocalReattachmentBackingProof.observe(place, name, payload.size.toLong(), it.fileDescriptor)
+            }
+            val first = observe()
+            assertTrue("The system provider and native path must expose the same exclusive inode", first != null)
+            assertEquals(first, observe())
+        } finally {
+            resolver.delete(uri, null, null)
         }
     }
 }
