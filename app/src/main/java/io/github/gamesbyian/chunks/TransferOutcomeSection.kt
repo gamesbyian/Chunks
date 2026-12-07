@@ -104,7 +104,7 @@ private fun ScopedTransferOutcome(
         }
     }
 
-    fun requestSave(expected: TransferOutcome?, proposed: TransferOutcome?, done: String) {
+    fun requestSave(expected: TransferOutcome?, proposed: TransferOutcome?, done: String, onVerified: () -> Unit = {}) {
         if (saving) return
         saving = true
         coroutine.launch {
@@ -112,7 +112,12 @@ private fun ScopedTransferOutcome(
                 val result = withContext(Dispatchers.IO) { store.save(scope, infoHash, expected, proposed) }
                 outcome = result.observed
                 when (result.status) {
-                    TransferOutcomeStore.SaveStatus.VERIFIED -> { writeUnverified = false; editingGoal = false; status = done }
+                    TransferOutcomeStore.SaveStatus.VERIFIED -> {
+                        writeUnverified = false
+                        editingGoal = false
+                        status = done
+                        onVerified()
+                    }
                     TransferOutcomeStore.SaveStatus.CONFLICT -> { unavailable = true; status = "The outcome changed. Reload it." }
                     TransferOutcomeStore.SaveStatus.UNVERIFIED -> {
                         writeUnverified = true
@@ -200,6 +205,10 @@ private fun ScopedTransferOutcome(
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit your goal") }
                         }
                     }
+                    if (!editingGoal) TransferTaskCheckpoint(current.checkpoint, observation, saving) { step, onVerified ->
+                        requestSave(current, current.withNextStep(step, observation, clock()),
+                            if (step == null) "Next step cleared." else "Next step saved on this device.", onVerified)
+                    }
                     Text("Stopping tracking keeps the transfer, its files and its note.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { requestSave(current, null, "Stopped tracking this outcome.") },
@@ -208,6 +217,53 @@ private fun ScopedTransferOutcome(
             }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        }
+    }
+}
+
+@Composable
+private fun TransferTaskCheckpoint(
+    checkpoint: OutcomeCheckpoint?,
+    observation: OutcomeObservation,
+    saving: Boolean,
+    onSave: (String?, () -> Unit) -> Unit
+) {
+    var draft by remember { mutableStateOf<String?>(null) }
+    var opened by remember { mutableStateOf(false) }
+    val text = draft
+    when {
+        text != null -> {
+            OutlinedTextField(value = text, onValueChange = { value ->
+                if (value.length <= TransferOutcome.MAX_GOAL_LENGTH &&
+                    value.none { it == '\u0000' || it == '\n' || it == '\r' }) draft = value
+            }, label = { Text("Your next step") }, singleLine = true, enabled = !saving,
+                modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = { onSave(text.trim()) { draft = null; opened = true } },
+                enabled = !saving && TransferOutcome.validGoal(text.trim()) && text.trim() != checkpoint?.nextStep,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Save next step") }
+            OutlinedButton(onClick = { draft = null }, enabled = !saving,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel next step edit") }
+        }
+        checkpoint == null -> OutlinedButton(onClick = { draft = "" }, enabled = !saving,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Save a next step") }
+        !opened -> OutlinedButton(onClick = { opened = true }, enabled = !saving,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Continue task") }
+        else -> {
+            Text("Your next step: ${checkpoint.nextStep}")
+            Text("Saved on this device ${outcomeTime(checkpoint.savedAtMillis)}.")
+            val before = checkpoint.progressPpm
+            val now = observation.progressPpm.takeIf { observation.current && observation.metadataPending != true }
+            Text(when {
+                !observation.current -> "Reconnect to this client or refresh it to check current progress."
+                now == null -> "The client has not reported current verified progress."
+                before == null -> "The client now reports ${now / 10_000}% verified."
+                before == now -> "The client still reports ${now / 10_000}% verified."
+                else -> "Verified progress when saved was ${before / 10_000}%. The client now reports ${now / 10_000}%."
+            }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            OutlinedButton(onClick = { draft = checkpoint.nextStep }, enabled = !saving,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit next step") }
+            OutlinedButton(onClick = { onSave(null) { opened = false } }, enabled = !saving,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear next step") }
         }
     }
 }
