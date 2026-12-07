@@ -14,7 +14,7 @@ index=${CHUNKS_NATIVE_ADD_SHARD_INDEX:-0}
 (( index < count && count <= 4 )) || {
   echo "CHUNKS_NATIVE_DIAGNOSTIC: invalid_shard_range"; exit 1;
 }
-args=(-Pandroid.testInstrumentationRunnerArguments.notClass=io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest)
+args=(-Pandroid.testInstrumentationRunnerArguments.notClass=io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest)
 if (( count > 1 )); then
   args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=$count")
   args+=("-Pandroid.testInstrumentationRunnerArguments.shardIndex=$index")

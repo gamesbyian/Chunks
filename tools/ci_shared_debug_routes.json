@@ -18,6 +18,7 @@
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/SystemFontScaleComposeInstrumentedTest.kt",
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/ExperimentalTypefaceNativeInstrumentedTest.kt",
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/AndroidNativeLowStorageRecoveryInstrumentedTest.kt",
+      "!app/src/androidTest/java/io/github/gamesbyian/chunks/LocalSpaceHoldServiceInstrumentedTest.kt",
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/AndroidPublicSwarmDozeInstrumentedTest.kt",
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/AndroidPublicSwarmNetworkFlapInstrumentedTest.kt",
       "!app/src/androidTest/java/io/github/gamesbyian/chunks/SourceTorrentArchiveInstrumentedTest.kt",

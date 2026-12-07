@@ -72,7 +72,7 @@ class LocalEngineProcessDeathInstrumentedTest {
             engine.status(added.infoHash)?.let { !it.stopped && it.progressPpm == 1_000_000 } == true
         }
         marker.writeText(added.infoHash + "\n" + sha(payload) + "\n" + payload.absolutePath)
-        android.util.Log.i("ChunksDeath", "CHUNKS_DEATH armed hash=${added.infoHash}")
+        android.util.Log.i("ChunksDeath", "CHUNKS_DEATH armed pid=${android.os.Process.myPid()} hash=${added.infoHash}")
         // Sudden death: no Stop all, no onDestroy, no explicit resume save.
         android.os.Process.killProcess(android.os.Process.myPid())
     }
