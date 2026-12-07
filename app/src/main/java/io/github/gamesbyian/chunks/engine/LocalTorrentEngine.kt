@@ -3420,7 +3420,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 catch (_: Exception) { null }
             val restored = try {
                 val info = params.torrentInfo
-                if (info == null || !info.isValid || identity(info) != key) null
+                if (info == null || !info.isValid || !confirmRestoredIdentity(store, key, bytes, params, info)) null
                 else {
                     params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
@@ -3444,6 +3444,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             else if (claimed != null && restoredPayloadIsShort(restored, claimed)) armRestoredRecheck(key, restored)
         }
         restoreProblems = problems
+    }
+
+    private fun confirmRestoredIdentity(
+        store: LocalResumeStore, key: String, bytes: ByteArray, params: AddTorrentParams, info: TorrentInfo
+    ): Boolean {
+        val observed = LocalResumeIdentity.read(info)
+        if (observed.legacyLocator() != key) return false
+        val bound = store.boundIdentity(key)
+        if (bound != null) return bound == observed
+        if (store !is LocalResumeDatabase) return true
+        val verified = LocalResumeIdentity.verifyLegacyDefinition(params, observed) ?: return true
+        return store.bindVerifiedIdentity(key, bytes, verified)
     }
 
     /** Diagnostic: Starts that found saved pieces missing on disk and re-hashed first. */

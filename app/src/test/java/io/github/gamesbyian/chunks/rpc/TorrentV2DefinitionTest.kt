@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import org.junit.Assert.assertEquals
@@ -8,7 +9,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
@@ -16,6 +19,8 @@ import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 
 class TorrentV2DefinitionTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test fun officialCreatorV2MatchesFullNativeDigestAndFileGeometry() {
         val bytes = fixture("v2")
         val definition = TorrentMetainfoReader.inspectV2(bytes)
@@ -107,17 +112,42 @@ class TorrentV2DefinitionTest {
         for (format in listOf("v2", "hybrid")) {
             val bytes = fixture(format)
             val expected = TorrentMetainfoReader.inspectV2(bytes).identity
-            val params = AddTorrentParams().apply { setTorrentInfo(TorrentInfo(bytes)) }
+            val metadata = temp.newFile("$format.torrent").apply { writeBytes(bytes) }
+            val loadError = error_code()
+            val params = AddTorrentParams(libtorrent.load_torrent_file(metadata.absolutePath, loadError,
+                org.libtorrent4j.swig.load_torrent_limits()))
+            assertEquals(0, loadError.value())
+            assertEquals(expected, LocalResumeIdentity.verifyLegacyDefinition(params, expected))
+            assertNull(LocalResumeIdentity.verifyLegacyDefinition(params, TorrentIdentity(expected.v1, "0".repeat(64))))
             val saved = AddTorrentParams.writeResumeDataBuf(params)
             val error = error_code()
             val restored = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(saved), error)
             assertEquals(0, error.value())
-            val info = requireNotNull(AddTorrentParams(restored).torrentInfo)
+            val restoredParams = AddTorrentParams(restored)
+            val info = requireNotNull(restoredParams.torrentInfo)
             val native = info.infoHashes()
             assertEquals(expected.v1, if (native.hasV1()) native.v1.toHex() else null)
             assertEquals(expected.v2, native.swig().getV2().to_hex())
             assertEquals(40, native.best.toHex().length)
+            assertEquals(expected, LocalResumeIdentity.read(info))
+            // The pinned writer retains the hashes but cannot re-export a valid
+            // layer for these newly loaded, unverified resume records.
+            assertNull(LocalResumeIdentity.verifyLegacyDefinition(restoredParams, expected))
         }
+    }
+
+    @Test fun nativeV1ResumeCanProveItsExactLegacyBindingFromTheRetainedDefinition() {
+        DesktopLibtorrent.ensureLoaded()
+        val bytes = ("d4:infod6:lengthi3e4:name5:a.bin12:piece lengthi16384e6:pieces20:" +
+            "01234567890123456789" + "ee").toByteArray()
+        val expected = TorrentIdentity(TorrentMetainfoReader.preview(bytes).infoHashV1, null)
+        val params = AddTorrentParams().apply { setTorrentInfo(TorrentInfo(bytes)) }
+        val error = error_code()
+        val saved = AddTorrentParams.writeResumeDataBuf(params)
+        val restored = AddTorrentParams(libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(saved), error))
+        assertEquals(0, error.value())
+        assertEquals(expected, LocalResumeIdentity.read(requireNotNull(restored.torrentInfo)))
+        assertEquals(expected, LocalResumeIdentity.verifyLegacyDefinition(restored, expected))
     }
 
     // BEP 52 reference creator, piece size 32768, empty tracker. a.bin = "abc",

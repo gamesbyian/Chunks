@@ -15,6 +15,9 @@ internal data class TorrentIdentity(val v1: String?, val v2: String?) {
     /** Retain both digests as one record. Unversioned keys require metainfo-backed migration. */
     fun encode(): String = "1:${v1.orEmpty()}:${v2.orEmpty()}"
 
+    /** Compatibility with the existing Local resume row key. Keep it out of portable identity. */
+    fun legacyLocator(): String = v1 ?: requireNotNull(v2).take(40)
+
     companion object {
         fun decode(encoded: String): TorrentIdentity? {
             if (encoded.length !in 43..107) return null
