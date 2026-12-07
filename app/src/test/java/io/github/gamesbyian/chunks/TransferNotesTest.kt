@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -21,14 +25,22 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.security.MessageDigest
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -58,6 +70,104 @@ class TransferNotesTest {
         assertEquals(TransferNotesStore.SaveStatus.VERIFIED,
             second.save(remote, hash, "Original\nSecond line", "").status)
         assertEquals("", TransferNotesStore(context).read(remote, hash).text)
+    }
+
+    @Test fun permissionIsPerExactClientAndShareRequiresTheUnchangedSavedNote() {
+        val store = TransferNotesStore(context)
+        val text = "Private observation – first line\nSecond line"
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", text).status)
+        assertNull(store.reviewedShareBytes(remote, hash, text))
+        assertTrue(store.setSharingAllowed(remote, true))
+        assertFalse(store.sharingAllowed(local))
+        assertFalse(store.sharingAllowed(remote + "-other"))
+        assertTrue(TransferNotesStore(context).sharingAllowed(remote))
+        assertArrayEquals(text.toByteArray(), store.reviewedShareBytes(remote, hash.uppercase(), text))
+        assertNull(store.reviewedShareBytes(remote, "b".repeat(40), text))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, text, "Edited").status)
+        assertNull(store.reviewedShareBytes(remote, hash, text))
+        assertTrue(store.setSharingAllowed(remote, false))
+        assertNull(store.reviewedShareBytes(remote, hash, "Edited"))
+        assertEquals("Edited", store.read(remote, hash).text)
+    }
+
+    @Test fun privateNoteShareOpensChooserOnlyAfterExplicitReviewWithReadOnlyExactText() {
+        val store = TransferNotesStore(context)
+        val note = "One deliberately supplied note\nwith a second line."
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", note).status)
+        val app = shadowOf(context as Application)
+        rule.setContent { ChunksTheme { TransferNotesSection(remote, hash) } }
+        waitText("Allow note sharing for this client")
+        rule.onNodeWithText("Review note sharing…").assertDoesNotExist()
+        rule.onNodeWithText("Allow note sharing for this client").performClick()
+        waitText("Review note sharing…")
+        rule.onNodeWithText("Review note sharing…").performClick()
+        rule.onNodeWithText("Share this saved text with the app you choose.").assertExists()
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithText("Cancel sharing").performClick()
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithText("Review note sharing…").performClick()
+        assertTrue(store.setSharingAllowed(remote, false))
+        rule.onNodeWithText("Choose app to share note").performClick()
+        waitText("The note or sharing permission changed. Review the saved note again.")
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithText("Allow note sharing for this client").performClick()
+        waitText("Review note sharing…")
+        rule.onNodeWithText("Review note sharing…").performClick()
+        rule.onNodeWithText("Choose app to share note").performClick()
+        rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
+        val chooser = requireNotNull(app.nextStartedActivity)
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val share = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_SEND, share.action)
+        assertEquals("text/plain", share.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            share.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        val uri = requireNotNull(share.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        assertEquals(OwnedDiagnosticExportProvider.authority(context), uri.authority)
+        assertEquals(uri, share.clipData?.getItemAt(0)?.uri)
+        assertArrayEquals(note.toByteArray(), File(OwnedDiagnosticExportProvider.folder(context),
+            requireNotNull(uri.lastPathSegment)).readBytes())
+        assertEquals(note, store.read(remote, hash).text)
+        store.setSharingAllowed(remote, false)
+    }
+
+    @Test fun discardsOnlyThePendingNoteWhenPublicationLosesConsentOrHandoff() = runBlocking {
+        val store = TransferNotesStore(context)
+        val note = "Exact previously reviewed private text"
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", note).status)
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val canaryUri = OwnedDiagnosticExportProvider.publish(context, "earlier-share.txt", byteArrayOf(1, 2))
+        val canary = File(folder, requireNotNull(canaryUri.lastPathSegment))
+        val baseline = requireNotNull(folder.list()).toSet()
+        fun prepare(ctx: Context, name: String, bytes: ByteArray) =
+            OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
+
+        assertTrue(store.setSharingAllowed(remote, true))
+        assertFalse(shareReviewedTransferNote(context, remote, hash, note, store, prepare = { ctx, name, bytes ->
+            prepare(ctx, name, bytes).also { assertTrue(store.setSharingAllowed(remote, false)) }
+        }) { fail("Revoked export entered Android handoff") })
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+
+        assertTrue(store.setSharingAllowed(remote, true))
+        val cancelled = async {
+            shareReviewedTransferNote(context, remote, hash, note, store, prepare = { ctx, name, bytes ->
+                prepare(ctx, name, bytes).also { cancel() }
+            }) { fail("Cancelled export entered Android handoff") }
+        }
+        try {
+            cancelled.await()
+            fail("Cancelled publication returned as if completed")
+        } catch (_: CancellationException) { }
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+
+        try {
+            shareReviewedTransferNote(context, remote, hash, note, store) { throw IllegalStateException("No receiver") }
+            fail("Failed chooser returned as if completed")
+        } catch (_: IllegalStateException) { }
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+        assertArrayEquals(byteArrayOf(1, 2), canary.readBytes())
+        assertEquals(note, store.read(remote, hash).text)
     }
 
     @Test fun corruptNotesAreNotSilentlyClearedOrOverwritten() {
