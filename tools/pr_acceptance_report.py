@@ -220,6 +220,52 @@ def attach_steps(repo: str, checks: list[dict]) -> None:
                 check["steps"] = []
 
 
+def exclude_superseded_native_pr_run(repo: str, sha: str, checks: list[dict], run_id: int) -> list[dict]:
+    """Exclude one disclosed duplicate that stopped before building or installed execution."""
+    base = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
+    run = _get(base)
+    if (run.get("id") != run_id or run.get("head_sha") != sha.lower() or
+            run.get("path") != ".github/workflows/native-add-instrumentation.yml" or
+            run.get("event") != "pull_request" or run.get("run_attempt") != 1 or
+            run.get("status") != "completed" or run.get("conclusion") != "cancelled"):
+        raise ValueError("Superseded run must be a first-attempt cancelled native PR run on this exact SHA")
+
+    inventory = _get(base + "/attempts/1/jobs?per_page=100")
+    jobs = inventory.get("jobs", [])
+    if not jobs or len(jobs) != inventory.get("total_count"):
+        raise ValueError("Superseded run job inventory is incomplete")
+    if any(job.get("head_sha") != sha.lower() or job.get("run_id") != run_id or
+           job.get("run_attempt") != 1 or job.get("status") != "completed" for job in jobs):
+        raise ValueError("Superseded run job identity or terminal state is unverified")
+
+    builders = [job for job in jobs if job["name"] == "build-once"]
+    compile_steps = [step.get("conclusion") for job in builders for step in job.get("steps", [])
+                     if step.get("name") == "Compile immutable installed debug app/test APK pair once"]
+    if len(builders) != 1 or builders[0].get("conclusion") != "cancelled" or compile_steps != ["skipped"]:
+        raise ValueError("Superseded run must have stopped before immutable APK compilation")
+    for job in jobs:
+        if job["name"] in ("select", "build-once"):
+            continue
+        if job["name"] == "verify-complete-native-add" and job.get("conclusion") == "failure":
+            expected = "Resolve newest attempt per shard, preserving every original receipt"
+            failures = [step.get("name") for step in job.get("steps", []) if step.get("conclusion") == "failure"]
+            if failures == [expected]:
+                continue
+        if (job.get("conclusion") not in ("skipped", "cancelled") or
+                any(step.get("conclusion") not in ("skipped", "cancelled") for step in job.get("steps", []))):
+            raise ValueError("Superseded run contains executed or unverified evidence jobs")
+
+    artifacts = _get(base + "/artifacts?per_page=1")
+    if artifacts.get("total_count") != 0 or artifacts.get("artifacts") != []:
+        raise ValueError("Superseded run contains artifacts or its artifact inventory is unverified")
+
+    check_links = {f"https://github.com/{repo}/actions/runs/{run_id}/job/{job['id']}" for job in jobs}
+    remaining = [check for check in checks if check.get("details_url") not in check_links]
+    if len(remaining) == len(checks):
+        raise ValueError("No exact-source checks matched the disclosed superseded run")
+    return remaining
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default="gamesbyian/Chunks")
@@ -227,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture", help="JSON file with a check_runs list (offline)")
     parser.add_argument("--profile", default="integration")
     parser.add_argument("--draft", action="store_true", help="the pull request is still a draft")
+    parser.add_argument("--superseded-native-pr-run", type=int, metavar="RUN_ID",
+                        help="disclose one cancelled native PR duplicate that stopped before build and execution")
     parser.add_argument("--waive", action="append", default=[], metavar="GATE=REASON",
                         help="explicit named waiver; echoed in the report")
     args = parser.parse_args(argv)
@@ -238,6 +286,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("a waiver needs a reason: GATE=REASON")
         waivers[gate] = reason.strip()
     if args.fixture:
+        if args.superseded_native_pr_run is not None:
+            parser.error("Superseded native PR run attribution requires live GitHub evidence")
         checks = json.loads(Path(args.fixture).read_text(encoding="utf-8"))["check_runs"]
         sha = args.sha or "(fixture)"
     else:
@@ -245,12 +295,18 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--sha must be a full immutable 40-hex commit SHA")
         try:
             checks, sha = fetch_checks(args.repo, args.sha), args.sha
+            if args.superseded_native_pr_run is not None:
+                if args.superseded_native_pr_run <= 0:
+                    raise ValueError("Superseded native PR run ID must be positive")
+                checks = exclude_superseded_native_pr_run(args.repo, sha, checks, args.superseded_native_pr_run)
         except ValueError as exc:
             parser.error(str(exc))
         attach_steps(args.repo, checks)
     report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft)
     if args.fixture:
         print("OFFLINE FIXTURE: synthetic input, not live commit acceptance evidence.")
+    if args.superseded_native_pr_run is not None:
+        print(f"Superseded native PR run {args.superseded_native_pr_run} verified cancelled before build and installed execution")
     print(render(report, sha, args.profile))
     return 0 if report["acceptable"] else 1
 
