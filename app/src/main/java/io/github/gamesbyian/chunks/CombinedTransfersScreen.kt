@@ -1806,6 +1806,9 @@ internal fun CombinedTransfersScreen(
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
                     (if (query.groupByEnvironment) " · By client" else " · Together"))
             }
+            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
+                update(query.copy(rowPresentation = presentation))
+            }
         }
         if (showingViewOptions && showingSortOptions) item {
             Text("Sort by", style = MaterialTheme.typography.labelLarge)
@@ -1837,11 +1840,6 @@ internal fun CombinedTransfersScreen(
                     // an accessible 48dp semantics/touch surface at large text.
                     modifier = Modifier.heightIn(min = 48.dp)
                         .semantics { contentDescription = "Group by client" })
-            }
-        }
-        if (showingViewOptions) item(key = "row-presentation") {
-            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
-                update(query.copy(rowPresentation = presentation))
             }
         }
         // Batch controls appear immediately upon request, ahead of rows only
