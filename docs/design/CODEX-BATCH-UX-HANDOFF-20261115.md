@@ -1,5 +1,7 @@
 # Codex batch handoff: November 15 owner UI consolidation
 
+> **Historical dispatch only.** The original November 15 batch instructions and source references below remain evidence of that assignment. They do not reopen those PRs, reassign files or override the current backend-first order. Approved design contracts remain binding; determine unfinished work from [AGENTS](../../AGENTS.md), the [current handoff](../NEXT-PUSH-HANDOFF-2026-11-08.md), live source and [WORK-QUEUE](../WORK-QUEUE.md).
+
 **Execution directive:** Implement a broad coherent UI/UX batch, not one change followed by one test. This is an instruction for the next implementation session, **not** evidence that the changes have shipped. Primary instructions: [WORK-QUEUE](../WORK-QUEUE.md), [PRODUCT](../PRODUCT.md), [UX](../UX.md), [FEATURE-EXPERIENCE-CONTRACT](../FEATURE-EXPERIENCE-CONTRACT.md), [documentation standards](../DOCUMENTATION-STANDARD.md).
 
 ## Source of truth and PR integration

@@ -1,5 +1,7 @@
 # Claude takeover: Chunks integrated UI batch and next reliability gates (owner, 2026-11-15)
 
+> **Historical dispatch only.** The takeover, PR states, effort sequence and acceptance receipts below describe the November 15–16 snapshot. They do not assign present ownership or authorize replaying the old UI campaign. Start from [AGENTS](../AGENTS.md), the [current handoff](NEXT-PUSH-HANDOFF-2026-11-08.md), live GitHub and [WORK-QUEUE](WORK-QUEUE.md). Preserve the approved design contracts and original failure evidence while checking what later source actually implements.
+
 **Live entry point for next agent.** Re-read current GitHub main, open PRs, CI and issue status before acting. This snapshot was verified 2026-11-15 evening America/Edmonton (UTC 2026-11-16). Treat current [WORK-QUEUE](WORK-QUEUE.md) as ranked authority, [PRODUCT](PRODUCT.md), [UX](UX.md) and [DECISIONS](DECISIONS.md) as product authority, and [SPEC-COVERAGE](SPEC-COVERAGE.md) / [QUALITY-LEDGER](QUALITY-LEDGER.md) as acceptance evidence.
 
 ## Preserved and integrated

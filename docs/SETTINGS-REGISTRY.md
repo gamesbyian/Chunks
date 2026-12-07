@@ -43,7 +43,7 @@ Prior-art basis (research, not an external implementation dependency): [Android 
 
 **Phase 2 (broader catalog):** inventory each shipped setting against source paths, storage keys/defaults, scope, owning read/write, and tested status; migrate other simple toggles and choices by domain. Include per-client binding tests using two distinct remote profiles and the Local client. Keep credential screens and advanced rules as custom page entries.
 
-**Phase 3 (composition):** allow all Options subpages to declare ordered setting IDs and specialist entries. Preserve the current eight categories and search aliases. Move original `.torrent` file policy to **Downloads & storage** as a global preference; remove the duplicate Add-screen control only after the global preference is implemented, migrated and tested. Add may show a summary/deep link but may not silently override global policy.
+**Phase 3 (composition):** allow all Options subpages to declare ordered setting IDs and specialist entries. Preserve the current eight categories and search aliases. The original `.torrent` file policy already has its global home at **Options → Downloads & storage → Add & files**; `OriginalTorrentHandlingChoice` edits it there and `OriginalTorrentHandlingSummary` renders a read-only summary in Universal Add. Preserve this ownership during registry adoption, including stored-value migration, the Archive default and separate destructive confirmation. Do not restore duplicate Add radios or let an Add draft silently override global policy.
 
 ## Required evidence before claiming complete
 

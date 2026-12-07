@@ -35,7 +35,7 @@ Literal copy **is** the requirement for: destructive-action and consent wording,
 `app/src/main/java/io/github/gamesbyian/chunks/ChunksSemantics.kt` is the only vocabulary. An id names an **enduring capability** (footer roots, Add source, Add submit, Add Start preference, Add-to device/remote choice, Welcome heading and actions).
 
 - Add an id only for a capability a specification requires. Never encode copy, order, environment or a screen name.
-- Surfaces that offer the same capability share one id (the local device and server Add forms share `ADD_SOURCE_FIELD` and `ADD_SUBMIT`).
+- Surfaces that offer the same capability share one id (the Local and remote client Add forms share `ADD_SOURCE_FIELD` and `ADD_SUBMIT`).
 - Removing a capability removes its id **and** records its replacement verification (section 5) in the same change. The UI never has to keep an obsolete control for a test's sake.
 - `EnduringCapabilityAccessibilityTest` proves each id is reachable, named, touch-sized and, for the Add-to choice, selected through semantics. Extend it when you add an id.
 
@@ -104,7 +104,7 @@ Current requirement → replacement verification (source-first Universal Add, #1
 | Full infohash on the confirmation card | The exact source identity is visible before Add | Inline `Infohash:` and `Destination:` asserted in `VerifiedAddScreenAtlasTest` and `MainActivityRealMagnetJourney` before submit |
 | "On the connected server" / "On this device" destination gateway | Add target is explicit and non-mutating | `ADD_TARGET_DEVICE` selected by default; `ADD_TARGET_REMOTE` only for the authenticated profile |
 | `add-confirmation-real-compose.png` required | A capture of the Add form with source and destination | `add-source-and-destination-real-compose.png` (manifest `retired` entry) |
-| `Source: Magnet link` card text | A fetched publisher `.torrent` must not remain the submitted source | **Gap:** now rests on post-Add tracker-list/BEP9 witnesses; unrun on an emulator |
+| `Source: Magnet link` card text | In the disposable controlled-peer journey, a fetched publisher `.torrent` must not remain the submitted source | In that mode, the installed `MainActivityRealMagnetJourney` asserts registered identity, tracker list and BEP9 peer evidence after Add; require a successful exact-source receipt for the selected entry mode, rather than inferring it from this test description |
 | Catalog search on a fresh install (`FooterImeInstalledInstrumentedTest`) | Footer stays reachable through a real soft keyboard; a typed draft survives Activity recreation | Exercised on `ADD_SOURCE_FIELD`, reached from the Welcome by `FOOTER_ADD` (the Welcome deliberately has no search, #1512) |
 | "Create torrent" heading (`MainActivitySafeRouteRestoreInstrumentedTest`) | Create opens from offline tools and is not restored after recreation | Asserted on the current heading "Make it shareable." |
 | "Server settings" on Connections (`ChunksMainActivityAtlasTest`) | Connections identifies the verified server | "Connected ·" on canonical Connections |

@@ -1,5 +1,7 @@
 # Chunks snapshot / native-UI handoff · 2026-11-23 UTC
 
+> **Historical dispatch only.** All merged, open, staged and next-action statements below are the November 23 snapshot, not the present worklist. Start from [AGENTS](../AGENTS.md), the [current handoff](NEXT-PUSH-HANDOFF-2026-11-08.md), live GitHub and [WORK-QUEUE](WORK-QUEUE.md). The owner-deferred atlas cannot be restarted from this old visual campaign; retain its original receipts and limitations as history.
+
 **Live-head instruction:** At next start re-fetch `main`, `AGENTS.md`, [work queue](WORK-QUEUE.md), open PR diffs, actual exact-SHA checks and [quality ledger](QUALITY-LEDGER.md). The hashes below are historical receipts, never future authorization.
 
 ## Accepted / merged
