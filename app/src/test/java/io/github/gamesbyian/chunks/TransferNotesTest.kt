@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -130,6 +133,42 @@ class TransferNotesTest {
             requireNotNull(uri.lastPathSegment)).readBytes())
         assertEquals(note, store.read(remote, hash).text)
         store.setSharingAllowed(remote, false)
+    }
+
+    @Test fun privateNoteClipboardChecksGrantReviewFocusAndDispatchRevocation() {
+        val store = TransferNotesStore(context)
+        val note = "  café / 第一行\nexact second line  "
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", note).status)
+        val authorized = mutableStateOf(true)
+        val native = context.getSystemService(ClipboardManager::class.java)
+        val clipboardReview = "Review note copying…"
+        val fullCopy = "Copy full note"
+        rule.setContent {
+            ChunksTheme { TransferNotesSection(remote, hash, DetailCopyOwner(hash) { authorized.value }) }
+        }
+        waitText("Allow note sharing for this client")
+        rule.onNodeWithText(clipboardReview).assertDoesNotExist()
+        rule.onNodeWithText("Allow note sharing for this client").performClick()
+        waitText(clipboardReview)
+        rule.onNodeWithText(clipboardReview).performClick()
+        waitText(fullCopy)
+        rule.onNodeWithText(fullCopy).performClick()
+        rule.runOnIdle {
+            assertEquals(note, native.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(native.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            native.setPrimaryClip(ClipData.newPlainText("Test", "unchanged"))
+            authorized.value = false
+        }
+        rule.onNodeWithText(fullCopy).performClick()
+        rule.runOnIdle {
+            assertEquals("unchanged", native.primaryClip?.getItemAt(0)?.text?.toString())
+            authorized.value = true
+        }
+        assertTrue(store.setSharingAllowed(remote, false))
+        waitText("The note or sharing permission changed. Review the saved note again.")
+        rule.onNodeWithText(fullCopy).assertDoesNotExist()
+        assertEquals(note, store.read(remote, hash).text)
+        assertEquals("unchanged", native.primaryClip?.getItemAt(0)?.text?.toString())
     }
 
     @Test fun discardsOnlyThePendingNoteWhenPublicationLosesConsentOrHandoff() = runBlocking {

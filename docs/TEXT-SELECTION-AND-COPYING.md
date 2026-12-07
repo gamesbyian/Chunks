@@ -21,6 +21,10 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 - Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
 - Transfers inventory rows, remaining Files and Add surfaces, Places, Connections, Notes, Options, Discovery, other errors and existing clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
 
+### Private notes
+
+With note sharing enabled for the exact client, **Review note copying** shows the confirmed saved text, native substring selection and **Copy full note**. A review requires current Details and an independently read saved value. A note or permission write revokes the open clipboard review, including a write whose result is uncertain. The clipboard marks the text sensitive. The existing app chooser remains the way to share the reviewed note as a document.
+
 ## Delivery and acceptance
 
 C1 follows the originally approved five-client Android v1 functional milestone. Inventory representative surfaces across Transfers/Details, Files, Add, Places, Connections, Options, diagnostics, reports, dialogs and enabled Discovery. Implement shared primitives and qualify Details, file rows and errors before covering the remaining screens. Prove the entry points and gestures before elective styling of this feature. Record screen coverage and exceptions in the owning issue or PR.
