@@ -80,10 +80,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             watches[key] = watch.copy(outcome = outcome)
         }
         if (ready.isNotEmpty()) {
-            val outcome = if (deliver(ready.size)) Outcome.DELIVERED else Outcome.DELIVERY_BLOCKED
-            ready.forEach { key ->
+            ready.forEach { key -> watches[key] = watches.getValue(key).copy(outcome = Outcome.DELIVERY_BLOCKED) }
+            if (deliver(ready.size)) ready.forEach { key ->
                 val watch = watches[key] ?: return@forEach
-                watches[key] = watch.copy(outcome = outcome)
+                if (watch.outcome == Outcome.DELIVERY_BLOCKED) watches[key] = watch.copy(outcome = Outcome.DELIVERED)
             }
         }
         publish()
@@ -166,7 +166,7 @@ internal fun LocalCompletionNoticePanel(
     } else {
         val result = when (outcome) {
             LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice sent."
-            LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. Privacy or notification settings blocked the notice."
+            LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
             LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
             LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
             else -> null
