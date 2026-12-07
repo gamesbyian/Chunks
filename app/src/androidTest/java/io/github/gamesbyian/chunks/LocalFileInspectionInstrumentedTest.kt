@@ -1,9 +1,17 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Activity
+import android.content.Intent
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -12,16 +20,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Random
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -182,6 +194,101 @@ class LocalFileInspectionInstrumentedTest {
         } finally {
             local.close()
             root.deleteRecursively()
+        }
+    }
+
+    @Test fun canonicalDetailsReviewsAndComparesManifestAgainstTwoRealSeedingFiles() {
+        val root = fixtureRoot()
+        val source = File(root, "Release").apply { assertTrue(mkdir()) }
+        val first = "first known file".toByteArray()
+        val second = "second known file".toByteArray()
+        val firstFile = File(source, "first.bin").apply { writeBytes(first) }
+        val secondFile = File(source, "second file.bin").apply { writeBytes(second) }
+        val providerRoot = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val documents = Files.createTempDirectory(providerRoot.toPath(), "checksums-").toFile()
+        val text = "${sha256(first)} *Release/first.bin\n${sha256(first)}  Release/second file.bin\n" +
+            "${sha256(second)}  second file.bin\n"
+        val document = File(documents, "release.sha256").apply { writeText(text) }
+        val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
+            "root/${document.relativeTo(providerRoot).invariantSeparatorsPath}")
+        val request = AtomicInteger(-1)
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                input: I, options: ActivityOptionsCompat?) {
+                val intent = contract.createIntent(context, input)
+                assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                assertEquals(0, intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                request.set(requestCode)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        fun grants() = context.contentResolver.persistedUriPermissions
+            .map { Triple(it.uri, it.isReadPermission, it.isWritePermission) }.toSet()
+        val initialGrants = grants()
+        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            local.start()
+            val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            val hash = (local.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
+            local.resume(hash)
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (local.status(hash)?.state != LocalTransferState.SEEDING) {
+                if (System.nanoTime() > deadline) fail("Manifest fixture did not seed")
+                Thread.sleep(100)
+            }
+            val review = requireNotNull(LocalFileInspection.review(local, hash))
+            val algorithm = LocalChecksumComparison.Algorithm.SHA256
+            val plan = (LocalChecksumManifest.review(text.byteInputStream(), algorithm, review.files) as
+                LocalChecksumManifest.ReviewResult.Ready).plan
+            assertEquals(2, plan.eligibleCount)
+            var progress = 0L
+            val stale = LocalFileInspection.inspectManifest(local,
+                review.copy(nativeToken = "stale"), plan, { false }) { progress = it }
+            assertTrue(stale is LocalChecksumManifest.Outcome.Refused)
+            assertEquals(0L, progress)
+            val cancelled = LocalFileInspection.inspectManifest(local, review, plan, { true }) { progress = it }
+            assertTrue(cancelled is LocalChecksumManifest.Outcome.Refused)
+            assertEquals(0L, progress)
+
+            val port = EngineLocalDetailsPort(local)
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    ChunksTheme {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performScrollTo().performClick()
+            compose.onNodeWithText("Inspect checksums…").performScrollTo().performClick()
+            val picker = "Choose checksum manifest…"
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(picker)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(picker).performScrollTo().performClick()
+            compose.onNodeWithText("GNU SHA-256").performClick()
+            compose.waitUntil(5_000) { request.get() != -1 }
+            compose.runOnIdle { registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri)) }
+            val compare = "Compare 2 manifest files"
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(compare)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Release/first.bin — Ready to compare").assertExists()
+            compose.onNodeWithText("second file.bin — No exact eligible file").assertExists()
+            compose.onNodeWithText(compare).performScrollTo().performClick()
+            val summary = "1 matched, 1 differed, 1 had no eligible file, 0 could not be read."
+            compose.waitUntil(45_000) { compose.onAllNodes(hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Release/first.bin — Matches supplied checksum").assertExists()
+            compose.onNodeWithText("Release/second file.bin — Differs from supplied checksum").assertExists()
+            assertEquals(initialGrants, grants())
+            assertEquals(text, document.readText())
+            assertArrayEquals(first, firstFile.readBytes())
+            assertArrayEquals(second, secondFile.readBytes())
+            assertEquals(review, LocalFileInspection.review(local, hash))
+            assertEquals(LocalTransferState.SEEDING, local.status(hash)?.state)
+        } finally {
+            local.close()
+            root.deleteRecursively()
+            documents.deleteRecursively()
         }
     }
 }
