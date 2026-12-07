@@ -168,6 +168,17 @@ class AcceptanceReportTest(unittest.TestCase):
                 self.assertIn(expected, report["rows"][0]["detail"])
                 self.assertFalse(report["acceptable"])
 
+    def test_native_receipt_resolution_failure_still_blocks_acceptance(self):
+        gate = "verify-complete-native-add"
+        failed = check(gate, "failure", steps=[
+            {"name": "Resolve newest attempt per shard, preserving every original receipt",
+             "conclusion": "failure"}])
+        report = r.evaluate([failed], [gate], CONFIG, {})
+        self.assertEqual([gate], report["blockers"])
+        self.assertEqual(r.FAILED, report["rows"][0]["state"])
+        self.assertIn("shard receipt resolution", report["rows"][0]["detail"])
+        self.assertFalse(report["acceptable"])
+
     def test_real_peer_profile_extends_integration(self):
         base = r.profile_gates(CONFIG, "integration")
         extended = r.profile_gates(CONFIG, "integration-real-peer")
