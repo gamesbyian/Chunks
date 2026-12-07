@@ -4,6 +4,10 @@ Owner-authorized 2026-11-27 after the product specification review. This is the 
 
 **Initial dispositions:** P = existing slice or foundation, remaining scope or evidence not established; U = no end-to-end implementation identified in initial inventory (not proven absent); V = targeted verification needed before deciding. For each row, before implementation inspect live production callers, exact engine/OS support, tests and owning issue/PR; refine to absent, partial, integrated/acceptance-pending, accepted, proven capability-limited or explicitly owner-deferred. P/U/V do not authorize rebuilding working code or unsupported writes. Add exact source path/entrypoint, evidence tier and remaining scope to the owning issue; update this inventory only on material disposition changes. Evidence resides in PR/issue; no progress diary. A cohort ID is a pointer to the ranked R5 sequence, not a fixed agent lane.
 
+## Adopted expansion requirements (2026-12-07)
+
+E1 versioned v2/hybrid identity and full lifecycle; E2 verified swarm merging with independent backing and coordinated writers; E3 extensible remote onboarding and staged candidate adapters; E4 reproducible real-client qualification. All are planned/partial, not accepted. [Normative requirements and exit tests](PROTOCOL-AND-CLIENT-EXPANSION.md); [WORK-QUEUE](WORK-QUEUE.md) ranks execution. Preserve all 58 previously adopted requirements.
+
 ## Product and specialist outcomes
 
 [Search matching](SEARCH-MATCHING.md) now covers Options and the per-torrent and selected-transfer file paths through a shared offline matcher ([#2378](https://github.com/gamesbyian/Chunks/pull/2378)). Exact-head integration and real-peer gates passed. Individual and Combined Transfers use the shared matcher ([#2380](https://github.com/gamesbyian/Chunks/pull/2380)). Exact hash lookup and private profile boundaries remain authoritative. The revised candidate passed the installed Android, DEX and real-peer gates. Physical accessibility qualification remains open.
