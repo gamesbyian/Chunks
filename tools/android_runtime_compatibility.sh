@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Run the same installed cases and APK bytes on disposable API 35 and 37 guests.
+set -euo pipefail
+
+pkg=io.github.gamesbyian.chunks
+expected_api="${CHUNKS_RUNTIME_API:?}"
+case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+[[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
+[[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
+[[ "$api" == "$expected_api" ]]
+[[ "$(timeout 10s adb shell getprop ro.product.cpu.abi | tr -d '\r\n')" == x86_64 ]]
+source_sha="$(git rev-parse HEAD)"
+source_tree="$(git rev-parse HEAD^{tree})"
+[[ "$source_sha" == "${GITHUB_SHA:?}" ]]
+
+out="${RUNNER_TEMP:?}/chunks-runtime-compatibility"
+mkdir -p "$out"
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+revision="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' \
+    "${ANDROID_HOME:?}/system-images/android-${CHUNKS_RUNTIME_IMAGE:?}/google_apis/x86_64/source.properties")"
+[[ "$revision" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s run=%s attempt=%s\n' \
+    "$api" "$revision" "$source_sha" "$source_tree" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" \
+    | tee "$out/installed-identity.txt"
+
+install_and_verify() {
+    local package="$1" apk="$2" reply path identity
+    reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || return 1
+    [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
+    if grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
+        return 1
+    fi
+    path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')" || return 1
+    [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || return 1
+    identity="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
+        "$apk" "${path#package:}" "$scratch/installed.apk")" || return 1
+    printf 'package=%s %s\n' "$package" "$identity" | tee -a "$out/installed-identity.txt"
+}
+
+install_and_verify "$pkg" app/build/outputs/apk/debug/app-debug.apk
+install_and_verify "$pkg.test" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
+if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
+    echo 'CHUNKS_RUNTIME: installed version did not identify the exact source' >&2
+    exit 1
+fi
+printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
+
+cases=(
+    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
+    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
+    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
+    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
+    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+)
+record_platform_failure() {
+    # Platform and Compose setup failures may occur before any Chunks test
+    # frame. Retain only exception class and fixed-shape code locations.
+    python3 - "$scratch/instrumentation.txt" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+prefix = r"(?:androidx?|java|kotlinx?|(?:org\.)?junit|io\.github\.gamesbyian\.chunks)"
+name = prefix + r"(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){1,16}"
+exception = re.compile(r"^(?:INSTRUMENTATION_STATUS: stack=|Caused by: )(" + name + r")(?:[:\s]|$)")
+frame = re.compile(r"\s*at (" + name + r"\([A-Za-z0-9_$]{1,100}\.(?:java|kt):[0-9]{1,6}\))\s*")
+exceptions, locations = [], []
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    if match := exception.match(line):
+        exceptions.append(match[1])
+    if match := frame.fullmatch(line):
+        locations.append(match[1])
+for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
+    print("CHUNKS_RUNTIME_FAILURE", value)
+PY
+}
+failed=0
+for name in "${cases[@]}"; do
+    case_name="$pkg.$name"
+    method="${name#*#}"
+    printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
+    status=0
+    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        > "$scratch/instrumentation.txt" 2>&1 || status=$?
+    receipt=0
+    python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
+        --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
+    printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
+    if (( status != 0 || receipt != 0 )); then
+        failed=1
+        record_platform_failure | tee "$out/$method-failure.txt"
+    fi
+    # A timed-out invocation might still be running in Android. Do not reuse it.
+    if (( status == 124 || status == 137 )); then
+        exit 1
+    fi
+done
+exit "$failed"
