@@ -97,12 +97,15 @@ data class TrackerFacts(val total: Int, val working: Int, val updating: Int, val
 
 enum class EnvironmentAvailability { LIVE, STALE, OFFLINE, LOCKED }
 
+data class InventoryReadContinuity(val ownerGeneration: String, val maximumGapMillis: Long, val pending: Boolean)
+
 data class EnvironmentTransferSnapshot(
     val environment: EnvironmentId,
     val availability: EnvironmentAvailability,
     val inventoryComplete: Boolean,
     val observedAtEpochMillis: Long?,
-    val transfers: List<UnifiedTransferObservation>
+    val transfers: List<UnifiedTransferObservation>,
+    val readContinuity: InventoryReadContinuity? = null
 ) {
     init {
         require(transfers.all { it.key.environment == environment }) {

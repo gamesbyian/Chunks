@@ -66,15 +66,23 @@ object SlowDownloadDiagnosis {
     }
 
     /** A long gap cannot supply evidence for the missing part of the window. */
-    fun watch(samples: List<Sample>, next: Sample?): List<Sample> {
+    fun watch(samples: List<Sample>, next: Sample?, maximumGapMillis: Long = MAX_GAP_MILLIS): List<Sample> {
         if (next == null) return samples
         val last = samples.lastOrNull() ?: return listOf(next)
         val elapsed = next.atEpochMillis - last.atEpochMillis
         return when {
             elapsed <= 0 -> samples
-            elapsed > MAX_GAP_MILLIS -> listOf(next)
+            elapsed > maximumGapMillis -> listOf(next)
             else -> samples + next
         }
+    }
+
+    fun watchDetail(samples: List<Sample>, detail: UnifiedTransferDetail): List<Sample> {
+        val continuity = detail.readContinuity
+        val next = sample(detail)
+        if (next != null) return watch(samples, next, continuity?.maximumGapMillis ?: MAX_GAP_MILLIS)
+        return if (continuity?.pending == true && detail.readState == TransferDetailReadState.STALE &&
+            samples.lastOrNull()?.atEpochMillis == detail.observedAtEpochMillis) samples else emptyList()
     }
 
     fun enoughWatched(samples: List<Sample>, window: Window = Window.TEN_SECONDS): Boolean =

@@ -65,9 +65,10 @@ internal fun SlowDownloadDiagnosisSection(
     /** Reads free space where this transfer saves; run off the main thread once per check. Null: no storage stage. */
     readFreeSpace: (suspend () -> SlowDownloadDiagnosis.FreeSpace)? = null
 ) {
-    var run by remember(detail.key) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
-    var nextToken by remember(detail.key) { mutableStateOf(0) }
-    var freeSpace by remember(detail.key) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
+    val readOwner = detail.readContinuity?.ownerGeneration
+    var run by remember(detail.key, readOwner) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
+    var nextToken by remember(detail.key, readOwner) { mutableStateOf(0) }
+    var freeSpace by remember(detail.key, readOwner) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
     var window by rememberSaveable(detail.key.environment.value, detail.key.infoHash) {
         mutableStateOf(SlowDownloadDiagnosis.Window.TEN_SECONDS)
     }
@@ -86,10 +87,10 @@ internal fun SlowDownloadDiagnosisSection(
     }
 
     // Each newer current read is one watched sample; enough of them, over enough time, ends the watch.
-    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, watching?.token) {
+    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, detail.readContinuity, watching?.token) {
         val current = run as? DiagnosisRun.Watching ?: return@LaunchedEffect
         val sample = SlowDownloadDiagnosis.sample(detail)
-        val samples = if (sample == null) emptyList() else SlowDownloadDiagnosis.watch(current.samples, sample)
+        val samples = SlowDownloadDiagnosis.watchDetail(current.samples, detail)
         val stateExplainsDelay = sample != null && detail.observation?.let(SlowDownloadDiagnosis::conclusiveNow) == true
         run = if (stateExplainsDelay || SlowDownloadDiagnosis.enoughWatched(samples, current.window)) {
             DiagnosisRun.Done(detail, samples)
