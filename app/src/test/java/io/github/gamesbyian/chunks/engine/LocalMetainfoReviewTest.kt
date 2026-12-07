@@ -289,6 +289,35 @@ class LocalMetainfoReviewTest {
             sha256(second), changed, ByteArray(4093)) { false })
     }
 
+    @Test fun declaredPaddingIsZeroFilledAcrossPieceBoundariesAndNeverReusesBufferContents() {
+        val first = ByteArray(9_001).also { Random(63).nextBytes(it) }
+        val second = ByteArray(20_123).also { Random(64).nextBytes(it) }
+        val padding = ByteArray(7_383)
+        val bytes = first + padding + second
+        val pieceLength = 16 * 1024
+        fun hashes(data: ByteArray) = data.asList().chunked(pieceLength).flatMap { chunk ->
+            java.security.MessageDigest.getInstance("SHA-1").digest(chunk.toByteArray()).asList()
+        }.toByteArray()
+        fun sha256(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun check(expected: ByteArray): LocalCrossSeedComparison.Verification {
+            val pieces = LocalCrossSeedComparison.PieceAccumulator(bytes.size.toLong(), pieceLength, expected)
+            val buffer = ByteArray(4093)
+            assertTrue(LocalCrossSeedComparison.consumeMember(first.inputStream(), first.size.toLong(),
+                sha256(first), pieces, buffer) { false })
+            assertTrue(LocalCrossSeedComparison.consumePadding(padding.size.toLong(), pieces, buffer) { false })
+            assertTrue(LocalCrossSeedComparison.consumeMember(second.inputStream(), second.size.toLong(),
+                sha256(second), pieces, buffer) { false })
+            return pieces.finish()
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, check(hashes(bytes)))
+        val wrong = bytes.copyOf().also { it[first.size + 1] = 1 }
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, check(hashes(wrong)))
+        val pieces = LocalCrossSeedComparison.PieceAccumulator(bytes.size.toLong(), pieceLength, hashes(bytes))
+        assertFalse(LocalCrossSeedComparison.consumePadding(7_383L, pieces, ByteArray(4093)) { true })
+        assertFalse(LocalCrossSeedComparison.consumePadding(-1L, pieces, ByteArray(4093)) { false })
+    }
+
     @Test fun definitionLayoutPreviewIsBoundedAndIncludesPaddingAndZeroLengthOffsets() {
         val files = (0 until 12).map { index ->
             io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("root/file-$index",
