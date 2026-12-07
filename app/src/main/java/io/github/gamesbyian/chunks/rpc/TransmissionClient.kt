@@ -6,6 +6,7 @@ import java.net.URI
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -305,6 +306,46 @@ internal class TransmissionClient(
             ?.toInt()?.plus(1)
     }
 
+    suspend fun queueRoster(): TransmissionQueueRoster {
+        val args = call("torrent-get", JSONObject().put("fields", JSONArray(
+            listOf("hashString", "queuePosition", "id", "status", "downloadDir"))),
+            mutating = false, searchBounded = true, exactResponse = true)
+        return TransmissionQueueRoster.read(args.optJSONArray("torrents")
+            ?: throw IOException("Transmission queue unavailable"))
+    }
+
+    suspend fun moveInStoppedQueue(
+        hash: String,
+        reviewed: TransmissionQueueRoster,
+        edge: TransmissionQueueEdge
+    ): ClientOperationOutcome {
+        val exact = ClientHashes.requireHash(hash)
+        val expected = reviewed.move(exact, edge)
+            ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
+        val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
+            ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
+        var dispatched = false
+        return try {
+            val current = queueRoster()
+            if (current != reviewed)
+                return ClientOperationOutcome.Refused(exact, "The queue changed. Review it again")
+            call(edge.method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true,
+                beforeWrite = {
+                    if (!dispatched) {
+                        boundary.beforeWrite()
+                        dispatched = true
+                    }
+                })
+            if (queueRoster() == expected) ClientOperationOutcome.Verified(exact, null)
+            else ClientOperationOutcome.Pending(exact, null, "the complete queue did not match the reviewed order")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(exact, "queue order could not be verified")
+            else ClientOperationOutcome.Refused(exact, "Could not verify the reviewed queue")
+        }
+    }
+
     override val reportsPeerDirections: Boolean get() = true
 
     /** Transmission's `peers` field for one exact transfer; each peer reports `isIncoming`. */
@@ -578,7 +619,7 @@ internal class TransmissionClient(
      */
     private suspend fun call(
         method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false,
-        requireChallenge: Boolean = false, beforeWrite: () -> Unit = {}
+        requireChallenge: Boolean = false, exactResponse: Boolean = false, beforeWrite: () -> Unit = {}
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("method", method).put("arguments", args)
@@ -628,7 +669,7 @@ internal class TransmissionClient(
                             throw FileSearchLimitReached()
                         val observesSpeedUnits = method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"
                         val root = try {
-                            if (mutating || (method == "torrent-get" && args.has("ids")) || observesSpeedUnits)
+                            if (mutating || exactResponse || (method == "torrent-get" && args.has("ids")) || observesSpeedUnits)
                                 ExactRpcJson.objectBody(response.body, preserveDecimals = observesSpeedUnits)
                             else JSONObject(response.body)
                         } catch (_: Exception) {

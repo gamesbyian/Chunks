@@ -375,6 +375,11 @@ internal fun ProtocolClientOperationsPanel(
         val transmission = operations.client as? TransmissionClient
         if (!moveOnly && current && transmission != null && session != null) {
             TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+            TransmissionQueueOrderActions(transmission, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
+                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                    transmission.moveInStoppedQueue(hash, reviewed, edge)
+                }
+            }
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps) {
