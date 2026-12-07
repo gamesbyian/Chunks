@@ -139,7 +139,7 @@ timeout_device_witness() {
   printf 'CHUNKS_ANDROID10_TIMEOUT_DEVICE: adb_state=%s boot=%s target_process=%s\n' "$state" "$boot" "$target_process"
 }
 
-fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label
+fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label, $4 optional phase log selector
  if [ "$1" -ne 0 ] || ! grep -q "^$2" "$log" ||
     grep -qE '^INSTRUMENTATION_STATUS_CODE: -(1|2|3|4)' "$log"; then
   # Never print raw instrumentation stacks, paths, URLs or exception text.
@@ -156,7 +156,11 @@ for location in failure_locations(raw):
     print("CHUNKS_ANDROID10_FAILURE_LOCATION: " + location)
 PY
   if [[ "$1" == 124 || "$1" == 137 ]]; then
-    tr -d '\r' < "$log" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=api29-payload-(seeding|external-read-before-grant|external-read-granted|external-read-revoked|pinned-seek-and-revoke|refuse-source-substitution)$' || true
+    if [[ "${4:-}" == payload ]]; then
+      # These landmarks must not use AndroidJUnitRunner's case-status stream.
+      timeout 8s adb logcat -d -v raw -s 'ChunksApi29Payload:I' '*:S' 2>/dev/null |
+        tr -d '\r' | grep -E '^CHUNKS_API29_PAYLOAD_STAGE (seeding|external-read-before-grant|external-read-granted|external-read-revoked|pinned-seek-and-revoke|refuse-source-substitution)$' || true
+    fi
     timeout_device_witness
   fi
   echo "::error::$3 failed, or a test was skipped"
@@ -241,5 +245,5 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (5 tests)' "Android 10 exact local payload and media access"
+fail_if_skipped_or_failed "$status" 'OK (5 tests)' "Android 10 exact local payload and media access" payload
 echo "CHUNKS_ANDROID10_DOWNLOADS: API 29 user tapped Allow storage access then Android's own Allow, and new Adds switched to Downloads/Chunks Downloads; legacy storage + grant let the native engine write, resume and seed there; the foreground service ran, showed its notification and Stop all paused transfers"

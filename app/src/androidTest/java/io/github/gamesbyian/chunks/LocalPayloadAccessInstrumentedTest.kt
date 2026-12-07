@@ -174,9 +174,7 @@ class LocalPayloadAccessInstrumentedTest {
     }
 
     private fun payloadStage(name: String) {
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
-            putString("chunks_stage", "api29-payload-$name")
-        })
+        android.util.Log.i("ChunksApi29Payload", "CHUNKS_API29_PAYLOAD_STAGE $name")
     }
 
     private fun externalRead(uri: Uri, testPackage: String, phase: String): String {
