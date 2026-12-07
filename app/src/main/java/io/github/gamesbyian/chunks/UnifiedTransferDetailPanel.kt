@@ -53,6 +53,7 @@ internal fun UnifiedTransferDetailPanel(
     onBack: () -> Unit,
     /** Exact client identity (address/instance) for technical disclosure; the header stays short. */
     exactEnvironmentLabel: String? = null,
+    copyOwner: DetailCopyOwner? = null,
     onOpenOwningList: (() -> Unit)? = null,
     /** Select this exact key for the existing confirmed lifecycle review; never dispatch on tap. */
     onReviewStartStop: (() -> Unit)? = null,
@@ -92,11 +93,15 @@ internal fun UnifiedTransferDetailPanel(
     ) {
         if (!hidden) detail.observation?.let { transfer ->
             TransferMediaDetailSection(transfer, identity = {
-                Text(transfer.displayName, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.semantics { heading() })
-                if (transfer.displayName != transfer.originalName)
-                    Text("Original torrent name: " + transfer.originalName,
-                        style = MaterialTheme.typography.bodySmall)
+                SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
+                    Column {
+                        Text(transfer.displayName, style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() })
+                        if (transfer.displayName != transfer.originalName)
+                            Text("Original torrent name: " + transfer.originalName,
+                                style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 Text((if (detail.readState == TransferDetailReadState.CURRENT) "" else "Last known: ") +
                     transferAtAGlance(transfer), style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -217,8 +222,12 @@ internal fun UnifiedTransferDetailPanel(
             }
         }
         if (!hidden && technicalDetailsOpen.value) {
-            Text("Exact infohash: " + detail.key.infoHash,
-                style = MaterialTheme.typography.bodySmall)
+            SelectableDetailText(copyOwner, detail.key) {
+                Text("Exact infohash: " + detail.key.infoHash, style = MaterialTheme.typography.bodySmall)
+            }
+            val observation = detail.observation
+            if (copyOwner != null && observation != null)
+                TransferDetailCopyMenu(copyOwner, observation)
             // Two instances on one host share a short name only if unique; technical
             // details still prove exactly which client this observation belongs to.
             exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {

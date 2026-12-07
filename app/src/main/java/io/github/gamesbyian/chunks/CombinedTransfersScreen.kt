@@ -1490,6 +1490,19 @@ internal fun CombinedTransfersScreen(
                         sortOptionsVisible = showingViewOptions && showingSortOptions))
                 }
             }) else null,
+            copyOwner = detailCopyOwner(
+                detail = details,
+                localEngine = localSource,
+                remote = verifiedOwner.takeIf { focusedKey.environment == serverId },
+                protocol = focusedProtocol,
+                isCurrent = { latestMoveFocus.value == focusedKey },
+                localCurrent = { latestLocalPrivacy.value && LocalEngineHolder.current() === localSource },
+                remoteCurrent = {
+                    latestServerId.value == serverId && latestServerPrivacy.value &&
+                        verifiedCombinedLifecycleOwner(latestServer.value, serverId) === verifiedOwner
+                },
+                protocolCurrent = { profile -> protocolOwnerCurrent(profile) }
+            ),
             onCheckCapabilities = readOnlyProbe?.let { probe ->
                 { detailProbes.requestCapabilities(probeBinding, probe) }
             },
