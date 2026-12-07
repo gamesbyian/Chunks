@@ -344,12 +344,36 @@ class LocalDetailsOperationsInstrumentedTest {
         // A contradictory same-geometry definition is refused before reading.
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, report(definition(false, true)).result)
         assertNull(report(definition(false, true)).verification)
+
+        // Different declared root, reversed physical order, no candidate
+        // padding and different piece geometry. Only the original bytes exist.
+        val reorderedBytes = b + a
+        val reorderedPieces = reorderedBytes.asList().chunked(32 * 1024).flatMap { chunk ->
+            java.security.MessageDigest.getInstance("SHA-1").digest(chunk.toByteArray()).asList()
+        }.toByteArray()
+        val alternateRoot = "candidate-other-root"
+        val reorderedRows = "d6:lengthi${b.size}e4:pathl5:z.binee" +
+            "d6:lengthi${a.size}e4:pathl5:a.binee"
+        val reorderedPrefix = "d4:infod5:filesl" + reorderedRows + "e4:name${alternateRoot.length}:$alternateRoot" +
+            "12:piece lengthi32768e6:pieces${reorderedPieces.size}:"
+        val reordered = report(reorderedPrefix.toByteArray() + reorderedPieces + "ee".toByteArray())
+        assertEquals(LocalCrossSeedComparison.Result.REARRANGED_LAYOUT, reordered.result)
+        val reorderedTicket = requireNotNull(reordered.verification)
+        assertTrue(reorderedTicket.mappingRequired)
+        assertEquals(listOf(1, 0), reorderedTicket.candidateSourceOrdinals)
+        assertEquals(reorderedBytes.size.toLong(), reorderedTicket.length)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, reorderedTicket))
+        assertFalse(File(work, alternateRoot).exists())
+
         val changed = b.copyOf().also { it[0] = it[0].inc() }
         second.writeBytes(changed)
         assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, reorderedTicket))
         assertArrayEquals(changed, second.readBytes())
         second.writeBytes(b)
         assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, reorderedTicket))
+        assertFalse(File(work, alternateRoot).exists())
         assertEquals(listOf(hash), engine.completeIdentityInventory())
         assertTrue(requireNotNull(engine.status(hash)).stopped)
         assertArrayEquals(a, first.readBytes())

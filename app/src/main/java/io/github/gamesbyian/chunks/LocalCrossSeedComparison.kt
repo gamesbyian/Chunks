@@ -58,6 +58,7 @@ internal object LocalCrossSeedComparison {
         MATCHING_LAYOUT("Needs verification. The definitions agree on v1 piece hashes and file paths."),
         MAPPING_NEEDED("Needs verification. The v1 piece hashes agree, and the file mapping differs."),
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
+        REARRANGED_LAYOUT("Needs verification. Matching relative file names and lengths permit a different order or padding layout."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
         SOURCE_UNAVAILABLE("The selected transfer's v1 definition could not be read. Review its metadata and try again."),
         DOCUMENT_UNAVAILABLE("The selected document could not be read as a supported v1 torrent."),
@@ -88,8 +89,9 @@ internal object LocalCrossSeedComparison {
     }
 
     // Exact ordered v1 layouts qualify, including declared BEP 47 zero padding.
-    // A renamed layout needs matching ordered lengths, padding and piece
-    // signatures, plus a separate visible proposal before a byte check.
+    // A renamed layout with equal piece signatures can use an ordinal
+    // proposal. Rearranged multi-file layouts require a complete exact
+    // relative-path bijection. Both need a visible mapping review.
     // The imported definition owns the piece geometry.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
@@ -98,6 +100,9 @@ internal object LocalCrossSeedComparison {
         internal val source: Source,
         internal val members: List<TorrentMetainfoFile>,
         internal val candidateMembers: List<TorrentMetainfoFile>,
+        // One source physical-file ordinal per candidate member; null only for
+        // the candidate's explicitly declared virtual padding.
+        internal val candidateSourceOrdinals: List<Int?>,
         internal val length: Long,
         internal val pieceLength: Int,
         internal val hashes: ByteArray
@@ -140,22 +145,38 @@ internal object LocalCrossSeedComparison {
             val imported = candidate.preview
             val members = layout(preview)
             val candidateMembers = layout(imported)
-            val comparable = when (observed) {
-                Result.MATCHING_LAYOUT, Result.DIFFERENT_PIECE_LENGTH -> members == candidateMembers
-                Result.MAPPING_NEEDED -> ordinalMappingCompatible(members, candidateMembers)
-                else -> false
-            }
-            val ticket = if (comparable &&
-                preview.files.isEmpty() == imported.files.isEmpty() &&
-                members.size in 1..MAX_VERIFY_MEMBERS &&
+            val bounded = preview.files.isEmpty() == imported.files.isEmpty() &&
+                members.size in 1..MAX_VERIFY_MEMBERS && candidateMembers.size in 1..MAX_VERIFY_MEMBERS &&
                 members.any { !it.padding && it.sizeBytes > 0L } &&
-                preview.sizeBytes == imported.sizeBytes &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
-                imported.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
-                VerificationTicket(source, members, candidateMembers, preview.sizeBytes, imported.pieceLength.toInt(),
+                imported.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
+                imported.pieceLength in 1L..Int.MAX_VALUE.toLong()
+            val ordinals = if (!bounded || observed == Result.SAME_TORRENT) null else {
+                val ordinal = when (observed) {
+                    Result.MATCHING_LAYOUT, Result.DIFFERENT_PIECE_LENGTH -> members == candidateMembers
+                    Result.MAPPING_NEEDED -> ordinalMappingCompatible(members, candidateMembers)
+                    else -> false
+                }
+                // A different relative layout (order, padding) is merely a
+                // plausible match until every candidate piece is verified.
+                // Do not reinterpret contradictory same-layout signatures.
+                val differentRelativeLayout = members.map { it.copy(path = it.path.substringAfter('/')) } !=
+                    candidateMembers.map { it.copy(path = it.path.substringAfter('/')) }
+                val relative = if (preview.files.isNotEmpty() && imported.files.isNotEmpty() &&
+                    (differentRelativeLayout || observed == Result.DIFFERENT_PIECE_LENGTH)) {
+                    relativePathMapping(members, candidateMembers)
+                } else null
+                relative ?: if (ordinal) {
+                    var next = 0
+                    candidateMembers.map { if (it.padding) null else next++ }
+                } else null
+            }
+            val ticket = ordinals?.let {
+                VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
                     TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
-            } else null
-            val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
+            }
+            val result = if (ticket != null && observed == Result.DIFFERENT_PAYLOAD) Result.REARRANGED_LAYOUT else observed
+            val report = Report(result, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
             if (source.current(port.status(hash))) report else Report(Result.SOURCE_CHANGED)
         } catch (cancel: CancellationException) {
             throw cancel
@@ -201,15 +222,21 @@ internal object LocalCrossSeedComparison {
                 return Verification.UNAVAILABLE
             val pieces = PieceAccumulator(ticket.length, ticket.pieceLength, ticket.hashes)
             val buffer = ByteArray(64 * 1024)
-            var physicalIndex = 0
-            for (member in ticket.members) {
+            // Read existing backing files in the candidate's piece order.
+            // Source native indexes and source identity checks remain unchanged.
+            val order = ticket.candidateSourceOrdinals
+            if (order.size != ticket.candidateMembers.size ||
+                order.filterNotNull().sorted() != files.indices.toList()) return Verification.CHANGED
+            for ((position, member) in ticket.candidateMembers.withIndex()) {
                 if (cancelled()) return Verification.CANCELLED
                 if (current() == null) return Verification.CHANGED
                 if (member.padding) {
+                    if (order[position] != null) return Verification.CHANGED
                     if (!consumePadding(member.sizeBytes, pieces, buffer, cancelled))
                         return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 } else {
-                    val index = physicalIndex++
+                    val index = order[position] ?: return Verification.CHANGED
+                    if (files[index].sizeBytes != member.sizeBytes) return Verification.CHANGED
                     if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
                         return Verification.UNAVAILABLE
                     val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
@@ -350,6 +377,37 @@ internal object LocalCrossSeedComparison {
         source.size == candidate.size && source.size in 1..MAX_VERIFY_MEMBERS &&
             source.zip(candidate).all { (a, b) -> a.sizeBytes == b.sizeBytes && a.padding == b.padding }
 
+    /** Exact case-sensitive relative names under each metainfo root.
+     *  No basename-only guess, size-only pairing, duplicate or missing member.
+     *  Padding belongs to the candidate's virtual byte stream, not disk.
+     */
+    internal fun relativePathMapping(source: List<TorrentMetainfoFile>,
+                                     candidate: List<TorrentMetainfoFile>): List<Int?>? {
+        if (source.size !in 1..MAX_VERIFY_MEMBERS || candidate.size !in 1..MAX_VERIFY_MEMBERS) return null
+        fun key(member: TorrentMetainfoFile): String? =
+            member.path.substringAfter('/', "").takeIf { it.isNotEmpty() }
+        val physical = source.filterNot { it.padding }
+        if (physical.isEmpty() || physical.size != candidate.count { !it.padding }) return null
+        val byPath = HashMap<String, Int>()
+        for ((index, member) in physical.withIndex()) {
+            val relative = key(member) ?: return null
+            if (byPath.put(relative, index) != null) return null
+        }
+        val used = HashSet<Int>()
+        val order = ArrayList<Int?>()
+        for (member in candidate) {
+            if (member.padding) {
+                order += null
+            } else {
+                val relative = key(member) ?: return null
+                val index = byPath[relative] ?: return null
+                if (!used.add(index) || physical[index].sizeBytes != member.sizeBytes) return null
+                order += index
+            }
+        }
+        return order.takeIf { used.size == physical.size }
+    }
+
     private fun layout(preview: TorrentMetainfoPreview): List<TorrentMetainfoFile> = preview.files.ifEmpty {
         listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, padding = false))
     }
@@ -435,17 +493,20 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                     "$paddingBytes declared padding bytes are checked as zeros, without reading or creating padding files.",
                     style = MaterialTheme.typography.bodySmall)
                 if (ticket.mappingRequired) {
-                    Text("The candidate expects different paths. Review every proposed pair before checking bytes. Only existing source paths will be read; no candidate path will be created or linked.",
+                    Text("The candidate expects a different layout. Review every proposed pair in candidate order before checking bytes. Only existing source paths will be read; no candidate path will be created or linked.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { showMapping = !showMapping }, enabled = !working,
                         modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(if (showMapping) "Hide proposed file mapping" else "Review proposed file mapping")
                     }
                     if (showMapping) {
-                        for ((source, candidate) in ticket.members.zip(ticket.candidateMembers)) {
-                            Text("Source: ${source.path}", style = MaterialTheme.typography.bodyMedium)
-                            Text("Candidate: ${candidate.path} · ${source.sizeBytes} bytes" +
-                                if (source.padding) " · zero padding" else "",
+                        val physical = ticket.members.filterNot { it.padding }
+                        for ((index, candidate) in ticket.candidateMembers.withIndex()) {
+                            val sourceOrdinal = ticket.candidateSourceOrdinals[index]
+                            Text(if (sourceOrdinal == null) "Source: virtual zeros"
+                                else "Source: ${physical[sourceOrdinal].path}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
+                                if (candidate.padding) " · zero padding" else "",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -498,7 +559,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH ||
                 observed.result == LocalCrossSeedComparison.Result.MAPPING_NEEDED) {
-                Text("Independent byte verification supports identical ordered layouts, or renamed paths with matching ordered lengths, padding and piece hashes, up to 256 declared entries and 64 GiB total.",
+                Text("Independent byte verification supports identical ordered layouts, renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, up to 256 declared entries and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
