@@ -3,8 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.text.Normalizer
-import java.util.Locale
+import java.nio.file.Path
 import java.util.TreeMap
 
 /**
@@ -26,7 +25,9 @@ internal class LocalCheckedPayloadReservations {
     }
 
     private val byPath = TreeMap<String, String>()
-    private val byOwner = HashMap<String, Set<String>>()
+    private data class Reservation(val realRoot: Path, val foldedPaths: Set<String>)
+    private enum class Admission { NEW, REUSE_OR_CREATE, EXISTING_ONLY }
+    private val byOwner = HashMap<String, Reservation>()
 
     /**
      * Called after the non-mutating path/target survey, before native Add.
@@ -38,6 +39,16 @@ internal class LocalCheckedPayloadReservations {
     fun reserve(
         owner: String, root: File, relativePaths: List<String>,
         allowExistingOwner: Boolean = false
+    ): Result = checkReservation(owner, root, relativePaths,
+        if (allowExistingOwner) Admission.REUSE_OR_CREATE else Admission.NEW)
+
+    /** Match an existing owner without granting any new reservation. */
+    @Synchronized
+    fun matches(owner: String, root: File, relativePaths: List<String>): Boolean =
+        checkReservation(owner, root, relativePaths, Admission.EXISTING_ONLY) == Result.Reserved
+
+    private fun checkReservation(
+        owner: String, root: File, relativePaths: List<String>, admission: Admission
     ): Result {
         if (relativePaths.isEmpty() ||
             relativePaths.size > LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS)
@@ -63,15 +74,15 @@ internal class LocalCheckedPayloadReservations {
             if (!paths.add(full))
                 return Result.Refused("Torrent declares aliased backing paths")
         }
-        // Explicit Start of an existing metadata-ready magnet may recheck
-        // its own exact previously reserved path set; an external ancestor
-        // alias retarget or changed native destination must never match.
-        // Checked Add always uses the default false to prevent same-hash
-        // resurrection after a non-blocking native Remove tombstones the job.
+        // Folded paths only establish inter-owner conflicts. A distinct real
+        // root can have the same folded spelling as the previously claimed root.
+        val claim = Reservation(realRoot, paths)
         byOwner[owner]?.let { previous ->
-            return if (allowExistingOwner && previous == paths) Result.Reserved
+            return if (admission != Admission.NEW && previous == claim) Result.Reserved
             else Result.Refused("This transfer already reserves different download paths")
         }
+        if (admission == Admission.EXISTING_ONLY)
+            return Result.Refused("This transfer has no download path reservation")
         for (path in paths) {
             if (conflictsWithReserved(path))
                 return Result.Refused("Another checked transfer already reserves these download paths")
@@ -79,7 +90,7 @@ internal class LocalCheckedPayloadReservations {
         // Commit the whole set only after validating every path; a refused Add
         // never leaves a partial reservation behind.
         paths.forEach { byPath[it] = owner }
-        byOwner[owner] = paths
+        byOwner[owner] = claim
         return Result.Reserved
     }
 
@@ -89,7 +100,7 @@ internal class LocalCheckedPayloadReservations {
 
     @Synchronized
     fun release(owner: String) {
-        byOwner.remove(owner)?.forEach { path ->
+        byOwner.remove(owner)?.foldedPaths?.forEach { path ->
             if (byPath[path] == owner) byPath.remove(path)
         }
     }
@@ -116,5 +127,5 @@ internal class LocalCheckedPayloadReservations {
     }
 
     private fun fold(path: String): String =
-        Normalizer.normalize(path, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        LocalPayloadCollisionSurvey.aliasKey(path)
 }
