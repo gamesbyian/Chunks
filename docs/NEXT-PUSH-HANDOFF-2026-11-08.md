@@ -1,6 +1,6 @@
 # Chunks next-push handoff
 
-Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md), and the contract for the selected task. Re-fetch live main, open heads and diffs, actual run attempts, and current claims. The [previous orientation](https://github.com/gamesbyian/Chunks/blob/92c905cb20a23d5174434dfe5bb3bdfa958fd095/docs/NEXT-PUSH-HANDOFF-2026-11-08.md) and [dated handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain earlier context.
+Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and the contract for the selected task. Re-fetch live main, open PR heads, diffs, runs and handoffs. The [previous orientation](https://github.com/gamesbyian/Chunks/blob/92c905cb20a23d5174434dfe5bb3bdfa958fd095/docs/NEXT-PUSH-HANDOFF-2026-11-08.md) and [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain earlier context.
 
 ## Audited starting point
 
