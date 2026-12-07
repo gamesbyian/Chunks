@@ -97,6 +97,25 @@ class LocalWatchdogTest {
         assertFalse(recovered.saved.getValue(hash).pending)
     }
 
+    @Test fun aRevokedWatchCannotBeDispatchedOrResurrectedDuringAnotherRetry() {
+        val other = "b".repeat(40)
+        val added = "c".repeat(40)
+        val due = Watch(armed = true, failingSince = 0, failedStopped = true)
+        val journal = Journal(linkedMapOf(hash to due, other to due))
+        val sent = ArrayList<String>()
+        LocalWatchdog.tick(journal, { exact ->
+            sent += exact
+            if (exact == hash) {
+                assertTrue(LocalWatchdog.unwatch(journal, other))
+                assertTrue(LocalWatchdog.unwatch(journal, hash))
+                assertTrue(LocalWatchdog.watch(journal, added))
+            }
+            LocalCommandOutcome.VERIFIED
+        }, listOf(failed, failed.copy(infoHash = other)), 11 * min, true)
+        assertEquals(listOf(hash), sent)
+        assertEquals(mapOf(added to Watch()), journal.saved)
+    }
+
     @Test fun attemptsAreCappedThenResetAfterAStableHour() {
         val journal = Journal(mapOf(hash to Watch(armed = true)))
         var now = 0L

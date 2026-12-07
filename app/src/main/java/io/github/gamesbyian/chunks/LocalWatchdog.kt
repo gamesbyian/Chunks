@@ -159,39 +159,61 @@ internal object LocalWatchdog {
         cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     } catch (_: Exception) { false }
 
+    // UI and foreground polling share the same journal. Serialize a single planned
+    // dispatch with edits, including the durable reservation and final readback.
+    private val journalLock = Any()
+
     /** One step from the engine service's poll lane, after a complete inventory read. */
     fun tick(store: LocalWatchdogJournal, port: Port, observed: List<LocalTransferStatus>, now: Long, online: Boolean): TickResult {
-        val watches = store.read()
-        if (watches.isEmpty()) return TickResult(0, 0)
-        val plan = LocalWatchdogPolicy.plan(watches, observed, now, online)
-        val next = LinkedHashMap(plan.next)
-        if (next != watches && !store.write(next)) return TickResult(0, 0)
-        var started = 0
-        for (hash in plan.start) {
-            val w = next[hash] ?: continue
-            next[hash] = w.copy(pending = true, attempts = w.attempts + 1, lastAttemptAt = now)
-            if (!store.write(next)) { next[hash] = w; break }
-            val outcome = try { port.start(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
-            val sent = next.getValue(hash)
-            when (outcome) {
-                LocalCommandOutcome.VERIFIED -> { next[hash] = sent.copy(pending = false, failingSince = null); started++ }
-                LocalCommandOutcome.REFUSED -> next[hash] = sent.copy(pending = false, ended = LocalWatchdogPolicy.Ended.REFUSED)
-                LocalCommandOutcome.NOT_FOUND -> next.remove(hash)
-                LocalCommandOutcome.UNCERTAIN -> next[hash] = sent.copy(pending = false, ended = LocalWatchdogPolicy.Ended.UNCERTAIN)
-            }
-            store.write(next)
+        val plan = synchronized(journalLock) {
+            val watches = store.read()
+            if (watches.isEmpty()) return TickResult(0, 0)
+            val plan = LocalWatchdogPolicy.plan(watches, observed, now, online)
+            if (plan.next != watches && !store.write(plan.next)) return TickResult(0, 0)
+            plan
         }
-        return TickResult(started, next.values.count { it.waiting })
+        val started = plan.start.count { hash ->
+            val reviewed = plan.next[hash] ?: return@count false
+            dispatch(store, port, hash, reviewed, now)
+        }
+        val waiting = synchronized(journalLock) { store.read().values.count { it.waiting } }
+        return TickResult(started, waiting)
     }
 
-    fun watch(store: LocalWatchdogJournal, infoHash: String): Boolean {
+    private fun dispatch(
+        store: LocalWatchdogJournal, port: Port, hash: String,
+        reviewed: LocalWatchdogPolicy.Watch, now: Long
+    ): Boolean = synchronized(journalLock) {
         val current = store.read()
-        if (infoHash !in current && current.size >= LocalWatchdogStore.MAX) return false
-        // Starting again after an ended watch gives a fresh count.
-        return store.write(current + (infoHash to LocalWatchdogPolicy.Watch()))
+        if (current[hash] != reviewed) return false
+        val pending = reviewed.copy(pending = true, attempts = reviewed.attempts + 1, lastAttemptAt = now)
+        if (!store.write(current + (hash to pending))) return false
+        val outcome = try { port.start(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
+        val latest = store.read()
+        if (latest[hash] == pending) {
+            val completed = when (outcome) {
+                LocalCommandOutcome.VERIFIED -> pending.copy(pending = false, failingSince = null)
+                LocalCommandOutcome.REFUSED -> pending.copy(pending = false, ended = LocalWatchdogPolicy.Ended.REFUSED)
+                LocalCommandOutcome.NOT_FOUND -> null
+                LocalCommandOutcome.UNCERTAIN -> pending.copy(pending = false, ended = LocalWatchdogPolicy.Ended.UNCERTAIN)
+            }
+            store.write(if (completed == null) latest - hash else latest + (hash to completed))
+        }
+        outcome == LocalCommandOutcome.VERIFIED
     }
 
-    fun unwatch(store: LocalWatchdogJournal, infoHash: String): Boolean = store.write(store.read() - infoHash)
+    fun watch(store: LocalWatchdogJournal, infoHash: String): Boolean = synchronized(journalLock) {
+        val current = store.read()
+        val existing = current[infoHash]
+        if (existing != null && existing.ended == null) return true
+        if (existing == null && current.size >= LocalWatchdogStore.MAX) return false
+        // Starting again after an ended watch gives a fresh count.
+        store.write(current + (infoHash to LocalWatchdogPolicy.Watch()))
+    }
+
+    fun unwatch(store: LocalWatchdogJournal, infoHash: String): Boolean = synchronized(journalLock) {
+        store.write(store.read() - infoHash)
+    }
 
     fun describe(w: LocalWatchdogPolicy.Watch): String {
         val last = w.lastAttemptAt?.let { " Last retry " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) + "." } ?: ""
