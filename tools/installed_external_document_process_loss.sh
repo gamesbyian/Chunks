@@ -28,6 +28,8 @@ adb logcat -b main -b system -b events -b crash -c ||
 # The launcher can own input even after the sender has been marked resumed.
 # Only the exact Android-owned Pixel Launcher ANR permits a single Wait tap.
 # Probe before the sender can create a document, grant or Chunks task.
+launcher_wait_tapped=false
+first_view_waiting=false
 prepare_first_view_window() {
   local capture='f=/sdcard/chunks-first-document-launcher.xml; rm -f "$f" && uiautomator dump "$f" >/dev/null && cat "$f"'
   local point x y status=unavailable
@@ -36,11 +38,30 @@ prepare_first_view_window() {
     if point="$(python3 tools/native_atlas_launcher_anr.py --wait "$scratch/launcher-window.xml")"; then
       read -r x y <<< "$point"
       timeout 5s adb shell input tap "$x" "$y" >/dev/null || return 1
+      launcher_wait_tapped=true
       status=wait-tapped
     fi
   fi
   printf 'CHUNKS_DOCUMENT_LAUNCHER_PREFLIGHT: overlay=%s\n' "$status" |
     tee "$out/document-launcher-preflight.txt"
+}
+
+observe_late_launcher_window() {
+  local point x y sender
+  [[ "$first_view_waiting" == true && "$launcher_wait_tapped" == false ]] || return 0
+  [[ "$(cat "$scratch/ui-probe.status")" == 0 ]] || return 0
+  # The original visibility probe captured this fresh, private window XML.
+  point="$(python3 tools/native_atlas_launcher_anr.py --wait "$scratch/window.xml")" || return 0
+  sender="$(timeout 5s adb logcat -d -s 'ChunksDocumentSender:I' '*:S' 2>/dev/null)" || return 0
+  if grep -Eq 'CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched$' <<< "$sender"; then return 0; fi
+  read -r x y <<< "$point"
+  launcher_wait_tapped=true
+  if ! timeout 5s adb shell input tap "$x" "$y" >/dev/null; then
+    fail "exact late emulator Launcher Wait action failed"
+    exit 1
+  fi
+  printf '%s\n' 'CHUNKS_DOCUMENT_LAUNCHER_PREFLIGHT: overlay=late-wait-tapped' |
+    tee -a "$out/document-launcher-preflight.txt"
 }
 
 # A real different-UID provider Activity prepares and grants the test document.
@@ -140,6 +161,7 @@ await_text() {
   for attempt in {1..20}; do
     if screen_contains "$@"; then return 0; else status=$?; fi
     if [[ "$status" == 2 ]]; then return 2; fi
+    observe_late_launcher_window
     sleep 0.7
   done
   return 1
@@ -551,11 +573,14 @@ PY_EVENTS
 prepare_first_view_window || { fail "exact emulator Launcher Wait action failed"; exit 1; }
 open_source "--ez fixture_keep_task true" ||
   { fail "foreign provider VIEW not delivered"; exit 1; }
+first_view_waiting=true
 if ! await_source_review; then
+  first_view_waiting=false
   diagnose_missing_source_review
   compare_sender_lifetime
   fail "first document review not visible after bounded user scroll"; exit 1
 fi
+first_view_waiting=false
 old_task="$(task_id)" || { fail "original task identity unavailable"; exit 1; }
 old_pid="$(app_pid)" || { fail "original app process identity unavailable"; exit 1; }
 echo "CHUNKS_DOCUMENT_TASK: foreign-provider-original-review"

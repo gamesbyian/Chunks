@@ -108,7 +108,7 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         focus = source.index('adb shell am task focus "$exact_task"', witness)
         self.assertLess(start, witness)
         self.assertLess(witness, focus)
-        self.assertIn('if ! await_source_review; then\n  diagnose_missing_source_review\n  compare_sender_lifetime\n  fail ', source)
+        self.assertIn('if ! await_source_review; then\n  first_view_waiting=false\n  diagnose_missing_source_review\n  compare_sender_lifetime\n  fail ', source)
         self.assertIn('tee "$out/document-window-diagnostic.txt"', source)
 
     def first_failure(self, **inputs):
@@ -202,6 +202,46 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         self.assertIn('getBooleanExtra("fixture_finish_after_stop", false)', sender)
         self.assertIn('if (!finishAfterStop) finish();', sender)
         self.assertIn('if (finishAfterStop && !isFinishing()) finish();', sender)
+
+    def test_late_launcher_wait_is_once_only_before_the_sender_view(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        function = "observe_late_launcher_window() {" + source.split(
+            "observe_late_launcher_window() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        xml = ('<hierarchy><node package="android" resource-id="android:id/alertTitle" '
+               'text="Pixel Launcher isn\'t responding"/>'
+               '<node package="android" resource-id="android:id/aerr_wait" text="Wait" '
+               'clickable="true" bounds="[108,1137][960,1192]"/></hierarchy>')
+        for condition, expected in (("awaiting-view", True), ("view-issued", False),
+                                    ("restoring", False), ("dump-failed", False), ("wrong-app", False)):
+            with self.subTest(condition=condition), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                (path / "window.xml").write_text(xml if condition != "wrong-app" else xml.replace("Pixel Launcher", "Chunks"))
+                (path / "ui-probe.status").write_text("1" if condition == "dump-failed" else "0")
+                shell = r'''
+set -euo pipefail
+scratch=$1
+out=$1
+condition=$2
+first_view_waiting=true
+launcher_wait_tapped=false
+if [[ "$condition" == restoring ]]; then first_view_waiting=false; fi
+timeout() {
+  shift
+  if [[ "$2" == logcat ]]; then
+    if [[ "$condition" == view-issued ]]; then printf '%s\n' 'CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched'; fi
+  else
+    printf '%s\n' "$*" >> "$scratch/actions"
+  fi
+}
+'''
+                subprocess.run(["bash", "-c", shell + function +
+                                "observe_late_launcher_window\nobserve_late_launcher_window\n", "probe", tmp, condition],
+                               cwd=ROOT, check=True, capture_output=True, text=True)
+                if expected:
+                    self.assertEqual("adb shell input tap 534 1164\n", (path / "actions").read_text())
+                    self.assertIn("overlay=late-wait-tapped", (path / "document-launcher-preflight.txt").read_text())
+                else:
+                    self.assertFalse((path / "actions").exists())
 
 
 if __name__ == "__main__":
