@@ -1,3 +1,5 @@
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+
 # Chunks technical capability index
 
 **Current capability boundaries, not a second queue.** Reconciled against main `2c8c5f5a886851b26ceaed957703899fc3cc9d88` on 2026-12-07. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
@@ -6,7 +8,7 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 
 | Capability | Implemented boundary on audited main | Remaining work / acceptance | Contract and evidence owner |
 | --- | --- | --- | --- |
-| Five-client torrent operations | Local, rTorrent, Transmission, qBittorrent and Deluge have integrated Add, observation, supported priorities, Start/Stop, removal and job-only handoff. Genuine native/daemon and installed witnesses exist. | Per-version capability limits, exact-account uncertainty, physical UX and assembled release. Further protocols are separate scope. | [Remote adapters](REMOTE-BACKEND-ADAPTERS.md), #660/#1844 |
+| Five-client torrent operations | Local, rTorrent, Transmission, qBittorrent and Deluge have integrated Add, observation, supported priorities, Start/Stop, removal and job-only handoff. Genuine native/daemon and installed witnesses exist. | Per-version capability limits, exact-account uncertainty, physical UX and assembled release. Additional protocols follow staged E3 qualification. | [Remote adapters](REMOTE-BACKEND-ADAPTERS.md), #660/#1844 |
 | Universal Add | Shared source intake, admission/submission, retained attempt/lifecycle and read-only follow-up owners exist across five clients. | Finish remaining presentation/route convergence and acceptance; preserve exact source/client/Place/Start and no replay. Do not create another executor. | [Parity contract](design/UNIVERSAL-ADD-CLIENT-PARITY.md), #1844/#567 |
 | Local pieces, existing data and resume | Real libtorrent checked Add/Start, stopped recheck, partial reuse, durable checkpoints and installed process-death lanes exist. `StoppedCheck.begin` ordering is already fixed. | Remaining interrupted foreign-client variants, payload identity races and physical/OEM behavior; diagnose concrete regressions rather than reopening solved ordering. | [Foreign partial recovery](FOREIGN-PARTIAL-TORRENT-RECOVERY.md), #5/#569 |
 | Android source intake | Retained Share/Open With/Create, HTTPS and clipboard routes; emulator task/recreation/process-death and actual provider fixtures exist. QR review and watched-folder intake are integrated. | Physical Files/Downloads/Drive/camera/grant revocation/TalkBack and current intermittent installed failures. | [Source intake](ADD-SOURCE-INTAKE.md), #1786/#1436 |
@@ -26,7 +28,7 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 
 ## Explicit separate scope
 
-Further remote engines beyond the current five, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
+Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
 
 ## Update discipline
 

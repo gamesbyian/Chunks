@@ -1,3 +1,5 @@
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+
 # Chunks acceptance and specification coverage
 
 [Prior coverage snapshot through 2026-11-25](SPEC-COVERAGE-HISTORY-2026-11-25.md) preserves every historical checkpoint. Use the owning PR/run and live source for executed evidence; this matrix governs gates, not execution priority.

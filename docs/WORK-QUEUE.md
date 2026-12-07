@@ -155,9 +155,13 @@ Apply the ranked R0/R1/R3/R5/R2/R4 obligations above through **four shared accep
 
 For each candidate, record (1) user journey and shared source boundary, (2) changed requirement/test-contract dispositions, (3) selected impact-specific checks and their exact source, (4) per-client/per-provider positives and negatives, (5) remaining acceptance/physical gaps. Optimize **accepted complete journeys per runner-hour**, time to first actionable failure, redundant runs and time to a safe merge. When `MainActivity.kt` causes unrelated workflows (e.g. snapshot-only state changes also selecting deletion/atlas suites), extract a bounded owning component first and prove previous integration coverage remains intact; **do not simply delete a broad path trigger**. This is a future scoped implementation task, not reason to hold safe current work.
 
+## Separate expansion milestone for protocols, swarm merging and adapter onboarding
+
+The immediate milestone covers the originally approved Android v1 functionality, settings and entry points. [E1–E4](PROTOCOL-AND-CLIENT-EXPANSION.md) follow as a separate expansion. Begin with E1 identity, migration and an end-to-end v2/hybrid slice. E2 begins with verified offline swarm merging and proceeds to coordinated writers after the writer-safety proof. E3/E4 develop shared onboarding and real provisioning, with BiglyBT, aria2 and BitComet in the first candidate cohort. Qualify each adapter individually and retain unavailable fixture blockers. Report both milestones independently. The expansion exit requires the named real-peer, installed, migration and capability-refusal gates in its contract.
+
 ## R6. Later expansions (never silently discard)
 
-Other remote protocols beyond the current five-client Android support, Android TV, individual widgets, Companion server, optional media/editorial catalogs, variant-specific research and font laboratory remain documented. Promote any of these only through an explicit owner decision; they are **not** blockers for currently scoped Android release unless a demonstrated safety dependency requires it.
+Remote protocols outside the adopted E3 candidate roadmap, Android TV, individual widgets, Companion server, optional media/editorial catalogs, variant-specific research and font laboratory remain documented. Promote any of these only through an explicit owner decision; they are **not** blockers for currently scoped Android release unless a demonstrated safety dependency requires it.
 
 **Always binding:** Preserve no blind replay, independent positive provenance, exact source/client/hash/Place/Start, immutable authorized source handling, safe consent, no cross-account mutations, and no unsupported file/metadata claims. Dated success and failure evidence belongs in [QUALITY-LEDGER](QUALITY-LEDGER.md).
 
