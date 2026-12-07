@@ -45,6 +45,8 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Build the stock APK pair and standalone ART witness
+        env:
+          CHUNKS_SOURCE_SHA: ${{ github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
