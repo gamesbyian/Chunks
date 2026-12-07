@@ -2316,6 +2316,26 @@
       ]
     },
     {
+      "id": "path-map-budget-counts-only-usable-rows",
+      "invariant": "Every examined provider row consumes the cumulative mapping budget",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "remaining -= listing.rows",
+      "new": "remaining -= listing.nodes.size",
+      "tests": [
+        "*RemotePathMappingTest.incompleteProviderInventoryCannotProveAFolderEvenWhenTheMatchingNamesAreVisible"
+      ]
+    },
+    {
+      "id": "path-map-unbounded-stream-discard",
+      "invariant": "A nonseekable provider cannot exceed the cumulative stream discard budget",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
+      "old": "if (bytes > remaining) throw ReadLimit()",
+      "new": "if (false) throw ReadLimit()",
+      "tests": [
+        "*RemotePathMappingTest.seekableRangesStillVerifyWhenAStreamingProviderWouldExceedItsDiscardBudget"
+      ]
+    },
+    {
       "id": "shared-pieces-pad-counts-as-content",
       "invariant": "Padding files hold no content, so a file-aligned torrent shares no piece between files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
