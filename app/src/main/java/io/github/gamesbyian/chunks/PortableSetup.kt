@@ -2,6 +2,11 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -28,6 +34,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.net.URI
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,6 +59,7 @@ internal object PortableSetup {
     const val VERSION = 1
     const val MAX_PROFILES = 24
     const val MAX_TEXT = 32_000
+    private const val MAX_DOCUMENT_BYTES = MAX_TEXT * 4
 
     data class Entry(val client: RemoteBackendKind, val label: String, val address: String) {
         override fun toString() = "PortableSetup.Entry(private)"
@@ -127,6 +144,55 @@ internal object PortableSetup {
         return Parsed.Ok(entries, skipped)
     }
 
+    /** Explicit temporary document grant only. No filename/MIME trust, no
+     *  persistable grant, no profile storage, no raw document retention.
+     */
+    fun readDocument(resolver: ContentResolver, uri: Uri, cancelled: () -> Boolean): Parsed {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT)
+            return Parsed.Refused("Only Android content documents are accepted")
+        return try {
+            val input = resolver.openInputStream(uri)
+                ?: return Parsed.Refused("The selected setup file could not be opened")
+            readStream(input, cancelled)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Parsed.Refused("The selected setup file could not be read")
+        }
+    }
+
+    internal fun readStream(input: InputStream, cancelled: () -> Boolean = { false }): Parsed =
+        try {
+            input.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                var emptyReads = 0
+                while (true) {
+                    if (cancelled()) throw CancellationException("Setup read cancelled")
+                    val count = stream.read(buffer)
+                    if (count == -1) break
+                    if (count == 0) {
+                        if (++emptyReads > 16) return Parsed.Refused("The selected setup file did not provide data")
+                        continue
+                    }
+                    emptyReads = 0
+                    if (count !in 1..buffer.size || count > MAX_DOCUMENT_BYTES - output.size())
+                        return Parsed.Refused("This setup is too large")
+                    output.write(buffer, 0, count)
+                }
+                if (cancelled()) throw CancellationException("Setup read cancelled")
+                val text = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(output.toByteArray())).toString()
+                parse(text)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Parsed.Refused("The selected setup file is not readable UTF-8")
+        }
+
     fun clientName(kind: RemoteBackendKind) = when (kind) {
         RemoteBackendKind.RTORRENT -> "rTorrent"
         RemoteBackendKind.TRANSMISSION -> "Transmission"
@@ -144,19 +210,47 @@ internal fun PortableSetupPanel(
     val context = LocalContext.current
     var exporting by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
-    var pasted by rememberSaveable { mutableStateOf("") }
+    // Untrusted paste may contain secrets even though exported setup does not.
+    // Do not persist its raw text through the Activity saved-state mechanism.
+    var pasted by remember { mutableStateOf("") }
     var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val contract = remember {
+        object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(context: Context, input: Array<String>): Intent =
+                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+    }
+    val picker = rememberLauncherForActivityResult(contract) { uri: Uri? ->
+        if (reading && importing) {
+            if (uri == null) {
+                reading = false
+            } else scope.launch {
+                try {
+                    parsed = withContext(Dispatchers.IO) {
+                        val request = currentCoroutineContext()
+                        PortableSetup.readDocument(context.contentResolver, uri) { !request.isActive }
+                    }
+                } finally {
+                    reading = false
+                }
+            }
+        }
+    }
     val exportPlan = remember(saved) { PortableSetup.exportPlan(saved) }
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { exporting = !exporting; importing = false; notice = null },
-                enabled = exportPlan.entries.isNotEmpty(),
+            OutlinedButton(onClick = {
+                exporting = !exporting; importing = false; notice = null; pasted = ""; parsed = null
+            }, enabled = !reading && exportPlan.entries.isNotEmpty(),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
-            OutlinedButton(onClick = { importing = !importing; exporting = false; notice = null },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+            OutlinedButton(onClick = {
+                importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
+            }, enabled = !reading, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
         }
         if (exporting) {
             val text = remember(exportPlan) { PortableSetup.export(exportPlan.entries) }
@@ -185,10 +279,28 @@ internal fun PortableSetupPanel(
             }
         }
         if (importing) {
+            OutlinedButton(onClick = {
+                reading = true
+                pasted = ""
+                parsed = null
+                notice = null
+                try {
+                    picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    reading = false
+                    notice = "No app is available to choose a setup file."
+                }
+            }, enabled = !reading,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.document")) {
+                Text("Choose setup file…")
+            }
+            if (reading) Text("Reading setup file…", style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             OutlinedTextField(value = pasted, onValueChange = { pasted = it.take(PortableSetup.MAX_TEXT + 1); parsed = null },
-                label = { Text("Paste a Chunks setup") }, minLines = 3,
+                enabled = !reading, label = { Text("Paste a Chunks setup") }, minLines = 3,
                 modifier = Modifier.fillMaxWidth().testTag("$TAG.text"))
-            OutlinedButton(onClick = { parsed = PortableSetup.parse(pasted) }, enabled = pasted.isNotBlank(),
+            OutlinedButton(onClick = { parsed = PortableSetup.parse(pasted); pasted = "" },
+                enabled = !reading && pasted.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Review setup") }
             when (val result = parsed) {
                 null -> Unit
