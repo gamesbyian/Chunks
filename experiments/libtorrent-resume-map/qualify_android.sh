@@ -47,32 +47,54 @@ push_verified() {
 }
 
 run_art() {
-    local variant="$1" library="$2" status=0
-    timeout 10s adb shell mkdir -p "$device_dir/$variant/place"
-    push_verified "$library" "$device_dir/$variant/libtorrent4j.so"
+    local variant="$1" library="$2" mode="${3:-}" status=0 direct log
+    direct="${variant}${mode:+-$mode}"
+    log="$out/art-$direct.txt"
+    timeout 10s adb shell mkdir -p "$device_dir/$direct/place"
+    push_verified "$library" "$device_dir/$direct/libtorrent4j.so"
+    local -a args=()
+    [[ -z "$mode" ]] || args+=("$mode")
     timeout --kill-after=10s 90s adb shell dalvikvm64 \
-        "-Djava.library.path=$device_dir/$variant" -cp "$device_dir/witness.jar" \
-        MappedResumeJniWitness "$device_dir/$variant/place" > "$out/art-$variant.txt" 2>&1 || status=$?
-    grep -Eq '^CHUNKS_JNI_MAP_ROUNDTRIP path=Archive/renamed.bin saved_exact=1 restored_stopped=1 checked_ppm=1000000 shared_corrupt_ppm=[1-9][0-9]{0,5}$' "$out/art-$variant.txt"
+        "-Djava.library.path=$device_dir/$direct" -cp "$device_dir/witness.jar" \
+        MappedResumeJniWitness "$device_dir/$direct/place" "${args[@]}" > "$log" 2>&1 || status=$?
+    art_receipt Archive/renamed.bin "$mode" "$log"
     if [[ "$variant" == stock ]]; then
         [[ "$status" == 1 ]]
-        grep -Fq 'Exported mapping mismatch for Series/Nested/renamed.bin. Got Nested/renamed.bin' "$out/art-$variant.txt"
+        grep -Fq 'Exported mapping mismatch for Series/Nested/renamed.bin. Got Nested/renamed.bin' "$log"
     else
         [[ "$status" == 0 ]]
-        grep -Eq '^CHUNKS_JNI_MAP_ROUNDTRIP path=Series/Nested/renamed.bin saved_exact=1 restored_stopped=1 checked_ppm=1000000 shared_corrupt_ppm=[1-9][0-9]{0,5}$' "$out/art-$variant.txt"
+        art_receipt Series/Nested/renamed.bin "$mode" "$log"
+    fi
+}
+
+art_receipt() {
+    local path="$1" mode="$2" log="$3"
+    if [[ "$mode" == reattach ]]; then
+        grep -Fxq "CHUNKS_JNI_MAP_REATTACH path=$path readback=1000000 declared_canary=preserved backing_absent=2 native_cleanup_failed_enotempty=1" "$log"
+    else
+        awk -v expected="CHUNKS_JNI_MAP_ROUNDTRIP path=$path saved_exact=1 restored_stopped=1 checked_ppm=1000000" \
+            'index($0, expected) == 1 && substr($0, length(expected) + 1) ~ /^ shared_corrupt_ppm=[1-9][0-9]*$/ &&
+                length($0) <= length(expected " shared_corrupt_ppm=999999") { ok=1 } END { exit !ok }' "$log"
     fi
 }
 
 push_verified "$RUNNER_TEMP/android-mapped-witness.jar" "$device_dir/witness.jar"
 run_art stock "$scratch/stock-x86_64.so"
 run_art candidate "$RUNNER_TEMP/mapped-overlay/lib/x86_64/libtorrent4j.so"
+run_art stock "$scratch/stock-x86_64.so" reattach
+run_art candidate "$RUNNER_TEMP/mapped-overlay/lib/x86_64/libtorrent4j.so" reattach
 
 python3 experiments/libtorrent-resume-map/repack_debug_overlay.py "$apk" "$RUNNER_TEMP/mapped-overlay" "$scratch/unsigned.apk"
 "$bt/zipalign" -f -P 16 4 "$scratch/unsigned.apk" "$scratch/aligned.apk"
-"$bt/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android \
+"$bt/apksigner" sign --ks "${CHUNKS_MAPPED_DEBUG_KEYSTORE:?}" --ks-pass pass:android --key-pass pass:android \
     --ks-key-alias androiddebugkey --out "$scratch/overlay.apk" "$scratch/aligned.apk"
 "$bt/zipalign" -c -P 16 4 "$scratch/overlay.apk"
-"$bt/apksigner" verify "$scratch/overlay.apk"
+signer() {
+    "$bt/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+}
+stock_signer="$(signer "$apk")"
+[[ "$stock_signer" =~ ^[0-9a-f]{64}$ && "$stock_signer" == "$(signer "$scratch/overlay.apk")" ]]
+printf 'CHUNKS_MAPPED_RESUME_SIGNER: stock_and_overlay=%s\n' "$stock_signer" | tee "$out/debug-signer.txt"
 python3 tools/verify_native_dependency_notices.py "$scratch/overlay.apk"
 
 install_and_verify() {

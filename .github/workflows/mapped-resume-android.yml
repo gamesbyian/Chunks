@@ -19,6 +19,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  arm64-host-capability:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Observe ARM64 host KVM availability for Cuttlefish
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo python3 - <<'PY' | tee "$GITHUB_STEP_SUMMARY"
+          import fcntl
+          import os
+
+          # Linux KVM_GET_API_VERSION. This is only a host capability probe.
+          try:
+              fd = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
+              try:
+                  api = fcntl.ioctl(fd, 0xAE00, 0)
+                  print(f"ARM64 host KVM API version {api}. Android guest execution still pending.")
+              finally:
+                  os.close(fd)
+          except OSError as failure:
+              print(f"ARM64 host KVM unavailable (errno {failure.errno}). Android guest execution still pending.")
+          PY
+
   mapped-resume-x86-64:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
@@ -51,7 +75,23 @@ jobs:
           CHUNKS_SOURCE_SHA: ${{ github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          umask 077
+          export CHUNKS_MAPPED_DEBUG_KEYSTORE="$RUNNER_TEMP/mapped-resume-debug.p12"
+          printf 'CHUNKS_MAPPED_DEBUG_KEYSTORE=%s\n' "$CHUNKS_MAPPED_DEBUG_KEYSTORE" >> "$GITHUB_ENV"
+          keytool -genkeypair -keystore "$CHUNKS_MAPPED_DEBUG_KEYSTORE" -storetype PKCS12 \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 7 -dname 'CN=Chunks Disposable Android Qualification'
+          gradle --no-daemon --init-script experiments/libtorrent-resume-map/debug_signing.init.gradle \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+          signer() {
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$1" | \
+              sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          app_signer="$(signer app/build/outputs/apk/debug/app-debug.apk)"
+          test_signer="$(signer app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk)"
+          key_signer="$(keytool -exportcert -keystore "$CHUNKS_MAPPED_DEBUG_KEYSTORE" \
+            -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f1)"
+          [[ "$app_signer" =~ ^[0-9a-f]{64}$ && "$app_signer" == "$test_signer" && "$app_signer" == "$key_signer" ]]
           src=experiments/libtorrent-resume-map/MappedResumeJniWitness.java
           cache="$HOME/.gradle/caches/modules-2/files-2.1/org.libtorrent4j/libtorrent4j/2.1.0-39"
           readarray -t bindings < <(find "$cache" -type f -name libtorrent4j-2.1.0-39.jar)

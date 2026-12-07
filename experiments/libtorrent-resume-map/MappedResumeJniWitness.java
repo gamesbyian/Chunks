@@ -9,12 +9,18 @@ import org.libtorrent4j.TorrentFlags;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.swig.add_torrent_params;
+import org.libtorrent4j.swig.alert;
+import org.libtorrent4j.swig.alert_ptr_vector;
 import org.libtorrent4j.swig.byte_vector;
 import org.libtorrent4j.swig.error_code;
+import org.libtorrent4j.swig.int_string_map;
 import org.libtorrent4j.swig.libtorrent;
 import org.libtorrent4j.swig.session;
+import org.libtorrent4j.swig.session_handle;
 import org.libtorrent4j.swig.session_params;
 import org.libtorrent4j.swig.settings_pack;
+import org.libtorrent4j.swig.torrent_delete_failed_alert;
+import org.libtorrent4j.swig.torrent_deleted_alert;
 import org.libtorrent4j.swig.torrent_handle;
 import org.libtorrent4j.swig.torrent_status;
 
@@ -23,7 +29,7 @@ public final class MappedResumeJniWitness {
         if (!condition) throw new IllegalStateException(message);
     }
 
-    private static session newSession() {
+    private static session newSession(boolean posix) {
         var settings = new settings_pack();
         settings.set_str(settings_pack.string_types.listen_interfaces.swigValue(), "127.0.0.1:0");
         for (var setting : new settings_pack.bool_types[] { settings_pack.bool_types.enable_dht,
@@ -31,7 +37,10 @@ public final class MappedResumeJniWitness {
                 settings_pack.bool_types.enable_upnp }) {
             settings.set_bool(setting.swigValue(), false);
         }
-        return new session(new session_params(settings));
+        if (posix) settings.set_int(settings_pack.int_types.alert_mask.swigValue(), alert.all_categories.to_int());
+        var params = new session_params(settings);
+        if (posix) params.set_posix_disk_io_constructor();
+        return new session(params);
     }
 
     private static byte[] bytes(int count, int seed) {
@@ -77,7 +86,7 @@ public final class MappedResumeJniWitness {
         return handle;
     }
 
-    private static void witness(Path root, String mapped) throws Exception {
+    private static void witness(Path root, String mapped, boolean reattach) throws Exception {
         Files.createDirectory(root);
         Path torrentRoot = Files.createDirectory(root.resolve("Series"));
         Path a = torrentRoot.resolve("a.bin");
@@ -101,17 +110,35 @@ public final class MappedResumeJniWitness {
         initial.set_ti(metadata.swig());
         initial.setSave_path(root.toString());
         initial.setFlags(initial.getFlags().or_(TorrentFlags.PAUSED).and_(TorrentFlags.AUTO_MANAGED.inv()));
+        byte[] canonicalCanary = bytes(aBytes.length, 223);
+        if (reattach) {
+            // Simulate an external rename before native access, and occupy the
+            // declared name with unrelated bytes of exactly the same size.
+            Files.move(a, mappedFile);
+            Files.write(a, canonicalCanary);
+            var requested = new int_string_map();
+            requested.put(index, mapped);
+            initial.set_renamed_files(requested);
+        }
 
         byte_vector encoded;
-        var firstSession = newSession();
+        var firstSession = newSession(reattach);
         try {
             var handle = add(firstSession, initial, hash);
             require(check(handle, false) == 1_000_000, "Original files did not verify");
-            handle.rename_file(index, mapped);
-            long deadline = System.nanoTime() + 10_000_000_000L;
-            while ((!Files.exists(mappedFile) || Files.exists(a)) && System.nanoTime() < deadline) Thread.sleep(20);
-            require(!Files.exists(a) && Arrays.equals(aBytes, Files.readAllBytes(mappedFile)) &&
-                    Arrays.equals(bBytes, Files.readAllBytes(b)), "Fixture bytes did not corroborate actual rename");
+            if (reattach) {
+                require(Arrays.equals(canonicalCanary, Files.readAllBytes(a)) &&
+                        Arrays.equals(aBytes, Files.readAllBytes(mappedFile)) &&
+                        Arrays.equals(bBytes, Files.readAllBytes(b)), "Native admission changed backing bytes");
+                require(new TorrentHandle(handle).torrentFile().files().filePath(index).equals("Series/a.bin"),
+                        "The JNI metadata accessor no longer returns the declared path");
+            } else {
+                handle.rename_file(index, mapped);
+                long deadline = System.nanoTime() + 10_000_000_000L;
+                while ((!Files.exists(mappedFile) || Files.exists(a)) && System.nanoTime() < deadline) Thread.sleep(20);
+                require(!Files.exists(a) && Arrays.equals(aBytes, Files.readAllBytes(mappedFile)) &&
+                        Arrays.equals(bBytes, Files.readAllBytes(b)), "Fixture bytes did not corroborate actual rename");
+            }
             var snapshot = handle.get_resume_data(TorrentHandle.SAVE_INFO_DICT);
             String exported = snapshot.get_renamed_files().get(index);
             require(mapped.equals(exported), "Exported mapping mismatch for " + mapped + ". Got " + exported);
@@ -123,11 +150,17 @@ public final class MappedResumeJniWitness {
         var decoded = libtorrent.read_resume_data_ex(encoded, error);
         require(error.value() == 0 && mapped.equals(decoded.get_renamed_files().get(index)) &&
                 root.toString().equals(decoded.getSave_path()), "Decoded mapping or Place mismatch");
-        var restored = newSession();
+        var restored = newSession(reattach);
         try {
             var handle = add(restored, decoded, hash);
             require(check(handle, false) == 1_000_000, "Cold check lost bytes");
             require(mapped.equals(handle.get_resume_data().get_renamed_files().get(index)), "Cold check lost mapping");
+            if (reattach) {
+                checkMappedDelete(restored, handle, hash, mappedFile, b, a, canonicalCanary);
+                System.out.printf("CHUNKS_JNI_MAP_REATTACH path=%s readback=1000000 declared_canary=preserved " +
+                        "backing_absent=2 native_cleanup_failed_enotempty=1%n", mapped);
+                return;
+            }
             FileTime time = Files.getLastModifiedTime(b);
             try (var file = new RandomAccessFile(b.toFile(), "rw")) {
                 int boundary = index == 0 ? 0 : bBytes.length - 1;
@@ -147,10 +180,39 @@ public final class MappedResumeJniWitness {
         }
     }
 
+    private static void checkMappedDelete(session restored, torrent_handle handle, String hash,
+            Path mappedFile, Path sibling, Path declared, byte[] canonicalCanary) throws Exception {
+        require(Arrays.equals(canonicalCanary, Files.readAllBytes(declared)), "Cold check changed the canonical canary");
+        restored.remove_torrent(handle, session_handle.delete_files);
+        long deadline = System.nanoTime() + 15_000_000_000L;
+        var alerts = new alert_ptr_vector();
+        while (System.nanoTime() < deadline) {
+            restored.pop_alerts(alerts);
+            for (int i = 0; i < alerts.size(); i++) {
+                var entry = alerts.get(i);
+                require(entry.type() != torrent_deleted_alert.alert_type, "Native reported deletion success with a nonempty directory");
+                if (entry.type() != torrent_delete_failed_alert.alert_type) continue;
+                var failed = alert.cast_to_torrent_delete_failed_alert(entry);
+                require(hash.equals(failed.getInfo_hashes().getV1().to_hex()), "Wrong deletion alert identity");
+                // Linux and Android POSIX ENOTEMPTY. Preserve this native
+                // outcome even when both explicitly mapped payload names are absent.
+                require(failed.getError().value() == 39, "Native deletion failed outside directory cleanup");
+                require(restored.get_torrents().isEmpty(), "Removed registration is still in the native session");
+                require(Files.notExists(mappedFile) && Files.notExists(sibling), "Native Delete left authorized backing names");
+                require(Arrays.equals(canonicalCanary, Files.readAllBytes(declared)), "Native Delete touched the canonical canary");
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new IllegalStateException("Native directory cleanup refused without its exact alert");
+    }
+
     public static void main(String[] args) throws Exception {
-        require(args.length == 1 && Files.isDirectory(Path.of(args[0])), "A disposable fixture directory is required");
+        require((args.length == 1 || args.length == 2 && args[1].equals("reattach")) &&
+                Files.isDirectory(Path.of(args[0])), "A disposable fixture directory is required");
+        boolean reattach = args.length == 2;
         Path places = Path.of(args[0]).toAbsolutePath();
-        witness(places.resolve("external"), "Archive/renamed.bin");
-        witness(places.resolve("nested"), "Series/Nested/renamed.bin");
+        witness(places.resolve("external"), "Archive/renamed.bin", reattach);
+        witness(places.resolve("nested"), "Series/Nested/renamed.bin", reattach);
     }
 }
