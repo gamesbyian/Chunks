@@ -84,6 +84,15 @@ run_art candidate "$RUNNER_TEMP/mapped-overlay/lib/x86_64/libtorrent4j.so"
 run_art stock "$scratch/stock-x86_64.so" reattach
 run_art candidate "$RUNNER_TEMP/mapped-overlay/lib/x86_64/libtorrent4j.so" reattach
 
+for format in v2 hybrid; do
+    push_verified "app/src/test/resources/bep52/$format.torrent" "$device_dir/$format.torrent"
+done
+for variant in stock candidate; do
+    timeout --kill-after=10s 90s adb shell dalvikvm64 \
+        "-Djava.library.path=$device_dir/$variant" -cp "$device_dir/witness.jar" \
+        Bep52ResumeArtWitness "$device_dir" "$variant" | tee "$out/art-bep52-$variant.txt"
+done
+
 python3 experiments/libtorrent-resume-map/repack_debug_overlay.py "$apk" "$RUNNER_TEMP/mapped-overlay" "$scratch/unsigned.apk"
 "$bt/zipalign" -f -P 16 4 "$scratch/unsigned.apk" "$scratch/aligned.apk"
 "$bt/apksigner" sign --ks "${CHUNKS_MAPPED_DEBUG_KEYSTORE:?}" --ks-pass pass:android --key-pass pass:android \

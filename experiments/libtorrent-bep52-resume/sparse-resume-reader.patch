@@ -1,0 +1,20 @@
+diff --git a/src/read_resume_data.cpp b/src/read_resume_data.cpp
+index 3ad66e8484214a15379980b56a262dd9084cddea..bc704361a67cc3a11a7009ac61943c4cf718a656 100644
+--- a/src/read_resume_data.cpp
++++ b/src/read_resume_data.cpp
+@@ -149,0 +150 @@ namespace {
++			ret.merkle_tree_mask.reserve(trees.list_size());
+@@ -182,0 +184,4 @@ namespace {
++				else
++				{
++					ret.verified_leaf_hashes.emplace_back();
++				}
+@@ -200,0 +206,4 @@ namespace {
++				else
++				{
++					ret.merkle_tree_mask.emplace_back();
++				}
+@@ -201,0 +211,3 @@ namespace {
++
++			TORRENT_ASSERT(ret.merkle_trees.size() == ret.merkle_tree_mask.size());
++			TORRENT_ASSERT(ret.merkle_tree_mask.size() == ret.verified_leaf_hashes.size());

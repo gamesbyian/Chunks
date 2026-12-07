@@ -9,7 +9,7 @@ fi
 
 map_patch="${CHUNKS_LIBTORRENT_RESUME_MAP_PATCH:-}"
 if [[ -n "$map_patch" ]]; then
-    printf '%s  %s\n' 56de58bb483b46b8457e87ceb95cede4a85aaecaff212fb91cb729d074e58828 "$map_patch" |
+    printf '%s  %s\n' 4d9cf7c799768e22c23b955176392bdc38387a80629b5d70170ff46034369208 "$map_patch" |
         sha256sum --check
     map_patch="$(realpath "$map_patch")"
 fi

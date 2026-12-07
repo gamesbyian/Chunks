@@ -97,7 +97,8 @@ jobs:
           readarray -t bindings < <(find "$cache" -type f -name libtorrent4j-2.1.0-39.jar)
           test "${#bindings[@]}" = 1
           mkdir -p "$RUNNER_TEMP/mapped-witness-classes"
-          javac --release 11 -cp "${bindings[0]}" -d "$RUNNER_TEMP/mapped-witness-classes" "$src"
+          javac --release 11 -cp "${bindings[0]}" -d "$RUNNER_TEMP/mapped-witness-classes" "$src" \
+            experiments/libtorrent-bep52-resume/Bep52ResumeArtWitness.java
           jar cf "$RUNNER_TEMP/mapped-witness.jar" -C "$RUNNER_TEMP/mapped-witness-classes" .
           "$ANDROID_HOME/build-tools/36.0.0/d8" --release --min-api 35 \
             --lib "$ANDROID_HOME/platforms/android-37.0/android.jar" \
@@ -118,6 +119,7 @@ jobs:
           git -C "$native" diff "$fix^" "$fix" -- \
             include/libtorrent/file_storage.hpp src/file_storage.cpp src/torrent.cpp test/test_file_storage.cpp | git -C "$native" apply
           git -C "$native" apply --unidiff-zero "$PWD/experiments/libtorrent-resume-map/binding-compatibility.patch"
+          git -C "$native" apply --unidiff-zero "$PWD/experiments/libtorrent-bep52-resume/sparse-resume-reader.patch"
           export CHUNKS_LIBTORRENT_RESUME_MAP_PATCH="$scratch/mapped-resume.patch"
           git -C "$native" diff --full-index --binary --no-ext-diff > "$CHUNKS_LIBTORRENT_RESUME_MAP_PATCH"
           python3 -m venv "$scratch/cmake-env"
