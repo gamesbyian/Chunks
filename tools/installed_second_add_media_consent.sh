@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Disposable emulator only. The receiver never forwards to a public provider.
 set -euo pipefail
-test "${CHUNKS_NATIVE_ADD_SHARD_INDEX:-}" = 0
+case "$#" in
+  0) test "${CHUNKS_NATIVE_ADD_SHARD_INDEX:-}" = 0 ;;
+  1)
+    test "$1" = --paired-runtime
+    test "${CHUNKS_RUNTIME_SCOPE:-}" = local-add
+    ;;
+  *) exit 2 ;;
+esac
 test "$(adb shell getprop ro.kernel.qemu | tr -d '[:space:]')" = 1
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 

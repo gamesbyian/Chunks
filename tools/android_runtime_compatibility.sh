@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|local-add) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -151,5 +151,22 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     fi
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
+fi
+if [[ "$scope" == local-add ]] && (( failed == 0 )); then
+    # Reuse the verified pair for the same controlled HTTPS Add and late
+    # hardlink witnesses exercised by the ordinary native Add campaign.
+    prebuilt="$RUNNER_TEMP/chunks-prebuilt"
+    mkdir "$prebuilt"
+    cp app/build/outputs/apk/debug/app-debug.apk "$prebuilt/chunks-app.apk"
+    printf '%s\n' "$source_sha" > "$prebuilt/source-sha"
+    add_status=0
+    bash tools/installed_second_add_media_consent.sh --paired-runtime || add_status=$?
+    evidence="$RUNNER_TEMP/chunks-second-add-media"
+    if [[ -d "$evidence" ]]; then mv -- "$evidence" "$out/second-add-media"; fi
+    printf 'CHUNKS_RUNTIME_LOCAL_ADD: api=%s status=%s\n' "$api" "$add_status"
+    (( add_status == 0 )) || exit "$add_status"
+    timeout 15s adb shell am force-stop --user 0 "$pkg"
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    bash tools/installed_local_hardlink_remove.sh "$out/TEST-local-hardlink-remove.xml"
 fi
 exit "$failed"
