@@ -1734,6 +1734,16 @@
       ]
     },
     {
+      "id": "moved-folder-search-ignores-cancel",
+      "invariant": "Cancelling a moved-folder scan discards its eventual result and never authorizes a rebind or recheck",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalMovedFolderRecovery.kt",
+      "old": "activeScan.cancel()",
+      "new": "Unit",
+      "tests": [
+        "*LocalMovedFolderRecoveryTest.cancellingAScanDiscardsItsLateCandidateAndAllowsAFreshScan"
+      ]
+    },
+    {
       "id": "moved-folder-uncertain-then-checked",
       "invariant": "An uncertain moved-folder rebind is never followed by a recheck or a retry",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalMovedFolderRecovery.kt",
