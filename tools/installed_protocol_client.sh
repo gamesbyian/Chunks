@@ -422,6 +422,15 @@ run_local_add_death() {
   echo "CHUNKS_INSTALLED_PROTOCOL: LOCAL unresolved metadata observation did not replay on process restart" |
     tee -a "$GITHUB_STEP_SUMMARY"
 }
+# This investigation deliberately exits before writing a protocol-family pass receipt.
+if [[ "${CHUNKS_FOCUSED_FILE_LAYOUTS:-false}" = true && "$lane" = qbittorrent-deluge ]]; then
+  mapping_status=0
+  run_qbittorrent_mapping || mapping_status=$?
+  bash tools/diagnose_local_file_layouts.sh || failed=1
+  adb logcat -d -t 3000 > "$out/logcat.txt" 2>&1 || true
+  test "$mapping_status" = 0 || exit "$mapping_status"
+  exit "$failed"
+fi
 # Independent runners own their own emulator and daemon state. The foreign
 # document is deliberately first on a fresh AVD, without earlier instrumentation.
 case "$lane" in

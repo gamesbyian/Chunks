@@ -101,7 +101,7 @@ jobs:
           cp "$RUNNER_TEMP/protocol-apks/app.apk" app/build/outputs/apk/debug/app-debug.apk
           cp "$RUNNER_TEMP/protocol-apks/test.apk" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Start disposable Transmission, qBittorrent, Deluge and rTorrent
-        if: matrix.lane != 'local-document'
+        if: matrix.lane != 'local-document' || inputs.diagnostic_local_document
         run: |
           bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
           sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
@@ -126,7 +126,12 @@ jobs:
           disk-size: 2048M
           emulator-boot-timeout: 600
           disable-animations: true
-          script: bash tools/installed_protocol_client.sh ${{ matrix.lane }}
+          script: |
+            if [ '${{ inputs.diagnostic_local_document }}' = true ]; then
+              CHUNKS_FOCUSED_FILE_LAYOUTS=true bash tools/installed_protocol_client.sh qbittorrent-deluge
+            else
+              bash tools/installed_protocol_client.sh ${{ matrix.lane }}
+            fi
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
