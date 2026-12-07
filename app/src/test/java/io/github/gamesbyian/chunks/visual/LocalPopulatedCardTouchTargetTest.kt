@@ -72,6 +72,7 @@ class LocalPopulatedCardTouchTargetTest {
                                 onToggle = {},
                                 onRemove = {},
                                 onRemoveData = {},
+                                previewRemoveData = { io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview.Reviewed(1) },
                                 onShowFiles = {}
                             )
                         }
