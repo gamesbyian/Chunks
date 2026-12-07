@@ -5,9 +5,10 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
+import androidx.test.uiautomator.UiObject2
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import java.util.regex.Pattern
 
@@ -39,6 +40,21 @@ internal class DebugFixtureFolderPicker(
     private fun observeForegroundRecovery() {
         if (awaitingLauncherClear && device.findObject(launcherTitle) == null) awaitingLauncherClear = false
     }
+
+    private fun pickerForeground() = device.currentPackageName in
+        setOf("com.android.documentsui", "com.google.android.documentsui")
+
+    private fun awaitPickerNode(selector: BySelector, stage: String): UiObject2? {
+        val deadline = SystemClock.elapsedRealtime() + 15_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (pickerForeground()) {
+                observeForegroundRecovery()
+                device.findObject(selector)?.let { return it }
+            } else recoverKnownLauncher(stage)
+            SystemClock.sleep(100)
+        }
+        return null
+    }
     // Accessibility can navigate an unfocused Activity. Demand genuine
     // focus before navigation as well as before the single picker launch.
     // Match the existing #1974 external Pixel Launcher recovery exactly;
@@ -65,8 +81,6 @@ internal class DebugFixtureFolderPicker(
         val roots = By.res(Pattern.compile(".*:id/roots_list"))
         val showRoots = By.desc("Show roots")
         val toolbar = By.res(Pattern.compile(".*:id/toolbar"))
-        fun pickerForeground() = device.currentPackageName in
-            setOf("com.android.documentsui", "com.google.android.documentsui")
         // DocumentsUI can close a restored drawer after the first visible
         // frame. Only dispatch the provider navigation once, but permit
         // bounded drawer opening when the real Show roots action is visible
@@ -137,25 +151,19 @@ internal class DebugFixtureFolderPicker(
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
         if (!folderAlreadyOpen) {
-            val exactFolder = By.text(folderName)
-            val deadline = SystemClock.elapsedRealtime() + 15_000L
-            var folder: androidx.test.uiautomator.UiObject2? = null
-            while (folder == null && SystemClock.elapsedRealtime() < deadline) {
-                if (pickerForeground()) {
-                    observeForegroundRecovery()
-                    folder = device.findObject(exactFolder)
-                } else recoverKnownLauncher("folder-row")
-                if (folder == null) SystemClock.sleep(100)
-            }
-            requireNotNull(folder) {
+            requireNotNull(awaitPickerNode(By.text(folderName), "folder-row")) {
                 folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicks > 0)
                 "The exact fixture folder was absent from its provider"
             }.click()
         }
-        requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^use this folder$"))), 15_000L)) {
+        val use = By.text(Pattern.compile("(?i)^use this folder$")).enabled(true)
+        requireNotNull(awaitPickerNode(use, "use-folder")) {
+            folderWitness(device, "use-folder", roots, drawerOpens, launcherWaitClicks > 0)
             "Android did not offer the selected folder"
         }.click()
-        requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^allow$"))), 15_000L)) {
+        val allow = By.text(Pattern.compile("(?i)^allow$")).enabled(true)
+        requireNotNull(awaitPickerNode(allow, "confirm-grant")) {
+            folderWitness(device, "confirm-grant", roots, drawerOpens, launcherWaitClicks > 0)
             "Android did not ask for confirmation of this folder grant"
         }.click()
     }
