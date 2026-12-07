@@ -59,7 +59,11 @@ data class UnifiedTransferObservation(
     /** F08.11 swarm facts from the owning engine; null when that source does not report them. */
     val swarm: SwarmHealthFacts? = null,
     /** F08.12 tracker announce outcomes the owning engine already reports; null when it does not. */
-    val trackers: TrackerFacts? = null
+    val trackers: TrackerFacts? = null,
+    /** True only for an explicit native download queue state. */
+    val waitingToDownload: Boolean = false,
+    /** Exact completed-byte counter from the inventory, when the client reports one. */
+    val completedPayloadBytes: Long? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -68,6 +72,7 @@ data class UnifiedTransferObservation(
         require(downloadBytesPerSecond == null || downloadBytesPerSecond >= 0)
         require(uploadBytesPerSecond == null || uploadBytesPerSecond >= 0)
         require(peers == null || peers >= 0)
+        require(completedPayloadBytes == null || completedPayloadBytes >= 0)
     }
 }
 
@@ -174,7 +179,8 @@ object UnifiedTransferObservations {
             checkingExistingData = item.state == LocalTransferState.CHECKING,
             swarm = item.swarm,
             trackers = item.trackers?.let { TrackerFacts.of(it.total, it.working, it.updating, it.failing) },
-            stopsAfterCheck = item.stopsAfterCheck
+            stopsAfterCheck = item.stopsAfterCheck,
+            completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes }
         )
 
     fun fromRTorrent(environment: EnvironmentId, item: RemoteTransfer) =
@@ -193,7 +199,10 @@ object UnifiedTransferObservations {
             peers = null,
             metadataPending = item.metadataPending,
             ratioThousandths = item.ratioThousandths?.takeIf { it >= 0 },
-            reportedSaveFolder = item.directory.takeIf { it.isNotBlank() }
+            reportedSaveFolder = item.directory.takeIf { it.isNotBlank() },
+            completedPayloadBytes = item.completedBytes.takeIf {
+                item.metadataPending != true && item.sizeBytes > 0 && it in 0..item.sizeBytes
+            }
         )
 }
 
