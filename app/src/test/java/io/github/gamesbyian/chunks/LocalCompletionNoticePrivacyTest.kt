@@ -32,18 +32,23 @@ class LocalCompletionNoticePrivacyTest {
             error = null, nativeReviewToken = "first"
         )
         val complete = row.copy(state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000)
-        assertTrue(LocalCompletionNotices.watches.watch(row))
+        val selected = listOf(0)
+        fun observe(current: LocalTransferStatus) = LocalCompletionNotices.observe(context, listOf(current)) {
+            LocalCompletionObservation(current, selected, verifiedFilesComplete = true)
+        }
+
+        assertTrue(LocalCompletionNotices.watches.watch(row, selected))
         assertTrue(privacy.setMode(local, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
-        LocalCompletionNotices.observe(context, listOf(complete))
+        observe(complete)
         assertEquals(0, manager.activeNotifications.size)
         assertEquals(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED,
             LocalCompletionNotices.watches.outcomes.value[LocalCompletionWatches.key(row)])
 
         assertTrue(privacy.setMode(local, TransferLockMode.NEVER, authenticatedForChange = true))
-        LocalCompletionNotices.observe(context, listOf(complete))
+        observe(complete)
         assertEquals("Unlock does not replay a notice", 0, manager.activeNotifications.size)
-        assertTrue(LocalCompletionNotices.watches.watch(row.copy(nativeReviewToken = "second")))
-        LocalCompletionNotices.observe(context, listOf(complete.copy(nativeReviewToken = "second")))
+        assertTrue(LocalCompletionNotices.watches.watch(row.copy(nativeReviewToken = "second"), selected))
+        observe(complete.copy(nativeReviewToken = "second"))
         val notification = manager.activeNotifications.single().notification
         assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
         assertEquals("The selected files finished downloading.",

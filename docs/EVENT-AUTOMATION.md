@@ -4,7 +4,7 @@
 
 ## Local completion notice
 
-Local Details can opt the current running download into **Notify when selected files finish**. Chunks observes the exact native job while its foreground download service runs. It sends one generic device notification after the engine reports all selected bytes complete. Stop, removal, native job replacement, a wanted-byte count change or a process restart ends that watch. The action requires Android notification access and visible transfer activity. Delivery never starts, stops or changes a job.
+Local Details can opt the current running download into **Notify when selected files finish**. Chunks observes the exact native job while its foreground download service runs. It sends one generic device notification after a fresh read corroborates the same selected files and verifies their piece-granular completion. Changing to another equal-sized file prevents delivery. Stop, removal, native job replacement, a wanted-byte count change or a process restart ends that watch. The action requires Android notification access and visible transfer activity. Delivery never starts, stops or changes a job.
 
 ## Purpose, niche scope and exclusions
 

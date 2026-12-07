@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
@@ -31,26 +32,41 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal data class LocalCompletionObservation(
+    val status: LocalTransferStatus,
+    val selectedFiles: List<Int>,
+    val verifiedFilesComplete: Boolean
+)
+
+/** Same bounded native wanted set and piece-granular file reads used by Local file tools. */
+internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: String): LocalCompletionObservation? {
+    if (token.isBlank()) return null
+    val inventory = readVerifiedFileInventory(infoHash)?.takeIf { it.status.nativeReviewToken == token } ?: return null
+    val selected = inventory.files.filter { it.wanted }.takeIf { it.isNotEmpty() } ?: return null
+    return LocalCompletionObservation(inventory.status, selected.map { it.index },
+        verifiedFilesComplete = selected.all { it.doneBytes == it.sizeBytes })
+}
+
 /** One-shot opt-ins for an exact running Local job. Process restart drops all subscriptions. */
 internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
-    enum class Outcome { WATCHING, DELIVERED, DELIVERY_BLOCKED, FILES_CHANGED, STOPPED }
+    enum class Outcome { WATCHING, DELIVERED, DELIVERY_BLOCKED, FILES_CHANGED, FILES_UNVERIFIED, STOPPED }
 
-    private data class Watch(val wantedBytes: Long, val outcome: Outcome)
+    private data class Watch(val wantedBytes: Long, val files: List<Int>, val outcome: Outcome)
 
     private val watches = LinkedHashMap<Key, Watch>()
     private val state = MutableStateFlow<Map<Key, Outcome>>(emptyMap())
     val outcomes = state.asStateFlow()
 
-    @Synchronized fun watch(status: LocalTransferStatus): Boolean {
-        if (!canWatch(status)) return false
+    @Synchronized fun watch(status: LocalTransferStatus, files: List<Int>): Boolean {
+        if (!canWatch(status) || files.isEmpty()) return false
         val key = key(status)
         if (watches[key]?.outcome == Outcome.WATCHING) return true
         if (key !in watches && watches.size >= capacity) {
             val finished = watches.entries.firstOrNull { it.value.outcome != Outcome.WATCHING }?.key ?: return false
             watches.remove(finished)
         }
-        watches[key] = Watch(status.wantedBytes, Outcome.WATCHING)
+        watches[key] = Watch(status.wantedBytes, files.toList(), Outcome.WATCHING)
         publish()
         return true
     }
@@ -60,7 +76,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         publish()
     }
 
-    @Synchronized fun observe(rows: List<LocalTransferStatus>, deliver: (Int) -> Boolean) {
+    @Synchronized fun observe(
+        rows: List<LocalTransferStatus>,
+        readCompletion: (Key) -> LocalCompletionObservation?,
+        deliver: (Int) -> Boolean
+    ) {
         if (watches.isEmpty()) return
         val rowsByKey = rows.groupBy(::key)
         watches.keys.retainAll(rowsByKey.keys)
@@ -71,8 +91,17 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             val outcome = when {
                 row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
                 completed(row) -> {
-                    ready += key
-                    continue
+                    val current = try { readCompletion(key) } catch (_: Exception) { null }
+                    when {
+                        current == null || key(current.status) != key -> Outcome.FILES_UNVERIFIED
+                        current.selectedFiles != watch.files || current.status.wantedBytes != watch.wantedBytes ->
+                            Outcome.FILES_CHANGED
+                        !completed(current.status) || !current.verifiedFilesComplete -> continue
+                        else -> {
+                            ready += key
+                            continue
+                        }
+                    }
                 }
                 row.stopped -> Outcome.STOPPED
                 else -> continue
@@ -121,30 +150,34 @@ internal object LocalCompletionNotices {
         false
     }
 
-    fun observe(context: Context, rows: List<LocalTransferStatus>) = watches.observe(rows) deliver@{ count ->
-        if (!allowed(context)) return@deliver false
-        try {
-            val open = PendingIntent.getActivity(context, 0,
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            context.getSystemService(NotificationManager::class.java).notify(NOTICE_ID,
-                Notification.Builder(context, LocalEngineService.CHANNEL_ID)
-                    .setContentTitle("Chunks download finished")
-                    .setContentText(if (count == 1) "The selected files finished downloading."
-                        else "$count watched downloads finished.")
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setVisibility(Notification.VISIBILITY_SECRET)
-                    .setContentIntent(open).setAutoCancel(true).build())
-            true
-        } catch (_: RuntimeException) { false }
-    }
+    fun observe(
+        context: Context,
+        rows: List<LocalTransferStatus>,
+        readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
+    ) = watches.observe(rows, readCompletion) deliver@{ count ->
+            if (!allowed(context)) return@deliver false
+            try {
+                val open = PendingIntent.getActivity(context, 0,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                context.getSystemService(NotificationManager::class.java).notify(NOTICE_ID,
+                    Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+                        .setContentTitle("Chunks download finished")
+                        .setContentText(if (count == 1) "The selected files finished downloading."
+                            else "$count watched downloads finished.")
+                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setVisibility(Notification.VISIBILITY_SECRET)
+                        .setContentIntent(open).setAutoCancel(true).build())
+                true
+            } catch (_: RuntimeException) { false }
+        }
 }
 
 @Composable
 internal fun LocalCompletionNoticePanel(
     shown: LocalTransferStatus,
     current: Boolean,
-    readStatus: () -> LocalTransferStatus?
+    readSelection: () -> LocalCompletionObservation?
 ) {
     val context = LocalContext.current.applicationContext
     val key = LocalCompletionWatches.key(shown)
@@ -168,6 +201,7 @@ internal fun LocalCompletionNoticePanel(
             LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice sent."
             LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
             LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
+            LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
             LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
             else -> null
         }
@@ -178,14 +212,16 @@ internal fun LocalCompletionNoticePanel(
             notice = null
             scope.launch {
                 try {
-                    val (allowed, live) = withContext(Dispatchers.IO) {
-                        LocalCompletionNotices.allowed(context) to readStatus()
+                    val (allowed, selection) = withContext(Dispatchers.IO) {
+                        val authorized = LocalCompletionNotices.allowed(context)
+                        authorized to if (authorized) readSelection() else null
                     }
                     notice = when {
                         !allowed -> "Completion notices need Android notifications and visible transfer activity."
-                        !latestCurrent || latestKey != key || live == null || LocalCompletionWatches.key(live) != key ->
+                        !latestCurrent || latestKey != key || selection == null ||
+                            LocalCompletionWatches.key(selection.status) != key ->
                             "The download changed. Refresh before watching."
-                        LocalCompletionNotices.watches.watch(live) -> null
+                        LocalCompletionNotices.watches.watch(selection.status, selection.selectedFiles) -> null
                         else -> "Could not watch this download."
                     }
                 } catch (cancel: CancellationException) {

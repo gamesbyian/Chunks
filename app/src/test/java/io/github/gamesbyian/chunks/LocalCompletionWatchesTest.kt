@@ -15,17 +15,22 @@ class LocalCompletionWatchesTest {
     private val complete = downloading.copy(
         state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000
     )
+    private val selected = listOf(0)
+    private fun readCompletion(key: LocalCompletionWatches.Key): LocalCompletionObservation {
+        assertEquals(LocalCompletionWatches.key(complete), key)
+        return LocalCompletionObservation(complete, selected, verifiedFilesComplete = true)
+    }
 
     @Test fun waitsForFinishedNativeStateAndDeliversAtMostOnce() {
         val watches = LocalCompletionWatches()
-        assertFalse(watches.watch(complete))
-        assertFalse(watches.watch(downloading.copy(nativeReviewToken = "")))
-        assertTrue(watches.watch(downloading))
-        watches.observe(listOf(complete.copy(state = LocalTransferState.CHECKING))) {
+        assertFalse(watches.watch(complete, selected))
+        assertFalse(watches.watch(downloading.copy(nativeReviewToken = ""), selected))
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete.copy(state = LocalTransferState.CHECKING)), ::readCompletion) {
             error("Checking progress must never deliver")
         }
         val delivered = ArrayList<Int>()
-        repeat(2) { watches.observe(listOf(complete)) { count -> delivered += count; true } }
+        repeat(2) { watches.observe(listOf(complete), ::readCompletion) { count -> delivered += count; true } }
         assertEquals(listOf(1), delivered)
         assertEquals(LocalCompletionWatches.Outcome.DELIVERED,
             watches.outcomes.value[LocalCompletionWatches.key(complete)])
@@ -33,11 +38,11 @@ class LocalCompletionWatchesTest {
 
     @Test fun cancellationAndReplacementNeverDeliver() {
         val watches = LocalCompletionWatches()
-        assertTrue(watches.watch(downloading))
+        assertTrue(watches.watch(downloading, selected))
         watches.cancel(LocalCompletionWatches.key(downloading))
-        watches.observe(listOf(complete)) { error("A cancelled watch must never deliver") }
-        assertTrue(watches.watch(downloading))
-        watches.observe(listOf(complete.copy(nativeReviewToken = "replacement"))) {
+        watches.observe(listOf(complete), ::readCompletion) { error("A cancelled watch must never deliver") }
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete.copy(nativeReviewToken = "replacement")), ::readCompletion) {
             error("An old watch must never follow a replacement transfer")
         }
         assertTrue(watches.outcomes.value.isEmpty())
@@ -46,15 +51,29 @@ class LocalCompletionWatchesTest {
     @Test fun byteSelectionChangeStopAndBlockedDeliveryNeverReplay() {
         val watches = LocalCompletionWatches()
         val key = LocalCompletionWatches.key(downloading)
-        assertTrue(watches.watch(downloading))
-        watches.observe(listOf(complete.copy(wantedBytes = 101))) { error("Wanted bytes changed") }
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete.copy(wantedBytes = 101)), ::readCompletion) { error("Wanted bytes changed") }
         assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.outcomes.value[key])
-        assertTrue(watches.watch(downloading))
-        watches.observe(listOf(downloading.copy(stopped = true))) { error("Stopped early") }
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(downloading.copy(stopped = true)), ::readCompletion) { error("Stopped early") }
         assertEquals(LocalCompletionWatches.Outcome.STOPPED, watches.outcomes.value[key])
-        assertTrue(watches.watch(downloading))
-        watches.observe(listOf(complete)) { false }
-        watches.observe(listOf(complete)) { error("No replay after notification denial") }
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete), ::readCompletion) { false }
+        watches.observe(listOf(complete), ::readCompletion) { error("No replay after notification denial") }
         assertEquals(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED, watches.outcomes.value[key])
+    }
+
+    @Test fun independentlyVerifiesCompletionForTheSameNativeFileSelection() {
+        val watches = LocalCompletionWatches()
+        val key = LocalCompletionWatches.key(downloading)
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete), { readCompletion(it).copy(verifiedFilesComplete = false) }) {
+            error("Partial verified files must never deliver")
+        }
+        assertEquals(LocalCompletionWatches.Outcome.WATCHING, watches.outcomes.value[key])
+        watches.observe(listOf(complete), { readCompletion(it).copy(selectedFiles = listOf(1)) }) {
+            error("An equal-sized replacement is a different file selection")
+        }
+        assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.outcomes.value[key])
     }
 }
