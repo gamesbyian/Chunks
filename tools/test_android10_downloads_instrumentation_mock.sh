@@ -10,6 +10,10 @@ cat > "$temp/bin/adb" <<'MOCK'
 set -euo pipefail
 case "$1" in
   get-state) echo device ;;
+  logcat)
+    [[ "$*" == 'logcat -d -v raw -s ChunksApi29Payload:I *:S' ]] || exit 1
+    printf '%s\r\n' 'CHUNKS_API29_PAYLOAD_STAGE external-read-granted' \
+      'CHUNKS_API29_PAYLOAD_STAGE external-read-revoked secret-fixture-sentinel' ;;
   uninstall)
     : > "$MOCK_DIR/uninstall-reached"
     if [[ "$MOCK_UNINSTALL_STICKY" == 1 ]]; then
@@ -123,6 +127,7 @@ case "$1" in
             printf 'OK (2 tests)\n'
             ;;
           *LocalPayloadAccessInstrumentedTest*LocalCompletedMediaFilesInstrumentedTest*)
+            if [[ "${MOCK_PAYLOAD_TIMEOUT:-0}" == 1 ]]; then exit 124; fi
             [[ "$MOCK_PAYLOAD_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
             printf 'OK (5 tests)\n'
             ;;
@@ -280,4 +285,13 @@ if bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-payload.log
   exit 1
 fi
 [[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
+export MOCK_PAYLOAD_SKIP=0
+: > "$MOCK_DIR/instruments"
+if MOCK_PAYLOAD_TIMEOUT=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/timeout-payload.log" 2>&1; then
+  echo 'Timed-out local payload access was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
+grep -Fxq 'CHUNKS_API29_PAYLOAD_STAGE external-read-granted' "$temp/timeout-payload.log"
+! grep -Fq 'secret-fixture-sentinel' "$temp/timeout-payload.log"
 echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+3+2+2+11+2+5 cases passed; stale install, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'

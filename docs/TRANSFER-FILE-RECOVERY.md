@@ -48,7 +48,9 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
 
 For a stopped v1 transfer, **Check a renamed file…** compares the selected Android document against every piece covering the chosen file. A multi-file transfer offers members whose pieces need only that document and declared zero padding. The check confirms the exact native registration, Place and file identity before returning. The result describes matching bytes, differing bytes, a changed transfer or an unavailable read. It carries no rebind or Start authority.
 
-The named Android cases exercise the real fixture provider with an injected picker result for single-file and independently verifiable multi-file geometry. The system picker UI, physical providers and padding have separate evidence. [Installed comparisons and padding proof](https://github.com/gamesbyian/Chunks/pull/2469#issuecomment-7485930261)
+**Check with a sibling document…** offers a wanted file whose covering pieces need bytes from exactly one other physical member. Choose the renamed document and the named sibling explicitly. The check reads the necessary sibling range and requires all covering pieces to match. An unsupported layout, wrong sibling bytes or a changed transfer refuses the match. A successful comparison leaves the transfer at its current Place.
+
+Three named Android cases passed with a real fixture provider and injected picker results. They cover the single-file comparison, the independently verifiable multi-file comparison, and the shared piece with an explicit sibling, including wrong-byte refusal. The system picker UI, physical providers and padding have separate evidence. [Sibling comparison qualification](https://github.com/gamesbyian/Chunks/pull/2481#issuecomment-7490525899) · [Earlier comparisons and padding proof](https://github.com/gamesbyian/Chunks/pull/2469#issuecomment-7485930261)
 
 ## Engine distinctions
 
