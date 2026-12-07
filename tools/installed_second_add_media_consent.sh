@@ -95,6 +95,23 @@ run_phase() {
     else
       printf '%s\n' 'CHUNKS_LOCAL_ADD_STAGE unavailable' | tee "$out/$method-admission.txt"
     fi
+    # Separate a process failure from an Add rejection. Use the exact app's
+    # newest Android lifecycle only and emit categories, never event messages.
+    local events
+    if events="$(timeout 5s adb logcat -d -b events -v brief -s am_proc_start am_crash am_kill am_proc_died '*:S' 2>/dev/null)"; then
+      awk -v package="$pkg" '
+        index($0, "," package ",") == 0 { next }
+        /^I\/am_proc_start/ { started=1; crash=kill=died=native=0; next }
+        started && /^I\/am_crash/ { crash=1; if (index($0,"Native crash")) native=1; next }
+        started && /^I\/am_kill/ { kill=1; next }
+        started && /^I\/am_proc_died/ { died=1 }
+        END {
+          printf "CHUNKS_CONTROLLED_MEDIA_EXIT: started=%d crashed=%d killed=%d died=%d native_crash=%d\n",
+            started, crash, kill, died, native
+        }' <<< "$events" | tee "$out/$method-process.txt"
+    else
+      printf '%s\n' 'CHUNKS_CONTROLLED_MEDIA_EXIT: unavailable' | tee "$out/$method-process.txt"
+    fi
     echo "CHUNKS_SECOND_ADD_MEDIA_PHASE_FAILED method=$method run=$result parse=$parse_rc digest=$digest_rc"
     exit 1
   fi

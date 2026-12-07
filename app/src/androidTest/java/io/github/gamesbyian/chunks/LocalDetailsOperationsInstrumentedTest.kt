@@ -126,7 +126,7 @@ class LocalDetailsOperationsInstrumentedTest {
         val (engine, hash, root) = seededJob("data")
         val sibling = File(root.parentFile, "unrelated.txt").apply { writeText("keep me") }
         show(engine, hash)
-        tap(ChunksSemantics.DETAILS_LOCAL_REMOVE)
+        LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasTestTag(ChunksSemantics.DETAILS_LOCAL_REMOVE))
         waitText("Remove from this device:")
         tap(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA)
         waitText("Verified: the reviewed transfer was removed")

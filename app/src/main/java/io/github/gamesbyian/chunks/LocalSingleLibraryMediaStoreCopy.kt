@@ -24,7 +24,6 @@ import java.security.MessageDigest
  */
 internal object LocalSingleLibraryMediaStoreCopy {
     const val MAX_BYTES = OwnedMediaStoreDocumentPublication.MAX_BYTES
-    const val MAX_BUFFERED_BYTES = 8 * 1024 * 1024
     internal val supportedName =
         Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
 
@@ -144,17 +143,6 @@ internal object LocalSingleLibraryMediaStoreCopy {
             throw failure
         }
     }
-
-    internal fun readAndRecheck(
-        sourceRoot: File,
-        file: File,
-        expectedLength: Long,
-        cancelled: () -> Boolean
-    ): ByteArray {
-        if (expectedLength !in 1..MAX_BUFFERED_BYTES.toLong()) throw IOException("Unsafe source length")
-        return LocalPinnedPayloadRead.read(sourceRoot, file, expectedLength,
-            captureLimit = expectedLength.toInt(), cancelled = cancelled).captured
-    }
 }
 
 /**
@@ -166,7 +154,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
  */
 internal object LocalPinnedPayloadRead {
     const val MAX_BYTES = 64L * 1024 * 1024 * 1024
-    const val MAX_CAPTURE = LocalSingleLibraryMediaStoreCopy.MAX_BUFFERED_BYTES
+    const val MAX_CAPTURE = 8 * 1024 * 1024
 
     data class Result(val sha256: String, val captured: ByteArray,
         val legacy: Map<LocalChecksumComparison.Algorithm, String> = emptyMap())
