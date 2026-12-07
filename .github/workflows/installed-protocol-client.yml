@@ -127,10 +127,8 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: >-
-            lane_status=0;
-            bash tools/installed_protocol_client.sh ${{ matrix.lane }} || lane_status=$?;
-            if [ "$lane_status" = 0 ] && [ '${{ inputs.diagnostic_local_document }}' = true ]; then bash tools/diagnose_mapping_provider_cancellation.sh || lane_status=1; fi;
-            exit "$lane_status"
+            if [ '${{ inputs.diagnostic_local_document }}' = true ]; then CHUNKS_FOCUSED_PROVIDER=true bash tools/installed_protocol_client.sh local-document;
+            else bash tools/installed_protocol_client.sh ${{ matrix.lane }}; fi
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

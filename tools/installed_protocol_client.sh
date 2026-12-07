@@ -28,6 +28,11 @@ installed="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | h
   printf 'CHUNKS_PROTOCOL_SOURCE: commit=%s tree=%s package=%s version=%s\n' "$source_sha" "$source_tree" "$pkg" "$version"
   bash tools/verify_installed_apk_bytes.sh "$app_apk" "$installed" "$out/installed-pull-tmp.apk"
 } | tee "$out/installed-identity.txt"
+# This branch-only mode records installed provenance and just the provider cases.
+# It exits before creating any full-lane acceptance receipt.
+if [[ "${CHUNKS_FOCUSED_PROVIDER:-false}" = true && "$lane" = local-document ]]; then
+  exec bash tools/diagnose_mapping_provider_cancellation.sh
+fi
 proxy_pids=()
 trap 'kill "${proxy_pids[@]}" 2>/dev/null || true' EXIT
 start_proxy() {
