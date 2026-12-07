@@ -75,12 +75,9 @@ The Linux x86-64 probe used WebTorrent disabled. The Android builds below retain
 
 ## Android native build and ART probe
 
-Prepare the same native patch as above in a separate checkout and write the SHA-256-checked `git diff --binary` to an absolute path exported as `map_patch`. Use clean, recursively pinned wrapper and OpenSSL checkouts, the NDK r29, Boost 1.90.0 tarball and stock Android APK expected by the [release overlay build](../../tools/build_libtorrent_openssl_overlay.sh). The tested stock APK supplied the published `libtorrent4j-android-{arm64,x86_64}` 2.1.0-39 JNI libraries. Insert the following into a disposable copy of the release script immediately before the OpenSSL archive step. Run that copy with the normal six arguments and a fresh output directory.
+The [hosted qualification](../../.github/workflows/mapped-resume-android.yml) prepares the pinned patch, builds both ABIs and retains the stock and patched x86-64 ART logs. It independently compares the installed stock and overlay app APKs and requires the same cold mapped-resume refusal in both. This records build evidence for ARM64. Runtime proof for that ABI requires an ARM64 guest.
 
-```bash
-printf '%s  %s\n' 2deafb09edbc28469346e5cce48c500e79f2e8eb9b933711d63b6734a03c118a "$map_patch" | sha256sum --check
-(cd "$scratch/wrapper/swig/deps/libtorrent" && git apply --check "$map_patch" && git apply "$map_patch")
-```
+Prepare the same native patch as above in a separate checkout and set `CHUNKS_LIBTORRENT_RESUME_MAP_PATCH` to the absolute path of its `git diff --binary`. The [overlay build](../../tools/build_libtorrent_openssl_overlay.sh) checks the patch digest and applies it in its disposable native source archive. Use its six arguments with recursively pinned wrapper and OpenSSL checkouts, NDK r29, the Boost 1.90.0 tarball, a stock Android APK and a fresh output directory. The tested stock APK supplied the published `libtorrent4j-android-{arm64,x86_64}` 2.1.0-39 JNI libraries.
 
 Both Android ABIs passed the release script's matching 3,659 JNI exports, ELF machine, dynamic dependencies and 16 KiB load alignment checks. The stock library reported OpenSSL 3.5.5. The experiment libraries use the pinned OpenSSL 3.5.9 overlay at `45e844fa2a14ec92d146bd8f5778ac130b6625fb`.
 

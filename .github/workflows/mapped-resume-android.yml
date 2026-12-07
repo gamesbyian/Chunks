@@ -1,0 +1,107 @@
+name: Local mapped-resume JNI qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mapped-resume-android.yml'
+      - 'experiments/libtorrent-resume-map/**'
+      - 'tools/build_libtorrent_openssl_overlay.sh'
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-mapped-resume-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  mapped-resume-x86-64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the research harness before Android setup
+        run: |
+          bash -n tools/build_libtorrent_openssl_overlay.sh
+          bash -n experiments/libtorrent-resume-map/qualify_android.sh
+          python3 -m py_compile experiments/libtorrent-resume-map/repack_debug_overlay.py
+          python3 -m unittest discover -s tests -p test_instrumentation_stream.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Install the pinned compile SDK and NDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 \
+            'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;29.0.14206865'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Build the stock APK pair and standalone ART witness
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          src=experiments/libtorrent-resume-map/MappedResumeJniWitness.java
+          cache="$HOME/.gradle/caches/modules-2/files-2.1/org.libtorrent4j/libtorrent4j/2.1.0-39"
+          readarray -t bindings < <(find "$cache" -type f -name libtorrent4j-2.1.0-39.jar)
+          test "${#bindings[@]}" = 1
+          mkdir -p "$RUNNER_TEMP/mapped-witness-classes"
+          javac --release 11 -cp "${bindings[0]}" -d "$RUNNER_TEMP/mapped-witness-classes" "$src"
+          jar cf "$RUNNER_TEMP/mapped-witness.jar" -C "$RUNNER_TEMP/mapped-witness-classes" .
+          "$ANDROID_HOME/build-tools/36.0.0/d8" --release --min-api 35 \
+            --lib "$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            --output "$RUNNER_TEMP/android-mapped-witness.jar" "$RUNNER_TEMP/mapped-witness.jar" "${bindings[0]}"
+      - name: Build the pinned overlay with the mapped-resume backport
+        run: |
+          scratch="$RUNNER_TEMP/chunks-mapped-resume-sources"
+          mkdir -p "$scratch" "$RUNNER_TEMP/mapped-resume-receipt"
+          git clone --quiet --depth 1 --branch v2.1.0-39 https://github.com/aldenml/libtorrent4j.git "$scratch/libtorrent4j"
+          git -C "$scratch/libtorrent4j" submodule update --init --recursive --depth 1
+          git clone --quiet --depth 1 --branch openssl-3.5.9 https://github.com/openssl/openssl.git "$scratch/openssl"
+          curl --fail --silent --show-error --retry 2 -o "$scratch/boost_1_90_0.tar.gz" \
+            https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.gz
+          native="$scratch/libtorrent4j/swig/deps/libtorrent"
+          fix=4cadfa614026b253a59fd56c5a810eb0d5a08443
+          git -C "$native" fetch --quiet --depth 2 https://github.com/arvidn/libtorrent.git "$fix"
+          git -C "$native" diff "$fix^" "$fix" -- \
+            include/libtorrent/file_storage.hpp src/file_storage.cpp src/torrent.cpp test/test_file_storage.cpp | git -C "$native" apply
+          git -C "$native" apply --unidiff-zero "$PWD/experiments/libtorrent-resume-map/binding-compatibility.patch"
+          export CHUNKS_LIBTORRENT_RESUME_MAP_PATCH="$scratch/mapped-resume.patch"
+          git -C "$native" diff --binary > "$CHUNKS_LIBTORRENT_RESUME_MAP_PATCH"
+          python3 -m venv "$scratch/cmake-env"
+          "$scratch/cmake-env/bin/pip" --disable-pip-version-check install cmake==3.31.10
+          export PATH="$scratch/cmake-env/bin:$PATH"
+          bash tools/build_libtorrent_openssl_overlay.sh "$ANDROID_HOME/ndk/29.0.14206865" \
+            "$scratch/libtorrent4j" "$scratch/openssl" "$scratch/boost_1_90_0.tar.gz" \
+            "$PWD/app/build/outputs/apk/debug/app-debug.apk" "$RUNNER_TEMP/mapped-overlay" \
+            | tee "$RUNNER_TEMP/mapped-resume-receipt/build.txt"
+          cmp app/src/main/assets/licenses/OpenSSL-Apache-2.0.txt "$RUNNER_TEMP/mapped-overlay/OpenSSL-LICENSE.txt"
+      - name: Enable Android emulator KVM
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Compare Android ART and installed app cold restore on stock and overlay JNI
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash experiments/libtorrent-resume-map/qualify_android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-mapped-resume-x86-64-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mapped-resume-receipt/
+          retention-days: 30
+          if-no-files-found: warn
