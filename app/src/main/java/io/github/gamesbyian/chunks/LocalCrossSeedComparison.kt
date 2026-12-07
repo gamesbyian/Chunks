@@ -40,7 +40,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline definition evidence for one exact Local registration. No disk-payload assertion is made. */
+/** Offline definition comparison and explicit point-in-time byte evidence for one exact Local registration. */
 internal object LocalCrossSeedComparison {
     class Source private constructor(private val hash: String, private val generation: String, private val place: String) {
         fun current(status: LocalTransferStatus?): Boolean = status != null && status.infoHash == hash &&
@@ -88,18 +88,21 @@ internal object LocalCrossSeedComparison {
     }
 
     // Exact ordered v1 layouts qualify, including declared BEP 47 zero padding.
-    // The imported definition
-    // owns the piece geometry, even when it differs.
+    // A renamed layout needs matching ordered lengths, padding and piece
+    // signatures, plus a separate visible proposal before a byte check.
+    // The imported definition owns the piece geometry.
     // The byte budget is shared with the bounded pinned reader.
     // Keep the minimum evidence needed for a separate read, not raw metainfo
     // or any tracker credentials. This ticket confers no mutation authority.
     class VerificationTicket internal constructor(
         internal val source: Source,
         internal val members: List<TorrentMetainfoFile>,
+        internal val candidateMembers: List<TorrentMetainfoFile>,
         internal val length: Long,
         internal val pieceLength: Int,
         internal val hashes: ByteArray
     ) {
+        val mappingRequired: Boolean get() = members != candidateMembers
         override fun toString() = "CrossSeedVerificationTicket(private)"
     }
 
@@ -136,14 +139,20 @@ internal object LocalCrossSeedComparison {
             val observed = compareDefinitions(preview, original, candidate)
             val imported = candidate.preview
             val members = layout(preview)
-            val ticket = if ((observed == Result.MATCHING_LAYOUT || observed == Result.DIFFERENT_PIECE_LENGTH) &&
+            val candidateMembers = layout(imported)
+            val comparable = when (observed) {
+                Result.MATCHING_LAYOUT, Result.DIFFERENT_PIECE_LENGTH -> members == candidateMembers
+                Result.MAPPING_NEEDED -> ordinalMappingCompatible(members, candidateMembers)
+                else -> false
+            }
+            val ticket = if (comparable &&
                 preview.files.isEmpty() == imported.files.isEmpty() &&
-                members == layout(imported) && members.size in 1..MAX_VERIFY_MEMBERS &&
+                members.size in 1..MAX_VERIFY_MEMBERS &&
                 members.any { !it.padding && it.sizeBytes > 0L } &&
                 preview.sizeBytes == imported.sizeBytes &&
                 preview.sizeBytes in 1L..LocalPinnedPayloadRead.MAX_BYTES &&
                 imported.pieceLength in 1L..Int.MAX_VALUE.toLong()) {
-                VerificationTicket(source, members, preview.sizeBytes, imported.pieceLength.toInt(),
+                VerificationTicket(source, members, candidateMembers, preview.sizeBytes, imported.pieceLength.toInt(),
                     TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
             } else null
             val report = Report(observed, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
@@ -334,6 +343,13 @@ internal object LocalCrossSeedComparison {
         }
     }
 
+    // Same signatures are not sufficient when the ordered member boundaries
+    // differ. No inferred split, join, reorder or change in padding semantics.
+    internal fun ordinalMappingCompatible(source: List<TorrentMetainfoFile>,
+                                          candidate: List<TorrentMetainfoFile>): Boolean =
+        source.size == candidate.size && source.size in 1..MAX_VERIFY_MEMBERS &&
+            source.zip(candidate).all { (a, b) -> a.sizeBytes == b.sizeBytes && a.padding == b.padding }
+
     private fun layout(preview: TorrentMetainfoPreview): List<TorrentMetainfoFile> = preview.files.ifEmpty {
         listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, padding = false))
     }
@@ -347,6 +363,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
     var working by remember(infoHash) { mutableStateOf(false) }
     var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
     var showLayouts by remember(infoHash) { mutableStateOf(false) }
+    var showMapping by remember(infoHash) { mutableStateOf(false) }
     var verification by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Verification?>(null) }
     var verificationJob by remember(infoHash) { mutableStateOf<Job?>(null) }
     val contract = remember {
@@ -381,6 +398,7 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
             working = true
             result = null
             showLayouts = false
+            showMapping = false
             verification = null
             scope.launch {
                 captured = withContext(Dispatchers.IO) { LocalCrossSeedComparison.capture(engine(), infoHash) }
@@ -416,6 +434,22 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 if (paddingBytes > 0L) Text(
                     "$paddingBytes declared padding bytes are checked as zeros, without reading or creating padding files.",
                     style = MaterialTheme.typography.bodySmall)
+                if (ticket.mappingRequired) {
+                    Text("The candidate expects different paths. Review every proposed pair before checking bytes. Only existing source paths will be read; no candidate path will be created or linked.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { showMapping = !showMapping }, enabled = !working,
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (showMapping) "Hide proposed file mapping" else "Review proposed file mapping")
+                    }
+                    if (showMapping) {
+                        for ((source, candidate) in ticket.members.zip(ticket.candidateMembers)) {
+                            Text("Source: ${source.path}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Candidate: ${candidate.path} · ${source.sizeBytes} bytes" +
+                                if (source.padding) " · zero padding" else "",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 OutlinedButton(onClick = {
                     working = true
                     verification = null
@@ -431,8 +465,10 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                             verificationJob = null
                         }
                     }
-                }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (single) "Check file against candidate piece hashes" else "Check files against candidate piece hashes")
+                }, enabled = !working && (!ticket.mappingRequired || showMapping),
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (ticket.mappingRequired) "Check proposed mapping against candidate piece hashes"
+                        else if (single) "Check file against candidate piece hashes" else "Check files against candidate piece hashes")
                 }
                 verificationJob?.let { job ->
                     Text("Checking file bytes…", style = MaterialTheme.typography.bodySmall,
@@ -454,10 +490,15 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                     }
                     Text(message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (ticket.mappingRequired && it == LocalCrossSeedComparison.Verification.MATCH) {
+                        Text("The proposed mapping matches the candidate bytes. No mapping was applied; a separate reuse operation is still required.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
-                observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH) {
-                Text("Independent byte verification currently supports identical ordered layouts up to 256 declared entries and 64 GiB total.",
+                observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH ||
+                observed.result == LocalCrossSeedComparison.Result.MAPPING_NEEDED) {
+                Text("Independent byte verification supports identical ordered layouts, or renamed paths with matching ordered lengths, padding and piece hashes, up to 256 declared entries and 64 GiB total.",
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected

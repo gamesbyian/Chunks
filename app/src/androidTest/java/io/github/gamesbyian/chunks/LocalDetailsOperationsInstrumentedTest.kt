@@ -7,6 +7,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -146,6 +147,10 @@ class LocalDetailsOperationsInstrumentedTest {
         val original = definition(true)
         val candidate = definition(false)
         val differentGeometry = definition(false, 512 * 1024)
+        val renamedFile = File(work, "candidate-renamed.bin").apply { writeBytes(bytes) }
+        val renamedDefinition = TorrentBuilder().path(renamedFile).pieceSize(256 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        assertTrue(renamedFile.delete())
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
         val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
         val selected = File(FixtureDocumentsProvider.baseDir(context), "cross-seed-compare-witness.torrent")
@@ -222,6 +227,29 @@ class LocalDetailsOperationsInstrumentedTest {
             assertTrue(requireNotNull(engine.status(hash)).stopped)
             assertArrayEquals(bytes, payload.readBytes())
             assertArrayEquals(differentGeometry, selected.readBytes())
+
+            selected.writeBytes(renamedDefinition)
+            rule.onNodeWithText("Compare a .torrent for cross-seeding").performScrollTo().performClick()
+            waitText("Needs verification. The v1 piece hashes agree, and the file mapping differs.")
+            val verifyMapping = "Check proposed mapping against candidate piece hashes"
+            rule.onNodeWithText(verifyMapping).performScrollTo().assertIsNotEnabled()
+            rule.onNodeWithText("Review proposed file mapping").performScrollTo().performClick()
+            waitText("Source: cross-seed.bin")
+            waitText("Candidate: candidate-renamed.bin")
+            rule.onNodeWithText(verifyMapping).performScrollTo().performClick()
+            waitText("The proposed mapping matches the candidate bytes.")
+            assertFalse(renamedFile.exists())
+            payload.writeBytes(changed)
+            rule.onNodeWithText(verifyMapping).performScrollTo().performClick()
+            waitText("The file's bytes do not match the candidate piece hashes.")
+            assertArrayEquals(changed, payload.readBytes())
+            payload.writeBytes(bytes)
+            rule.runOnIdle { assertEquals(3, opened) }
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+            assertArrayEquals(bytes, payload.readBytes())
+            assertArrayEquals(renamedDefinition, selected.readBytes())
+            assertFalse(renamedFile.exists())
         } finally {
             selected.delete()
         }
