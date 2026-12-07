@@ -126,6 +126,8 @@ on:
       - 'tools/pr_acceptance_report.py'
       - 'tools/acceptance_gates.json'
       - 'tests/test_pr_acceptance_report.py'
+      - 'tools/invariant_controls.py'
+      - 'tests/test_invariant_controls.py'
       - 'tools/apt_install_retry.sh'
       - 'tests/test_apt_install_retry.py'
       - 'tools/install_android35_image_retry.sh'
@@ -286,6 +288,8 @@ on:
       - 'tools/pr_acceptance_report.py'
       - 'tools/acceptance_gates.json'
       - 'tests/test_pr_acceptance_report.py'
+      - 'tools/invariant_controls.py'
+      - 'tests/test_invariant_controls.py'
       - 'tools/apt_install_retry.sh'
       - 'tests/test_apt_install_retry.py'
       - 'tools/install_android35_image_retry.sh'
@@ -444,6 +448,7 @@ jobs:
           python3 tools/check_native_atlas_contract.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_atlas_contract.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_pr_acceptance_report.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_invariant_controls.py
           bash -n tools/apt_install_retry.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_apt_install_retry.py
           bash -n tools/install_android35_image_retry.sh

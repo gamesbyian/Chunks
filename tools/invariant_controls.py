@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Invariant-breaking controls (A2611-08): break one safety invariant at a time and see whether
-the JVM tests notice. KILLED = a listed test failed (the invariant has a witness). SURVIVED =
-no listed test failed (a witness gap, to be closed with a test, never hidden).
+the JVM tests notice. KILLED = a listed test failed in fresh JUnit. SURVIVED = a listed test
+executed and Gradle passed. ERROR = the invocation did not establish either verdict.
 
   python3 tools/invariant_controls.py --list
   python3 tools/invariant_controls.py --run [id ...]   # needs the local toolchain (docs/BUILD.md)
@@ -11,10 +11,12 @@ The mutated file is restored in a finally block and verified byte-identical afte
 from __future__ import annotations
 
 import argparse
+from fnmatch import fnmatchcase
 import json
 import subprocess
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLS = ROOT / "tools" / "invariant_controls.json"
@@ -42,9 +44,51 @@ def mutate(text: str, control: dict) -> str:
     return text.replace(control["old"], control["new"], 1)
 
 
+def receipt_versions(directory: Path) -> dict[Path, tuple[int, int, int, int]]:
+    versions = {}
+    for path in directory.glob("TEST-*.xml"):
+        info = path.stat()
+        versions[path] = (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+    return versions
+
+
+def test_verdict(directory: Path, before: dict, patterns: list[str], exit_code: int) -> str:
+    executed = failed = False
+    for path, version in receipt_versions(directory).items():
+        if before.get(path) == version:
+            continue
+        try:
+            suite = ElementTree.parse(path).getroot()
+        except (OSError, ElementTree.ParseError):
+            return "ERROR-invalid-junit"
+        if suite.tag not in ("testsuite", "testsuites"):
+            return "ERROR-invalid-junit"
+        for case in suite.iter("testcase"):
+            cls, method = case.get("classname"), case.get("name")
+            if not cls or not method or case.find("skipped") is not None:
+                continue
+            # Test runners can emit initialization errors as synthetic cases.
+            if method in {"classMethod", "initializationError", "executionError"}:
+                continue
+            if not any(fnmatchcase(cls, pattern) or fnmatchcase(f"{cls}.{method}", pattern)
+                       for pattern in patterns):
+                continue
+            executed = True
+            failed |= case.find("failure") is not None or case.find("error") is not None
+    if not executed:
+        return "ERROR-no-junit-witness"
+    if failed and exit_code != 0:
+        return "KILLED"
+    if not failed and exit_code == 0:
+        return "SURVIVED"
+    return "ERROR-junit-exit-mismatch"
+
+
 def run_control(control: dict, gradle: list[str], root: Path = ROOT, log: Path | None = None) -> str:
     path = root / control["file"]
     original = path.read_bytes()
+    results = root / "app/build/test-results/testDebugUnitTest"
+    before = receipt_versions(results)
     try:
         path.write_text(mutate(original.decode(), control))
         args = [a for t in control["tests"] for a in ("--tests", t)]
@@ -55,7 +99,7 @@ def run_control(control: dict, gradle: list[str], root: Path = ROOT, log: Path |
             out += log.read_text(errors="replace")
         if "COMPILATION ERROR" in out or "\ne: " in out:
             return "ERROR-compile"
-        return "KILLED" if result.returncode != 0 else "SURVIVED"
+        return test_verdict(results, before, control["tests"], result.returncode)
     finally:
         path.write_bytes(original)
         if path.read_bytes() != original:
