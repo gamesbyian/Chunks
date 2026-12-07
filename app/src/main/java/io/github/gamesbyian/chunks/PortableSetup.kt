@@ -161,8 +161,8 @@ internal object PortableSetup {
         }
     }
 
-    internal fun readStream(input: InputStream, cancelled: () -> Boolean = { false }): Parsed =
-        try {
+    internal fun readStream(input: InputStream, cancelled: () -> Boolean = { false }): Parsed {
+        return try {
             input.use { stream ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
@@ -192,6 +192,7 @@ internal object PortableSetup {
         } catch (_: Exception) {
             Parsed.Refused("The selected setup file is not readable UTF-8")
         }
+    }
 
     fun clientName(kind: RemoteBackendKind) = when (kind) {
         RemoteBackendKind.RTORRENT -> "rTorrent"
