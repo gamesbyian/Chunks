@@ -284,6 +284,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     private fun withCompletedBatch(
         marker: String,
         paths: List<String>,
+        payloadSize: (String) -> Int = { 51_000 + it.length },
         block: (LocalTorrentEngine, io.github.gamesbyian.chunks.engine.LocalTransferStatus,
             File, Map<String, ByteArray>) -> Unit
     ) {
@@ -292,7 +293,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         try {
             val source = File(root, "Source").apply { assertTrue(mkdir()) }
             val payload = paths.associateWith { name ->
-                ByteArray(51_000 + name.length).also { Random(name.hashCode().toLong()).nextBytes(it) }
+                ByteArray(payloadSize(name)).also { Random(name.hashCode().toLong()).nextBytes(it) }
             }
             payload.forEach { (name, bytes) ->
                 File(source, name).apply { parentFile?.mkdirs(); writeBytes(bytes) }
@@ -321,7 +322,8 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
     @Test fun seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary() {
         val marker = "librarybatch" + java.lang.Long.toHexString(System.nanoTime())
         val names = listOf("a" + marker + ".bin", "b" + marker + ".txt")
-        withCompletedBatch(marker, names) { engine, status, _, payload ->
+        // Each member exceeds the old 8 MiB limit and together exceed the old 16 MiB batch limit.
+        withCompletedBatch(marker, names, payloadSize = { 9 * 1024 * 1024 + it.length }) { engine, status, _, payload ->
             val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val canary = requireNotNull(resolver.insert(downloads, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, names.first())
