@@ -426,8 +426,8 @@ run_local_add_death() {
 if [[ "${CHUNKS_FOCUSED_FILE_LAYOUTS:-false}" = true && "$lane" = qbittorrent-deluge ]]; then
   mapping_status=0
   run_qbittorrent_mapping || mapping_status=$?
-  bash tools/diagnose_local_file_layouts.sh || failed=1
-  adb logcat -d -t 3000 > "$out/logcat.txt" 2>&1 || true
+  adb logcat -d -t 3000 > "$out/qbit-mapping-logcat.txt" 2>&1 || true
+  bash tools/diagnose_watched_folder_pick.sh || failed=1
   test "$mapping_status" = 0 || exit "$mapping_status"
   exit "$failed"
 fi

@@ -393,14 +393,10 @@ class ProtocolClientInstalledJourneyTest {
                         runCatching { scrollToNode(chosen); true }.getOrDefault(false)
                     }
                 } catch (failure: AssertionError) {
-                    fun present(matcher: androidx.compose.ui.test.SemanticsMatcher) =
-                        rule.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    val mappingPresent = rule.onAllNodes(hasTestTag(REMOTE_PATHS_TAG), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
                     throw AssertionError("Folder selection did not return to mapping. " +
-                        "mapping_panel=${present(hasTestTag(REMOTE_PATHS_TAG))} " +
-                        "setup_open=${present(hasTestTag("$REMOTE_PATHS_TAG.choose"))} " +
-                        "selected_label=${present(hasText("Folder chosen; choose another"))} " +
-                        "test_enabled=${present(hasTestTag("$REMOTE_PATHS_TAG.test") and isEnabled())} " +
-                        "readback_stale=${visible("The transfer list is out of date or locked")}",
+                        "mapping_panel=$mappingPresent readback_stale=${visible("The transfer list is out of date or locked")}",
                         failure)
                 }
                 assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))

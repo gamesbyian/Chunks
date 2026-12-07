@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -138,7 +139,8 @@ internal fun ProtocolClientOperationsPanel(
     onRefreshList: (() -> Unit)? = null,
     listRefreshing: Boolean = false,
     /** The last list read failed; said in place so a refresh never looks like a no-op. */
-    listRefreshFailed: Boolean = false
+    listRefreshFailed: Boolean = false,
+    remoteFolderPicker: RemotePathFolderPicker? = null
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -708,8 +710,11 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && operations.client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
-        if (!moveOnly && operations.client.reportsMetainfo)
-            RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client)
+        if (!moveOnly && operations.client.reportsMetainfo) {
+            val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
+            RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
+                folderPicker = picker)
+        }
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val client = operations.client

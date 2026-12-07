@@ -20,16 +20,24 @@ internal class DebugFixtureFolderPicker(
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val device = UiDevice.getInstance(instrumentation)
-    private var launcherWaitClicked = false
+    private val launcherTitle = By.res("android", "alertTitle").text("Pixel Launcher isn't responding")
+    private var launcherWaitClicks = 0
+    private var awaitingLauncherClear = false
 
-    private fun recoverKnownLauncherOnce() {
-        if (launcherWaitClicked) return
-        val launcher = device.findObject(By.text("Pixel Launcher isn't responding"))
-        val wait = if (launcher != null) device.findObject(By.text("Wait")) else null
-        if (wait != null) {
-            launcherWaitClicked = true
-            wait.click()
-        }
+    private fun recoverKnownLauncher(stage: String) {
+        if (awaitingLauncherClear || launcherWaitClicks >= 2 || device.currentPackageName != "android") return
+        if (device.findObject(launcherTitle) == null) return
+        val wait = device.findObject(By.res("android", "aerr_wait").text("Wait").clickable(true)) ?: return
+        launcherWaitClicks++
+        awaitingLauncherClear = true
+        wait.click()
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG launcher-wait stage=$stage count=$launcherWaitClicks")
+    }
+
+    // A subsequent overlay gets its own bounded recovery only after the
+    // intended window actually regained focus and the previous dialog vanished.
+    private fun observeForegroundRecovery() {
+        if (awaitingLauncherClear && device.findObject(launcherTitle) == null) awaitingLauncherClear = false
     }
     // Accessibility can navigate an unfocused Activity. Demand genuine
     // focus before navigation as well as before the single picker launch.
@@ -40,16 +48,17 @@ internal class DebugFixtureFolderPicker(
         var nextProbeAt = 0L
         while (!activityFocused() && SystemClock.elapsedRealtime() < deadline) {
             val now = SystemClock.elapsedRealtime()
-            if (!launcherWaitClicked && now >= nextProbeAt) {
+            if (now >= nextProbeAt) {
                 nextProbeAt = now + 500L
-                recoverKnownLauncherOnce()
+                recoverKnownLauncher(stage)
             }
             SystemClock.sleep(100)
         }
         if (!activityFocused()) {
-            pickerWitness(device, stage, launcherWaitClicked)
+            pickerWitness(device, stage, launcherWaitClicks > 0)
             error("Chunks did not acquire window focus for the system folder chooser")
         }
+        observeForegroundRecovery()
     }
 
     fun choose() {
@@ -71,11 +80,12 @@ internal class DebugFixtureFolderPicker(
         while (!selectedProvider && SystemClock.elapsedRealtime() < providerDeadline) {
             val now = SystemClock.elapsedRealtime()
             if (!pickerForeground()) {
-                recoverKnownLauncherOnce()
+                recoverKnownLauncher("documents-ui")
                 closedSince = 0L
                 SystemClock.sleep(100)
                 continue
             }
+            observeForegroundRecovery()
             val drawer = device.findObject(roots)
             if (drawer != null) {
                 closedSince = 0L
@@ -123,12 +133,12 @@ internal class DebugFixtureFolderPicker(
             SystemClock.sleep(100)
         }
         if (!selectedProvider) {
-            folderWitness(device, "provider-row", roots, drawerOpens, launcherWaitClicked)
+            folderWitness(device, "provider-row", roots, drawerOpens, launcherWaitClicks > 0)
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
         if (!folderAlreadyOpen) {
             requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
-                folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicked)
+                folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicks > 0)
                 "The exact fixture folder was absent from its provider"
             }.click()
         }
