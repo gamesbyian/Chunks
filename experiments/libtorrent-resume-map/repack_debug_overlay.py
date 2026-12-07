@@ -2,6 +2,7 @@
 """Replace exactly the two JNI entries in a disposable unsigned APK copy."""
 
 from pathlib import Path
+from copy import copy
 import re
 import sys
 from zipfile import ZipFile
@@ -21,7 +22,9 @@ with ZipFile(stock) as source:
             name = member.filename
             if name in copied:
                 data = (overlay / name).read_bytes() if name in libraries else source.read(member)
-                target.writestr(member, data)
+                # ZipFile assigns the destination header offset on the ZipInfo.
+                # Keep the source central-directory entry for readback below.
+                target.writestr(copy(member), data)
 
     with ZipFile(output) as target:
         if set(target.namelist()) != copied:

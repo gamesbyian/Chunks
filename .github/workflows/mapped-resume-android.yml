@@ -7,6 +7,7 @@ on:
       - '.github/workflows/mapped-resume-android.yml'
       - 'experiments/libtorrent-resume-map/**'
       - 'tools/build_libtorrent_openssl_overlay.sh'
+      - 'tests/test_mapped_resume_repack.py'
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
@@ -29,6 +30,7 @@ jobs:
           bash -n tools/build_libtorrent_openssl_overlay.sh
           bash -n experiments/libtorrent-resume-map/qualify_android.sh
           python3 -m py_compile experiments/libtorrent-resume-map/repack_debug_overlay.py
+          python3 -m unittest discover -s tests -p test_mapped_resume_repack.py
           python3 -m unittest discover -s tests -p test_instrumentation_stream.py
       - uses: actions/setup-java@v4
         with:
