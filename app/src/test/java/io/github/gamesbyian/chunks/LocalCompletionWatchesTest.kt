@@ -76,4 +76,14 @@ class LocalCompletionWatchesTest {
         }
         assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.outcomes.value[key])
     }
+
+    @Test fun cancellationDuringNativeVerificationRevokesThatObservation() {
+        val watches = LocalCompletionWatches()
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete), { key ->
+            watches.cancel(key)
+            readCompletion(key)
+        }) { error("A cancellation during verification must suppress delivery") }
+        assertTrue(watches.outcomes.value.isEmpty())
+    }
 }

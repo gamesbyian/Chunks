@@ -76,46 +76,61 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         publish()
     }
 
-    @Synchronized fun observe(
+    fun observe(
         rows: List<LocalTransferStatus>,
         readCompletion: (Key) -> LocalCompletionObservation?,
         deliver: (Int) -> Boolean
     ) {
-        if (watches.isEmpty()) return
-        val rowsByKey = rows.groupBy(::key)
-        watches.keys.retainAll(rowsByKey.keys)
-        val ready = ArrayList<Key>()
-        for ((key, watch) in watches) {
-            if (watch.outcome != Outcome.WATCHING) continue
-            val row = rowsByKey.getValue(key).singleOrNull() ?: continue
-            val outcome = when {
-                row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
-                completed(row) -> {
-                    val current = try { readCompletion(key) } catch (_: Exception) { null }
-                    when {
-                        current == null || key(current.status) != key -> Outcome.FILES_UNVERIFIED
-                        current.selectedFiles != watch.files || current.status.wantedBytes != watch.wantedBytes ->
-                            Outcome.FILES_CHANGED
-                        !completed(current.status) || !current.verifiedFilesComplete -> continue
-                        else -> {
-                            ready += key
-                            continue
-                        }
+        val candidates = synchronized(this) {
+            if (watches.isEmpty()) return
+            val rowsByKey = rows.groupBy(::key)
+            watches.keys.retainAll(rowsByKey.keys)
+            val pending = LinkedHashMap<Key, Watch>()
+            for ((key, watch) in watches) {
+                if (watch.outcome != Outcome.WATCHING) continue
+                val row = rowsByKey.getValue(key).singleOrNull() ?: continue
+                val outcome = when {
+                    row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
+                    completed(row) -> {
+                        pending[key] = watch
+                        continue
+                    }
+                    row.stopped -> Outcome.STOPPED
+                    else -> continue
+                }
+                watches[key] = watch.copy(outcome = outcome)
+            }
+            publish()
+            pending
+        }
+        if (candidates.isEmpty()) return
+        // Native verification can block. A person can cancel while it is in flight.
+        val evidence = candidates.mapValues { (key) ->
+            try { readCompletion(key) } catch (_: Exception) { null }
+        }
+        synchronized(this) {
+            val ready = ArrayList<Key>()
+            for ((key, watch) in candidates) {
+                if (watches[key] !== watch) continue
+                val current = evidence.getValue(key)
+                val outcome = when {
+                    current == null || key(current.status) != key -> Outcome.FILES_UNVERIFIED
+                    current.selectedFiles != watch.files || current.status.wantedBytes != watch.wantedBytes ->
+                        Outcome.FILES_CHANGED
+                    !completed(current.status) || !current.verifiedFilesComplete -> continue
+                    else -> {
+                        ready += key
+                        Outcome.DELIVERY_BLOCKED
                     }
                 }
-                row.stopped -> Outcome.STOPPED
-                else -> continue
+                watches[key] = watch.copy(outcome = outcome)
             }
-            watches[key] = watch.copy(outcome = outcome)
-        }
-        if (ready.isNotEmpty()) {
-            ready.forEach { key -> watches[key] = watches.getValue(key).copy(outcome = Outcome.DELIVERY_BLOCKED) }
-            if (deliver(ready.size)) ready.forEach { key ->
+            if (ready.isNotEmpty() && deliver(ready.size)) ready.forEach { key ->
                 val watch = watches[key] ?: return@forEach
                 if (watch.outcome == Outcome.DELIVERY_BLOCKED) watches[key] = watch.copy(outcome = Outcome.DELIVERED)
             }
+            publish()
         }
-        publish()
     }
 
     private fun publish() {
