@@ -13,7 +13,7 @@ on:
       scope:
         description: 'Paired runtime journeys'
         type: choice
-        options: [smoke, storage, remote]
+        options: [smoke, storage, remote, resume-death]
         default: smoke
 
 permissions:
