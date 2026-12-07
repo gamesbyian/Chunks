@@ -1,0 +1,74 @@
+# Local mapped-file resume on Linux JNI
+
+The published libtorrent4j 2.1.0-39 Linux JNI drops the torrent root when it saves a file renamed inside that root. This probe runs the same two-member v1 torrent against the Maven JNI and a candidate assembled from the pinned wrapper and native source. Both binaries must pass the outside-root control within the selected Place. The stock JNI must then fail at the exact saved path for the inside-root case. The candidate must pass both cases, including cold recheck and refusal of a same-size, same-mtime byte change in the shared piece.
+
+The upstream resume fix takes the torrent's file roster when exporting a map. The unchanged wrapper still calls a parameterless accessor. The compatibility patch preserves that legacy accessor's raw-path behavior for the wrapper. Engine resume serialization uses the contextual overload. Chunks' cold resume admission reads serialized `add_torrent_params` and currently refuses per-file maps. [Upstream fix](https://github.com/arvidn/libtorrent/commit/4cadfa614026b253a59fd56c5a810eb0d5a08443) · [Pinned binding](https://github.com/aldenml/libtorrent4j/tree/da7d2403f06a0939bc2c51a88e67a6c4a85512ef) · [Recovery contract](../../docs/TRANSFER-FILE-RECOVERY.md) · [Tracking issue](https://github.com/gamesbyian/Chunks/issues/7)
+
+## Host reproduction
+
+Use disposable checkouts of libtorrent at `24a3adf35d3e689bde700371337aad61b160bafa` and libtorrent4j at `da7d2403f06a0939bc2c51a88e67a6c4a85512ef`. Fetch the upstream fix and initialize libtorrent's pinned `deps/try_signal`. Set the paths in the commands below to absolute paths. The host build used GNU 14.2, Boost 1.83 headers, OpenSSL 3.5.7, CMake 3.31 and JDK 17. The fixture uses loopback only.
+
+```bash
+# probe is this directory and root is a fresh build directory.
+set -euo pipefail
+test "$(git -C "$native" rev-parse HEAD)" = 24a3adf35d3e689bde700371337aad61b160bafa
+test "$(git -C "$wrapper" rev-parse HEAD)" = da7d2403f06a0939bc2c51a88e67a6c4a85512ef
+git -C "$native" diff 4cadfa614026b253a59fd56c5a810eb0d5a08443^ 4cadfa614026b253a59fd56c5a810eb0d5a08443 -- \
+  include/libtorrent/file_storage.hpp src/file_storage.cpp src/torrent.cpp test/test_file_storage.cpp |
+  git -C "$native" apply
+git -C "$native" apply --unidiff-zero "$probe/binding-compatibility.patch"
+test "$(git -C "$native" diff --binary | sha256sum | cut -d ' ' -f 1)" = \
+  2deafb09edbc28469346e5cce48c500e79f2e8eb9b933711d63b6734a03c118a
+
+cmake -S "$native" -B "$root/native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_FLAGS_RELEASE='-O1 -DNDEBUG' -DBoost_NO_BOOST_CMAKE=ON \
+  -DBOOST_INCLUDEDIR="$boost_headers" -Dbuild_tests=ON -Dwebtorrent=OFF
+cmake --build "$root/native-build" --target test_file_storage -j 4
+ctest --test-dir "$root/native-build" --output-on-failure -R '^test_file_storage$'
+
+g++ -std=c++17 -O0 -fPIC -c -DTORRENT_ABI_VERSION=2 -DTORRENT_LINKING_SHARED \
+  -DTORRENT_USE_RTC=0 -DTORRENT_USE_OPENSSL -DTORRENT_USE_LIBCRYPTO -DTORRENT_SSL_PEERS \
+  -DBOOST_ASIO_NO_DEPRECATED -D_FILE_OFFSET_BITS=64 \
+  -I "$native/include" -I "$boost_headers" -I "$wrapper/swig" \
+  "$wrapper/swig/libtorrent_jni.cpp" -o "$root/swig-jni.o"
+find "$root/native-build/CMakeFiles/torrent-rasterbar.dir" -name '*.o' -print0 |
+  sort -z | xargs -0 ar crs "$root/libtorrent-rasterbar-pic.a"
+g++ -shared "$root/swig-jni.o" "$root/libtorrent-rasterbar-pic.a" \
+  -Wl,--no-undefined -lssl -lcrypto -pthread -o "$root/libtorrent4j.so"
+
+# java_jar and linux_jar are the published libtorrent4j and libtorrent4j-linux 2.1.0-39 JARs.
+unzip -p "$linux_jar" lib/x86_64/libtorrent4j.so > "$root/libtorrent4j-stock.so"
+for lib in "$root/libtorrent4j.so" "$root/libtorrent4j-stock.so"; do
+  nm -D --defined-only "$lib" |
+    awk '$NF ~ /^(Java_org_libtorrent4j_swig_|JNI_OnLoad$)/ { print $NF }' |
+    LC_ALL=C sort > "$lib.symbols"
+done
+diff -u "$root/libtorrent4j-stock.so.symbols" "$root/libtorrent4j.so.symbols"
+
+"$jdk/bin/javac" -d "$root" -cp "$java_jar" "$probe/MappedResumeJniWitness.java"
+run_probe() {
+  local fixture
+  fixture=$(mktemp -d "$root/places.XXXXXX") || return
+  LD_PRELOAD="$jdk/lib/libjsig.so" "$jdk/bin/java" -Dlibtorrent4j.jni.path="$1" \
+    -cp "$root:$java_jar" MappedResumeJniWitness "$fixture"
+}
+run_probe "$root/libtorrent4j.so" | tee "$root/candidate.log"
+grep -F 'path=Series/Nested/renamed.bin' "$root/candidate.log"
+stock_result=0
+run_probe "$root/libtorrent4j-stock.so" > "$root/stock.log" 2>&1 || stock_result=$?
+test "$stock_result" -eq 1
+grep -F 'path=Archive/renamed.bin' "$root/stock.log"
+grep -F 'Exported mapping mismatch for Series/Nested/renamed.bin. Got Nested/renamed.bin' "$root/stock.log"
+```
+
+## Observed results
+
+The two binaries exported identical sets of 3,659 JNI symbols. The stock JNI exported `Series/Nested/renamed.bin` as `Nested/renamed.bin`. The candidate saved and decoded both complete paths and restored both exact registrations stopped. Recheck observed 1,000,000 ppm, then 672,326 ppm after the same-size, same-mtime corruption. The check confirmed that only the shared piece failed and the renamed source stayed at its mapped path. The upstream file-storage tests also passed with the compatibility patch.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Maven x86-64 JNI | `e0221f211189489c2c8676693b7575232dc7c284d0ef4111823da6d8b84e20e4` |
+| Candidate x86-64 JNI | `0fb6aa6fcafa7948fce357b2ad987b822600e04d501030017dbc00c74410a995` |
+| Java witness | `8ab7f51e92d83192a2c3b6e8c88cdf5b5e45cd1b7616b54b3b90f6875c923fbe` |
+
+This is Linux x86-64 evidence with WebTorrent disabled. Android x86-64 and ARM64 packages need their own build, link and installed tests. Keep the app's per-file relink gate in force until effective-path admission, reservation, destructive review and exact readback are qualified on Android.
