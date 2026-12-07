@@ -2,9 +2,11 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalCommandResult
@@ -14,6 +16,8 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +47,7 @@ class LocalMovedFolderRecoveryTest {
 
     private fun show(rebind: LocalMovedFolderRebind) = rule.setContent {
         LocalMovedFolderRecovery(hash,
-            find = { calls += "find"; LocalMovedFolderFinder.Result.Found(listOf(candidate), false) },
+            find = { _, _ -> calls += "find"; LocalMovedFolderFinder.Result.Found(listOf(candidate), false) },
             rebind = { calls += "rebind:${it.saveFolder.path}"; rebind },
             recheck = { calls += "recheck"; LocalCommandResult(LocalCommandOutcome.VERIFIED, status(1_000_000)) },
             roots = { listOf(File("/roots")) })
@@ -65,6 +69,46 @@ class LocalMovedFolderRecoveryTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_OUTCOME)
             .assertTextContains("Now using ${folder.path}. Check finished: 100.0% verified", substring = true)
         assertEquals(listOf("find", "rebind:${folder.path}", "recheck"), calls.toList())
+    }
+
+    @Test fun cancellingAScanDiscardsItsLateCandidateAndAllowsAFreshScan() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val freshFolder = File(folder.parentFile, "Fresh")
+        try {
+            rule.setContent {
+                LocalMovedFolderRecovery(hash,
+                    find = { _, cancelled ->
+                        if (calls.isEmpty()) {
+                            calls += "first scan"
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                            calls += if (cancelled()) "cancel observed" else "still active"
+                            LocalMovedFolderFinder.Result.Found(listOf(candidate), false)
+                        } else {
+                            calls += "fresh scan"
+                            LocalMovedFolderFinder.Result.Found(listOf(candidate.copy(saveFolder = freshFolder)), false)
+                        }
+                    },
+                    rebind = { calls += "rebind"; null },
+                    recheck = { calls += "recheck"; null },
+                    roots = { listOf(File("/roots")) })
+            }
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND).performClick()
+            rule.waitUntil(5_000) { entered.count == 0L }
+            rule.onNodeWithText("Cancel search").performClick()
+            rule.onNodeWithText("Search stopped. Nothing was changed.").assertExists()
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND).assertIsNotEnabled()
+            release.countDown()
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Find moved files (read-only)").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CANDIDATE).assertDoesNotExist()
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND).performClick()
+            waitFor(ChunksSemantics.DETAILS_MOVED_FOLDER_CANDIDATE)
+            rule.onNodeWithText("${freshFolder.path}: 2 of 2 files found, 2 at full size.").assertExists()
+            assertEquals(listOf("first scan", "cancel observed", "fresh scan"), calls.toList())
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test fun aRefusedRebindIsReportedAndNothingIsChecked() {
