@@ -207,6 +207,14 @@ class CiDispatchRelevance(unittest.TestCase):
         self.assertTrue(dispatches_for_changed_paths(native,
             (path, APP_TEST_ROOT + "NewSharedInstrumentedTest.kt")))
 
+    def test_invariant_manifest_changes_select_its_lightweight_validator(self):
+        path = "tools/invariant_controls.json"
+        selected = [
+            file.name for file in sorted(WORKFLOWS.glob("*.yml"))
+            if dispatches_for_changed_paths(workflow(file.name), (path,))
+        ]
+        self.assertEqual(["documentation-validation.yml"], selected)
+
     def test_cancellation_review_precedes_expensive_parallel_qualification(self):
         command = ("run: time python3 tools/check_coroutine_cancellation.py "
                    "--reviews tools/coroutine_cancellation_reviews.json")
