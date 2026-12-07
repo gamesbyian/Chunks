@@ -26,13 +26,22 @@ internal object LocalMovedFolderFinder {
     /** Size and modification time of one present file, so a later step can tell it changed. */
     data class Seen(val path: String, val length: Long, val modified: Long)
 
+    /** Attached by the engine to a candidate from one exact stopped registration and Place. */
+    data class RebindReview(
+        val nativeReviewToken: String,
+        val original: File,
+        val originalResolved: File,
+        val destinationResolved: File
+    )
+
     data class Candidate(
         /** The folder that would become the transfer's save folder. */
         val saveFolder: File,
         val present: Int,
         val complete: Int,
         val total: Int,
-        val seen: List<Seen>
+        val seen: List<Seen>,
+        val rebindReview: RebindReview? = null
     )
 
     sealed interface Result {

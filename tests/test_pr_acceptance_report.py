@@ -279,6 +279,32 @@ class AcceptanceReportTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         r.exclude_superseded_native_pr_run("gamesbyian/Chunks", "a" * 40, [], 20)
 
+    def test_cancelled_builder_without_steps_needs_positive_unallocated_runner_fields(self):
+        repo = "gamesbyian/Chunks"
+        for runner_id, runner_name, steps, unallocated in (
+            (0, "", [], True),
+            (123, "GitHub Actions 123", [], False),
+            (None, "", [], False),
+            (0, None, [], False),
+            (False, "", [], False),
+            (0, "", None, False),
+            (0, "", [{"name": "Set up job", "conclusion": "success"}], False),
+        ):
+            with self.subTest(runner_id=runner_id, runner_name=runner_name, steps=steps):
+                run, inventory, artifacts = self.superseded_native_fixture()
+                inventory["jobs"][0].update(runner_id=runner_id, runner_name=runner_name, steps=steps)
+                exact = dict(check("add-review-device-test (0)"), id=23,
+                             details_url=f"https://github.com/{repo}/actions/runs/19/job/23")
+                duplicate = dict(check("build-once", "cancelled"), id=30,
+                                 details_url=f"https://github.com/{repo}/actions/runs/20/job/30")
+                with patch.object(r, "_get", side_effect=[run, inventory, artifacts]):
+                    if unallocated:
+                        self.assertEqual([exact], r.exclude_superseded_native_pr_run(
+                            repo, run["head_sha"], [exact, duplicate], 20))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "before immutable APK|step inventory"):
+                            r.exclude_superseded_native_pr_run(repo, run["head_sha"], [exact, duplicate], 20)
+
     def test_offline_fixture_is_explicitly_not_live_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory) / "checks.json"

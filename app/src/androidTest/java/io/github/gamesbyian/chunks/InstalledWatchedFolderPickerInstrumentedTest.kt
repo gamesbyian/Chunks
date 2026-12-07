@@ -259,12 +259,12 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             SystemClock.sleep(100)
         }
         if (!selectedProvider) {
-            folderWitness(device, "provider-row", roots, drawerOpens)
+            folderWitness(device, "provider-row", roots, drawerOpens, launcherWaitClicked)
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
         if (!folderAlreadyOpen) {
             requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
-                folderWitness(device, "folder-row", roots, drawerOpens)
+                folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicked)
                 "The exact fixture folder was absent from its provider"
             }.click()
         }
@@ -278,7 +278,10 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
     // Only coarse fixture-specific state is exported. Never dump provider
     // rows, document names, paths, URIs or the accessibility hierarchy.
-    private fun folderWitness(device: UiDevice, stage: String, roots: androidx.test.uiautomator.BySelector, drawerOpens: Int) {
+    private fun folderWitness(
+        device: UiDevice, stage: String, roots: androidx.test.uiautomator.BySelector,
+        drawerOpens: Int, launcherWaitClicked: Boolean,
+    ) {
         val providerRow = try {
             val uri = DocumentsContract.buildChildDocumentsUri(FixtureDocumentsProvider.authority(context), "root")
             val id = DocumentsContract.Document.COLUMN_DOCUMENT_ID
@@ -297,7 +300,11 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val surface = when (device.currentPackageName) {
             "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
             "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
+            "com.android.systemui" -> "system-ui"
+            "android" -> "framework"
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller" -> "permission-controller"
             context.packageName -> "chunks"
+            null -> "unavailable"
             else -> "other"
         }
         val showRootsVisible = device.findObject(By.desc("Show roots")) != null
@@ -306,9 +313,10 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val childVisible = listOf("Review this file.torrent", "Before.torrent", "Ignore.txt").any {
             device.findObject(By.text(it)) != null
         }
+        val launcherAnr = device.findObject(By.text("Pixel Launcher isn't responding")) != null
         Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-root stage=$stage providerRow=$providerRow " +
             "drawerOpen=$drawerOpen folderVisible=$folderVisible childVisible=$childVisible drawerOpens=$drawerOpens " +
-            "surface=$surface showRootsVisible=$showRootsVisible")
+            "surface=$surface showRootsVisible=$showRootsVisible launcherAnr=$launcherAnr waitClicked=$launcherWaitClicked")
     }
 
     private fun pickerWitness(device: UiDevice, stage: String, launcherWaitClicked: Boolean) {

@@ -30,7 +30,7 @@ def raw_stream(method, outcome, message=""):
 
 
 class SecondAddMediaDiagnosticsTest(unittest.TestCase):
-    def run_phase(self, method, raw):
+    def run_phase(self, method, raw, trace=""):
         text = SCRIPT.read_text()
         function = re.search(r"^run_phase\(\) \{.*?^\}\n", text, re.S | re.M).group(0)
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,7 +38,10 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
             (tmp / "raw.txt").write_text(raw)
-            for name, body in (("adb", f"#!/bin/sh\ncat '{tmp / 'raw.txt'}'\n"),
+            (tmp / "trace.txt").write_text(trace)
+            adb = (f"#!/bin/sh\nif [ \"$1\" = logcat ]; then cat '{tmp / 'trace.txt'}'; "
+                   f"else cat '{tmp / 'raw.txt'}'; fi\n")
+            for name, body in (("adb", adb),
                                ("curl", "#!/bin/sh\necho '{}'\n")):
                 path = bin_dir / name
                 path.write_text(body)
@@ -114,6 +117,27 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("PHASE-RETURNED", result.stdout)
         self.assertEqual("", files[f"{method}-assertion.txt"])
+        self.assertNotIn(f"{method}-admission.txt", files)
+
+    def test_failure_keeps_only_the_latest_exact_callback_stages(self):
+        method = "phaseB_restoredExclusionAndFreshPositiveControl"
+        marker = f"CHUNKS_LOCAL_ADD_STAGE fixture-submit phase={method}\n"
+        previous = ("CHUNKS_LOCAL_ADD_STAGE fixture-submit phase=phaseA_submitTwoSourcesAndRefreshInventory\n"
+                    "CHUNKS_LOCAL_ADD_STAGE native-boundary-entered\n")
+        trace = previous + marker + "CHUNKS_LOCAL_ADD_STAGE operation-started\n" + marker + (
+            "CHUNKS_LOCAL_ADD_STAGE click-received\n"
+            "CHUNKS_LOCAL_ADD_STAGE review-stale https://private.invalid\n"
+            "CHUNKS_LOCAL_ADD_STAGE mutation-blocked\n")
+        result, files = self.run_phase(method, raw_stream(method, -2), trace)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("CHUNKS_LOCAL_ADD_STAGE click-received\n"
+                         "CHUNKS_LOCAL_ADD_STAGE mutation-blocked\n", files[f"{method}-admission.txt"])
+        self.assertNotIn("private.invalid", result.stdout + result.stderr)
+
+        _, files = self.run_phase(method, raw_stream(method, -2), marker)
+        self.assertEqual("CHUNKS_LOCAL_ADD_STAGE callback-not-observed\n", files[f"{method}-admission.txt"])
+        _, files = self.run_phase(method, raw_stream(method, -2), previous)
+        self.assertEqual("CHUNKS_LOCAL_ADD_STAGE fixture-submit-not-observed\n", files[f"{method}-admission.txt"])
 
 
 if __name__ == "__main__":
