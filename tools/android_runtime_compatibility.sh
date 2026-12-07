@@ -67,6 +67,8 @@ if [[ "$scope" == storage ]]; then
         'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
         'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
+        'engine.LocalResumeEventStoreInstrumentedTest#androidResumeIdentityUpgradeRestoresExactV1AndRefusesAConflictingFullDigest'
+        'engine.LocalResumeEventStoreInstrumentedTest#androidRetainedV2MetainfoProvesNativeColdRestoreAndSurvivesTheNextCheckpoint'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )
