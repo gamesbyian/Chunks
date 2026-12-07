@@ -183,6 +183,25 @@ class LocalMetainfoReviewTest {
             member("pad", 7, true), member("b", 7))))
     }
 
+    @Test fun relativePathMappingRequiresCompleteExactBijectionAndAllowsCandidatePadding() {
+        fun member(path: String, length: Long, padding: Boolean = false) =
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(path, length, padding)
+        val source = listOf(member("old/a/episode.bin", 10), member("old/.pad/6", 6, true),
+            member("old/b/episode.bin", 7), member("old/empty", 0))
+        val candidate = listOf(member("new/b/episode.bin", 7), member("new/.pad/9", 9, true),
+            member("new/empty", 0), member("new/a/episode.bin", 10))
+        assertEquals(listOf(1, null, 2, 0), LocalCrossSeedComparison.relativePathMapping(source, candidate))
+        assertEquals(null, LocalCrossSeedComparison.relativePathMapping(source, candidate.dropLast(1)))
+        assertEquals(null, LocalCrossSeedComparison.relativePathMapping(source,
+            candidate.toMutableList().apply { this[3] = member("new/b/episode.bin", 7) }))
+        assertEquals(null, LocalCrossSeedComparison.relativePathMapping(source,
+            candidate.toMutableList().apply { this[3] = member("new/A/episode.bin", 10) }))
+        assertEquals(null, LocalCrossSeedComparison.relativePathMapping(source,
+            candidate.toMutableList().apply { this[3] = member("new/a/episode.bin", 11) }))
+        assertEquals(null, LocalCrossSeedComparison.relativePathMapping(source,
+            candidate.toMutableList().apply { this[3] = member("new/episode.bin", 10) }))
+    }
+
     @Test fun differentPieceLengthsUseTheImportedGeometryOnlyForTheSameSingleFileLayout() {
         val save = temp.newFolder("geometry")
         val file = File(save, "same.bin").apply { writeBytes(ByteArray(95_123).also { Random(58).nextBytes(it) }) }
