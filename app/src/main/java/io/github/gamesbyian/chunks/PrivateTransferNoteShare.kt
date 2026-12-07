@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -22,8 +24,46 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal suspend fun shareReviewedTransferNote(
+    context: Context,
+    scope: String,
+    hash: String,
+    saved: String,
+    store: TransferNotesStore,
+    prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport = { ctx, name, bytes ->
+        OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
+    },
+    handoff: (Uri) -> Unit
+): Boolean {
+    var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
+    try {
+        val stillReviewed = withContext(Dispatchers.IO) {
+            val bytes = store.reviewedShareBytes(scope, hash, saved) ?: return@withContext false
+            prepared = prepare(context, "transfer-note.txt", bytes)
+            store.reviewedShareBytes(scope, hash, saved) != null
+        }
+        if (!stillReviewed) return false
+        currentCoroutineContext().ensureActive()
+        val export = requireNotNull(prepared)
+        handoff(export.uri)
+        export.handoff()
+        return true
+    } finally {
+        prepared?.let { export ->
+            withContext(NonCancellable + Dispatchers.IO) {
+                try { export.close() } catch (_: java.io.IOException) {
+                    android.util.Log.w("ChunksNoteShare", "Pending note export cleanup could not be confirmed")
+                }
+            }
+        }
+    }
+}
 
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
 @Composable
@@ -84,16 +124,14 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
                     working = true
                     coroutine.launch {
                         try {
-                            val uri = withContext(Dispatchers.IO) {
-                                val bytes = store.reviewedShareBytes(scope, hash, saved) ?: return@withContext null
-                                val published = OwnedDiagnosticExportProvider.publish(context, "transfer-note.txt", bytes)
-                                published.takeIf { store.reviewedShareBytes(scope, hash, saved) != null }
+                            val shared = shareReviewedTransferNote(context, scope, hash, saved, store) { uri ->
+                                OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "transfer note")
                             }
-                            if (uri == null) {
+                            if (!shared) {
                                 allowed = withContext(Dispatchers.IO) { store.sharingAllowed(scope) }
                                 reloadNote = true
                                 notice = "The note or sharing permission changed. Review the saved note again."
-                            } else OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "transfer note")
+                            }
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {

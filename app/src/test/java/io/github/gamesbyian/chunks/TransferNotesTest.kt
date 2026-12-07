@@ -26,6 +26,10 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.security.MessageDigest
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,6 +130,44 @@ class TransferNotesTest {
             requireNotNull(uri.lastPathSegment)).readBytes())
         assertEquals(note, store.read(remote, hash).text)
         store.setSharingAllowed(remote, false)
+    }
+
+    @Test fun discardsOnlyThePendingNoteWhenPublicationLosesConsentOrHandoff() = runBlocking {
+        val store = TransferNotesStore(context)
+        val note = "Exact previously reviewed private text"
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", note).status)
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val canaryUri = OwnedDiagnosticExportProvider.publish(context, "earlier-share.txt", byteArrayOf(1, 2))
+        val canary = File(folder, requireNotNull(canaryUri.lastPathSegment))
+        val baseline = requireNotNull(folder.list()).toSet()
+        fun prepare(ctx: Context, name: String, bytes: ByteArray) =
+            OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
+
+        assertTrue(store.setSharingAllowed(remote, true))
+        assertFalse(shareReviewedTransferNote(context, remote, hash, note, store, prepare = { ctx, name, bytes ->
+            prepare(ctx, name, bytes).also { assertTrue(store.setSharingAllowed(remote, false)) }
+        }) { fail("Revoked export entered Android handoff") })
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+
+        assertTrue(store.setSharingAllowed(remote, true))
+        val cancelled = async {
+            shareReviewedTransferNote(context, remote, hash, note, store, prepare = { ctx, name, bytes ->
+                prepare(ctx, name, bytes).also { cancel() }
+            }) { fail("Cancelled export entered Android handoff") }
+        }
+        try {
+            cancelled.await()
+            fail("Cancelled publication returned as if completed")
+        } catch (_: CancellationException) { }
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+
+        try {
+            shareReviewedTransferNote(context, remote, hash, note, store) { throw IllegalStateException("No receiver") }
+            fail("Failed chooser returned as if completed")
+        } catch (_: IllegalStateException) { }
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+        assertArrayEquals(byteArrayOf(1, 2), canary.readBytes())
+        assertEquals(note, store.read(remote, hash).text)
     }
 
     @Test fun corruptNotesAreNotSilentlyClearedOrOverwritten() {
