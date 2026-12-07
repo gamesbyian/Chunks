@@ -166,9 +166,10 @@ class LocalRenamedFileReviewInstrumentedTest {
                         ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
                     }
                 }
-                rule.onNodeWithText("Check a renamed file…").performClick()
+                LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasText("Check a renamed file…"))
                 rule.waitUntil(20_000) {
-                    rule.onAllNodesWithText("Which file was renamed?").fetchSemanticsNodes().isNotEmpty()
+                    rule.onAllNodesWithText("These files can be checked without reading other files in the transfer.")
+                        .fetchSemanticsNodes().size == 1
                 }
                 assertEquals("No provider picker before choosing the original file", -1, request.get())
                 rule.onNodeWithText("Series/first.bin").assertDoesNotExist()
@@ -193,6 +194,91 @@ class LocalRenamedFileReviewInstrumentedTest {
                 for (name in listOf("first.bin", "shared.bin"))
                     assertArrayEquals(members.getValue(name), File(series, name).readBytes())
                 assertArrayEquals(selected, candidate.readBytes())
+            }
+        } finally {
+            place.deleteRecursively()
+            chosen.deleteRecursively()
+        }
+    }
+
+    @Test fun sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val place = Files.createTempDirectory(context.cacheDir.toPath(), "shared-piece-job-").toFile()
+        val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val chosen = Files.createTempDirectory(base.toPath(), "shared-piece-documents-").toFile()
+        val sibling = Random(10).nextBytes(17_777)
+        val renamed = Random(11).nextBytes(14_991)
+        val definition = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Series",
+            listOf(
+                TorrentMetainfoBuilder.Entry(listOf("first.bin"), sibling.size.toLong()) { sibling.inputStream() },
+                TorrentMetainfoBuilder.Entry(listOf("episode.bin"), renamed.size.toLong()) { renamed.inputStream() }
+            ), pieceLength = 16_384))
+        val correct = File(chosen, "first.bin").apply { writeBytes(sibling) }
+        val moved = File(chosen, "renamed-episode.bin").apply { writeBytes(renamed) }
+        val wrongBytes = sibling.copyOf().apply { this[lastIndex] = this[lastIndex].inc() }
+        val wrong = File(chosen, "wrong-first.bin").apply { writeBytes(wrongBytes) }
+        val request = AtomicInteger(-1)
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                                             input: I, options: ActivityOptionsCompat?) {
+                    val intent = contract.createIntent(context, input)
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                    request.set(requestCode)
+                }
+            }
+        }
+        fun pick(file: File) {
+            val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
+                "root/${file.relativeTo(base).invariantSeparatorsPath}")
+            rule.waitUntil(20_000) { request.get() != -1 }
+            rule.runOnIdle {
+                owner.activityResultRegistry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri))
+            }
+        }
+        fun waitFor(text: String) = rule.waitUntil(20_000) {
+            rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun compare(siblingDocument: File) {
+            rule.onNodeWithText("Check with a sibling document…").performClick()
+            waitFor("Which file was renamed?")
+            rule.onNodeWithText("Series/episode.bin").performClick()
+            pick(moved)
+            waitFor("Choose the sibling document")
+            rule.onNodeWithText("Series/first.bin").assertExists()
+            assertEquals("The second picker needs its own action", -1, request.get())
+            rule.onNodeWithText("Choose file…").performClick()
+            pick(siblingDocument)
+        }
+        fun grants() = context.contentResolver.persistedUriPermissions
+            .map { Triple(it.uri, it.isReadPermission, it.isWritePermission) }.toSet()
+
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                val job = (engine.addStoppedChecked(definition.torrent, place) as LocalAddResult.AddedStopped).status
+                val before = grants()
+                rule.setContent {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
+                    }
+                }
+                compare(correct)
+                waitFor("Every torrent piece covering Series/episode.bin matches using both selected documents. " +
+                    "The transfer still uses its current folder.")
+                compare(wrong)
+                waitFor("The selected documents do not match the torrent pieces for Series/episode.bin.")
+                val after = requireNotNull(engine.status(job.infoHash))
+                assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
+                assertEquals(job.nativeReviewToken, after.nativeReviewToken)
+                assertEquals(job.savePath, after.savePath)
+                assertTrue(after.stopped)
+                assertFalse(File(place, "Series").exists())
+                assertEquals(before, grants())
+                assertArrayEquals(renamed, moved.readBytes())
+                assertArrayEquals(sibling, correct.readBytes())
+                assertArrayEquals(wrongBytes, wrong.readBytes())
             }
         } finally {
             place.deleteRecursively()

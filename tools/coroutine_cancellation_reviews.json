@@ -160,14 +160,6 @@
   "reason": "LocalEngineHolder.current()?.status(...) is non-suspend."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt",
-  "kind": "broad-catch",
-  "fingerprint": "ff0ac8a4f466ebbb2250c098",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalMultiLibraryMediaStoreCopy.copyNew is a plain blocking fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalNativeAddObserver.kt",
   "kind": "broad-catch",
   "fingerprint": "57a93cfdeb7e7086d6544227",
