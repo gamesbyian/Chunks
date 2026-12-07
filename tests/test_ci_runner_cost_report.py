@@ -78,7 +78,8 @@ class RunnerCostTests(unittest.TestCase):
         observed = cost_report([run(1, "cancelled", [queued, executed])])
         self.assertEqual(2, observed["runner_minutes"])
         self.assertEqual(2, observed["details"][0]["job_window_minutes"])
-        for uncertain in (dict(queued, runner_id=15), dict(queued, steps=None)):
+        for uncertain in (dict(queued, runner_id=15), dict(queued, steps=None),
+                          dict(queued, runner_name=False), dict(queued, runner_name=0)):
             with self.assertRaisesRegex(ValueError, "Negative job duration"):
                 cost_report([run(1, "cancelled", [uncertain])])
 

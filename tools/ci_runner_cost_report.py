@@ -250,7 +250,7 @@ def cost_report(runs: list[dict]) -> dict:
             unallocated = job.get("conclusion") == "skipped" or (
                 job.get("conclusion") == "cancelled" and
                 "runner_id" in job and job["runner_id"] is None and
-                "runner_name" in job and not job["runner_name"] and job.get("steps") == []
+                "runner_name" in job and job["runner_name"] in (None, "") and job.get("steps") == []
             )
             duration = 0.0 if unallocated else minutes(job.get("started_at"), job.get("completed_at"))
             if duration == 0 and job.get("conclusion") not in ("skipped", "cancelled", None):
