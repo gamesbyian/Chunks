@@ -1,4 +1,4 @@
-# Local mapped-file resume on Linux JNI
+# Local mapped-file resume on Linux and Android JNI
 
 The published libtorrent4j 2.1.0-39 Linux JNI drops the torrent root when it saves a file renamed inside that root. This probe runs the same two-member v1 torrent against the Maven JNI and a candidate assembled from the pinned wrapper and native source. Both binaries must pass the outside-root control within the selected Place. The stock JNI must then fail at the exact saved path for the inside-root case. The candidate must pass both cases, including cold recheck and refusal of a same-size, same-mtime byte change in the shared piece.
 
@@ -71,4 +71,26 @@ The two binaries exported identical sets of 3,659 JNI symbols. The stock JNI exp
 | Candidate x86-64 JNI | `0fb6aa6fcafa7948fce357b2ad987b822600e04d501030017dbc00c74410a995` |
 | Java witness | `8ab7f51e92d83192a2c3b6e8c88cdf5b5e45cd1b7616b54b3b90f6875c923fbe` |
 
-This is Linux x86-64 evidence with WebTorrent disabled. Android x86-64 and ARM64 packages need their own build, link and installed tests. Keep the app's per-file relink gate in force until effective-path admission, reservation, destructive review and exact readback are qualified on Android.
+The Linux x86-64 probe used WebTorrent disabled. The Android builds below retain the wrapper's WebTorrent configuration.
+
+## Android native build and ART probe
+
+Prepare the same native patch as above in a separate checkout and write the SHA-256-checked `git diff --binary` to an absolute path exported as `map_patch`. Use clean, recursively pinned wrapper and OpenSSL checkouts, the NDK r29, Boost 1.90.0 tarball and stock Android APK expected by the [release overlay build](../../tools/build_libtorrent_openssl_overlay.sh). The tested stock APK supplied the published `libtorrent4j-android-{arm64,x86_64}` 2.1.0-39 JNI libraries. Insert the following into a disposable copy of the release script immediately before the OpenSSL archive step. Run that copy with the normal six arguments and a fresh output directory.
+
+```bash
+printf '%s  %s\n' 2deafb09edbc28469346e5cce48c500e79f2e8eb9b933711d63b6734a03c118a "$map_patch" | sha256sum --check
+(cd "$scratch/wrapper/swig/deps/libtorrent" && git apply --check "$map_patch" && git apply "$map_patch")
+```
+
+Both Android ABIs passed the release script's matching 3,659 JNI exports, ELF machine, dynamic dependencies and 16 KiB load alignment checks. The stock library reported OpenSSL 3.5.5. The experiment libraries use the pinned OpenSSL 3.5.9 overlay at `45e844fa2a14ec92d146bd8f5778ac130b6625fb`.
+
+| Android artifact | SHA-256 |
+| --- | --- |
+| x86-64 stock JNI | `5c48c09033912792451ebe8d0c495b9655ce44c921bed8c78b2e08a7c1d6a399` |
+| x86-64 candidate JNI | `1dbd5e777d51c38030b6d5b068e3f9b8898601fbd3c452abc0ef739220264504` |
+| ARM64 candidate JNI | `8dbd24bac8c94c1353f26311d27fb83c4aae97315b5dd1a3ef66f0d97a33ffa5` |
+| DEX witness JAR | `defc66bc89235bc0983c6475ec60ce0b39aba06afa3be05e2304402803557c06` |
+
+Compile the Java witness with `javac --release 11`, package the class in a JAR, then run D8 with `--release --min-api 35 --lib "$android_jar"` on the witness JAR and published libtorrent4j Java JAR. The observed run used Android Build Tools 36.0.0 and the API 37 compilation library. Push the DEX JAR and each x86-64 JNI library in its own directory within a disposable `/data/local/tmp` fixture on an API 35 Android guest. Verify their SHA-256 digests in the guest. Create separate empty Place directories, then run `dalvikvm64 -Djava.library.path="$jni_dir" -cp "$witness_jar" MappedResumeJniWitness "$place"` once per library.
+
+On x86-64 API 35 ART, the stock library passed `Archive/renamed.bin` and exited 1 after exporting `Nested/renamed.bin` for the `Series/Nested/renamed.bin` case. The candidate saved and decoded both exact paths, restored both stopped, reached 1,000,000 ppm on cold recheck and fell to 672,326 ppm after the same-size, same-mtime shared-piece corruption. This was a standalone ART probe. ARM64 runtime, installed Chunks APK, and per-file map admission, reservation, destructive review and exact readback still require Android evidence before the app enables relink.
