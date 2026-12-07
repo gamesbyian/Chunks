@@ -125,6 +125,13 @@ enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING
 enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS }
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
+enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE }
+
+data class TransferRowPresentation(
+    val textOnly: Boolean = false,
+    val fields: Set<TransferRowField> = emptySet()
+)
+
 data class UnifiedTransferQuery(
     val scope: EnvironmentViewScope = EnvironmentViewScope.All,
     val search: String = "",
@@ -133,7 +140,8 @@ data class UnifiedTransferQuery(
     val direction: UnifiedSortDirection = UnifiedSortDirection.ASCENDING,
     val groupByEnvironment: Boolean = false,
     /** Only orders group headers, never reinterprets the transfer sort key. */
-    val environmentOrder: List<EnvironmentId> = emptyList()
+    val environmentOrder: List<EnvironmentId> = emptyList(),
+    val rowPresentation: TransferRowPresentation = TransferRowPresentation()
 )
 
 data class UnifiedTransferGroup(

@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.TransferRowField
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
@@ -55,13 +57,19 @@ internal class CombinedViewPreferences(context: Context) {
                 is EnvironmentViewScope.Only ->
                     if (s.ids.isEmpty()) "-" else s.ids.map { it.value }.sorted().joinToString(",")
             }
-            return listOf(scope, query.sortKey.name, query.direction.name,
-                if (query.groupByEnvironment) "1" else "0", query.filter.name).joinToString(";")
+            val base = listOf(scope, query.sortKey.name, query.direction.name,
+                if (query.groupByEnvironment) "1" else "0", query.filter.name)
+            val presentation = query.rowPresentation
+            val extras = if (presentation == TransferRowPresentation()) emptyList() else listOf(
+                if (presentation.textOnly) "1" else "0",
+                TransferRowField.entries.filter { it in presentation.fields }.joinToString(",") { it.name }
+            )
+            return (base + extras).joinToString(";")
         }
 
         /** Anything malformed restores the default view rather than a guessed scope. */
         fun decode(raw: String?): UnifiedTransferQuery {
-            val parts = raw?.split(';')?.takeIf { it.size == 4 || it.size == 5 }
+            val parts = raw?.split(';')?.takeIf { it.size in setOf(4, 5, 7) }
                 ?: return UnifiedTransferQuery()
             val scope = if (parts[0] == "*") EnvironmentViewScope.All
             else if (parts[0] == "-") EnvironmentViewScope.Only(emptySet()) else {
@@ -80,8 +88,14 @@ internal class CombinedViewPreferences(context: Context) {
             val filter = if (parts.size == 4) UnifiedTransferFilter.ALL else
                 UnifiedTransferFilter.entries.firstOrNull { it.name == parts[4] }
                     ?: return UnifiedTransferQuery()
+            // Ignore unreadable presentation extras without widening the user's saved client scope.
+            val fields = parts.getOrNull(6)?.split(',').orEmpty().toSet()
+            val presentation = TransferRowPresentation(
+                textOnly = parts.getOrNull(5) == "1",
+                fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields }
+            )
             return UnifiedTransferQuery(scope = scope, sortKey = key, direction = direction,
-                groupByEnvironment = parts[3] == "1", filter = filter)
+                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation)
         }
     }
 }

@@ -1839,6 +1839,11 @@ internal fun CombinedTransfersScreen(
                         .semantics { contentDescription = "Group by client" })
             }
         }
+        if (showingViewOptions) item(key = "row-presentation") {
+            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
+                update(query.copy(rowPresentation = presentation))
+            }
+        }
         // Batch controls appear immediately upon request, ahead of rows only
         // for that explicit task. They never consume the initial first fold.
         if (showingBatchTools) {
@@ -2025,7 +2030,8 @@ internal fun CombinedTransfersScreen(
                             val id = rowKeyText(row.key)
                             expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                         }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }),
+                        presentation = query.rowPresentation)
                 }
             }
         } else {
@@ -2044,7 +2050,8 @@ internal fun CombinedTransfersScreen(
                             val id = rowKeyText(row.key)
                             expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                         }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }),
+                        presentation = query.rowPresentation)
             }
         }
         // #2026: retained typed-client receipts whose job is no longer listed
