@@ -1,3 +1,5 @@
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+
 # Multi-backend remote adapters: canonical technical and acceptance contract
 
 **Native client configuration (owner 2026-11-30):** [REMOTE-CLIENT-SETTINGS](REMOTE-CLIENT-SETTINGS.md) governs all four remotes, typed allowlisted keys, exact profile authority, client-wide arbitration, independent readback and per-version capability inventory. Existing transfer operations do not establish global configuration support. #2264.

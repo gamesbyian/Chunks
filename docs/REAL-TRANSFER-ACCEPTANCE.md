@@ -1,3 +1,5 @@
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+
 > **Cross-client Add experience acceptance · 2026-11-16:** [One Add client journey and shared evidence matrix](design/UNIVERSAL-ADD-CLIENT-PARITY.md) must run through installed libtorrent Local and real authenticated rTorrent, including status/navigation parity despite different readback latency, no duplicate after lost ACK and proper exact Place/Start observation. Pure JVM parity tests only establish status projection, not installed user experience; physical Android device/TalkBack remains separate.
 
 # Real-transfer-first acceptance and upstream reuse
