@@ -659,14 +659,22 @@
       "id": "local-delete-ignores-unsafe-path",
       "invariant": "Local Remove-with-data refuses a payload path survey that cannot prove containment",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCollisionSurvey.kt",
-      "old": "            inspect(root, relativePaths) is Result.Unknown) return null",
-      "new": "            false) return null",
+      "old": "        if (survey is Result.Unknown) return Ownership.Unknown(survey.problem)",
+      "new": "        if (survey is Result.Unknown && false) return Ownership.Unknown(survey.problem)",
       "tests": [
         "*LocalTorrentEngineTest",
         "*LocalDetailsOperations*",
         "*LocalDeleteData*",
         "*LocalRemove*"
       ]
+    },
+    {
+      "id": "local-delete-ignores-hardlinks",
+      "invariant": "Local Remove-with-data refuses an exact payload file with multiple hardlinks even if the preceding preview was clean",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCollisionSurvey.kt",
+      "old": "                            if (links > 1)\n                                return Result.Unknown(\"A payload file has multiple hardlinks\")",
+      "new": "                            if (links > 1 && false)\n                                return Result.Unknown(\"A payload file has multiple hardlinks\")",
+      "tests": ["*LocalTorrentEngineTest"]
     },
     {
       "id": "zip-verifier-ignores-crc",
@@ -1200,8 +1208,8 @@
       "id": "local-delete-data-without-metadata",
       "invariant": "Local Remove-with-data is unavailable while the file mapping is unknown (no metadata)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "val dataRemovable = shown.metadataKnown && shown.infoHash.length == 40",
-      "new": "val dataRemovable = shown.infoHash.length == 40",
+      "old": "dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (status != null && port != null && status.infoHash.length == 40)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",
@@ -1212,8 +1220,8 @@
       "id": "local-delete-data-v2-hash",
       "invariant": "Local Remove-with-data is unavailable for a non-v1 identity",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "val dataRemovable = shown.metadataKnown && shown.infoHash.length == 40",
-      "new": "val dataRemovable = shown.metadataKnown",
+      "old": "dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (status != null && port != null && status.metadataKnown)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",

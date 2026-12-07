@@ -117,6 +117,9 @@ REQUIRED_NATIVE_WITNESS_IDS = frozenset(
         ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
         ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
         ("LocalTorrentEngineInstrumentedTest", "nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration"),
+        ("LocalEngineScreenInstrumentedTest", "realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames"),
+        ("LocalFileInspectionInstrumentedTest", "canonicalDetailsReviewsAndComparesManifestAgainstTwoRealSeedingFiles"),
+        ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
         ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
         ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
     )
