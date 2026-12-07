@@ -1849,6 +1849,7 @@ internal fun CombinedTransfersScreen(
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
             }
+            CombinedNamedViewControls(query, onUse = { saved -> update(saved) })
             if (!textSelection.value && !batchRunning && quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
                     selecting = false
