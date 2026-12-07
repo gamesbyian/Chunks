@@ -82,12 +82,15 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
                 ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
                 ("LocalTorrentEngineInstrumentedTest", "nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration"),
+                ("LocalEngineScreenInstrumentedTest", "realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames"),
+                ("LocalFileInspectionInstrumentedTest", "canonicalDetailsReviewsAndComparesManifestAgainstTwoRealSeedingFiles"),
+                ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
                 ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
                 ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
             )
         }
         self.assertEqual(expected, REQUIRED_NATIVE_WITNESS_IDS)
-        self.assertEqual(5, self.check()["required_native_witnesses_passed"])
+        self.assertEqual(8, self.check()["required_native_witnesses_passed"])
         self.change(1, lambda d: d["test_cases"][-1].update(id_sha256="f" * 64))
         with self.assertRaisesRegex(ValueError, "required native witness"):
             self.check()
@@ -96,13 +99,16 @@ class ShardedNativeAddTests(unittest.TestCase):
         # Exercise the actual producer, not another copy of the hash formula.
         from ci_failure_digest import make_digest
         import xml.etree.ElementTree as ET
-        suite = ET.Element("testsuite", tests="5", failures="0", errors="0", skipped="0")
+        suite = ET.Element("testsuite", tests="8", failures="0", errors="0", skipped="0")
         for cls, method in (
             ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
             ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
             ("LocalTorrentEngineInstrumentedTest", "nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration"),
-                ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
-                ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
+            ("LocalEngineScreenInstrumentedTest", "realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames"),
+            ("LocalFileInspectionInstrumentedTest", "canonicalDetailsReviewsAndComparesManifestAgainstTwoRealSeedingFiles"),
+            ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
+            ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
+            ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
         ):
             ET.SubElement(suite, "testcase", classname="io.github.gamesbyian.chunks." + cls, name=method)
         path = self.root / "witnesses.xml"
