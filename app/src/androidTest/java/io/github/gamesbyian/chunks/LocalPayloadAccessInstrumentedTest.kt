@@ -46,6 +46,7 @@ class LocalPayloadAccessInstrumentedTest {
                 if (System.nanoTime() >= deadline) fail("Native payload fixture did not seed")
                 Thread.sleep(100)
             }
+            payloadStage("seeding")
             val review = requireNotNull(LocalFileInspection.review(engine, hash))
             val row = review.files.single()
             assertNull(LocalPayloadAccess.prepare(context, engine,
@@ -79,15 +80,19 @@ class LocalPayloadAccessInstrumentedTest {
             // after the precise URI read permission is explicitly granted.
             val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
             assertNotEquals(context.packageName, testPackage)
+            payloadStage("external-read-before-grant")
             assertEquals("refused", externalRead(uri, testPackage, "before-grant"))
             context.grantUriPermission(testPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val expected = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(bytes.copyOfRange(8193, 8225))
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
+            payloadStage("external-read-granted")
             assertEquals(expected, externalRead(uri, testPackage, "granted"))
             context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            payloadStage("external-read-revoked")
             assertEquals("refused", externalRead(uri, testPackage, "after-revoke"))
 
+            payloadStage("pinned-seek-and-revoke")
             val seek = requireNotNull(resolver.openFileDescriptor(uri, "r"))
             try {
                 val end = bytes.size - 19
@@ -149,6 +154,7 @@ class LocalPayloadAccessInstrumentedTest {
             assertNull("Old preparation cannot inherit a new privacy epoch",
                 LocalPayloadAccess.issue(context, pendingPrivacy))
 
+            payloadStage("refuse-source-substitution")
             val fresh = requireNotNull(LocalPayloadAccess.prepare(context, engine, review, row) { false })
             val swapped = requireNotNull(LocalPayloadAccess.issue(context, fresh))
             val retired = File(sourceFolder, "retired.bin")
@@ -165,6 +171,12 @@ class LocalPayloadAccessInstrumentedTest {
             engine.close()
             root.deleteRecursively()
         }
+    }
+
+    private fun payloadStage(name: String) {
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+            putString("chunks_stage", "api29-payload-$name")
+        })
     }
 
     private fun externalRead(uri: Uri, testPackage: String, phase: String): String {

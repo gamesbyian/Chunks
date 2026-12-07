@@ -156,6 +156,7 @@ for location in failure_locations(raw):
     print("CHUNKS_ANDROID10_FAILURE_LOCATION: " + location)
 PY
   if [[ "$1" == 124 || "$1" == 137 ]]; then
+    tr -d '\r' < "$log" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=api29-payload-(seeding|external-read-before-grant|external-read-granted|external-read-revoked|pinned-seek-and-revoke|refuse-source-substitution)$' || true
     timeout_device_witness
   fi
   echo "::error::$3 failed, or a test was skipped"
