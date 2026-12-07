@@ -44,7 +44,18 @@ class RemotePathMappingAndroidTest {
             (RemotePathMapper.check("/downloads", saf, torrent, fx.torrent) as MappingCheck.Refused).reason)
 
         context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val check = RemotePathMapper.check("/downloads", saf, torrent, fx.torrent) as MappingCheck.Verified
+        val tv = saf.children(saf.root()!!, 1).nodes.single()
+        val show = saf.children(tv, 1).nodes.single()
+        val truncated = saf.children(show, 1)
+        assertEquals(1, truncated.rows)
+        assertTrue(truncated.truncated)
+        val exact = saf.children(show, 2)
+        assertEquals(2, exact.rows)
+        assertFalse(exact.truncated)
+
+        val check = RemotePathMapper.check("/downloads", saf, torrent, fx.torrent)
+        assertTrue(check.toString(), check is MappingCheck.Verified)
+        check as MappingCheck.Verified
         assertEquals(listOf("Show/a.bin", "Show/b.bin"), check.files.map { it.path })
         assertTrue(check.files.all { it.node.uri.startsWith("content://${TestTreeProvider.AUTHORITY}/tree/") })
         assertEquals(50_000L, check.files[0].node.size)
