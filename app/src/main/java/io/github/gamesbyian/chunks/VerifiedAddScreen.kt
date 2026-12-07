@@ -1416,7 +1416,7 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
     var clearing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     if (confirm) {
-        Text("Clear this client's recent save folders from Chunks? Your saved default and current Add destination stay available.",
+        Text("Clear the recent folder suggestions saved by Chunks for this client?",
             style = MaterialTheme.typography.bodySmall)
         LocalTransferConfirmationActions(confirmLabel = "Clear recent folders", cancelLabel = "Cancel",
             enabled = enabled && !clearing, onCancel = { confirm = false }, onConfirm = {

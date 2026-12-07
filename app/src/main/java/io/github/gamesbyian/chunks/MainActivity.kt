@@ -1660,7 +1660,7 @@ internal fun ChunksApp(
                 recentPlaces = recentPlaces,
                 onClearRecentPlaces = {
                     val cleared = currentRemoteDraft() && withContext(Dispatchers.IO) {
-                        runCatching { recentPlaceStore.clearRecent(exactScope) }.getOrDefault(false)
+                        recentPlaceStore.clearRecent(exactScope)
                     }
                     if (cleared) recentPlaceRevision++
                     cleared
