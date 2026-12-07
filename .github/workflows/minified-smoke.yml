@@ -68,11 +68,12 @@ jobs:
           # Keep the same Gradle 9.3.1 daemon warm for the connected smoke.
           # The old --no-daemon path had to launch Gradle again after emulator boot.
           start=$SECONDS
-          args=()
           if [[ "$CHUNKS_R8_API" == 37 ]]; then
-            args+=(--init-script tools/android_runtime_compatibility.init.gradle)
+            gradle --daemon --init-script tools/android_runtime_compatibility.init.gradle \
+              -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+          else
+            gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
           fi
-          gradle --daemon "${args[@]}" -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
           duration=$((SECONDS - start))
           echo "CHUNKS_R8_BUILD_SECONDS=$duration"
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
