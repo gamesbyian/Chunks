@@ -28,6 +28,8 @@ The search field stays editable and keeps its own explicit Clear action and IME 
 
 The default list omits repeated Viewing/filter-help paragraphs and oversized reset CTAs. Nondefault scope/filter details and Reset to all move into Filters; the empty-filtered state must retain a discoverable independent recovery path. Do not suppress genuine offline/locked/incomplete source warnings or invent a live aggregate rate from stale inputs.
 
+**Filters and sort → Transfer row display** saves text-only density and the optional exact size, connected peer count and added date for the combined list. The fields use existing observations and display unavailable values explicitly. Old saved views keep their existing default rows, scope, filters and grouping. Presentation changes have no effect on engine queues or transfer actions.
+
 ## Environment scope behavior
 
 - Count **configured environments including Local** for the visibility threshold, not online-only or nonempty environments. Local is included even if its engine is currently unavailable/offline. Remote profiles retain their order/identity through disconnect and reconnect.
