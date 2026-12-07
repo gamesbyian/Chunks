@@ -1658,6 +1658,13 @@ internal fun ChunksApp(
                 onMutationSettled = settledRemoteMutation,
                 mutationReady = canBeginRemoteAdd(),
                 recentPlaces = recentPlaces,
+                onClearRecentPlaces = {
+                    val cleared = currentRemoteDraft() && withContext(Dispatchers.IO) {
+                        runCatching { recentPlaceStore.clearRecent(exactScope) }.getOrDefault(false)
+                    }
+                    if (cleared) recentPlaceRevision++
+                    cleared
+                },
                 savedDefaultPlace = remember(aliasScope, recentPlaceRevision) {
                     if (aliasScope.isBlank()) null
                     else runCatching { recentPlaceStore.savedDefault(aliasScope) }.getOrNull()
