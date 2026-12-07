@@ -20,6 +20,7 @@ case "${1:-}" in
     [[ "${MOCK_STATE_FAILED:-0}" != 1 ]] || exit 32
     ;;
   logcat)
+    if [[ "${2:-}" == -c && "${MOCK_LOG_CLEAR_FAILURE:-0}" == 1 ]]; then exit 22; fi
     if [[ "${2:-}" == -d ]]; then
       if [[ "${MOCK_ARM_MISSING:-0}" != 1 ]]; then
         printf 'CHUNKS_DEATH armed pid=1234 hash=0123456789012345678901234567890123456789\n'
@@ -51,6 +52,7 @@ case "${1:-}" in
         original) echo 'present 1234' ;;
         replacement) echo 'present 4321' ;;
         malformed) echo 'present possibly' ;;
+        split_absence) printf 'ab\nsent\n' ;;
         transport_error) exit 18 ;;
         *) exit 19 ;;
       esac
@@ -109,7 +111,8 @@ for fixture in MOCK_ARM_MISSING MOCK_NO_CRASH MOCK_LOG_FAILURE; do
   }
 done
 for pair in 'original:armed process still alive' 'replacement:replacement process started before phase B' \
-  'malformed:malformed process observation' 'transport_error:could not verify process absence'; do
+  'malformed:malformed process observation' 'split_absence:malformed process observation' \
+  'transport_error:could not verify process absence'; do
   rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
   outcome="${pair%%:*}"
   expected="${pair#*:}"
@@ -119,6 +122,12 @@ for pair in 'original:armed process still alive' 'replacement:replacement proces
   [[ -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
   grep -Fq "$expected" "$tmp/$outcome.log"
 done
+rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
+if env -u ADB_SERIAL -u ANDROID_SERIAL MOCK_LOG_CLEAR_FAILURE=1 bash "$root/process_death_repro.sh" > "$tmp/log-clear.log" 2>&1; then
+  echo 'A stale arming log could supply evidence' >&2; exit 1
+fi
+[[ ! -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
+grep -Fq 'could not isolate current arming log' "$tmp/log-clear.log"
 for outcome in false_ok skip fail other_negative duplicate command_failure \
   terminal_missing terminal_failed terminal_duplicate terminal_mixed; do
   rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"

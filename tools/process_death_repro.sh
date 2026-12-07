@@ -47,7 +47,9 @@ sdk="$(printf '%s' "$sdk" | tr -d '\r\n')"
 [[ "$sdk" =~ ^[0-9]+$ && "$sdk" -ge 29 ]] || {
   echo 'CHUNKS_DEATH: Android API29+ required' >&2; exit 2;
 }
-adb logcat -c || true
+timeout 8s adb logcat -c || {
+  echo 'CHUNKS_DEATH: could not isolate current arming log'; exit 1;
+}
 set +e
 outA=$(timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r -e class "$cls#phaseA_seedUnderServiceThenDieWithoutWarning" -e chunksDeathPhase a "$runner")
 phase_a_status=$?
@@ -76,13 +78,14 @@ probe="$(timeout 8s adb shell "if pid=\$(pidof -s $pkg 2>&1); then
   else
     rc=\$?
     if [ \"\$rc\" = 1 ] && [ -z \"\$pid\" ]; then echo absent; else exit 2; fi
-  fi" | tr -d '\r\n')" || {
+  fi")" || {
   echo "CHUNKS_DEATH: could not verify process absence"; exit 1;
 }
+probe="${probe%$'\r'}"
 if [[ "$probe" != absent ]]; then
   if [[ "$probe" == "present $armed_pid" ]]; then
     echo "CHUNKS_DEATH: armed process still alive"
-  elif [[ "$probe" =~ ^present[[:space:]][1-9][0-9]{0,6}$ ]]; then
+  elif [[ "$probe" =~ ^present[[:blank:]][1-9][0-9]{0,6}$ ]]; then
     echo "CHUNKS_DEATH: replacement process started before phase B"
   else
     echo "CHUNKS_DEATH: malformed process observation"
@@ -92,7 +95,7 @@ fi
 echo "CHUNKS_DEATH: no process present before phase B"
 outB=$(timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r -e class "$cls#phaseB_restoredStoppedWithBytesIntactAndRechecks" -e chunksDeathPhase b "$runner")
 echo "$outB" | tail -20
-adb logcat -d -s ChunksDeath:I | tail -5
+adb logcat -d -s ChunksDeath:I | sed '/CHUNKS_DEATH armed pid=/d' | tail -5
 # A streaming message may contain OK (1 test) even when no terminal
 # passing test exists. Refuse duplicates, failures and every skipped status.
 if [[ "$(grep -Fxc 'OK (1 test)' <<< "$outB" || true)" != 1 ]] ||
