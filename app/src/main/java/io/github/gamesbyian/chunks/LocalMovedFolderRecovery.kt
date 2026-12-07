@@ -27,6 +27,9 @@ import io.github.gamesbyian.chunks.engine.LocalMovedFolderFinder
 import io.github.gamesbyian.chunks.engine.LocalMovedFolderRebind
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,8 +43,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalMovedFolderRecovery(
     infoHash: String,
-    find: (List<File>) -> LocalMovedFolderFinder.Result? = { roots ->
-        LocalEngineHolder.current()?.findMovedFolder(infoHash, roots)
+    find: (List<File>, () -> Boolean) -> LocalMovedFolderFinder.Result? = { roots, cancelled ->
+        LocalEngineHolder.current()?.findMovedFolder(infoHash, roots, cancelled)
     },
     rebind: (LocalMovedFolderFinder.Candidate) -> LocalMovedFolderRebind? = { candidate ->
         LocalEngineHolder.current()?.rebindMovedFolder(infoHash, candidate)
@@ -54,6 +57,7 @@ internal fun LocalMovedFolderRecovery(
     var chosen by remember(infoHash) { mutableStateOf<LocalMovedFolderFinder.Candidate?>(null) }
     var busy by remember(infoHash) { mutableStateOf(false) }
     var outcome by remember(infoHash) { mutableStateOf<String?>(null) }
+    var scanJob by remember(infoHash) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_MOVED_FOLDER),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -61,18 +65,36 @@ internal fun LocalMovedFolderRecovery(
             modifier = Modifier.semantics { heading() })
         OutlinedButton(
             onClick = {
-                busy = true; chosen = null; outcome = null
-                scope.launch {
+                busy = true
+                chosen = null
+                result = null
+                outcome = null
+                scanJob = scope.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
-                            find(roots?.invoke(context) ?: LocalDownloadPlaces.searchRoots(context))
+                            val scan = currentCoroutineContext()
+                            val searchRoots = roots?.invoke(context) ?: LocalDownloadPlaces.searchRoots(context)
+                            find(searchRoots) { !scan.isActive }
                         } ?: LocalMovedFolderFinder.Result.Unknown("This transfer must be stopped with known files")
-                    } finally { busy = false }
+                    } finally {
+                        scanJob = null
+                        busy = false
+                    }
                 }
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND)
         ) { Text(if (busy && chosen == null) "Looking for moved files…" else "Find moved files (read-only)") }
+        scanJob?.let { activeScan ->
+            OutlinedButton(
+                onClick = {
+                    activeScan.cancel()
+                    result = LocalMovedFolderFinder.Result.Unknown("Search stopped")
+                },
+                enabled = activeScan.isActive,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) { Text("Cancel search") }
+        }
         Text("Looks in Chunks' download folders for this transfer's files under another folder. " +
             "Only folder listings and file sizes are read.", style = MaterialTheme.typography.bodySmall)
         when (val found = result) {

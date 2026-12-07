@@ -33,6 +33,10 @@ internal object LocalPayloadCollisionSurvey {
 
     fun supportsNativeFileCount(count: Int): Boolean = count in 1..MAX_NATIVE_PATHS
 
+    /** Conservative namespace equivalence, shared by survey, writer claims and Remove. */
+    internal fun aliasKey(path: String): String = Normalizer.normalize(path, Normalizer.Form.NFKC)
+        .uppercase(Locale.ROOT).lowercase(Locale.ROOT)
+
     /** Compare the namespace of already surveyed paths across native jobs.
      *  Resolve OS-managed root aliases and conservatively fold case/Unicode.
      *  Null is unknown, never evidence of disjoint ownership.
@@ -46,8 +50,7 @@ internal object LocalPayloadCollisionSurvey {
                 !Files.isDirectory(lexical, LinkOption.NOFOLLOW_LINKS)) return null
             val real = lexical.toRealPath()
             relativePaths.mapTo(HashSet()) { relative ->
-                Normalizer.normalize(real.resolve(relative).toString(), Normalizer.Form.NFKC)
-                    .uppercase(Locale.ROOT).lowercase(Locale.ROOT)
+                aliasKey(real.resolve(relative).toString())
             }
         } catch (_: Exception) { null }
     }
@@ -77,9 +80,6 @@ internal object LocalPayloadCollisionSurvey {
         // while FAT/exFAT and providers may map them to a single file. Reject
         // a conservative case-folded and Unicode-normalized namespace, not
         // only byte-identical names. Actual provider rules can vary.
-        fun aliasKey(path: String) = Normalizer.normalize(
-            path, Normalizer.Form.NFKC
-        ).uppercase(Locale.ROOT).lowercase(Locale.ROOT)
         val declaredFiles = HashSet<String>()
         for (relative in relativePaths) {
             if (relative.length > 4096)

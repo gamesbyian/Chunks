@@ -72,7 +72,8 @@ run_phase() {
   tr -d '\r' < "$scratch/$method.raw" |
     grep -oE '^INSTRUMENTATION_STATUS: stack=java[.]lang[.]AssertionError: (Controlled first metadata request absent: sourceFetched=(true|false) online=(true|false) metered=(true|false) powerSaver=(true|false) onlineConsent=(true|false) automatic=(true|false) showArtwork=(true|false) downloadArtwork=(true|false) tvmazeEnabled=(true|false) localTransferPresent=(true|false) kind=(MOVIE|TV_SERIES|TV_SEASON|TV_EPISODE|VIDEO|MUSIC_ALBUM|AUDIO|AUDIOBOOK|BOOK|COMIC|MAGAZINE|GAME|SOFTWARE|DISC_IMAGE|ARCHIVE|DOCUMENT|IMAGE|ADULT|UNKNOWN)|Controlled stopped Add was not observed: phase=(EMPTY|REVIEWED|AUTHORIZED|WRITE_ATTEMPTED|READBACK_REQUIRED|OBSERVED_UNCERTAIN|JOB_CONFIRMED_START_UNVERIFIED|SESSION_CONFIRMED|VERIFIED|UNAVAILABLE) ticket=(true|false|unavailable) native=(NO_ENGINE|STOPPED|PRESENT_NOT_STOPPED|MISSING|UNAVAILABLE) submitVisible=(true|false|unavailable) continuationVisible=(true|false|unavailable) reviewedSourceExact=(true|false|unavailable) submitEnabled=(true|false|unavailable) visibleReason=(PRIOR_NATIVE_ACTION|ADMISSION_REFUSED|CLIENT_BUSY|PLACE_REFUSED|ARTWORK_PERSISTENCE|DUPLICATE|NONE|UNAVAILABLE))$' |
     sed 's/^INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: //' >> "$out/$method-assertion.txt" || true
-  python3 tools/parse_instrumentation_stream.py --raw "$scratch/$method.raw" --junit "$out/$method.xml" || parse_rc=$?
+  python3 tools/parse_instrumentation_stream.py --raw "$scratch/$method.raw" --junit "$out/$method.xml" \
+    --require-case "$case_class#$method" || parse_rc=$?
   python3 tools/ci_failure_digest.py --suite "installed-second-add-media-$method" --status "$result" \
     --require-executed --glob "$out/$method.xml" --output "$out/$method-digest.json" || digest_rc=$?
   # Every receipt is saved first; a failed phase still fails the script.

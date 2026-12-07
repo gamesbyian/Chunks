@@ -9,6 +9,7 @@ cat > "$temp/bin/adb" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
+  get-state) echo device ;;
   uninstall)
     if [[ "$MOCK_UNINSTALL_STICKY" == 1 ]]; then
       echo 'Failure [DELETE_FAILED_INTERNAL_ERROR]'
@@ -38,8 +39,20 @@ case "$1" in
     shift
     case "$1" in
       getprop)
-        printf '29\n'
-        [[ "$MOCK_GETPROP_FAIL" != 1 ]] || exit 22
+        case "$2" in
+          ro.build.version.sdk)
+            printf '29\n'
+            [[ "$MOCK_GETPROP_FAIL" != 1 ]] || exit 22 ;;
+          sys.boot_completed) echo 1 ;;
+          *) exit 1 ;;
+        esac
+        ;;
+      pidof)
+        case "$2" in
+          system_server) echo 101 ;;
+          io.github.gamesbyian.chunks) echo 202 ;;
+          *) exit 1 ;;
+        esac
         ;;
       pm)
         [[ "$2" == list && "$3" == packages ]] || exit 1
@@ -51,6 +64,10 @@ case "$1" in
         case "$*" in
           *Android10StoragePermissionDialogInstrumentedTest*) printf 'OK (1 test)\n' ;;
           *LocalPublicDownloadsPlaceInstrumentedTest*)
+            if [[ "${MOCK_DOWNLOADS_TIMEOUT:-0}" == 1 ]]; then
+              echo 'secret-fixture-sentinel'
+              exit 124
+            fi
             [[ "$MOCK_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
             printf 'OK (19 tests)\n'
             ;;
@@ -136,6 +153,22 @@ if MOCK_SKIP=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip
   exit 1
 fi
 [[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 2 ]]
+
+# A pre-test timeout reports whether the bridge and target were still alive.
+# The original invocation remains red and none of its cases are retried.
+: > "$MOCK_DIR/instruments"
+if MOCK_DOWNLOADS_TIMEOUT=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/downloads-timeout.log" 2>&1; then
+  echo 'A zero-case API29 timeout was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 2 ]]
+grep -Fq 'CHUNKS_ANDROID10_INTERRUPTED: adb_exit=124 started=0' "$temp/downloads-timeout.log"
+grep -Fxq 'CHUNKS_ANDROID10_TIMEOUT_DEVICE: adb_state=device boot=complete target_process=present' "$temp/downloads-timeout.log"
+if grep -Fq 'secret-fixture-sentinel' "$temp/downloads-timeout.log"; then
+  echo 'Raw timeout output leaked' >&2
+  exit 1
+fi
+
 : > "$MOCK_DIR/instruments"
 if MOCK_RESUME_SKIP=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-resume.log" 2>&1; then
   echo 'Skipped native resume API29 instrumentation was accepted' >&2
