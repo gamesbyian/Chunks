@@ -294,6 +294,7 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
             add.activate(ChunksSemantics.ADD_ARTWORK_CHOICE)
             requireChoice(ToggleableState.Off)
         }
+        android.util.Log.i("ChunksLocalAdd", "CHUNKS_LOCAL_ADD_STAGE fixture-submit")
         add.submit()
         awaitStoppedRegistration(scenario, expectedHash)
         waitForTag(ChunksSemantics.ADD_ANOTHER)
