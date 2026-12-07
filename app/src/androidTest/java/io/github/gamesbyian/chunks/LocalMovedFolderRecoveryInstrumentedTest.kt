@@ -121,6 +121,9 @@ class LocalMovedFolderRecoveryInstrumentedTest {
         payload.writeBytes(bytes)
         val torrent = TorrentBuilder().path(payload).pieceSize(16 * 1024)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val competitorSource = work.resolve(payload.name).apply { writeBytes(ByteArray(bytes.size) { 3 }) }
+        val competitorTorrent = TorrentBuilder().path(competitorSource).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
         val selected = moved.resolve(payload.name)
         try {
@@ -162,6 +165,13 @@ class LocalMovedFolderRecoveryInstrumentedTest {
                 assertFalse(original.exists())
                 assertArrayEquals(bytes, selected.readBytes())
                 assertEquals(modified, selected.lastModified())
+
+                val refused = engine.addStoppedChecked(competitorTorrent, moved) as LocalAddResult.Refused
+                assertTrue(refused.reason, refused.reason.contains("reserves"))
+                assertTrue(original.mkdir())
+                val competitor = engine.addStoppedChecked(competitorTorrent, original) as LocalAddResult.AddedStopped
+                assertTrue(engine.removeKeepingData(competitor.status.infoHash))
+                Files.delete(original.toPath())
 
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
                 rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
