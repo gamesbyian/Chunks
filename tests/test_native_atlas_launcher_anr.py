@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from native_atlas_launcher_anr import close_point
+from native_atlas_launcher_anr import close_point, wait_point
 
 
 def fixture(title="Pixel Launcher isn't responding", title_package="android",
@@ -21,6 +21,13 @@ def fixture(title="Pixel Launcher isn't responding", title_package="android",
 class LauncherAnrSelectorTest(unittest.TestCase):
     def test_only_true_pixel_launcher_system_anr_is_dismissible(self):
         self.assertEqual((534, 1164), close_point(fixture()))
+        self.assertIsNone(wait_point(fixture()))
+
+    def test_wait_requires_the_exact_launcher_and_android_action(self):
+        self.assertEqual((534, 1164), wait_point(fixture(button_text="Wait", button_id="android:id/aerr_wait")))
+        self.assertIsNone(wait_point(fixture(title="Chunks isn't responding",
+                                            button_text="Wait", button_id="android:id/aerr_wait")))
+        self.assertIsNone(wait_point(fixture(button_text="Wait")))
 
     def test_other_apps_and_custom_dialogs_are_not_dismissed(self):
         for altered in (dict(title="Chunks isn't responding"),

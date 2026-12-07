@@ -10,8 +10,12 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 fail() { echo "::error::Document task process-loss: $1" >&2; return 1; }
 
-qemu="$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')"
-sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
+serial="$(timeout 5s adb get-serialno | tr -d '\r\n')"
+[[ "$serial" =~ ^emulator-[0-9]+$ && ( -z "${ADB_SERIAL:-}" || "$ADB_SERIAL" == "$serial" ) ]] ||
+  { fail "requires a single pinned disposable emulator"; exit 1; }
+export ANDROID_SERIAL="$serial"
+qemu="$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')"
+sdk="$(timeout 5s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
 [[ "$qemu" == 1 && "$sdk" =~ ^[0-9]+$ && "$sdk" -ge 35 ]] ||
   { fail "requires disposable API35 emulator"; exit 1; }
 
@@ -20,6 +24,24 @@ notice="Android restarted Chunks. Check Transfers, then reopen the .torrent to r
 adb shell pm clear --user 0 "$pkg" >/dev/null || { fail "could not reset disposable app"; exit 1; }
 adb logcat -b main -b system -b events -b crash -c ||
   { fail "could not isolate lifecycle logs"; exit 1; }
+
+# The launcher can own input even after the sender has been marked resumed.
+# Only the exact Android-owned Pixel Launcher ANR permits a single Wait tap.
+# Probe before the sender can create a document, grant or Chunks task.
+prepare_first_view_window() {
+  local capture='f=/sdcard/chunks-first-document-launcher.xml; rm -f "$f" && uiautomator dump "$f" >/dev/null && cat "$f"'
+  local point x y status=unavailable
+  if timeout 15s adb shell "$capture" > "$scratch/launcher-window.xml" 2>/dev/null; then
+    status=no-known-overlay
+    if point="$(python3 tools/native_atlas_launcher_anr.py --wait "$scratch/launcher-window.xml")"; then
+      read -r x y <<< "$point"
+      timeout 5s adb shell input tap "$x" "$y" >/dev/null || return 1
+      status=wait-tapped
+    fi
+  fi
+  printf 'CHUNKS_DOCUMENT_LAUNCHER_PREFLIGHT: overlay=%s\n' "$status" |
+    tee "$out/document-launcher-preflight.txt"
+}
 
 # A real different-UID provider Activity prepares and grants the test document.
 # Let its own Android window acquire focus before it issues the single VIEW.
@@ -526,6 +548,7 @@ PY_EVENTS
     "$([[ -n "$current_pid" && "$current_pid" != "$old_pid" ]] && echo true || echo false)" \
     "$xml" "$focused" "$sender_replayed" "$focus_command" "$events" | tee "$out/document-restored-diagnostic.txt"
 }
+prepare_first_view_window || { fail "exact emulator Launcher Wait action failed"; exit 1; }
 open_source "--ez fixture_keep_task true" ||
   { fail "foreign provider VIEW not delivered"; exit 1; }
 if ! await_source_review; then
