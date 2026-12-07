@@ -2,10 +2,9 @@
 """Report whether the EXACT commit has executed every required gate.
 
 Classifies each check run as passed, failed, not executed (skipped/cancelled), pending
-or not reported. A skipped, cancelled or absent gate is never a pass. A failure is only
-labelled *environment/dependency* when its failing step looks like setup; whether a
-remaining failure is a product defect or test-contract drift needs human diagnosis and
-is reported as such. Waivers must be named and are echoed so they cannot be silent.
+or not reported. A skipped, cancelled or absent gate is never a pass. The failure detail
+identifies setup and native receipt resolution when the failing step establishes that
+boundary. Other failures need human diagnosis. Waivers must be named and are echoed.
 
   python3 tools/pr_acceptance_report.py --repo gamesbyian/Chunks --sha <SHA> --profile integration
   python3 tools/pr_acceptance_report.py --fixture checks.json --profile integration
@@ -67,6 +66,9 @@ def failure_class(check: dict, config: dict) -> str:
     action = name.removeprefix("run actions/")
     if any(re.match(r"^" + re.escape(h.strip()) + r"\b", action) for h in hints.get("environment", [])):
         return "environment/dependency (failed step: " + steps[0]["name"] + ")"
+    if (check.get("name") == "verify-complete-native-add" and
+            name == "resolve newest attempt per shard, preserving every original receipt"):
+        return "needs-diagnosis: shard receipt resolution (inspect the matrix attempt and its original receipts)"
     return "needs-diagnosis: product defect or test-contract drift (failed step: " + steps[0]["name"] + ")"
 
 
