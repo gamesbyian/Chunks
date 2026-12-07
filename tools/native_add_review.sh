@@ -14,7 +14,9 @@ index=${CHUNKS_NATIVE_ADD_SHARD_INDEX:-0}
 (( index < count && count <= 4 )) || {
   echo "CHUNKS_NATIVE_DIAGNOSTIC: invalid_shard_range"; exit 1;
 }
-args=(-Pandroid.testInstrumentationRunnerArguments.notClass=io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest)
+# The exact disposable-daemon mapping method is required by its own protocol lane.
+qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
+args=("-Pandroid.testInstrumentationRunnerArguments.notClass=io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping")
 if (( count > 1 )); then
   args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=$count")
   args+=("-Pandroid.testInstrumentationRunnerArguments.shardIndex=$index")

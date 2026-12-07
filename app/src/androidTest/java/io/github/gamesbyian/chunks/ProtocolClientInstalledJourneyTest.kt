@@ -1,8 +1,12 @@
 package io.github.gamesbyian.chunks
 
 import android.os.Bundle
+import android.content.Intent
+import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -29,13 +33,16 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.model.Units
@@ -55,14 +62,20 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URI
+import java.nio.file.Files
 import java.security.SecureRandom
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -275,6 +288,158 @@ class ProtocolClientInstalledJourneyTest {
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+    }
+
+    @Test fun qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant() {
+        assumeTrue("Requires the installed disposable mapping lane", args.getString("chunks_qbit_mapping") == "authorized")
+        val url = "http://127.0.0.1:18080/"
+        val appUrl = "http://127.0.0.1:18181/"
+        val user = decoded("chunks_protocol_user_b64")
+        val password = decoded("chunks_protocol_pass_b64")
+        val remoteRoot = decoded("chunks_protocol_custom_folder_b64")
+        require(remoteRoot.startsWith('/') && remoteRoot.endsWith("/interop/dl/chunks-qbit-mapping"))
+        val kind = RemoteBackendKind.QBITTORRENT
+        val clientId = RemoteBackendIdentity.of(kind, appUrl, user, null).value
+        val direct = QBittorrentClient(RemoteCredentials(url, user, password))
+        val operations = ClientOperations(direct, 60, 500)
+        val name = "Chunks mapping payload"
+        // Identical fixture bytes are staged under the disposable daemon's root by the runner.
+        val members = linkedMapOf(
+            "disc/first.bin" to ByteArray(49_152) { (it * 17 + 3).toByte() },
+            "second.bin" to ByteArray(49_152) { (it * 29 + 7).toByte() }
+        )
+        val metainfo = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            members.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) {
+                bytes.inputStream()
+            } }, pieceLength = 16 * 1024))
+        val hash = metainfo.infoHashV1
+        assertNull("Only a new disposable job may be staged", runBlocking { direct.torrent(hash) })
+
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val store = RemotePathRuleStore(context)
+        assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))
+        val localRoot = Files.createTempDirectory(FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+            .toPath(), "Mapping on device ").toFile()
+        val tree = DocumentsContract.buildTreeDocumentUri(FixtureDocumentsProvider.authority(context), "root/${localRoot.name}")
+        try {
+            members.forEach { (path, bytes) -> File(localRoot, "$name/$path").apply {
+                check(parentFile!!.isDirectory || parentFile!!.mkdirs())
+                writeBytes(bytes)
+            } }
+            val registered = runBlocking {
+                operations.add(ClientAddRequest(ClientAddSource.TorrentFile(metainfo.torrent), remoteRoot, startNow = true))
+            }
+            assertTrue("The real daemon must register the fixture",
+                registered is ClientOperationOutcome.Verified || registered is ClientOperationOutcome.Pending)
+            val seeded = runBlocking { withTimeout(65_000) {
+                var job = direct.torrent(hash)
+                while (job == null || job.completedBytes != metainfo.totalBytes || job.runState != ClientRunState.SEEDING) {
+                    delay(500)
+                    job = direct.torrent(hash)
+                }
+                job
+            } }
+            assertTrue("The daemon reports the staged folder", seeded.downloadDirectory?.trimEnd('/') == remoteRoot)
+            val exported = requireNotNull(runBlocking { direct.metainfo(hash) })
+            assertEquals(hash, TorrentMetainfoReader.preview(exported).infoHashV1)
+            val inventory = runBlocking { direct.torrents().map { it.hash }.toSet() }
+            stage("qbit-mapping-real-complete-export")
+
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                connect(kind, appUrl, user, password)
+                fun openDetails() = LazyComposeActions.activateOnce(rule,
+                    hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$clientId.$hash"), 60_000)
+                fun activate(suffix: String) = LazyComposeActions.activateOnce(rule, hasTestTag("$REMOTE_PATHS_TAG.$suffix"))
+                fun awaitStatus(text: String) = waitFor("mapping status: $text", 30_000) {
+                    val status = hasTestTag("$REMOTE_PATHS_TAG.status") and hasText(text, substring = true)
+                    runCatching { scrollToNode(status); true }.getOrDefault(false)
+                }
+                fun assertNoResults() = rule.onAllNodes(hasTestTag("$REMOTE_PATHS_TAG.open")).assertCountEquals(0)
+                fun assertBothResults() {
+                    for (path in members.keys) {
+                        val result = hasTestTag("$REMOTE_PATHS_TAG.open") and hasText("Open $name/$path")
+                        scrollToNode(result)
+                        rule.onNode(result).assertExists()
+                    }
+                }
+                openDetails()
+                stage("qbit-mapping-exact-details-open")
+                activate("setup")
+                waitFor("the daemon's exact download directory is shown") {
+                    val root = hasTestTag("$REMOTE_PATHS_TAG.root")
+                    runCatching {
+                        scrollToNode(root)
+                        rule.onNode(root).fetchSemanticsNode().config[SemanticsProperties.EditableText].text == remoteRoot
+                    }.getOrDefault(false)
+                }
+                val picker = DebugFixtureFolderPicker(localRoot.name, listOf(name), "mapping")
+                picker.requireForeground("before-launch") {
+                    var focused = false
+                    scenario.onActivity { focused = it.hasWindowFocus() }
+                    focused
+                }
+                activate("choose")
+                picker.choose()
+                waitFor("the real chooser result is reflected in Details", 20_000) {
+                    rule.onAllNodes(hasTestTag("$REMOTE_PATHS_TAG.test") and isEnabled())
+                        .fetchSemanticsNodes().size == 1
+                }
+                assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))
+                assertFalse("Choosing the folder alone does not persist its grant", AndroidTreeReadGrants.hasRead(context, tree))
+                stage("qbit-mapping-tree-chosen-uncommitted")
+                activate("test")
+                awaitStatus("4 pieces match")
+                val saved = (store.read(clientId) as RemotePathRuleStore.Read.Rules).rules.single()
+                assertTrue("Persisted rule must name the exact verified transfer and selected tree",
+                    saved.remoteRoot == remoteRoot && saved.treeUri == tree.toString() && saved.proof.infoHash == hash &&
+                        saved.proof.pieces == 4 && saved.proof.files == 2)
+                val grant = context.contentResolver.persistedUriPermissions.single { it.uri == tree }
+                assertTrue(grant.isReadPermission)
+                assertFalse(grant.isWritePermission)
+                assertBothResults()
+                stage("qbit-mapping-saved-after-pieces-read-only")
+
+                val device = UiDevice.getInstance(instrumentation)
+                assertTrue(device.pressBack())
+                openDetails()
+                activate("find")
+                awaitStatus("Found 2 files here; 4 pieces match")
+                assertBothResults()
+                stage("qbit-mapping-reopened-exact-results")
+
+                val first = File(localRoot, "$name/disc/first.bin")
+                val original = members.getValue("disc/first.bin")
+                first.writeBytes(original.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() })
+                activate("find")
+                awaitStatus("do not match this torrent")
+                assertNoResults()
+                first.writeBytes(original)
+                stage("qbit-mapping-same-name-decoy-refused")
+
+                context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                assertFalse(AndroidTreeReadGrants.hasRead(context, tree))
+                activate("find")
+                awaitStatus("can no longer read the folder you chose")
+                assertNoResults()
+                assertTrue("Refusal leaves the exact saved rule unchanged",
+                    store.read(clientId) == RemotePathRuleStore.Read.Rules(listOf(saved)))
+                stage("qbit-mapping-revoked-grant-refused")
+            }
+            val fresh = QBittorrentClient(RemoteCredentials(url, user, password))
+            assertEquals(inventory, runBlocking { fresh.torrents().map { it.hash }.toSet() })
+            val after = requireNotNull(runBlocking { fresh.torrent(hash) })
+            assertTrue("The exact remote folder is unchanged", seeded.downloadDirectory == after.downloadDirectory)
+            assertEquals(ClientRunState.SEEDING, after.runState)
+            assertEquals(metainfo.totalBytes, after.completedBytes)
+            members.forEach { (path, bytes) -> assertArrayEquals(bytes, File(localRoot, "$name/$path").readBytes()) }
+            stage("qbit-mapping-daemon-and-device-bytes-unchanged")
+        } finally {
+            store.remove(clientId, remoteRoot)
+            AndroidTreeReadGrants.releaseUnused(context, tree)
+            localRoot.deleteRecursively()
+            runBlocking { operations.remove(hash, deleteData = false) }
+        }
     }
 
     /** The same loopback endpoint spelled with `localhost` instead of `127.0.0.1` (a separate owner key). */

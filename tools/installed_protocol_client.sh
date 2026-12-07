@@ -32,7 +32,8 @@ proxy_pids=()
 trap 'kill "${proxy_pids[@]}" 2>/dev/null || true' EXIT
 start_proxy() {
   local kind=$1 port=$2
-  python3 -I tools/interop/add_response_fault_proxy.py "$kind" "$port" &
+  shift 2
+  python3 -I tools/interop/add_response_fault_proxy.py "$kind" "$port" "$@" &
   proxy_pids+=("$!")
   for attempt in {1..10}; do
     if curl -fsS --max-time 1 -o /dev/null "http://127.0.0.1:$port/__chunks_add_response_fault/counts"; then
@@ -173,6 +174,66 @@ run_pair() {
   run_one "$@" positive || result=1
   run_one "$@" fault || result=1
   return "$result"
+}
+
+# A separate test phase preserves all existing qBittorrent and Deluge receipts.
+# The fixture can preload via the direct daemon, but the installed app uses
+# only the independently counted, read-only relay for this profile.
+run_qbittorrent_mapping() {
+  local root phase raw status=0
+  root="$RUNNER_TEMP/interop/dl/chunks-qbit-mapping"
+  phase=io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant
+  raw="$out/instrumentation-QBITTORRENT-mapping.txt"
+  mkdir "$root" || return 1
+  python3 - "$root" <<'PYFIXTURE' || return 1
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]) / "Chunks mapping payload"
+for name, multiplier, increment in [("disc/first.bin", 17, 3), ("second.bin", 29, 7)]:
+    file = root / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(bytes((index * multiplier + increment) & 255 for index in range(49_152)))
+PYFIXTURE
+  local before after
+  before=$(cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum) || return 1
+  start_proxy qbittorrent 18181 --read-only-mapping || return 1
+  adb reverse tcp:18181 tcp:18181 >/dev/null || return 1
+  adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -qx Success || return 1
+  echo 'CHUNKS_INSTALLED_PROTOCOL: QBITTORRENT mapping started (6m instrumentation deadline)'
+  timeout --signal=TERM --kill-after=15s 6m adb shell am instrument --user 0 -w -r \
+    -e class "$phase" -e chunks_qbit_mapping authorized \
+    -e chunks_protocol_custom_folder_b64 "$(b64 "$root")" \
+    -e chunks_protocol_user_b64 "$(b64 chunks)" \
+    -e chunks_protocol_pass_b64 "$(b64 chunkspass)" "$runner" >"$raw" 2>&1 || status=$?
+  tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' | tee "$out/stages-QBITTORRENT-mapping.txt" || true
+  abort_on_instrument_timeout "$status" "QBITTORRENT-mapping"
+  if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1 ||
+    ! python3 tools/parse_instrumentation_stream.py --raw "$raw" \
+      --junit "$out/TEST-qbittorrent-mapping.xml" --require-case "$phase"; then
+    echo '::error::The exact qBittorrent mapping case did not pass'
+    return 1
+  fi
+  local witness
+  for witness in real-complete-export exact-details-open tree-chosen-uncommitted \
+    saved-after-pieces-read-only reopened-exact-results \
+    same-name-decoy-refused revoked-grant-refused daemon-and-device-bytes-unchanged; do
+    test "$(grep -Fxc "INSTRUMENTATION_STATUS: chunks_stage=qbit-mapping-$witness" "$out/stages-QBITTORRENT-mapping.txt")" = 1 || return 1
+  done
+  after=$(cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum) || return 1
+  test "$before" = "$after" || { echo '::error::Disposable daemon backing bytes changed'; return 1; }
+  curl -fsS --max-time 5 'http://127.0.0.1:18181/__chunks_add_response_fault/counts' |
+    python3 -c '
+import json
+import sys
+
+counts = json.load(sys.stdin)
+blocked, exports = (counts[name] for name in ("mapping_blocked", "mapping_exports"))
+print(f"CHUNKS_MAPPING_RELAY: blocked={blocked} successful_exports={exports}")
+if blocked != 0 or exports < 5:
+    raise SystemExit("The mapping relay saw an unexpected request or too few successful exports")
+' | tee "$out/qbittorrent-mapping-relay.txt" || return 1
+  echo 'CHUNKS_INSTALLED_PROTOCOL: QBITTORRENT mapping passed' | tee -a "$GITHUB_STEP_SUMMARY"
 }
 failed=0
 rtorrent_test=io.github.gamesbyian.chunks.RTorrentInstalledAddResponseFaultTest
@@ -370,7 +431,8 @@ case "$lane" in
   qbittorrent-deluge)
     run_pair QBITTORRENT http://127.0.0.1:18080/ http://127.0.0.1:18180/ chunks chunkspass || failed=1
     # Deluge ignores username; nonempty placeholder preserves adb argument positions.
-    run_pair DELUGE http://127.0.0.1:18112/json http://127.0.0.1:18212/json unused deluge || failed=1 ;;
+    run_pair DELUGE http://127.0.0.1:18112/json http://127.0.0.1:18212/json unused deluge || failed=1
+    run_qbittorrent_mapping || failed=1 ;;
   local-document)
     bash tools/installed_external_document_process_loss.sh || failed=1
     run_local_add_death || failed=1 ;;
