@@ -354,7 +354,7 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 fun openDetails() = clickOnce("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$clientId.$hash",
                     "exact mapping job Details", 60_000)
-                fun activate(suffix: String) = LazyComposeActions.activateOnce(rule, hasTestTag("$REMOTE_PATHS_TAG.$suffix"))
+                fun activate(suffix: String) = clickOnce("$REMOTE_PATHS_TAG.$suffix", "mapping $suffix")
                 fun awaitStatus(text: String) = waitFor("mapping status: $text", 30_000) {
                     val status = hasTestTag("$REMOTE_PATHS_TAG.status") and hasText(text, substring = true)
                     runCatching { scrollToNode(status); true }.getOrDefault(false)
@@ -378,16 +378,26 @@ class ProtocolClientInstalledJourneyTest {
                     }.getOrDefault(false)
                 }
                 val picker = DebugFixtureFolderPicker(localRoot.name, listOf(name), "mapping")
-                picker.requireForeground("before-launch") {
+                fun activityFocused(): Boolean {
                     var focused = false
                     scenario.onActivity { focused = it.hasWindowFocus() }
-                    focused
+                    return focused
                 }
+                picker.requireForeground("before-launch", ::activityFocused)
                 activate("choose")
                 picker.choose()
-                waitFor("the real chooser result is reflected in Details", 20_000) {
-                    rule.onAllNodes(hasTestTag("$REMOTE_PATHS_TAG.test") and isEnabled())
-                        .fetchSemanticsNodes().size == 1
+                picker.requireForeground("after-confirmation", ::activityFocused)
+                val chosen = hasTestTag("$REMOTE_PATHS_TAG.choose") and hasText("Folder chosen; choose another")
+                try {
+                    waitFor("Details shows the real chooser result", 20_000) {
+                        runCatching { scrollToNode(chosen); true }.getOrDefault(false)
+                    }
+                } catch (failure: AssertionError) {
+                    val mappingPresent = rule.onAllNodes(hasTestTag(REMOTE_PATHS_TAG), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    throw AssertionError("Folder selection did not return to mapping. " +
+                        "mapping_panel=$mappingPresent readback_stale=${visible("The transfer list is out of date or locked")}",
+                        failure)
                 }
                 assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))
                 assertFalse("Choosing the folder alone does not persist its grant", AndroidTreeReadGrants.hasRead(context, tree))

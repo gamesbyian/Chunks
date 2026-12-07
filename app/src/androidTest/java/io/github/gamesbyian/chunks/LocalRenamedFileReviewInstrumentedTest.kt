@@ -166,9 +166,10 @@ class LocalRenamedFileReviewInstrumentedTest {
                         ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
                     }
                 }
-                rule.onNodeWithText("Check a renamed file…").performClick()
+                LazyComposeActions.activateOnce(rule, androidx.compose.ui.test.hasText("Check a renamed file…"))
                 rule.waitUntil(20_000) {
-                    rule.onAllNodesWithText("Which file was renamed?").fetchSemanticsNodes().isNotEmpty()
+                    rule.onAllNodesWithText("These files can be checked without reading other files in the transfer.")
+                        .fetchSemanticsNodes().size == 1
                 }
                 assertEquals("No provider picker before choosing the original file", -1, request.get())
                 rule.onNodeWithText("Series/first.bin").assertDoesNotExist()
