@@ -3,15 +3,21 @@ package io.github.gamesbyian.chunks.model
 /**
  * F08.12 "Diagnose slow download": a user-started, cancellable, staged check of one exact transfer that sends
  * NO request of its own. It only watches CURRENT Details reads the app already makes, for at least
- * [MIN_SPAN_MILLIS] and [MIN_READS] reads, then reports each stage as TESTED (read from the client now),
+ * the chosen [Window] and [MIN_READS] reads, then reports each stage as TESTED (read from the client now),
  * INFERRED (a likely cause drawn from tested facts) or UNKNOWN (the client does not report it). It never runs a
  * remote write to "test" anything, never contacts a speed-test or other external server, and never says a
  * cause is proven when it is only likely.
  */
 object SlowDownloadDiagnosis {
     const val MIN_READS = 2
-    const val MIN_SPAN_MILLIS = 10_000L
     const val TIMEOUT_MILLIS = 120_000L
+    private const val MAX_GAP_MILLIS = 30_000L
+
+    enum class Window(val seconds: Int) {
+        TEN_SECONDS(10), THIRTY_SECONDS(30), SIXTY_SECONDS(60);
+
+        val millis: Long get() = seconds * 1_000L
+    }
 
     enum class Evidence(val label: String) { TESTED("Tested"), INFERRED("Inferred"), UNKNOWN("Unknown") }
 
@@ -42,12 +48,13 @@ object SlowDownloadDiagnosis {
     /** One watched read: when the client observed it, and its completed bytes and reported rate. */
     data class Sample(val atEpochMillis: Long, val completedBytes: Long?, val downloadBytesPerSecond: Long?)
 
-    /** Completed bytes the client reports (size x progress); unknown while metadata is pending. */
+    /** Prefer the client's byte counter; some observation sources report only progress and size. */
     fun completedBytes(observation: UnifiedTransferObservation): Long? {
+        if (observation.metadataPending == true) return null
+        observation.completedPayloadBytes?.let { return it }
         val size = observation.sizeBytes ?: return null
         val ppm = observation.progressPpm ?: return null
-        if (observation.metadataPending == true) return null
-        return size * ppm / 1_000_000L
+        return size / 1_000_000L * ppm + size % 1_000_000L * ppm / 1_000_000L
     }
 
     /** Only a CURRENT read with its own observation time becomes a sample. */
@@ -58,15 +65,20 @@ object SlowDownloadDiagnosis {
         return Sample(at, completedBytes(observation), observation.downloadBytesPerSecond)
     }
 
-    /** Appends [next] only when it is a newer observation than the last one watched. */
+    /** A long gap cannot supply evidence for the missing part of the window. */
     fun watch(samples: List<Sample>, next: Sample?): List<Sample> {
         if (next == null) return samples
-        val last = samples.lastOrNull()
-        return if (last == null || next.atEpochMillis > last.atEpochMillis) samples + next else samples
+        val last = samples.lastOrNull() ?: return listOf(next)
+        val elapsed = next.atEpochMillis - last.atEpochMillis
+        return when {
+            elapsed <= 0 -> samples
+            elapsed > MAX_GAP_MILLIS -> listOf(next)
+            else -> samples + next
+        }
     }
 
-    fun enoughWatched(samples: List<Sample>): Boolean =
-        samples.size >= MIN_READS && samples.last().atEpochMillis - samples.first().atEpochMillis >= MIN_SPAN_MILLIS
+    fun enoughWatched(samples: List<Sample>, window: Window = Window.TEN_SECONDS): Boolean =
+        samples.size >= MIN_READS && samples.last().atEpochMillis - samples.first().atEpochMillis >= window.millis
 
     private fun complete(observation: UnifiedTransferObservation) =
         observation.metadataPending != true && observation.progressPpm == 1_000_000
@@ -74,7 +86,7 @@ object SlowDownloadDiagnosis {
     /** The state alone explains why nothing downloads (complete, error, stopped, checking): no need to watch. */
     fun conclusiveNow(observation: UnifiedTransferObservation): Boolean =
         complete(observation) || observation.hasError || observation.started == false ||
-            observation.checkingExistingData == true
+            observation.checkingExistingData == true || observation.waitingToDownload
 
     /** Bytes still to download; null when the size or progress is not reported. */
     private fun remainingBytes(observation: UnifiedTransferObservation): Long? {
@@ -125,6 +137,9 @@ object SlowDownloadDiagnosis {
             observation.checkingExistingData == true -> Finding(Stage.STATE, Evidence.TESTED,
                 "The client is checking data already on disk. Downloading continues after the check.",
                 "Wait for the check to finish.")
+            observation.waitingToDownload -> Finding(Stage.STATE, Evidence.TESTED,
+                "The client reports that this transfer is waiting in its download queue.",
+                "Wait for an active download slot or review the client's queue settings.")
             else -> null
         }
         // An erroring transfer may have run out of space; the other stops are explained by their state alone.
@@ -189,14 +204,17 @@ object SlowDownloadDiagnosis {
         }
 
         // Stage: completed-byte growth across the watched reads.
-        val first = samples.first().completedBytes
-        val last = samples.last().completedBytes
+        val counts = samples.mapNotNull { it.completedBytes }
         val span = (samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000
         findings += when {
-            first == null || last == null -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+            counts.size < 2 || counts.size != samples.size -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "Completed bytes are not reported, so growth could not be measured.")
-            last > first -> Finding(Stage.BYTES, Evidence.TESTED,
-                "Completed bytes grew by ${Units.bytes(last - first)} in ${span}s.")
+            counts.zipWithNext().any { (before, after) -> after < before } -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+                "The completed byte count went down during the check. Run a new check to measure growth.")
+            counts.last() > counts.first() -> Finding(Stage.BYTES, Evidence.TESTED,
+                "Completed bytes grew by ${Units.bytes(counts.last() - counts.first())} in ${span}s.")
+            samples.any { (it.downloadBytesPerSecond ?: 0) > 0 } -> Finding(Stage.BYTES, Evidence.TESTED,
+                "The client reported download traffic, but completed bytes did not grow in ${span}s.")
             else -> Finding(Stage.BYTES, Evidence.TESTED, "Completed bytes did not grow in ${span}s.")
         }
         storage(observation, freeSpace)?.let { findings += it }

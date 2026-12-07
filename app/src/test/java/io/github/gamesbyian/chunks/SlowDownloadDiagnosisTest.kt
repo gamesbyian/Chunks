@@ -41,10 +41,12 @@ class SlowDownloadDiagnosisTest {
     private fun detail(
         at: Long, ppm: Int = 250_000, started: Boolean? = true, swarm: SwarmHealthFacts? = null,
         availability: EnvironmentAvailability = EnvironmentAvailability.LIVE, hasError: Boolean = false,
-        metadataPending: Boolean? = false, peers: Int? = null, trackers: TrackerFacts? = null
+        metadataPending: Boolean? = false, peers: Int? = null, trackers: TrackerFacts? = null,
+        queued: Boolean = false, completedBytes: Long? = null
     ) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment, availability, true, at,
         listOf(UnifiedTransferObservation(key, "Film", "Film", size, ppm, started, 0L, 0L, peers, hasError = hasError,
-            metadataPending = metadataPending, swarm = swarm, trackers = trackers)))), null, at + 10)
+            metadataPending = metadataPending, swarm = swarm, trackers = trackers,
+            waitingToDownload = queued, completedPayloadBytes = completedBytes)))), null, at + 10)
 
     private fun facts(connected: Int?, seeds: Int? = null, trackerSeeds: Int? = null, known: Int? = null,
         availability: Int? = null) = SwarmHealthFacts("Local engine", connected, seeds, trackerSeeds, null, known, availability)
@@ -136,6 +138,42 @@ class SlowDownloadDiagnosisTest {
         val noRead = SlowDownloadDiagnosis.diagnose(detail(12_000, availability = EnvironmentAvailability.STALE), samples)
         assertEquals("without a current read nothing is diagnosed", listOf(Stage.READ), noRead.map { it.stage })
         assertEquals(Evidence.UNKNOWN, noRead.single().evidence)
+        val afterGap = SlowDownloadDiagnosis.watch(samples, SlowDownloadDiagnosis.sample(detail(60_000)))
+        assertEquals(listOf(60_000L), afterGap.map { it.atEpochMillis })
+        assertFalse(SlowDownloadDiagnosis.enoughWatched(afterGap))
+    }
+
+    @Test fun queueExplainsTheWaitAndADecreasedCounterCannotProveNoProgress() {
+        val queued = run(detail(0, queued = true))
+        assertEquals(listOf(Stage.READ, Stage.STATE), queued.map { it.stage })
+        assertTrue(queued.last().text.contains("waiting in its download queue"))
+        val bytes = run(detail(0, completedBytes = 10), detail(6_000, completedBytes = 20),
+            detail(12_000, completedBytes = 10)).single { it.stage == Stage.BYTES }
+        assertEquals(Evidence.UNKNOWN, bytes.evidence)
+        assertTrue(bytes.text.contains("went down"))
+        val growth = run(detail(0, completedBytes = 100), detail(12_000, completedBytes = 101))
+        assertTrue(growth.single { it.stage == Stage.BYTES }.text.startsWith("Completed bytes grew"))
+    }
+
+    @Test fun detailsRequiresTheChosenWindowOfCurrentReadsAfterALostRead() {
+        val current = mutableStateOf(detail(1_000))
+        rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}) } } }
+        fun waitFor(text: String) = rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("30 seconds").performScrollTo().performClick()
+        rule.onNodeWithText("Diagnose").performScrollTo().performClick()
+        waitFor("1 so far, 0s watched")
+        current.value = detail(13_000)
+        waitFor("2 so far, 12s watched")
+        current.value = detail(16_000, availability = EnvironmentAvailability.STALE)
+        waitFor("Waiting for a current read.")
+        current.value = detail(25_000)
+        waitFor("1 so far, 0s watched")
+        current.value = detail(40_000)
+        waitFor("2 so far, 15s watched")
+        current.value = detail(55_000)
+        waitFor("Completed bytes did not grow in 30s.")
     }
 
     @Test fun detailsRunsTheCheckFromCurrentReadsAndCanCancelIt() {
