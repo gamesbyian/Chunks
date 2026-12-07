@@ -6,6 +6,13 @@ if (( $# != 6 )); then
     echo 'Usage: build_libtorrent_openssl_overlay.sh NDK LIBTORRENT4J OPENSSL BOOST_TARBALL STOCK_APK NEW_OUTPUT' >&2
     exit 2
 fi
+
+map_patch="${CHUNKS_LIBTORRENT_RESUME_MAP_PATCH:-}"
+if [[ -n "$map_patch" ]]; then
+    printf '%s  %s\n' 56de58bb483b46b8457e87ceb95cede4a85aaecaff212fb91cb729d074e58828 "$map_patch" |
+        sha256sum --check
+    map_patch="$(realpath "$map_patch")"
+fi
 ndk="$(realpath "$1")"
 wrapper="$(realpath "$2")"
 openssl="$(realpath "$3")"
@@ -55,6 +62,11 @@ export ANDROID_TOOLCHAIN="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 bin="$ANDROID_TOOLCHAIN/bin"
 export AR="$bin/llvm-ar" LD="$bin/ld" RANLIB="$bin/llvm-ranlib"
 export LIBTORRENT_ROOT="$scratch/wrapper/swig/deps/libtorrent"
+
+if [[ -n "$map_patch" ]]; then
+    # Only a research caller supplying the pinned patch changes the native tree.
+    (cd "$LIBTORRENT_ROOT" && git apply --check "$map_patch" && git apply "$map_patch")
+fi
 
 for abi in x86_64 arm64-v8a; do
     case "$abi" in

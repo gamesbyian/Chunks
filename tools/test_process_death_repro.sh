@@ -20,6 +20,9 @@ case "${1:-}" in
     [[ "${MOCK_STATE_FAILED:-0}" != 1 ]] || exit 32
     ;;
   logcat)
+    if [[ "${2:-}" == -b ]]; then
+      printf 'I/am_proc_start( 700): [0,4321,10000,io.github.gamesbyian.chunks,service,private-component]\n'
+    fi
     if [[ "${2:-}" == -c && "${MOCK_LOG_CLEAR_FAILURE:-0}" == 1 ]]; then exit 22; fi
     if [[ "${2:-}" == -d ]]; then
       if [[ "${MOCK_ARM_MISSING:-0}" != 1 ]]; then
@@ -122,6 +125,10 @@ for pair in 'original:armed process still alive' 'replacement:replacement proces
   [[ -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
   grep -Fq "$expected" "$tmp/$outcome.log"
 done
+grep -Fxq 'CHUNKS_DEATH: replacement_hosting=service' "$tmp/replacement.log"
+if grep -Fq 'private-component' "$tmp/replacement.log"; then
+  echo 'Raw replacement process details were emitted' >&2; exit 1
+fi
 rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
 if env -u ADB_SERIAL -u ANDROID_SERIAL MOCK_LOG_CLEAR_FAILURE=1 bash "$root/process_death_repro.sh" > "$tmp/log-clear.log" 2>&1; then
   echo 'A stale arming log could supply evidence' >&2; exit 1

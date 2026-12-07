@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
@@ -42,6 +43,7 @@ class LocalDetailsOperationsTest {
 
     private class FakePort(var current: LocalTransferStatus?) : LocalDetailsPort {
         val calls = CopyOnWriteArrayList<String>()
+        var dataPreview: LocalDeleteDataPreview = LocalDeleteDataPreview.Reviewed(2)
         var dataReceipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Folder changed")
         val fileList = listOf(LocalTransferFile(0, "Show S01/e01.mkv", 5, 5, true),
             LocalTransferFile(1, "Show S01/e02.mkv", 5, 0, true))
@@ -64,6 +66,7 @@ class LocalDetailsOperationsTest {
         }
         override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
             dataReceipt.also { calls += "removeData:$token" }
+        override fun previewDeleteWithData(review: LocalTransferStatus) = dataPreview
     }
 
     @Before fun freshLocalReadback() {
@@ -106,6 +109,21 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Deletion was not requested: Folder changed")
         assertEquals(listOf("removeData:gen-7"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun sharedBackingStopsDeleteDataAtReviewAndLeavesKeepDataAvailable() {
+        val port = FakePort(status).apply {
+            dataPreview = LocalDeleteDataPreview.Blocked("A payload file has multiple hardlinks")
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
+        waitText("A payload file has multiple hardlinks")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
+        rule.onNodeWithText("Remove transfer, keep data").performClick()
+        waitText("Removed from this device. Downloaded files were kept.")
+        assertEquals(listOf("remove:$hash:Show S01:/storage/Download/Chunks Downloads:gen-7"), port.calls.toList())
         settleFence()
     }
 
