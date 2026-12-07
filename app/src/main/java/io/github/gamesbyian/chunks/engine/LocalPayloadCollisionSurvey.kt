@@ -37,6 +37,15 @@ internal object LocalPayloadCollisionSurvey {
     internal fun aliasKey(path: String): String = Normalizer.normalize(path, Normalizer.Form.NFKC)
         .uppercase(Locale.ROOT).lowercase(Locale.ROOT)
 
+    internal fun relativePathProblem(path: String): String? {
+        if (path.length > 4096) return "Torrent payload path is too long"
+        if (path.isBlank() || path.startsWith('/') || path.contains('\\') ||
+            path.any { it.code < 32 || it.code == 127 }) return "Torrent contains an ambiguous payload path"
+        if (path.split('/').any { it.isEmpty() || it == "." || it == ".." })
+            return "Torrent payload path is not a relative child"
+        return null
+    }
+
     /** Compare the namespace of already surveyed paths across native jobs.
      *  Resolve OS-managed root aliases and conservatively fold case/Unicode.
      *  Null is unknown, never evidence of disjoint ownership.
@@ -82,8 +91,7 @@ internal object LocalPayloadCollisionSurvey {
         // only byte-identical names. Actual provider rules can vary.
         val declaredFiles = HashSet<String>()
         for (relative in relativePaths) {
-            if (relative.length > 4096)
-                return Result.Unknown("Torrent payload path is too long")
+            relativePathProblem(relative)?.let { return Result.Unknown(it) }
             if (!declaredFiles.add(aliasKey(relative)))
                 return Result.Unknown("Torrent declares potentially aliased payload paths")
         }
@@ -98,12 +106,7 @@ internal object LocalPayloadCollisionSurvey {
         val collisions = ArrayList<String>()
         var total = 0
         for (relative in relativePaths) {
-            if (relative.isBlank() || relative.startsWith('/') || relative.contains('\\') ||
-                relative.any { it.code < 32 || it.code == 127 })
-                return Result.Unknown("Torrent contains an ambiguous payload path")
             val segments = relative.split('/')
-            if (segments.any { it.isEmpty() || it == "." || it == ".." })
-                return Result.Unknown("Torrent payload path is not a relative child")
             try {
                 var path: Path = base
                 for ((index, segment) in segments.withIndex()) {

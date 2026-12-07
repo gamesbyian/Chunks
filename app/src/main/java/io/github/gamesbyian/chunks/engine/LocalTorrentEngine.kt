@@ -731,30 +731,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { false }
 
-    private fun reserveRestoredJobPaths(key: String, handle: TorrentHandle): String? {
-        val paths = try {
-            val info = handle.torrentFile() ?: return "Restored torrent metadata is unavailable"
+    private fun reserveRestoredJobPaths(key: String, handle: TorrentHandle): Result<LocalEffectivePayloadRoster> {
+        val root = File(handle.savePath())
+        val declared = try {
+            val info = requireNotNull(handle.torrentFile()) { "Restored torrent metadata is unavailable" }
             val files = info.files()
             val count = files.numFiles()
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return "Restored torrent file count is unsupported"
-            (0 until count).asSequence().filterNot { files.padFileAt(it) }
-                .map { files.filePath(it) }.toList()
+            require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) {
+                "Restored torrent file count is unsupported"
+            }
+            List(count) { index ->
+                LocalEffectivePayloadRoster.DeclaredFile(
+                    files.filePath(index), files.fileOffset(index), files.fileSize(index), files.padFileAt(index),
+                    files.fileFlags(index).and_(org.libtorrent4j.FileStorage.FLAG_SYMLINK).non_zero()
+                )
+            }
         } catch (_: Exception) {
-            return "Restored torrent file paths cannot be inspected"
+            return Result.failure(IllegalStateException("Restored torrent file paths cannot be inspected"))
         }
-        if (paths.isEmpty()) return "Restored torrent has no inspectable files"
-        val root = File(handle.savePath())
-        when (val survey = LocalPayloadCollisionSurvey.inspect(root, paths)) {
-            is LocalPayloadCollisionSurvey.Result.Unknown ->
-                return "Restored download paths are unsafe: " + survey.problem
-            else -> unreadableExistingPayload(root, survey)?.let { return it }
+        val roster = try {
+            // The cold admission gate still refuses native file maps. A future
+            // mapped admission must supply both the reviewed map and native readback.
+            LocalEffectivePayloadRoster.surveyed(root, declared, emptyMap(), emptyMap())
+        } catch (failure: IllegalArgumentException) {
+            return Result.failure(failure)
+        }
+        unreadableExistingPayload(root, roster.survey)?.let {
+            return Result.failure(IllegalStateException(it))
         }
         return when (val reserved = checkedPayloadReservations.reserve(
-            key, root, paths, allowExistingOwner = true
+            key, root, roster.backingPaths, allowExistingOwner = true
         )) {
-            LocalCheckedPayloadReservations.Result.Reserved -> null
-            is LocalCheckedPayloadReservations.Result.Refused -> reserved.problem
+            LocalCheckedPayloadReservations.Result.Reserved -> Result.success(roster)
+            is LocalCheckedPayloadReservations.Result.Refused -> Result.failure(IllegalStateException(reserved.problem))
         }
     }
 
@@ -1426,9 +1435,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Recheck and reacquire on every Start, including after permissions
             // or the selected destination changed since the previous session.
             if (restoredNativeJobs.contains(key)) {
-                val problem = reserveRestoredJobPaths(key, handle)
+                val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
                 if (problem != null) {
-                    checkedStartProblems[key] = "Restored path admission: $problem"
+                    checkedStartProblems[key] = "Restored path admission: ${problem.message}"
                     return@command false
                 }
                 if (checkedStartProblems[key]?.startsWith("Restored path admission:") == true)
@@ -3439,9 +3448,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // handles. A failed reservation leaves this restored job stopped
             // and visible, with a refusal until the conflict is resolved.
             val admission = reserveRestoredJobPaths(key, restored)
-            if (admission != null) checkedStartProblems[key] = "Restored path admission: $admission"
+            if (admission.isFailure) {
+                checkedStartProblems[key] = "Restored path admission: ${admission.exceptionOrNull()?.message}"
+            }
             // Only paths the admission survey just accepted inside the Place are stat'ed.
-            else if (claimed != null && restoredPayloadIsShort(restored, claimed)) armRestoredRecheck(key, restored)
+            else if (claimed != null && restoredPayloadIsShort(restored, claimed, admission.getOrThrow())) {
+                armRestoredRecheck(key, restored)
+            }
         }
         restoreProblems = problems
     }
@@ -3452,19 +3465,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Diagnostic: restored jobs whose saved pieces were missing on disk and were re-hashed. */
     internal val restoredPayloadRechecks: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private fun restoredPayloadIsShort(handle: TorrentHandle, pieces: org.libtorrent4j.PieceIndexBitfield): Boolean = try {
+    private fun restoredPayloadIsShort(
+        handle: TorrentHandle,
+        pieces: org.libtorrent4j.PieceIndexBitfield,
+        roster: LocalEffectivePayloadRoster? = null
+    ): Boolean = try {
         val info = handle.torrentFile()
         if (info == null || !info.isValid || pieces.isNoneSet()) false
         else {
             val files = info.files()
             val count = files.numFiles()
             val layout = LocalRestoredPayloadShortfall.Layout(files.pieceLength(), files.numPieces(),
-                LongArray(count) { files.fileOffset(it) }, LongArray(count) { files.fileSize(it) },
-                BooleanArray(count) { files.padFileAt(it) })
+                LongArray(count) { roster?.files?.get(it)?.declared?.offset ?: files.fileOffset(it) },
+                LongArray(count) { roster?.files?.get(it)?.declared?.size ?: files.fileSize(it) },
+                BooleanArray(count) { roster?.files?.get(it)?.declared?.padding ?: files.padFileAt(it) })
             val root = File(handle.savePath())
             LocalRestoredPayloadShortfall.firstShortFile(layout, { it < pieces.size() && pieces.getBit(it) }) { index ->
                 try {
-                    val path = File(root, files.filePath(index)).toPath()
+                    val relative = if (roster == null) files.filePath(index)
+                        else requireNotNull(roster.files[index].backingPath)
+                    val path = File(root, relative).toPath()
                     val attributes = Files.readAttributes(path,
                         java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                     if (attributes.isRegularFile) attributes.size() else null
