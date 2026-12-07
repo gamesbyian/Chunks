@@ -95,7 +95,7 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET, LocalOptionsShortcut.SEEDING_RULES -> OptionsCategory.SEEDING
     LocalOptionsShortcut.MEDIA -> OptionsCategory.ARTWORK
     LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.DOWNLOAD_SIGNINS,
-    LocalOptionsShortcut.PRIVACY -> OptionsCategory.PRIVACY
+    LocalOptionsShortcut.PRIVACY, LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH -> OptionsCategory.PRIVACY
     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.SNAPSHOT_RESTORE,
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES, LocalOptionsShortcut.WATCHED_FOLDER,
