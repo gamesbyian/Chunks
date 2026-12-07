@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,7 +48,7 @@ import org.json.JSONObject
 internal class SafMappedTree(private val context: Context, private val tree: Uri) : MappedTree {
     private val resolver get() = context.contentResolver
 
-    override fun root(): MappedTree.Node? = root(requireReportedId = false)
+    override fun root(): MappedTree.Node? = root(requireReportedId = true)
 
     fun root(requireReportedId: Boolean): MappedTree.Node? = provider {
         if (!AndroidTreeReadGrants.hasRead(context, tree)) return@provider null
@@ -62,27 +63,46 @@ internal class SafMappedTree(private val context: Context, private val tree: Uri
         }
     }
 
-    override fun children(folder: MappedTree.Node): List<MappedTree.Node> =
-        children(folder, rowLimit = Int.MAX_VALUE).nodes
-
-    data class Listing(val nodes: List<MappedTree.Node>, val truncated: Boolean)
-
     /** Limits provider rows examined, including malformed rows lacking a document ID. */
-    fun children(folder: MappedTree.Node, rowLimit: Int): Listing = provider {
+    override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = provider {
         require(rowLimit > 0)
+        checkActive()
         resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id), COLUMNS, null as android.os.Bundle?, null)?.use { c ->
             val nodes = ArrayList<MappedTree.Node>()
             var examined = 0
             while (c.moveToNext()) {
-                if (examined++ == rowLimit) return@use Listing(nodes, truncated = true)
+                checkActive()
+                if (examined == rowLimit) return@use MappedTree.Listing(nodes, examined, truncated = true)
+                examined++
                 c.getString(0)?.let { nodes.add(node(it, c)) }
             }
-            Listing(nodes, truncated = c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            MappedTree.Listing(nodes, examined, truncated = c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
         } ?: throw IOException("This folder could not be listed")
     }
 
-    override fun open(file: MappedTree.Node): InputStream = provider {
-        resolver.openInputStream(Uri.parse(file.uri)) ?: throw FileNotFoundException("not readable")
+    override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = provider {
+        val asset = resolver.openAssetFileDescriptor(Uri.parse(file.uri), "r")
+            ?: throw FileNotFoundException("not readable")
+        try {
+            val declared = asset.declaredLength
+            if (declared >= 0 && (offset > declared || length > declared - offset))
+                throw IOException("The document range is unavailable")
+            val start = Math.addExact(asset.startOffset, offset)
+            val stream = ParcelFileDescriptor.AutoCloseInputStream(asset.parcelFileDescriptor)
+            if (start != 0L) {
+                try {
+                    stream.channel.position(start)
+                } catch (failure: IOException) {
+                    if (asset.startOffset == 0L) throw MappedTree.NonSeekable()
+                    throw failure
+                }
+            }
+            // The mapper reads at most length bytes from this positioned descriptor.
+            stream
+        } catch (failure: Exception) {
+            runCatching { asset.close() }
+            throw failure
+        }
     }
 
     /** Another app's provider can refuse with any runtime error; each is an unreadable folder, never a crash. */
