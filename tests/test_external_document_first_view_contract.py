@@ -172,6 +172,16 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         self.assertIn('handoff.setClipData(ClipData.newUri(', sender)
         self.assertIn('startActivity(handoff);', sender)
 
+    def test_process_loss_sender_dispatches_once_from_a_focused_window(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        self.assertIn('--ez fixture_wait_for_focus true', source)
+        self.assertIn('CHUNKS_DOCUMENT_SENDER_FOCUS: first_view=%s', source)
+        sender = (ROOT / "app/src/androidTest/java/io/github/gamesbyian/chunks/external/ExternalSourceSenderActivity.java").read_text()
+        callback = sender.split("public void onWindowFocusChanged(boolean hasFocus) {", 1)[1].split(
+            "private void dispatch(", 1)[0]
+        self.assertIn('if (!hasFocus || handoffWhenFocused == null || isFinishing()) return;', callback)
+        self.assertLess(callback.index('handoffWhenFocused = null;'), callback.index('dispatch(handoff);'))
+
     def test_sender_lifetime_comparison_cannot_pass_the_original_gate(self):
         source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
         comparison = source.split("compare_sender_lifetime() {\n", 1)[1].split("\n}\n", 1)[0]
