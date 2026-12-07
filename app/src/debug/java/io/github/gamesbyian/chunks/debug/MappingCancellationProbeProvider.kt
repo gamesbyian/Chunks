@@ -20,6 +20,7 @@ class MappingCancellationProbeProvider : DocumentsProvider() {
     }
 
     private val held = AtomicReference<HeldOpen>()
+    private val directory = AtomicReference<CountDownLatch>()
     private val writer = AtomicReference<ParcelFileDescriptor>()
 
     override fun onCreate() = true
@@ -30,7 +31,18 @@ class MappingCancellationProbeProvider : DocumentsProvider() {
         MatrixCursor(projection ?: emptyArray())
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?,
-                                     sortOrder: String?): Cursor = MatrixCursor(projection ?: emptyArray())
+                                     sortOrder: String?): Cursor {
+        if (parentDocumentId == "held-directory") {
+            val pending = CountDownLatch(1)
+            check(directory.compareAndSet(null, pending))
+            try {
+                check(pending.await(8, TimeUnit.SECONDS)) { "Test did not release held directory" }
+            } finally {
+                directory.compareAndSet(pending, null)
+            }
+        }
+        return MatrixCursor(projection ?: emptyArray())
+    }
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         if (mode != "r") throw FileNotFoundException("Unknown read-only fixture")
@@ -67,6 +79,9 @@ class MappingCancellationProbeProvider : DocumentsProvider() {
             }
         }
         "release" -> Bundle().apply { held.getAndSet(null)?.release?.countDown() }
+        "observe-directory" -> Bundle().apply { putBoolean("entered", directory.get() != null) }
+        "release-directory" -> Bundle().apply { directory.get()?.countDown() }
+        "discard-stream" -> Bundle().apply { writer.getAndSet(null)?.close() }
         "release-stream" -> Bundle().apply {
             writer.getAndSet(null)?.let { descriptor ->
                 ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { it.write(33) }

@@ -7,6 +7,9 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.FileNotFoundException
@@ -14,6 +17,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -106,6 +110,84 @@ class MappingProviderBinderCancellationProbeTest {
             assertEquals(33, bytes.get(3, TimeUnit.SECONDS))
         } finally {
             resolver.call(uri, "release-stream", null, null)
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun pollingAnOpenedPipeEndsAfterCancellationWithoutReadingOrProviderRelease() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val uri = DocumentsContract.buildDocumentUri(context.packageName + ".debug.mappingcancelprobe", "held-stream")
+        val worker = Executors.newSingleThreadExecutor()
+        val waiting = CountDownLatch(1)
+        val cancelled = AtomicBoolean(false)
+        fun readWhenReady(): Int? = requireNotNull(resolver.openAssetFileDescriptor(uri, "r")).use { asset ->
+            val descriptor = asset.fileDescriptor
+            val event = StructPollfd().apply { fd = descriptor; events = OsConstants.POLLIN.toShort() }
+            val poll = arrayOf(event)
+            while (!cancelled.get()) {
+                val ready = Os.poll(poll, 50)
+                waiting.countDown()
+                if (ready == 0) continue
+                if (cancelled.get()) break
+                val buffer = ByteArray(1)
+                check(Os.read(descriptor, buffer, 0, 1) == 1)
+                return@use buffer[0].toInt()
+            }
+            null
+        }
+        try {
+            val held = worker.submit<Int?> { readWhenReady() }
+            assertTrue(waiting.await(3, TimeUnit.SECONDS))
+            assertFalse(held.isDone)
+            cancelled.set(true)
+            assertEquals(null, held.get(2, TimeUnit.SECONDS))
+            resolver.call(uri, "discard-stream", null, null)
+
+            cancelled.set(false)
+            val next = worker.submit<Int?> { readWhenReady() }
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            while (SystemClock.elapsedRealtime() < deadline && !next.isDone) {
+                resolver.call(uri, "release-stream", null, null)
+                SystemClock.sleep(20)
+            }
+            assertEquals(33, next.get(1, TimeUnit.SECONDS))
+        } finally {
+            cancelled.set(true)
+            worker.shutdownNow()
+            worker.awaitTermination(2, TimeUnit.SECONDS)
+            resolver.call(uri, "discard-stream", null, null)
+        }
+    }
+
+    @Test fun directDocumentDirectoryQueryStillWaitsForTheProviderAfterCancellation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val uri = DocumentsContract.buildChildDocumentsUri(context.packageName + ".debug.mappingcancelprobe", "held-directory")
+        val signal = CancellationSignal()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val pending = worker.submit {
+                requireNotNull(resolver.acquireContentProviderClient(uri)).use { client ->
+                    try {
+                        client.query(uri, null, null as Bundle?, signal)?.close()
+                    } catch (_: OperationCanceledException) {
+                        // The transport may report cancellation after the provider returns.
+                    }
+                }
+            }
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            fun entered() = resolver.call(uri, "observe-directory", null, null)?.getBoolean("entered") == true
+            while (!entered() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20)
+            assertTrue(entered())
+            signal.cancel()
+            assertThrows(TimeoutException::class.java) { pending.get(150, TimeUnit.MILLISECONDS) }
+            assertTrue(entered())
+            resolver.call(uri, "release-directory", null, null)
+            pending.get(3, TimeUnit.SECONDS)
+            assertFalse(entered())
+        } finally {
+            resolver.call(uri, "release-directory", null, null)
             worker.shutdownNow()
         }
     }
