@@ -66,12 +66,14 @@ class LocalRenamedFileReviewInstrumentedTest {
         val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
         fun uri(file: File): Uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
             "root/${file.relativeTo(base).invariantSeparatorsPath}")
-        fun pick(file: File, beforeResult: () -> Unit = {}) {
+        // Exercise the Compose action and the real DocumentsProvider through an
+        // injected ACTION_OPEN_DOCUMENT result without driving the system picker.
+        fun pick(document: Uri, beforeResult: () -> Unit = {}) {
             rule.onNodeWithText("Check a renamed file…").performClick()
             rule.waitUntil(20_000) { request.get() != -1 }
             rule.runOnIdle {
                 beforeResult()
-                registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(file)))
+                registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(document))
             }
         }
         fun waitFor(result: LocalRenamedFileCheck.Result) = rule.waitUntil(20_000) {
@@ -83,28 +85,41 @@ class LocalRenamedFileReviewInstrumentedTest {
             val job = (engine.addStopped(definition, work) as LocalAddResult.AddedStopped).status
             assertTrue(source.renameTo(selected))
             val port = AtomicReference<LocalDetailsPort?>(EngineLocalDetailsPort(engine))
-            val grants = context.contentResolver.persistedUriPermissions.map { it.uri }.toSet()
+            fun grants() = context.contentResolver.persistedUriPermissions
+                .map { Triple(it.uri, it.isReadPermission, it.isWritePermission) }.toSet()
+            val originalGrants = grants()
+            fun assertSameRegistration() {
+                assertEquals(originalGrants, grants())
+                assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
+                val after = requireNotNull(engine.status(job.infoHash))
+                assertTrue(after.stopped)
+                assertEquals(job.savePath, after.savePath)
+                assertEquals(job.nativeReviewToken, after.nativeReviewToken)
+                assertEquals(listOf(source.name), engine.files(job.infoHash)?.map { it.path })
+                assertFalse(source.exists())
+            }
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     ChunksTheme { Column { LocalRenamedFileReview(job.infoHash, engine = port::get) } }
                 }
             }
-            pick(selected)
+            val selectedUri = uri(selected)
+            pick(selectedUri)
             waitFor(LocalRenamedFileCheck.Result.MATCH)
-            pick(corrupt)
+            pick(uri(corrupt))
             waitFor(LocalRenamedFileCheck.Result.MISMATCH)
-            pick(selected) { port.set(null) }
+            val removed = File(work, "removed-provider-fixture.bin")
+            pick(selectedUri) { assertTrue(selected.renameTo(removed)) }
+            waitFor(LocalRenamedFileCheck.Result.UNAVAILABLE)
+            assertSameRegistration()
+            assertFalse(selected.exists())
+
+            pick(uri(corrupt)) { port.set(null) }
             waitFor(LocalRenamedFileCheck.Result.CHANGED)
 
-            assertEquals(grants, context.contentResolver.persistedUriPermissions.map { it.uri }.toSet())
-            assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
-            val after = requireNotNull(engine.status(job.infoHash))
-            assertTrue(after.stopped)
-            assertEquals(job.savePath, after.savePath)
-            assertEquals(job.nativeReviewToken, after.nativeReviewToken)
-            assertEquals(listOf(source.name), engine.files(job.infoHash)?.map { it.path })
-            assertFalse(source.exists())
-            assertArrayEquals(bytes, selected.readBytes())
+            assertSameRegistration()
+            assertFalse(selected.exists())
+            assertArrayEquals(bytes, removed.readBytes())
             assertArrayEquals(changedBytes, corrupt.readBytes())
         } finally {
             engine.close()
