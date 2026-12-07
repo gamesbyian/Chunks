@@ -1,0 +1,46 @@
+# Reproducible client feasibility witnesses
+
+These are host experiments for [native queue ordering](../../docs/TECHNICAL-COMPLETENESS-REQUIREMENTS.md) and [additional client qualification](../../docs/PROTOCOL-AND-CLIENT-EXPANSION.md). The checks use deterministic synthetic torrents, private temporary state and loopback only. Docker witnesses use `--network none` with zero published ports. They require Python 3, the pinned inputs below, Docker for the two JVM/WebUI candidates, and Java 17 for BiglyBT. No installer is needed to extract the Debian packages. Verify hashes before use and run each experiment on a disposable Linux host.
+
+## aria2
+
+Extract these Debian amd64 packages with `dpkg-deb -x FILE ROOT` into one directory. Use [Debian's aria2 pool](https://deb.debian.org/debian/pool/main/a/aria2/) and [c-ares pool](https://deb.debian.org/debian/pool/main/c/c-ares/).
+
+| Package | SHA-256 |
+| --- | --- |
+| `aria2_1.37.0+debian-3_amd64.deb` | `e8898ce04a1555165d27f34c9b6212d7087caf5efe62d875fe04bc81042e7da1` |
+| `libaria2-0_1.37.0+debian-3_amd64.deb` | `fd1b3e6483befa637b2303cb8be992386d6d4238916cd20bf06d6c7589ac6680` |
+| `libcares2_1.34.9-1~deb13u1_amd64.deb` | `acbe0ab2f6e5b41aabf9e03b6a65ca3fb0d48aeccc4550c418e3349b3008360a` |
+
+```sh
+LD_LIBRARY_PATH="$ROOT/usr/lib/x86_64-linux-gnu" \
+  python3 aria2_queue_witness.py "$ROOT/usr/bin/aria2c"
+```
+
+Observed on Debian 13 with aria2 1.37.0. Unauthenticated JSON-RPC read refused. Stopped Add produced a GID distinct from the independently computed v1 infohash. Three jobs were read back in native order, one stopped job moved to the top, and session Remove preserved the selected preexisting payload bytes and an unrelated file. Start and Stop were verified on a distinct job in the empty synthetic swarm. The first run learned that removing a waiting job can return an exact-GID absent error immediately rather than a retained `removed` result. An active or queued Add can have different lifecycle semantics. Peer download, seeding, pause of a magnet metadata job, durable restart and separately authorized data deletion require their own witnesses.
+
+## BiglyBT
+
+Download `GitHub_BiglyBT.jar` from [v4.2.0.0](https://github.com/BiglySoftware/BiglyBT/releases/tag/v4.2.0.0) (SHA-256 `c7fc16ec2ae9c60c331318d79f1fde25e7cce4421b469ef1ef120aaeb3cb384a`) and the [XMWebUI 1.3.3 plugin](https://files.biglybt.com/plugins/xmwebui_1.3.3.zip) (SHA-256 `94a2653484c891be318c97c05df2ac10da66fefbdb82a79d2b5a955a558ae3ba`). The witness validates both hashes before staging a disposable profile. It uses the same pinned Linux userspace as the BitComet witness and overrides its entrypoint with Java.
+
+```sh
+python3 webui_fixture_probe.py bigly /path/to/GitHub_BiglyBT.jar /path/to/xmwebui_1.3.3.zip /path/to/jdk-17
+```
+
+Observed a 401 without credentials, a 409 session challenge after authentication, and successful legacy `session-get` and JSON-RPC 2.0 `session_get` replies. Both wire envelopes are real. Verify field meanings and write behavior independently before reusing Transmission logic. BiglyBT's upstream repository documents its GPL licensing. Review the plugin and any distributed fixture components before redistribution.
+
+## BitComet
+
+The [vendor guide](https://wiki.bitcomet.com/bitcomet-installation-guide-for-linux/) links the WebUI-only image. The `v2.23.0` tag resolved to `wxhere/bitcomet-webui@sha256:e056736c9c402331ec4ac403060ec6e9a9eac712aa310ecde84e98cef1eeb5b4`. The `v2.23.1` image tag returned manifest unknown. The [vendor's v2.23.1 amd64 Debian package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb) was available (SHA-256 `74f5380902a8a5d24a50190af19c7d740743dd9b4955dad9737763db1da90847`). It contains `bitcometd`, which exposes `--runtime_test`, `--non_singleton`, `--profile`, and explicit WebUI and BitTorrent ports.
+
+```sh
+python3 webui_fixture_probe.py bitcomet
+```
+
+Observed a 401 without credentials, a local authenticated redirect, and an authenticated 200 for the resulting WebUI page. This proves isolated provisioning and authentication. The stable read/write contract, torrent result and unsupported operations remain to be qualified. Use vendor-distributed packages and review proprietary distribution terms before deriving or publishing an image.
+
+## Transmission native queue
+
+The companion `transmission_queue_witness.py` ran against Debian 13's `transmission-daemon_4.1.0~beta2+dfsg-3+deb13u2_amd64.deb` (SHA-256 `db6e54f92bddd94cd226a4b7e1fbe59e1ec7f52ca15a4d0cc6d5f4dc32954aa3`). Install or extract its matching runtime libraries (`libnatpmp1`, `libminiupnpc18`, `libb64-0d`), then run `python3 transmission_queue_witness.py /path/to/transmission-daemon`.
+
+The exact-hash top and bottom operations changed the selected stopped job's position. Bystanders retained relative order, ID, stopped state, Place and payload bytes. The daemon acknowledged the absent-hash call and did nothing, so acknowledgment cannot prove a job moved. This proves stopped native semantics on that version. A Chunks writer still needs exact owner admission, reviewed global order, bystander checks, one dispatch and uncertainty reconciliation before enabling writes.

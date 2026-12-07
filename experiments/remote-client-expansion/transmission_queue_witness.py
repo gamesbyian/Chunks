@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Check current-v1 Transmission queue semantics on three stopped synthetic jobs."""
+import argparse
+import base64
+import json
+import socket
+import subprocess
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from aria2_queue_witness import metainfo, wait_for
+
+
+def qualify(binary, scratch):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    payload_dir = scratch / "payloads"
+    payload_dir.mkdir()
+    config = scratch / "config"
+    config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "rpc-bind-address": "127.0.0.1",
+        "bind-address-ipv4": "127.0.0.1",
+        "bind-address-ipv6": "::1",
+        "pex-enabled": False,
+        "start-added-torrents": False,
+        "download-queue-enabled": True,
+        "download-queue-size": 1,
+    }))
+    process = subprocess.Popen([
+        binary, "-f", "-g", str(config), "-p", str(port), "-w", str(payload_dir),
+        "-O", "-Y", "-M", "-C", "--no-incomplete-dir",
+    ], cwd=scratch, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    session_id = None
+
+    def call(method, args=None):
+        nonlocal session_id
+        data = json.dumps({"method": method, "arguments": args or {}}).encode()
+        headers = {"Content-Type": "application/json"}
+        if session_id is not None:
+            headers["X-Transmission-Session-Id"] = session_id
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/transmission/rpc", data, headers)
+        with opener.open(request, timeout=2) as reply:
+            obj = json.load(reply)
+            assert obj.get("result") == "success", (method, obj)
+            return obj["arguments"]
+
+    def ready():
+        nonlocal session_id
+        assert process.poll() is None, "Transmission exited during startup"
+        try:
+            call("session-get")
+        except urllib.error.HTTPError as error:
+            with error:
+                assert error.code == 409
+                session_id = error.headers["X-Transmission-Session-Id"]
+            return False
+        except urllib.error.URLError:
+            return False
+        return True
+
+    fields = ["id", "hashString", "queuePosition", "status", "downloadDir"]
+
+    def roster():
+        rows = call("torrent-get", {"fields": fields})["torrents"]
+        assert len(rows) == 3 and sorted(row["queuePosition"] for row in rows) == [0, 1, 2]
+        assert all(row["status"] == 0 and Path(row["downloadDir"]) == payload_dir for row in rows)
+        return sorted(rows, key=lambda row: row["queuePosition"])
+
+    try:
+        wait_for(ready)
+        version = call("session-get")["version"]
+        assert version.startswith("4.1.0-beta.2"), version
+        payload = bytes(range(256)) * 128
+        paths = [payload_dir / name for name in ("one.bin", "two.bin", "three.bin")]
+        hashes = []
+        for path in paths:
+            path.write_bytes(payload)
+            torrent, key = metainfo(path.name.encode(), payload)
+            added = call("torrent-add", {"metainfo": base64.b64encode(torrent).decode(),
+                                         "paused": True})
+            assert added["torrent-added"]["hashString"] == key
+            hashes.append(key)
+        before = roster()
+        assert [row["hashString"] for row in before] == hashes
+
+        # Moving a selected row changes neighboring numeric positions. Bystanders
+        # keep relative order, job IDs, stopped state, Place and byte content.
+        call("queue-move-top", {"ids": [hashes[2]]})
+        after = roster()
+        assert [row["hashString"] for row in after] == [hashes[2], hashes[0], hashes[1]]
+        stable = lambda row: {k: v for k, v in row.items() if k != "queuePosition"}
+        assert [stable(row) for row in before] == [stable(row) for row in [after[1], after[2], after[0]]]
+        assert all(path.read_bytes() == payload for path in paths)
+
+        call("queue-move-bottom", {"ids": [hashes[2]]})
+        assert roster() == before
+        missing = "f" * 40
+        call("queue-move-top", {"ids": [missing]})
+        assert roster() == before, "An absent hash must never reorder another job"
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+    print(f"Transmission {version}: exact stopped queue move, stable bystanders, and absent-hash no-op passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("daemon", type=lambda path: str(Path(path).resolve(strict=True)))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="chunks-transmission-") as scratch:
+        qualify(args.daemon, Path(scratch))
+
+
+if __name__ == "__main__":
+    main()

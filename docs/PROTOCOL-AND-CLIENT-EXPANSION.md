@@ -33,6 +33,8 @@ Use one capability-qualified adapter architecture, stable exact profile/principa
 | µTorrent Web | Investigate separately | Authorized Windows fixture; supported API and authentication, no assumption of Classic compatibility |
 | KTorrent and other maintained alternatives | Conditional | Verify actual supported interface, demand and reproducible provisioning before committing |
 
+The [disposable host witnesses](../experiments/remote-client-expansion/README.md) establish a pinned loopback setup for aria2, BiglyBT and BitComet. Their observed capabilities define the starting point for adapter qualification.
+
 Candidate order is engineering prioritization, not a commitment to unsupported or unmaintained APIs. Record feasibility, pinned versions, upstream references, licensing/redistribution, security, capability matrix and blocking dependencies before implementation. Stage independently, first read-only connection/inventory, then complete vertical daily-use journey. The initial UI architecture and truthful capability gates precede visual refinement; individual additional clients ship only after qualification. If a genuine fixture cannot be provisioned, retain the candidate as explicitly blocked/unqualified rather than inventing support or removing the requirement.
 
 ## E4. Real-client qualification and operating plan
