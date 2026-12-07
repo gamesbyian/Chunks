@@ -18,7 +18,7 @@
 - **#1315/#1316** added disposable-only exception, nginx/rTorrent and window diagnostic receipts.
 - **#1317** added Similar Transfers visibility and same-environment-only preferences.
 - **#1318** added independent per-transfer detail-poster choice (cached offline, reset on match change), phone Options search, and opt-in real TVmaze/MusicBrainz/Open Library lookup + real image/offline restart acceptance at **JVM/network** tier, with request sanitization checks. Its final exact head `7479b462d...` passed nine checks, including a previously red installed magnet workflow which **passed on rerun, not first time**. **#1319** updated the existing ledger/queue. Do not claim that provider lookup from the *installed UI* was proven by this JVM test.
-- The last [debug-signed Preview identity in BUILD](BUILD.md#magnet-qualified-preview-identity) is older source `f07a8331f81f...`, and does not include this media/UI work.
+- The last [debug-signed Preview identity in the archived BUILD](BUILD-HISTORY-2026-11-09.md#magnet-qualified-preview-identity) is older source `f07a8331f81f...`, and does not include this media/UI work.
 
 ## One coordinated acceptance/reliability campaign
 

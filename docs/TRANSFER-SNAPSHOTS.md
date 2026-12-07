@@ -1,5 +1,11 @@
 # Portable transfer snapshots (owner requirement, 2026-10-27)
 
+## Current implementation and limits
+
+**Partial, with qualified Local and disposable rTorrent slices.** Main supports bounded v1 definition export where actual metainfo is available, read-only archive comparison, explicitly confirmed single and bounded-group stopped restores, and read-only previous-restore journal reconciliation. Local restore/recovery includes [#1840](https://github.com/gamesbyian/Chunks/pull/1840)/[#1842](https://github.com/gamesbyian/Chunks/pull/1842); rTorrent includes single restore [#1995](https://github.com/gamesbyian/Chunks/pull/1995), verified selected Place [#2004](https://github.com/gamesbyian/Chunks/pull/2004), read-only group reconciliation [#2006](https://github.com/gamesbyian/Chunks/pull/2006) and stopped group restore [#2009](https://github.com/gamesbyian/Chunks/pull/2009). Manifest v2 captures supported aliases and file priorities, with separately confirmed Local/rTorrent application ([#1965](https://github.com/gamesbyian/Chunks/pull/1965), [#1966](https://github.com/gamesbyian/Chunks/pull/1966), [#1985](https://github.com/gamesbyian/Chunks/pull/1985)). The sections below specify each boundary; older dated checkpoints are historical evidence.
+
+**Still open:** full settings/collection/tracker portability, v2/hybrid metainfo, unattended interrupted-batch continuation, historical path remapping, physical Android provider/process-death/TalkBack and protected-host snapshot qualification. Remote export remains inventory-only unless the exact account's optional metainfo capability is independently verified. No snapshot transfers payload bytes or automatically replays an uncertain Add; definition restoration and separately approved settings changes retain distinct authority.
+
 ## Portable settings
 
 The optional settings export reads Chunks display aliases from the exact
@@ -59,7 +65,7 @@ re-reads the exact authenticated account's complete current session, and
 refuses a missing/differently named/hash-changed transfer. It writes only a
 Chunks-owned, device-local, account-isolated alias, preserves any existing
 manual alias and independently reads back a successful save. It cannot
-rename a server-side torrent or any payload filename, and neither that alias action nor a read-only comparison by itself
+rename a remote torrent or any payload filename, and neither that alias action nor a read-only comparison by itself
 authorizes remote priority writes. Only the new independent, explicit
 file-priority confirmation described above can do so.
 
@@ -89,21 +95,22 @@ edits and broader profile settings remain open.
 ## Restore one stopped rTorrent definition
 
 In a connected rTorrent account, compare a verified snapshot against the
-complete session and choose **Review stopped server restore** on a missing
+complete session and choose **Review stopped remote restore** on a missing
 original. This action requires a successful authenticated challenge, advertised
-stopped raw Add, and a current absolute server default Place. The confirmation
-shows the exact account, original name and infohash, and the current server
+stopped raw Add, and a current absolute remote default Place. The confirmation
+shows the exact account, original name and infohash, and the current remote
 default. Historical paths are advisory. The existing manual Add route remains
 available for separately reviewed destinations.
 
 The adapter rechecks complete inventory and Place before dispatch, commits a
 private hash-only journal intent at the RPC write boundary, and sends one
 ordinary stopped Add. Success requires a complete-session identity read and
-separate exact stopped, inactive and directory readback. **Check previous server
+separate exact stopped, inactive and directory readback. **Check previous remote
 restore** reopens the journal for that archive, item and account without
 repeating a write. If a reply was lost, the observed stopped registration may
-be verified without attributing who added it. The accepted first slice uses the current server default for both restore and
-recovery. A changed Place leaves a previous restore unresolved. Nothing starts,
+be verified without attributing who added it. The default-Place flow uses the current remote default for both restore and
+recovery; the separately qualified selected-Place flow is described below.
+A changed Place leaves a previous restore unresolved. Nothing starts,
 moves or copies downloaded payload. For saved priorities, compare the archive
 again and use the existing per-file review and explicit Apply confirmation.
 
@@ -125,21 +132,20 @@ unavailable. The source-exact installed two-server campaign
 [#2004 acceptance](https://github.com/gamesbyian/Chunks/actions/runs/45279072543)
 passed both the authenticated folder picker and one stopped selected-folder
 restore, including independent target/hash/Place readback, wrong-tenant
-refusal, unchanged second server and no second Add. Unsupported hosts retain
+refusal, unchanged second client and no second Add. Unsupported hosts retain
 the default-only flow. No arbitrary remote filesystem mutation, Start, payload
 copy or automatic retry is added.
 
-**Read-only interrupted server group (new candidate):** After comparing a
+**Read-only interrupted rTorrent group (merged [#2006](https://github.com/gamesbyian/Chunks/pull/2006)):** After comparing a
 verified `.chunksnap` with the current whole rTorrent session, the user may
 ask to check all previously attempted metainfo definitions **at the currently
-reviewed server default or explicitly selected Place**. This is a new,
-bounded, opt-in **observation and Chunks-owned journal reconciliation**, not
+reviewed remote default or explicitly selected Place**. This is bounded, opt-in **observation and Chunks-owned journal reconciliation**, not
 remote batch restore and not authorization to replay even an absent or
 unverified Add. The coordinator opens only pre-existing, item-scoped journals
 for that exact archive/account, independently verifies the current stopped
 hash, original name and destination for each submitted item, then compares
 the complete session again before publishing an aggregate result. It never
-creates a journal for an absent item, changes a server job, sends an Add,
+creates a journal for an absent item, changes a remote job, sends an Add,
 starts a transfer, copies data or retries a previous uncertain operation.
 A missing or damaged journal is explicitly **unknown**, and a journal
 fingerprint for another reviewed Place is distinctly **different Place**,
@@ -149,8 +155,8 @@ verified previous attempts may advance their hash-only Chunks-owned receipt
 to VERIFIED. The UI shows counts and a bounded group of actionable item
 statuses; the individual read-only journal check remains available for
 details. Large snapshots are bounded to 512 metainfo records per check.
-This candidate requires dedicated real installed exact-account and native
-acceptance before being called complete.
+The merged PR records disposable installed exact-account qualification; it does
+not establish protected-host or physical-provider acceptance.
 
 ## Accepted explicitly confirmed stopped rTorrent group restore (#2009)
 
@@ -164,7 +170,7 @@ that sends one stopped Add per original. The original torrent metainfo may
 contain private tracker URLs/passkeys; it stays in process memory until
 submission and is never printed in CI evidence.
 
-**Before the first Add**, all originals and current server capabilities,
+**Before the first Add**, all originals and current client capabilities,
 whole-session roster, exact Place and **every per-item durable restore
 journal** must pass independently. A later item in an in-flight,
 acknowledgement-unverified, already-verified, refused or differently reviewed
@@ -194,19 +200,19 @@ and [native Add](https://github.com/gamesbyian/Chunks/actions/runs/45291389790)
 on **attempt 2**, both installed shards plus complete verifier. The native
 first attempt failed before any test because GitHub's Android system-image
 download returned Premature EOF; retain the original failure as CI
-infrastructure evidence, never as a successful test. Physical Pixel
+infrastructure evidence, never as a successful test. Physical Android
 Files/Downloads/Drive/TalkBack, protected Seedhost bulk mutation and signed
 assembled release are **not** qualified by these disposable checks.
 
-## Current implementation checkpoint (2026-11-17)
+## Local stopped restore and journal recovery
 
 Chunks now supports more than the original inventory-only 2026 prototype, but this remains a **partial** snapshot feature. The current local engine can opt-in to export actual verified v1 torrent metainfo into bounded, checksummed `.chunksnap` archives. A user can select an archive in the read-only comparison flow, see already-present/missing identities, prepare a missing original torrent for manual Add, explicitly restore one stopped Local definition, or confirm a bounded group of verified missing originals as stopped at one newly reviewed Local destination (merged #1840). The restoration journal records an Add intent before submission; an unverified native reply is not permission to issue another Add. **No payload files are transferred.**
 
-[PR #1830](https://github.com/gamesbyian/Chunks/pull/1830) tightened journal verification: the target's complete exact-hash list is insufficient by itself; independent observation that the exact transfer is stopped and saved at the original reviewed Place is mandatory. [PR #1831](https://github.com/gamesbyian/Chunks/pull/1831) **merged** a distinct user-initiated **read-only recovery** route for interrupted Local restores, with existing-only journals, exact stopped-state/Place readback and a separate destination confirmation. Its final head `eee60355` passed nine source-exact workflows, including installed real-peer magnet, two-server rTorrent, native Add verifier, API29, R8 and documentation. This integration proof does not reproduce a killed process on the owner's Pixel. Neither capability silently retries an Add after a failed acknowledgement.
+[PR #1830](https://github.com/gamesbyian/Chunks/pull/1830) tightened journal verification: the target's complete exact-hash list is insufficient by itself; independent observation that the exact transfer is stopped and saved at the original reviewed Place is mandatory. [PR #1831](https://github.com/gamesbyian/Chunks/pull/1831) **merged** a distinct user-initiated **read-only recovery** route for interrupted Local restores, with existing-only journals, exact stopped-state/Place readback and a separate destination confirmation. Its final head `eee60355` passed nine source-exact workflows, including installed real-peer magnet, two-server rTorrent, native Add verifier, API29, R8 and documentation. This integration proof does not reproduce a killed process on the owner's Android device. Neither capability silently retries an Add after a failed acknowledgement.
 
-The following gaps are **not complete**: unattended interrupted-batch resume, proven real-host authenticated remote metainfo availability and remote restore, moving downloaded payloads, migration of historical state or path mappings, verified physical Android document-provider/process-kill recovery, and the full settings/priority round trip. True private-tracker definitions may contain credentials in announce URLs and must be handled as sensitive archive content.
+The remaining gaps include unattended interrupted-batch continuation, protected-host metainfo/restore qualification, migration of historical state or path mappings, physical Android document-provider/process-kill recovery, and settings beyond the separately reviewed alias/file-priority slices above. Downloaded payload transfer is outside snapshot restoration. True private-tracker definitions may contain credentials in announce URLs and must be handled as sensitive archive content.
 
-### Merged #1840 Local stopped batch restore and next recovery slice
+### Merged #1840 Local stopped batch restore
 
 The Local snapshot comparison now offers a separate **review all missing complete
 originals** action when at least two verified v1 `.torrent` definitions are
@@ -231,12 +237,12 @@ uncertain/not-attempted remainder.
 
 This is an explicit Local definition-restore capability, **not** general
 portable queue migration. In-progress batches are not resumed automatically
-after process death, there is no remote stopped bulk-import adapter or
-historical file-priority restore, and no physical Pixel kill/provider acceptance
-is claimed until exercised on actual hardware. An unsupported or missing
+after process death. Remote stopped group restore and separately confirmed
+file-priority application have their own limits above; no physical Android
+process-kill/provider acceptance is claimed until exercised on actual hardware. An unsupported or missing
 metainfo entry remains outside the batch, not guessed from an infohash.
 
-### Candidate read-only previous-batch recovery (2026-11-17)
+### Merged read-only previous-batch recovery (#1842)
 
 After a stopped Local batch is interrupted, the user can re-open a verified
 `.chunksnap`, compare against one **fresh complete** Local inventory, and
@@ -263,7 +269,7 @@ verified, unresolved/unavailable and review-only counts.
 This is explicit user-initiated **read-only reconciliation**, not automatic
 resume after process death. Any future retry requires a separate reviewed
 absence protocol; the new group check does not grant mutation authority.
-Physical Pixel process-death and external SAF/provider acceptance remain
+Physical Android process-death and external SAF/provider acceptance remain
 separate proof gates even after source-exact Android/JVM/native CI passes.
 
 ### 2026-10-27 historical milestones
@@ -279,7 +285,7 @@ The older checkpoint paragraphs below preserve dated evidence from the early lib
 
 **User-facing remote inventory export status (#302):** A connected remote queue now offers **Save inventory-only snapshot**, explicitly scoped to the loaded rTorrent view and disabled on stale/loading inventory. It counts omissions, states zero restorable items, optionally includes historical server paths only after explicit toggle (off by default), and uses Android's standard CreateDocument provider then reopens and SHA-256-verifies the exact saved Uri with bounded readback. An unsuccessful write/readback is labelled **unverified**, and no torrent or server operation is mutated. Exact tested head `9de6043091d31c3ae5db5c3491a3779d41305c18` passed Android/JVM [40598453276](https://github.com/gamesbyian/Chunks/actions/runs/40598453276), native visual baseline [40598453406](https://github.com/gamesbyian/Chunks/actions/runs/40598453406), and installed API35 instrumentation with a disposable debug DocumentsProvider [40598453290](https://github.com/gamesbyian/Chunks/actions/runs/40598453290); merged as `44225802bf479dd2ca2d230c6baacce0e2b28f18`. **Not yet delivered:** local screen export, obtaining raw recoverable torrent definitions, opening/previewing user snapshots, restorable counts, restore operations, private tracker fidelity, real external providers and physical handset acceptance. Do not describe the exported inventory-only archive as a transferable torrent set.
 
-## Proposed 2026-11-17 remote original Source-plugin export slice
+## Implemented optional rTorrent Source-plugin export (#1837/#1966)
 
 A user can opt into collecting **original v1 .torrent definitions** when the exact
 authenticated ruTorrent account supports its standard read-only Source plugin.
@@ -299,8 +305,9 @@ account, `execute.*`, payload filesystem read, remote mutation or direct
 HTTP credential-in-URL. It is queried only after a successfully challenged
 RPC read on the same connected transport and through its own constrained
 Basic/Digest read challenge. Every response is independently bounded to 2 MiB
-and checked by the existing strict v1 metainfo reader. The resulting archive
-is validated using the unchanged v1 schema/ZIP/SHA-256 pipeline. The owner
+and checked by the existing strict v1 metainfo reader. The resulting archive is validated through the strict manifest/ZIP/SHA-256
+pipeline; the separate optional settings export selects manifest v2 as described
+above. The owner
 explicitly opts into potentially sensitive private-tracker announce URLs
 before any Source reads, and that opt-in resets whenever the connected
 server session changes. The connected account, loaded view, and frozen exact hash/name/Place
@@ -312,9 +319,10 @@ entries. Never imply a share chooser saved the file.
 
 This slice requires actual Source-plugin availability and accepted
 authentication on an authorized real rTorrent instance, plus installed
-Android and owner's Pixel document-provider acceptance, before claiming
-that a particular host's torrents are recoverable. It does **not** implement
-bulk restore, profile Place remap, payload copy or historical priorities.
+Android and physical document-provider acceptance, before claiming that a
+particular host's torrents are recoverable. Export alone authorizes no restore
+or settings write; those require the separate reviews above. Historical path
+remapping and payload copy remain outside this slice.
 
 ## Outcome and scope
 
@@ -359,17 +367,12 @@ Preselect a plainly labelled, privacy-preserving set of transfer **definitions o
 - Optionally provide a human-readable manifest/report, but the full snapshot remains one archive; no external cloud service is required.
 - Never force an archive passphrase as a prerequisite. Explore optional password-encrypted export using independently reviewed authenticated encryption, not ZIP's legacy weak encryption. A normal unencrypted archive must remain clearly labeled sensitive.
 
-## Architecture and acceptance slices
+## Architecture and remaining acceptance
 
-A. **Backend partially accepted:** portable bounded `SnapshotManifestV1`, strict JSON parser, deterministic fixtures, v1 metainfo identity checks, checksum/ZIP defenses and missing/invalid claims tested in #295/#298. Not yet accepted: real private-passkey redaction strategy, v2/hybrid metainfo, interrupted Android document writes and physical-device proof.
-
-B. **Inventory-only adapter accepted (#299); rest remains:** acquire actual raw metainfo from the live local engine, prove hash and storage durability, and implement alias/collection schema extensions under a separately versioned compatibility contract. Test process restart and Android SAF CreateDocument/readback with no loss of torrent payload or seeding.
-
-C. **Read-only inventory adapter accepted (#299); rest remains:** wire the UI and implement rTorrent capability-aware metainfo acquisition. Verify at least two server configurations: RPC-only limited coverage and a fully authorized metainfo read adapter; no assumption that `d.get`/XML-RPC can return session `.torrent` data. Explicit coverage counts are release gates.
-
-D. **Pure missing-only preview/dedup accepted (#300); rest remains:** fresh target inventory, destination remapping, local/remote import adapters and post-Add exact-hash confirmation with timeout fencing. Test against disposable rTorrent, native Android API35, interrupted batch, partial success, duplicate import and two profile defaults. Physical Android/real Seedhost acceptance separately gated. No downloaded-payload claim until actual download/recheck verification.
-
-E. **Remote inventory-only export entry point accepted (#302), rest remains:** wire complete export/import review and completion reports with actual recoverable definitions and local screen entry; add `.chunksnap` sample fixtures with synthetic/public torrents only, no embedded credentials or private tracker tokens. Incorporate into SPEC-COVERAGE, PRODUCT, ARCHITECTURE, UX, SECURITY and WORK-QUEUE when those shared files are next safely reconciled.
+- **Archive and source:** retain strict bounded manifest/ZIP/checksum and exact original-v1 identity checks. Local metainfo and capability-qualified rTorrent Source export are implemented; expand only through independent v2/hybrid, private-definition fidelity and Android interrupted-write evidence. Missing remote metainfo remains inventory-only.
+- **Settings:** retain v2 alias/file-priority capture and the separate confirmed Local/rTorrent apply paths. Collections, tracker edits and broader profile settings require their own versioned scope and readback evidence.
+- **Restore and recovery:** preserve the implemented single/group stopped Local and rTorrent adapters, reviewed default/selected Places and existing-journal read-only reconciliation. Continue interruption/partial-outcome, large-archive and physical-provider qualification; do not rebuild these as missing foundations or turn recovery into automatic replay.
+- **Assembled acceptance:** use the owning PR/run receipts above, [coverage](SPEC-COVERAGE.md) and [real transfer acceptance](REAL-TRANSFER-ACCEPTANCE.md). Disposable engines, installed emulator journeys, protected hosts and physical Android remain separate tiers. Fixture archives must use synthetic/public definitions without private tracker tokens.
 
 ## Non-goals for v1
 
@@ -379,4 +382,4 @@ No downloaded data copy, no replacement server provisioning, no arbitrary remote
 
 Two owner-provisioned rTorrent test instances are available for eventual snapshot portability acceptance: https://ianseeds.wood.seedhost.eu/rutorrent2/ (username `ianseeds`, password secret `rTorrent_pass2`) and https://ianseeds.wood.seedhost.eu/rutorrent3/ (username `ianseeds`, password secret `rtorrent_pass3`). Credential names are case-sensitive. The canonical [Seedhost remote testing document](SEEDHOST-REMOTE-TESTING.md) owns configuration and safety instructions. No passwords belong in source, logs, exports or test fixtures.
 
-Cross-instance QA checklist: obtain fresh complete source and target inventories; export snapshot and verify the saved archive; inspect counts of genuinely recoverable definitions; preview missing-only target matches and explicit destination remaps; when an actual restore adapter is ready, import only explicitly authorized disposable test definitions as stopped, validate each exact infohash, duplicates, partial failures and crash-safe uncertain outcomes; repeat with instances reversed to detect per-host differences. Preserve source torrents and never claim payload migration. These instances have not yet passed Chunks connection or restoration acceptance, and read-only snapshot work must remain non-mutating.
+Cross-instance QA checklist: obtain fresh complete source and target inventories; export snapshot and verify the saved archive; inspect counts of genuinely recoverable definitions; preview missing-only target matches and explicit destination remaps; qualify the existing restore adapter using only explicitly authorized disposable test definitions imported as stopped, validate each exact infohash, duplicates, partial failures and crash-safe uncertain outcomes; repeat with instances reversed to detect per-host differences. Preserve source torrents and never claim payload migration. Earlier connection or unrelated mutation receipts do not qualify snapshot restoration. Recheck current capability and scoped authorization under the canonical Seedhost contract; protected-host snapshot acceptance remains separate, and read-only snapshot work stays non-mutating.
