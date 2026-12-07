@@ -72,6 +72,16 @@ class RunnerCostTests(unittest.TestCase):
         self.assertIsNone(r["details"][0]["job_window_minutes"])
         self.assertEqual(0, r["by_workflow"]["API35"]["runs_with_timed_jobs"])
 
+    def test_cancelled_queue_record_with_no_runner_does_not_add_a_job_window(self):
+        queued = dict(job(2, 5, 1, "cancelled"), runner_id=None, runner_name=None, steps=[])
+        executed = dict(job(3, 2, 4, "cancelled"), runner_id=15, runner_name="runner", steps=[])
+        observed = cost_report([run(1, "cancelled", [queued, executed])])
+        self.assertEqual(2, observed["runner_minutes"])
+        self.assertEqual(2, observed["details"][0]["job_window_minutes"])
+        for uncertain in (dict(queued, runner_id=15), dict(queued, steps=None)):
+            with self.assertRaisesRegex(ValueError, "Negative job duration"):
+                cost_report([run(1, "cancelled", [uncertain])])
+
     def test_head_sha_aggregates_multiple_events_and_no_runner_cancellations(self):
         same = "a" * 40
         other = "b" * 40

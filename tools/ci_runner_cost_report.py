@@ -244,10 +244,15 @@ def cost_report(runs: list[dict]) -> dict:
                 execution_attempt[execution] = attempt
             if job.get("conclusion") == "failure":
                 failed_jobs_across_attempts += 1
-            # GitHub sometimes gives skipped jobs inverted timestamps (e.g.
-            # 05:34:23 start / 05:34:14 completion). No runner was allocated.
-            duration = (0.0 if job.get("conclusion") == "skipped" else
-                        minutes(job.get("started_at"), job.get("completed_at")))
+            # GitHub can give both skipped and queued-then-cancelled records
+            # reversed timestamps. Exclude a cancelled record only when the
+            # API positively reports no runner and an empty step inventory.
+            unallocated = job.get("conclusion") == "skipped" or (
+                job.get("conclusion") == "cancelled" and
+                "runner_id" in job and job["runner_id"] is None and
+                "runner_name" in job and not job["runner_name"] and job.get("steps") == []
+            )
+            duration = 0.0 if unallocated else minutes(job.get("started_at"), job.get("completed_at"))
             if duration == 0 and job.get("conclusion") not in ("skipped", "cancelled", None):
                 if job.get("started_at") is None:
                     raise ValueError(f"Missing timing for executed job {job_id}")
@@ -256,7 +261,7 @@ def cost_report(runs: list[dict]) -> dict:
                 prior_attempt_minutes += duration
             # Steps are included in the existing jobs REST response. Never issue
             # an additional Actions query or emit raw step labels/commands.
-            if job.get("conclusion") != "skipped" and job.get("started_at") and job.get("completed_at"):
+            if not unallocated and job.get("started_at") and job.get("completed_at"):
                 activity = step_by_workflow[name]
                 steps = job.get("steps")
                 if steps is None:
@@ -297,7 +302,7 @@ def cost_report(runs: list[dict]) -> dict:
                             "run_id": run_id, "job_id": job_id,
                             "step_number": number, "minutes": round(elapsed, 3),
                         })
-            if job.get("conclusion") != "skipped" and job.get("started_at") and job.get("completed_at"):
+            if not unallocated and job.get("started_at") and job.get("completed_at"):
                 timed_starts.append(instant(job["started_at"]))
                 timed_ends.append(instant(job["completed_at"]))
                 attempt_job_intervals[attempt].append((instant(job["started_at"]), instant(job["completed_at"])))
