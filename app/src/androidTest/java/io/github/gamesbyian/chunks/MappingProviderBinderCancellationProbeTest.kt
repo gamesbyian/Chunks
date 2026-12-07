@@ -12,12 +12,21 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import java.io.FileNotFoundException
+import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -190,5 +199,56 @@ class MappingProviderBinderCancellationProbeTest {
             resolver.call(uri, "release-directory", null, null)
             worker.shutdownNow()
         }
+    }
+
+    @Test fun mapperRefusesHeldDirectoryWhileTheRealBinderCallIsStillPending() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val uri = DocumentsContract.buildChildDocumentsUri(context.packageName + ".debug.mappingcancelprobe", "held-directory")
+        val bytes = byteArrayOf(33)
+        val fileName = "payload.bin"
+        val metainfo = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(fileName,
+            listOf(TorrentMetainfoBuilder.Entry(listOf(fileName), bytes.size.toLong()) { bytes.inputStream() }),
+            pieceLength = 16 * 1024))
+        val transfer = ClientTorrent(metainfo.infoHashV1, fileName, ClientRunState.SEEDING,
+            metainfo.totalBytes, metainfo.totalBytes, 0, 0, "/downloads")
+        val folderRoot = MappedTree.Node("held-directory", "Mapped folder", true, null, uri.toString(), null)
+        val file = MappedTree.Node("held-payload", fileName, false, 1, uri.toString(), null)
+        val opened = AtomicInteger(0)
+        val binderReturned = CountDownLatch(1)
+        val tree = object : MappedTree {
+            override fun root() = folderRoot
+            override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
+                try {
+                    requireNotNull(resolver.acquireContentProviderClient(uri)).use { client ->
+                        client.query(uri, null, null as Bundle?, null)?.close()
+                    }
+                } finally {
+                    binderReturned.countDown()
+                }
+                return MappedTree.Listing(listOf(file), 1, truncated = false)
+            }
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                opened.incrementAndGet()
+                return bytes.inputStream()
+            }
+        }
+        fun entered() = requireNotNull(resolver.call(uri, "observe-directory", null, null)).getBoolean("entered")
+        assertFalse(entered())
+        val check = async(Dispatchers.Default) {
+            RemotePathMapper.check("/downloads", tree, transfer, metainfo.torrent, directoryBudgetMillis = 2_000)
+        }
+        try {
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            while (!entered() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20)
+            assertTrue(entered())
+            assertEquals(MappingCheck.Refused(MappingCheck.Reason.DIRECTORY_TIMEOUT), withTimeout(4_000) { check.await() })
+            assertTrue("The exact provider is still holding the original Binder call", entered())
+            assertEquals(1L, binderReturned.count)
+        } finally {
+            resolver.call(uri, "release-directory", null, null)
+        }
+        assertTrue(binderReturned.await(3, TimeUnit.SECONDS))
+        assertEquals("A late directory must not authorize a payload read", 0, opened.get())
     }
 }
