@@ -55,6 +55,28 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
 )
+record_platform_failure() {
+    # Platform and Compose setup failures may occur before any Chunks test
+    # frame. Retain only exception class and fixed-shape code locations.
+    python3 - "$scratch/instrumentation.txt" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+prefix = r"(?:androidx?|java|kotlinx?|(?:org\.)?junit|io\.github\.gamesbyian\.chunks)"
+name = prefix + r"(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){1,16}"
+exception = re.compile(r"^(?:INSTRUMENTATION_STATUS: stack=|Caused by: )(" + name + r")(?:[:\s]|$)")
+frame = re.compile(r"\s*at (" + name + r"\([A-Za-z0-9_$]{1,100}\.(?:java|kt):[0-9]{1,6}\))\s*")
+exceptions, locations = [], []
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    if match := exception.match(line):
+        exceptions.append(match[1])
+    if match := frame.fullmatch(line):
+        locations.append(match[1])
+for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
+    print("CHUNKS_RUNTIME_FAILURE", value)
+PY
+}
 failed=0
 for name in "${cases[@]}"; do
     case_name="$pkg.$name"
@@ -70,6 +92,7 @@ for name in "${cases[@]}"; do
     printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
     if (( status != 0 || receipt != 0 )); then
         failed=1
+        record_platform_failure | tee "$out/$method-failure.txt"
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
