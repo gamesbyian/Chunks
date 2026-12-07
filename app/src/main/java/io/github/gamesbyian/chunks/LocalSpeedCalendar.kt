@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.file.Files
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
@@ -81,7 +82,7 @@ internal class LocalSpeedCalendarStore(context: Context) {
             decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
         }
     } catch (_: FileNotFoundException) {
-        if (file.exists()) null else LocalSpeedCalendarState()
+        if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
     } catch (_: Exception) { null }
 
     fun save(state: LocalSpeedCalendarState): Boolean {
