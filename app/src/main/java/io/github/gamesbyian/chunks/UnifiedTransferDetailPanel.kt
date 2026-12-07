@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentOperation
 import io.github.gamesbyian.chunks.model.EnvironmentHue
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
@@ -76,7 +77,8 @@ internal fun UnifiedTransferDetailPanel(
     /** Display-name (Chunks alias) editor for an authorized owner; never renames payload. */
     rename: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
     collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
-    historyScope: String? = null
+    /** Exact owner for device-local Details preferences, authorized by the caller. */
+    privateOwnerScope: String? = null
 ) {
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
@@ -108,10 +110,15 @@ internal fun UnifiedTransferDetailPanel(
                 }
                 rename?.invoke(transfer)
             })
-            collections?.invoke(transfer)
+            if (collections != null) collections(transfer)
+            else if (privateOwnerScope != null) {
+                DetailsCollections(privateOwnerScope, transfer.key.infoHash, transfer.displayName,
+                    OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
+                        transfer.key.environment == EnvironmentSnapshots.LOCAL))
+            }
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
-            TransferChangeRecordSection(detail, historyScope)
+            TransferChangeRecordSection(detail, privateOwnerScope)
             TransferSwarmHealthSection(detail)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
             similar?.invoke(transfer)

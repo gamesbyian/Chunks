@@ -108,7 +108,8 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             if (saved == null) {
                 changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             } else {
-                Text("Saving up to 50 observations for 30 days on this device.", style = MaterialTheme.typography.bodySmall)
+                Text("Shows up to 50 saved observations from the past 30 days on this device.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (saved.changes.isEmpty()) Text("No saved observations yet.")
                 saved.changes.asReversed().forEach {
                     Text("${outcomeTime(it.atEpochMillis)}: ${it.text}.", style = MaterialTheme.typography.bodyMedium)
