@@ -114,6 +114,10 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 | F14.11 — preferences import/export | P | P7 | Separate preferences/templates/secrets import/export with diff and versioning. |
 | F14.12 — help, reports and updates | P | P7 | Offline help, version/changelog and reviewed diagnostic export. 2026-12-04: Options → About **Review diagnostic summary**: counts and switches only by construction (no names, hashes, paths, trackers, addresses or accounts), exact preview, copied only on explicit Copy, never sent (`DiagnosticSummaryTest`; control `diagnostic-summary-copied-on-review` KILLED). **Help on this device**: bundled offline topics for implemented behaviour, no request (`OfflineHelpTest`). **What's new**: bundled dated changelog beside the version, newest first (`OfflineHelpTest`). All three parts are JVM-tier only; installed proof remains open. |
 
+## Cross-cutting copyability requirement (2026-12-07)
+
+C1: [App-wide text selection and copying](TEXT-SELECTION-AND-COPYING.md). Planned; inventory current callers and prove shared selection/copy authority, contextual mode, exact values, privacy, gesture regression and installed accessibility before functional closure.
+
 ## Scope and closure
 
 Preserve explicit future platform/optional expansion: Android TV (#663), other engines beyond five (#660), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), font lab (#347), visual atlas, Expository integration and artwork-sharing bundle until their governing prerequisites/owner promotion. Do not use future expansion as a blanket reason to defer ordinary Android functionality. Resolve ambiguity with the owner; an unavailable safe capability requires actual proof and truthful fallback, not a silent drop. Generic SAF writers/Replace remain disabled until independently qualified; remote folder rename is unsupported under current typed File Manager contract.
