@@ -62,7 +62,10 @@ def failure_class(check: dict, config: dict) -> str:
         return "needs-diagnosis (no step detail)"
     name = steps[0].get("name", "").lower()
     hints = config.get("step_hints", {})
-    if any(h in name for h in hints.get("environment", [])):
+    # Setup words describe the step's action. A mention of Downloads in an
+    # installed journey is not evidence of a dependency-download failure.
+    action = name.removeprefix("run actions/")
+    if any(re.match(r"^" + re.escape(h.strip()) + r"\b", action) for h in hints.get("environment", [])):
         return "environment/dependency (failed step: " + steps[0]["name"] + ")"
     return "needs-diagnosis: product defect or test-contract drift (failed step: " + steps[0]["name"] + ")"
 

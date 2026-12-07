@@ -255,6 +255,65 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun offlineBatchComparesSelectedProviderDocumentsBeforeSeparateByteCheck() {
+        val payload = File(work, "batch-source.bin")
+        val bytes = ByteArray(45_123).also { Random(73).nextBytes(it) }
+        payload.writeBytes(bytes)
+        fun definition(privateTorrent: Boolean) = TorrentBuilder().path(payload).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent).generate().entry().bencode()
+        val original = definition(true)
+        val candidate = definition(false)
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
+        val root = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val docs = listOf(File(root, "batch-source.torrent"), File(root, "batch-invalid.torrent"),
+            File(root, "batch-candidate.torrent"))
+        val contents = listOf(original, "not metainfo".toByteArray(), candidate)
+        val uris = docs.map { DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context), "root/${it.name}") }
+        var opened = 0
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                                             options: ActivityOptionsCompat?) {
+                    val intent = contract.createIntent(context, input)
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+                    opened++
+                    dispatchResult(requestCode, uris)
+                }
+            }
+        }
+        try {
+            docs.zip(contents).forEach { (file, data) -> file.writeBytes(data) }
+            rule.setContent {
+                ChunksTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            LocalCrossSeedDefinitionPicker(hash) { EngineLocalDetailsPort(engine) }
+                        }
+                    }
+                }
+            }
+            rule.onNodeWithText("Compare several .torrent files").performScrollTo().performClick()
+            waitText("3 selected definitions compared.")
+            waitText("Candidate 2: Unreadable document")
+            waitText("Already the same torrent.")
+            waitText("Needs verification. The definitions agree on v1 piece hashes and file paths.")
+            rule.onNodeWithText("Review candidate 3").performScrollTo().performClick()
+            rule.onNodeWithText("Check file against candidate piece hashes").performScrollTo().performClick()
+            waitText("All candidate piece hashes matched the independently read file")
+            rule.runOnIdle { assertEquals(1, opened) }
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+            assertArrayEquals(bytes, payload.readBytes())
+            docs.zip(contents).forEach { (file, data) -> assertArrayEquals(data, file.readBytes()) }
+        } finally {
+            docs.forEach { it.delete() }
+        }
+    }
+
     @Test fun verifiesUnpaddedMultifilePiecesAcrossFileBoundariesWithoutWriting() {
         // Deliberately encode an unpadded v1 layout instead of relying on a
         // native builder's alignment policy. The first piece spans a and b.

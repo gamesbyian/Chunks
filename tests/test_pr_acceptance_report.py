@@ -153,6 +153,21 @@ class AcceptanceReportTest(unittest.TestCase):
         emulator = check("x", "failure", steps=[{"name": "Run tests on emulator", "conclusion": "failure"}])
         self.assertIn("needs-diagnosis", r.evaluate([emulator], ["x"], CONFIG, {})["rows"][0]["detail"])
 
+    def test_shared_downloads_journey_and_dependency_download_are_distinct(self):
+        gate = "api29-downloads"
+        for name, expected in (
+            ("API 29 shared Downloads write, resume and seed", "needs-diagnosis"),
+            ("Downloads permission readback", "needs-diagnosis"),
+            ("Download Android SDK package", "environment/dependency"),
+            ("Run actions/checkout@v4", "environment/dependency"),
+        ):
+            with self.subTest(name=name):
+                failed = check(gate, "failure", steps=[{"name": name, "conclusion": "failure"}])
+                report = r.evaluate([failed], [gate], CONFIG, {})
+                self.assertEqual(r.FAILED, report["rows"][0]["state"])
+                self.assertIn(expected, report["rows"][0]["detail"])
+                self.assertFalse(report["acceptable"])
+
     def test_real_peer_profile_extends_integration(self):
         base = r.profile_gates(CONFIG, "integration")
         extended = r.profile_gates(CONFIG, "integration-real-peer")
