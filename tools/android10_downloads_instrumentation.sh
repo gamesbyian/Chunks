@@ -4,9 +4,29 @@
 # picker classes. Fail if any test was skipped by an assumption, so a green
 # run cannot hide a test that never exercised Android 10.
 set -euo pipefail
+receipt="${RUNNER_TEMP:?}/chunks-api29-downloads/installed-identity.txt"
+mkdir -p -- "$(dirname "$receipt")"
+rm -f -- "$receipt"
+source_sha="$(git rev-parse HEAD)"
+source_tree="$(git rev-parse HEAD^{tree})"
+if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ || ! "$source_tree" =~ ^[0-9a-f]{40}$ ||
+      "$source_sha" != "${CHUNKS_SOURCE_SHA:-}" || "$source_sha" != "${GITHUB_SHA:-}" ]]; then
+  echo 'CHUNKS_ANDROID10_SOURCE: checkout-mismatch' >&2
+  exit 1
+fi
+app_apk=app/build/outputs/apk/debug/app-debug.apk
+if [[ ! -s "$app_apk" ]]; then
+  echo 'CHUNKS_ANDROID10_SOURCE: missing-app-apk' >&2
+  exit 1
+fi
 # Each installed invocation has its own deadline; a silent adb bridge must not consume
 # the entire hosted job. Timeout is a failure and existing receipt assertions remain.
 # Readbacks must have successful adb transport, not just plausible output.
+if ! emulator="$(timeout 15s adb shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r\n')" ||
+   [[ "$emulator" != 1 ]]; then
+  echo 'CHUNKS_ANDROID10_DOWNLOADS: emulator identity unavailable or refused' >&2
+  exit 1
+fi
 api="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')" || {
   echo "CHUNKS_ANDROID10_DOWNLOADS: Android API readback failed" >&2
   exit 1
@@ -58,10 +78,42 @@ install_checked() {
   printf 'CHUNKS_ANDROID10_INSTALL_FAILURE: stage=%s adb_exit=%d reason=%s\n' "$stage" "$exit_status" "$reason" >&2
   exit 1
 }
-install_checked app app/build/outputs/apk/debug/app-debug.apk
+install_checked app "$app_apk"
 install_checked instrumentation -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+
+# Capture the checked-out source and bytes read back from this Android device
+# before an instrumentation failure could interrupt the proof.
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+log="$scratch/instrumentation.log"
+pkg=io.github.gamesbyian.chunks
+if ! package_dump="$(timeout 15s adb shell dumpsys package "$pkg" 2>/dev/null)"; then
+  echo 'CHUNKS_ANDROID10_APK: package-readback-failed' >&2
+  exit 1
+fi
+version="$(sed -n 's/^[[:space:]]*versionName=//p' <<< "${package_dump//$'\r'/}")"
+if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
+  echo 'CHUNKS_ANDROID10_APK: unexpected-installed-version' >&2
+  exit 1
+fi
+if ! package_path="$(timeout 15s adb shell pm path "$pkg" 2>/dev/null)" ||
+   [[ ! "${package_path//$'\r'/}" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]; then
+  echo 'CHUNKS_ANDROID10_APK: missing-or-ambiguous-base-apk' >&2
+  exit 1
+fi
+package_path="${package_path//$'\r'/}"
+if ! apk_receipt="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
+    "$app_apk" "${package_path#package:}" "$scratch/installed.apk")"; then
+  echo 'CHUNKS_ANDROID10_APK: byte-proof-failed' >&2
+  exit 1
+fi
+{
+  printf 'CHUNKS_ANDROID10_SOURCE: api=29 commit=%s tree=%s package=%s version=%s\n' \
+    "$source_sha" "$source_tree" "$pkg" "$version"
+  printf '%s\n' "$apk_receipt"
+} > "$scratch/installed-identity.txt"
+mv -- "$scratch/installed-identity.txt" "$receipt"
+cat -- "$receipt"
 
 timeout_device_witness() {
   # Observe a hung invocation before the workflow tears down its emulator.
