@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
@@ -102,6 +104,40 @@ class TorrentV2DefinitionTest {
                 }
             }
         }
+    }
+
+    @Test fun differentSwarmFileOrdersAndPieceLengthsRequireACompleteDestinationPiece() {
+        DesktopLibtorrent.ensureLoaded()
+        val destination = TorrentMetainfoReader.inspectV2(fixture("hybrid"))
+        val sourceDirectory = temp.newFolder("independent-source")
+        val payload = ByteArray(65_537) { (it % 251).toByte() }
+        val sourceFile = File(sourceDirectory, "a-content.bin").apply { writeBytes(payload) }
+        File(sourceDirectory, "z-reordered.bin").writeText("abc")
+        val sourceMetainfo = TorrentBuilder().path(sourceDirectory).pieceSize(16_384)
+            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val source = TorrentMetainfoReader.inspectV2(sourceMetainfo)
+        assertFalse(source.identity == destination.identity)
+        assertEquals(listOf("a-content.bin", "z-reordered.bin"), source.files.map { it.path })
+        assertEquals(source.files[0].piecesRoot, destination.files[1].piecesRoot)
+        assertEquals(source.files[0].length, destination.files[1].length)
+        assertEquals(0L, source.files[0].offset)
+        assertEquals(32_768L, destination.files[1].offset)
+
+        val two = requireNotNull(source.piece(0, 2))
+        val three = requireNotNull(source.piece(0, 3))
+        val target = requireNotNull(destination.piece(1, 1))
+        val allBytes = sourceFile.readBytes()
+        val beginning = allBytes.copyOfRange(two.offsetInFile.toInt(), three.offsetInFile.toInt())
+        val ending = allBytes.copyOfRange(three.offsetInFile.toInt(), three.offsetInFile.toInt() + three.length)
+        assertEquals(two.offsetInFile, target.offsetInFile)
+        assertEquals(two.length + three.length, target.length)
+        assertTrue(two.matches(beginning) && three.matches(ending))
+        assertTrue(target.matches(beginning + ending))
+        assertFalse(target.matches(beginning))
+        ending[0] = (ending[0].toInt() xor 1).toByte()
+        assertFalse(three.matches(ending))
+        assertFalse(target.matches(beginning + ending))
+        assertTrue(payload.contentEquals(sourceFile.readBytes()))
     }
 
     @Test fun refusesChangedHybridPaddingAndPathEvenWhenV1PieceCountIsPlausible() {
