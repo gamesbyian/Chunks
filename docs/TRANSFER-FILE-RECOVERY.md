@@ -1,6 +1,6 @@
 # Find existing files and restore a broken transfer
 
-**Status:** partially implemented. One case works: a Local transfer whose whole folder was moved (see *Implemented: Local whole-folder move* below). Other cases, remote clients and per-file mapping remain planned; nothing is claimed for them. Governing documents: [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), and [RTORRENT-COMPATIBILITY-MATRIX](RTORRENT-COMPATIBILITY-MATRIX.md).
+Local Details supports rediscovering and reattaching a moved whole folder. It also compares a selected renamed file with the exact stopped v1 transfer. Per-file relinking and remote recovery are open. Governing documents are [PRODUCT](PRODUCT.md), [UX](UX.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), and [RTORRENT-COMPATIBILITY-MATRIX](RTORRENT-COMPATIBILITY-MATRIX.md).
 
 ## User goal
 
@@ -22,7 +22,7 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
 
 - **Find (read-only).** In canonical Details, a STOPPED Local job with known files offers **Find moved files (read-only)** (`LocalMovedFolderFinder`, `LocalTorrentEngine.findMovedFolder`).
   - It searches only the shared Downloads folder (which holds Chunks Downloads) and Chunks' app and SD card folders.
-  - The search is breadth-first and bounded (4,000 folders, depth 6, 8 candidates) and can be cancelled.
+  - The breadth-first search allows up to 4,000 folders, 50,000 listed entries, depth 6 and 8 candidates. Cancelling discards any late candidate. [Installed cancellation](https://github.com/gamesbyian/Chunks/pull/2450#issuecomment-7479898525)
   - It reads folder listings and file sizes only, and never follows a link outside the searched Places.
   - If any declared file is still in the job's folder, the result is *not moved* and nothing is offered.
   - A candidate folder must contain the torrent's own top-level name.
@@ -32,6 +32,7 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
   - It first revalidates the reviewed scan: files must still be absent from the original folder, and present files must keep the same size and modification time.
   - It then calls libtorrent's `move_storage` with `reset_save_path`, which changes only the save folder; no file is moved, renamed, created or deleted.
   - The new folder is read back and saved to resume data.
+  - Apply checks the original registration and Place. It reserves the reviewed destination before dispatch and retains the original claim until the new Place is confirmed. An uncertain change retains both claims and keeps the transfer stopped.
   - Any change since the scan refuses the rebind. An unconfirmed readback is reported as uncertain and is never retried or followed by a check.
   - The action runs inside the shared Local mutation fence.
 - **Verify.** The same action then runs the stopped recheck. The job stays stopped, and the person sees the verified percentage.
@@ -41,15 +42,17 @@ Read the exact environment/profile, torrent infohash, original metainfo file ent
   - **Refusals:** a file changed after the scan refuses the rebind, and a running job is refused.
   - **Other tests:** `LocalMovedFolderFinderTest` covers not-moved, partial, oversized, wrong-kind, link-escape, bounded and cancelled searches. `LocalMovedFolderRecoveryTest` covers the UI order: scan, choose, confirm, rebind, recheck; refusal; uncertain without a check; and the fence.
   - **Invariant controls:** `moved-folder-rebind-skips-revalidation`, `moved-folder-finder-follows-link-out` and `moved-folder-uncertain-then-checked` are all KILLED.
-- **Not established.**
-  - Android scoped-storage visibility of files moved by other apps.
-  - Installed, physical-device and TalkBack evidence.
-  - Per-file renames or scattered files (a later `rename_file`-based plan).
-  - Remote clients, and a fresh Start/seed proof outside JVM.
+- **Installed evidence.** The Android case applies a checked rebind, refuses a competing destination reservation, rechecks the stopped transfer to 100%, and seeds in the same session and after restart. Physical storage visibility for files moved by other apps and TalkBack remain separate tiers. [Installed recovery](https://github.com/gamesbyian/Chunks/pull/2459#issuecomment-7482548873)
+
+## Implemented: read-only Local renamed-file comparison
+
+For a stopped v1 transfer, **Check a renamed file…** compares the selected Android document against every piece covering the chosen file. A multi-file transfer offers members whose pieces need only that document and declared zero padding. The check confirms the exact native registration, Place and file identity before returning. The result describes matching bytes, differing bytes, a changed transfer or an unavailable read. It carries no rebind or Start authority.
+
+The named Android cases exercise the real fixture provider with an injected picker result for single-file and independently verifiable multi-file geometry. The system picker UI, physical providers and padding have separate evidence. [Installed comparisons and padding proof](https://github.com/gamesbyian/Chunks/pull/2469#issuecomment-7485930261)
 
 ## Engine distinctions
 
-- **Local Arvid libtorrent4j:** upstream libtorrent supports `torrent_handle::rename_file`, `move_storage`, `get_renamed_files` and `force_recheck`. Those operations have different side effects; `rename_file` itself can rename an on-disk file, and `move_storage` may copy/move/replace content. The UI MUST NOT invoke these as a pretend non-mutating rebind. Determine precise libtorrent4j bindings and whether a true map-to-existing-path operation is available; otherwise require an independently approved safe linking/copy plan. Never use `always_replace_files` as recovery default.
+- **Local Arvid libtorrent4j.** Treat `rename_file` as a physical file operation. Use `reset_save_path` only for a reviewed whole-folder rebind. Cold admission preserves the saved record and declines native file maps. The pinned native library can recheck mapped bytes but loses a nested mapped path on resume export. Before enabling per-file relinking, prove exact persistence, effective-path reservation, review and destructive readback. [Cold admission](https://github.com/gamesbyian/Chunks/pull/2456#issuecomment-7480839942) · [Native persistence probe](https://github.com/gamesbyian/Chunks/issues/7#issuecomment-7484155414)
 - **Remote rTorrent:** versioned `d.directory.set`/`d.directory_base.set`, stop/close/start and hash-check sequences may restore an entire moved directory when its internal names still match. Different file names and arbitrarily scattered file paths need verified per-file mapping support or a filesystem capability that safely presents the required original names (such as user-approved hardlinks in a compatible filesystem). Standard XML-RPC cannot be assumed to relink any arbitrary file. Capability-test the actual seedbox instance and protect exact numbered instance/tenant boundaries.
 - **FTP-only:** naming/listing may be possible but no engine rebind or hashing authority; an FTP directory rearrangement is *not itself* sufficient to guarantee restoration. Never claim success based on successful FTP file operations.
 
