@@ -685,9 +685,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // The lexical save path can stay identical while a parent alias
             // changes the real directory. Never reacquire a different claim
             // or create a missing claim at the first-Start boundary.
-            if (!checkedPayloadReservations.hasReservation(key) ||
-                checkedPayloadReservations.reserve(key, pending.saveDirectory, currentPaths,
-                    allowExistingOwner = true) != LocalCheckedPayloadReservations.Result.Reserved)
+            if (!checkedPayloadReservations.matches(key, pending.saveDirectory, currentPaths))
                 return survey to "Download path reservation changed since Add; Start refused"
         }
         return survey to when (survey) {

@@ -509,6 +509,51 @@ class LocalTorrentEngineTest {
         }
     }
 
+    @Test fun checkedFirstStartRefusesRetargetedAliasEvenWhenBothRootsAreEmpty() {
+        val source = fixture(v1Only = true)
+        val originalParent = temp.newFolder("first-start-empty-original")
+        val replacementParent = temp.newFolder("first-start-empty-replacement")
+        val originalRoot = File(originalParent, "download").apply { assertTrue(mkdir()) }
+        val replacementRoot = File(replacementParent, "download").apply { assertTrue(mkdir()) }
+        val alias = File(temp.root, "first-start-empty-alias")
+        Files.createSymbolicLink(alias.toPath(), originalParent.toPath())
+        val root = File(alias, "download")
+        val instance = engine()
+        val job = added(instance.addStoppedChecked(source.torrent, root))
+        assertEquals(root.absolutePath, requireNotNull(instance.status(job.infoHash)).savePath)
+        Files.delete(alias.toPath())
+        Files.createSymbolicLink(alias.toPath(), replacementParent.toPath())
+        // An empty replacement root passes the older collision survey. The
+        // exact reservation check must be what prevents native Start.
+        val result = instance.resume(job.infoHash)
+        assertEquals(LocalCommandOutcome.REFUSED, result.outcome)
+        assertTrue(requireNotNull(result.status).stopped)
+        assertTrue(result.status?.error.orEmpty().contains("reservation changed"))
+        assertTrue(originalRoot.walk().none(File::isFile))
+        assertTrue(replacementRoot.walk().none(File::isFile))
+    }
+
+    @Test fun checkedFirstStartRefusesWhenTheReviewedFileOrderDiffersFromNative() {
+        val source = fixture(v1Only = true)
+        val root = temp.newFolder("first-start-roster")
+        val instance = engine()
+        val job = added(instance.addStoppedChecked(source.torrent, root))
+        val field = LocalTorrentEngine::class.java.getDeclaredField("checkedFirstStarts").apply { isAccessible = true }
+        val reviews = field.get(instance) as Map<*, *>
+        val review = requireNotNull(reviews[job.infoHash])
+        val paths = review.javaClass.getDeclaredField("paths").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val reviewedPaths = paths.get(review) as MutableList<String>
+        assertEquals(2, reviewedPaths.size)
+        // Perturb only the retained review. Native metadata, the empty root
+        // and the reserved set still match, so only ordered comparison can refuse.
+        java.util.Collections.swap(reviewedPaths, 0, 1)
+        val result = instance.resume(job.infoHash)
+        assertEquals(LocalCommandOutcome.REFUSED, result.outcome)
+        assertTrue(requireNotNull(result.status).stopped)
+        assertTrue(result.status?.error.orEmpty().contains("file layout changed"))
+    }
+
     @Test fun checkedTorrentFirstStartDownloadsAndHashesNormalBytes() {
         val fixture = fixture()
         val seeder = engine()

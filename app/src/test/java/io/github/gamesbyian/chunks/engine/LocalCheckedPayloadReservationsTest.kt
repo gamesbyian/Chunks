@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -93,6 +94,25 @@ class LocalCheckedPayloadReservationsTest {
             is LocalCheckedPayloadReservations.Result.Refused)
         assertFalse(index.hasReservation("b"))
         assertFalse(index.hasReservation("c"))
+    }
+
+    @Test fun foldedRootCollisionCannotMatchAnExistingOwnersRealRoot() {
+        val original = temp.newFolder("Place")
+        val replacement = File(temp.root, "place")
+        assumeFalse("Requires distinct case-folded roots on disk", replacement.exists())
+        assertTrue(replacement.mkdir())
+        val paths = listOf("series/episode.bin")
+        val index = LocalCheckedPayloadReservations()
+        assertFalse(index.matches("a", original, paths))
+        assertFalse("A match-only check must not create a claim", index.hasReservation("a"))
+        assertEquals(LocalCheckedPayloadReservations.Result.Reserved, index.reserve("a", original, paths))
+        assertTrue(index.matches("a", original, paths))
+        assertFalse(index.matches("a", replacement, paths))
+        assertTrue(index.reserve("a", replacement, paths, allowExistingOwner = true)
+            is LocalCheckedPayloadReservations.Result.Refused)
+        assertTrue("Different owners still collide in the folded namespace",
+            index.reserve("b", replacement, paths) is LocalCheckedPayloadReservations.Result.Refused)
+        assertTrue(index.matches("a", original, paths))
     }
 
     @Test fun independentPhysicalRootsDoNotShareReservations() {

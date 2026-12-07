@@ -234,6 +234,37 @@
       ]
     },
     {
+      "id": "first-start-ignores-reservation",
+      "invariant": "First Start and stopped checking require the existing reservation even when the replacement root would pass the collision survey",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "if (!checkedPayloadReservations.matches(key, pending.saveDirectory, currentPaths))",
+      "new": "if (false)",
+      "tests": [
+        "*LocalTorrentEngineTest.checkedFirstStartRefusesRetargetedAliasEvenWhenBothRootsAreEmpty",
+        "*LocalTorrentEngineTest.checkedFirstStartAndStoppedCheckRefuseRetargetedRootAncestorAlias"
+      ]
+    },
+    {
+      "id": "first-start-ignores-ordered-layout",
+      "invariant": "First Start requires the ordered native file layout to agree with the recorded review even when its reserved set is unchanged",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "if (currentPaths != pending.paths)",
+      "new": "if (false)",
+      "tests": [
+        "*LocalTorrentEngineTest.checkedFirstStartRefusesWhenTheReviewedFileOrderDiffersFromNative"
+      ]
+    },
+    {
+      "id": "reservation-compares-only-folded-paths",
+      "invariant": "Case-fold-equivalent physical roots still collide across owners but cannot revalidate an existing owner",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",
+      "old": "previous == claim",
+      "new": "previous.foldedPaths == claim.foldedPaths",
+      "tests": [
+        "*LocalCheckedPayloadReservationsTest.foldedRootCollisionCannotMatchAnExistingOwnersRealRoot"
+      ]
+    },
+    {
       "id": "reservation-no-case-folding",
       "invariant": "Provider namespaces are compared case/Unicode-folded so aliases cannot slip past",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",
