@@ -17,8 +17,8 @@ git -C "$native" diff 4cadfa614026b253a59fd56c5a810eb0d5a08443^ 4cadfa614026b253
   include/libtorrent/file_storage.hpp src/file_storage.cpp src/torrent.cpp test/test_file_storage.cpp |
   git -C "$native" apply
 git -C "$native" apply --unidiff-zero "$probe/binding-compatibility.patch"
-test "$(git -C "$native" diff --binary | sha256sum | cut -d ' ' -f 1)" = \
-  2deafb09edbc28469346e5cce48c500e79f2e8eb9b933711d63b6734a03c118a
+test "$(git -C "$native" diff --full-index --binary --no-ext-diff | sha256sum | cut -d ' ' -f 1)" = \
+  56de58bb483b46b8457e87ceb95cede4a85aaecaff212fb91cb729d074e58828
 
 cmake -S "$native" -B "$root/native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_FLAGS_RELEASE='-O1 -DNDEBUG' -DBoost_NO_BOOST_CMAKE=ON \
@@ -77,7 +77,9 @@ The Linux x86-64 probe used WebTorrent disabled. The Android builds below retain
 
 The [hosted qualification](../../.github/workflows/mapped-resume-android.yml) prepares the pinned patch, builds both ABIs and retains the stock and patched x86-64 ART logs. It independently compares the installed stock and overlay app APKs and requires the same cold mapped-resume refusal in both. This records build evidence for ARM64. Runtime proof for that ABI requires an ARM64 guest.
 
-Prepare the same native patch as above in a separate checkout and set `CHUNKS_LIBTORRENT_RESUME_MAP_PATCH` to the absolute path of its `git diff --binary`. The [overlay build](../../tools/build_libtorrent_openssl_overlay.sh) checks the patch digest and applies it in its disposable native source archive. Use its six arguments with recursively pinned wrapper and OpenSSL checkouts, NDK r29, the Boost 1.90.0 tarball, a stock Android APK and a fresh output directory. The tested stock APK supplied the published `libtorrent4j-android-{arm64,x86_64}` 2.1.0-39 JNI libraries.
+The original `2deafb09edbc28469346e5cce48c500e79f2e8eb9b933711d63b6734a03c118a` digest is reproducible with `git diff --binary --abbrev=9`. Git chose a different default abbreviation length in the [first hosted attempt](https://github.com/gamesbyian/Chunks/actions/runs/47888860893). Use full index IDs to identify the exact same file changes across Git clones.
+
+Prepare the same native patch as above in a separate checkout and set `CHUNKS_LIBTORRENT_RESUME_MAP_PATCH` to the absolute path of its full-index diff. The [overlay build](../../tools/build_libtorrent_openssl_overlay.sh) checks the patch digest and applies it in its disposable native source archive. Use its six arguments with recursively pinned wrapper and OpenSSL checkouts, NDK r29, the Boost 1.90.0 tarball, a stock Android APK and a fresh output directory. The tested stock APK supplied the published `libtorrent4j-android-{arm64,x86_64}` 2.1.0-39 JNI libraries.
 
 Both Android ABIs passed the release script's matching 3,659 JNI exports, ELF machine, dynamic dependencies and 16 KiB load alignment checks. The stock library reported OpenSSL 3.5.5. The experiment libraries use the pinned OpenSSL 3.5.9 overlay at `45e844fa2a14ec92d146bd8f5778ac130b6625fb`.
 

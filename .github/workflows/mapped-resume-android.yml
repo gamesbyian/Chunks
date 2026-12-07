@@ -62,6 +62,7 @@ jobs:
             --output "$RUNNER_TEMP/android-mapped-witness.jar" "$RUNNER_TEMP/mapped-witness.jar" "${bindings[0]}"
       - name: Build the pinned overlay with the mapped-resume backport
         run: |
+          set -euo pipefail
           scratch="$RUNNER_TEMP/chunks-mapped-resume-sources"
           mkdir -p "$scratch" "$RUNNER_TEMP/mapped-resume-receipt"
           git clone --quiet --depth 1 --branch v2.1.0-39 https://github.com/aldenml/libtorrent4j.git "$scratch/libtorrent4j"
@@ -76,7 +77,7 @@ jobs:
             include/libtorrent/file_storage.hpp src/file_storage.cpp src/torrent.cpp test/test_file_storage.cpp | git -C "$native" apply
           git -C "$native" apply --unidiff-zero "$PWD/experiments/libtorrent-resume-map/binding-compatibility.patch"
           export CHUNKS_LIBTORRENT_RESUME_MAP_PATCH="$scratch/mapped-resume.patch"
-          git -C "$native" diff --binary > "$CHUNKS_LIBTORRENT_RESUME_MAP_PATCH"
+          git -C "$native" diff --full-index --binary --no-ext-diff > "$CHUNKS_LIBTORRENT_RESUME_MAP_PATCH"
           python3 -m venv "$scratch/cmake-env"
           "$scratch/cmake-env/bin/pip" --disable-pip-version-check install cmake==3.31.10
           export PATH="$scratch/cmake-env/bin:$PATH"
