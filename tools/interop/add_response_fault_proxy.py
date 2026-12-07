@@ -35,6 +35,18 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-connection", "transfer-encodin
                "upgrade", "trailer", "te", "content-length", "host"}
 COUNTERS = ("adds", "acknowledgments_withheld", "starts", "upstream_errors", "view_mutations",
             "connect_reads_held", "stops", "removes")
+QBITTORRENT_MAPPING_GETS = frozenset("/api/v2/" + path for path in (
+    "app/version", "app/webapiVersion", "app/preferences", "app/defaultSavePath", "transfer/info",
+    "torrents/info", "torrents/files", "torrents/properties", "torrents/trackers", "torrents/export",
+    "sync/torrentPeers",
+))
+# qBittorrent uses POST for the upload-limit getter's form-encoded hash list.
+QBITTORRENT_MAPPING_POSTS = frozenset(("/api/v2/auth/login", "/api/v2/torrents/uploadLimit"))
+
+
+def qbittorrent_mapping_allows(method, path):
+    return (method == "GET" and path in QBITTORRENT_MAPPING_GETS or
+            method == "POST" and path in QBITTORRENT_MAPPING_POSTS)
 
 # All writes to rTorrent view membership/filter/order which the installed app
 # might send. The test's deliberate server-side hide uses the DIRECT 18090 RPC
@@ -68,12 +80,15 @@ def rtorrent_view_mutation(path, body):
 
 
 class FaultState:
-    def __init__(self):
+    def __init__(self, read_only=False):
         self.lock = threading.Lock()
         self.mode = None
         self.release_signal = threading.Event()
         self.connect_read_release = None
         self.counts = dict.fromkeys(COUNTERS, 0)
+        if read_only:
+            self.counts.update(mapping_blocked=0, mapping_exports=0, mapping_login_responses=0,
+                               mapping_inventory_reads=0)
 
     def arm(self, mode):
         with self.lock:
@@ -185,6 +200,12 @@ class FaultProxy(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         state = self.server.faults
         kind = self.server.kind
+        if self.server.read_only:
+            if self.command == "GET" and path == CONTROL + "counts":
+                return self.respond(200, json.dumps(state.report()).encode())
+            if not qbittorrent_mapping_allows(self.command, path):
+                state.record("mapping_blocked")
+                return self.respond(403)
         if path.startswith(CONTROL):
             action = path.removeprefix(CONTROL)
             if self.command == "POST" and action in {"delay", "drop", "timeout", "hold", "hold-stop", "hold-remove"}:
@@ -234,6 +255,14 @@ class FaultProxy(BaseHTTPRequestHandler):
         finally:
             upstream.close()
 
+        if self.server.read_only:
+            if path == "/api/v2/auth/login":
+                state.record("mapping_login_responses")
+            elif status == 200 and path == "/api/v2/torrents/info":
+                state.record("mapping_inventory_reads")
+            elif status == 200 and path == "/api/v2/torrents/export":
+                state.record("mapping_exports")
+
         # Keep the cold-start read in flight while the installed app selects
         # Connections. The held Add and all of its counters remain untouched.
         if kind == "rtorrent" and method == "system.client_version":
@@ -274,10 +303,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("kind", choices=PORTS)
     parser.add_argument("port", type=int)
+    parser.add_argument("--read-only-mapping", action="store_true")
     args = parser.parse_args()
+    if args.read_only_mapping and args.kind != "qbittorrent":
+        parser.error("read-only mapping requires the disposable qBittorrent daemon")
     with ThreadingHTTPServer(("127.0.0.1", args.port), FaultProxy) as server:
         server.kind = args.kind
-        server.faults = FaultState()
+        server.read_only = args.read_only_mapping
+        server.faults = FaultState(read_only=args.read_only_mapping)
         server.serve_forever()
 
 

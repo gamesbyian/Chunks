@@ -19,10 +19,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -191,6 +194,44 @@ internal class RemotePathRuleStore(context: Context) {
 
 internal const val REMOTE_PATHS_TAG = "chunks.details.remote_paths"
 
+/** Transient chooser state belongs to the open Details route and its exact client. */
+internal class RemotePathFolderDraft {
+    var expanded by mutableStateOf(false)
+    var remoteRoot by mutableStateOf("")
+    var tree by mutableStateOf<Uri?>(null)
+    var pickerPending = false
+    var admitPickerResult = false
+
+    fun clear() {
+        admitPickerResult = false
+        expanded = false
+        remoteRoot = ""
+        tree = null
+    }
+}
+
+internal class RemotePathFolderPicker(val draft: RemotePathFolderDraft, val choose: () -> Unit)
+
+@Composable
+internal fun rememberRemotePathFolderPicker(privacyAdmitted: Boolean? = true): RemotePathFolderPicker {
+    val draft = remember { RemotePathFolderDraft() }
+    val latestAdmission by rememberUpdatedState(privacyAdmitted)
+    val contract = remember { ActivityResultContracts.OpenDocumentTree() }
+    val picker = rememberLauncherForActivityResult(contract) { uri ->
+        if (draft.admitPickerResult && latestAdmission != false && uri != null) draft.tree = uri
+        draft.pickerPending = false
+        draft.admitPickerResult = false
+    }
+    if (privacyAdmitted == false) SideEffect { draft.clear() }
+    return RemotePathFolderPicker(draft) {
+        if (latestAdmission == true && !draft.pickerPending) {
+            draft.pickerPending = true
+            draft.admitPickerResult = true
+            picker.launch(null)
+        }
+    }
+}
+
 /**
  * F03.24 in a remote transfer's Details: find this complete transfer's files in a
  * folder this device can read, and open one here. Each find repeats the piece test,
@@ -203,7 +244,8 @@ internal fun RemoteFilesOnThisDevice(
     metainfo: suspend (String) -> ByteArray? = { client.metainfo(it) },
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri -> SafMappedTree(c, Uri.parse(uri)) },
-    clock: () -> Long = System::currentTimeMillis
+    clock: () -> Long = System::currentTimeMillis,
+    folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
 ) {
     val context = LocalContext.current
     val store = remember(context) { storeFactory(context) }
@@ -213,9 +255,7 @@ internal fun RemoteFilesOnThisDevice(
     var busy by remember(hash, clientId) { mutableStateOf(false) }
     var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
-    var setup by remember(hash, clientId) { mutableStateOf(false) }
-    var rootText by remember(hash, clientId) { mutableStateOf("") }
-    var chosenTree by remember(hash, clientId) { mutableStateOf<Uri?>(null) }
+    val draft = folderPicker.draft
     LaunchedEffect(clientId, generation) { rules = withContext(Dispatchers.IO) { store.read(clientId) } }
 
     /** One exact read of this transfer and its torrent from the client; the check itself runs on IO too. */
@@ -224,10 +264,6 @@ internal fun RemoteFilesOnThisDevice(
     }
 
     fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) chosenTree = uri
-    }
 
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Files on this device", style = MaterialTheme.typography.titleSmall)
@@ -295,10 +331,10 @@ internal fun RemoteFilesOnThisDevice(
             }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.remove")) { Text("Remove ${rule.remoteRoot}") }
         }
 
-        if (!setup) OutlinedButton(onClick = {
-            setup = true
+        if (!draft.expanded) OutlinedButton(onClick = {
+            draft.expanded = true
             scope.launch {
-                try { readTransfer().first?.downloadDirectory?.let { if (rootText.isEmpty()) rootText = it } }
+                try { readTransfer().first?.downloadDirectory?.let { if (draft.remoteRoot.isEmpty()) draft.remoteRoot = it } }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { }
             }
         }, enabled = current, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.setup")) {
@@ -307,15 +343,15 @@ internal fun RemoteFilesOnThisDevice(
             Text("If $clientLabel's files are also reachable here, for example through a shared folder, Chunks can find them. " +
                 "Names are matched exactly, and the folder is only saved after this transfer's pieces match.",
                 style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(rootText, { rootText = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
+            OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Folder on $clientLabel") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
-            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy,
+            OutlinedButton(onClick = folderPicker.choose, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.choose")) {
-                Text(if (chosenTree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
+                Text(if (draft.tree == null) "Choose the same folder on this device" else "Folder chosen; choose another")
             }
             OutlinedButton(onClick = {
-                val tree = chosenTree ?: return@OutlinedButton
-                val root = RemotePaths.normalRoot(rootText.trim())
+                val tree = draft.tree ?: return@OutlinedButton
+                val root = RemotePaths.normalRoot(draft.remoteRoot.trim())
                 if (root == null) { status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return@OutlinedButton }
                 if (saved.any { RemotePaths.overlaps(it.remoteRoot, root) }) {
                     status = "$root overlaps a folder already set up. Remove that one first."; return@OutlinedButton
@@ -338,7 +374,7 @@ internal fun RemoteFilesOnThisDevice(
                             when (check) {
                                 is MappingCheck.Verified -> {
                                     if (stored) {
-                                        setup = false; found = check.files; generation++
+                                        draft.expanded = false; found = check.files; generation++
                                         "Saved. $root on $clientLabel is this folder; ${check.pieces} pieces match."
                                     } else {
                                         "The pieces matched, but the folder could not be saved."
@@ -351,11 +387,11 @@ internal fun RemoteFilesOnThisDevice(
                     } catch (error: Exception) { status = "Not saved. " + clientFailure(error) }
                     busy = false
                 }
-            }, enabled = current && !busy && chosenTree != null && rootText.isNotBlank(),
+            }, enabled = current && !busy && draft.tree != null && draft.remoteRoot.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.test")) {
                 Text("Test with this transfer and save")
             }
-            TextButton(onClick = { setup = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            TextButton(onClick = { draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
 }
