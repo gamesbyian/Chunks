@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
@@ -201,10 +202,29 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             assertNotNull("Android folder chooser roots must be open",
                 device.wait(Until.findObject(roots), 15_000L))
         }
-        requireNotNull(device.wait(Until.findObject(By.text("Chunks debug fixture")), 15_000L)) {
-            "The local fixture provider was absent from Android folder chooser"
-        }.click()
+        // Scope the root row to the actual drawer, not a matching toolbar
+        // title or breadcrumb left over from a previous DocumentsUI visit.
+        val providerDeadline = SystemClock.elapsedRealtime() + 15_000L
+        var selectedProvider = false
+        while (!selectedProvider && SystemClock.elapsedRealtime() < providerDeadline) {
+            val row = try {
+                device.findObject(roots)?.findObject(By.text("Chunks debug fixture"))
+            } catch (_: StaleObjectException) {
+                null
+            }
+            if (row == null) SystemClock.sleep(100) else {
+                // Dispatch once only. An uncertain click is a test failure,
+                // never a reason to navigate a second time.
+                row.click()
+                selectedProvider = true
+            }
+        }
+        if (!selectedProvider) {
+            folderWitness(device, "provider-row", roots)
+            error("The local fixture provider was absent from the Android folder chooser drawer")
+        }
         requireNotNull(device.wait(Until.findObject(By.text(folderName)), 15_000L)) {
+            folderWitness(device, "folder-row", roots)
             "The exact fixture folder was absent from its provider"
         }.click()
         requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^use this folder$"))), 15_000L)) {
@@ -213,6 +233,33 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         requireNotNull(device.wait(Until.findObject(By.text(Pattern.compile("(?i)^allow$"))), 15_000L)) {
             "Android did not ask for confirmation of this folder grant"
         }.click()
+    }
+
+    // Only coarse fixture-specific state is exported. Never dump provider
+    // rows, document names, paths, URIs or the accessibility hierarchy.
+    private fun folderWitness(device: UiDevice, stage: String, roots: androidx.test.uiautomator.BySelector) {
+        val providerRow = try {
+            val uri = DocumentsContract.buildChildDocumentsUri(FixtureDocumentsProvider.authority(context), "root")
+            val id = DocumentsContract.Document.COLUMN_DOCUMENT_ID
+            val mime = DocumentsContract.Document.COLUMN_MIME_TYPE
+            context.contentResolver.query(uri, arrayOf(id, mime), null, null, null)?.use { rows ->
+                var present = false
+                while (rows.moveToNext()) {
+                    if (rows.getString(0) == "root/$folderName" &&
+                        rows.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) present = true
+                }
+                if (present) "present" else "absent"
+            } ?: "unavailable"
+        } catch (_: Exception) {
+            "unavailable"
+        }
+        val drawerOpen = device.findObject(roots) != null
+        val folderVisible = device.findObject(By.text(folderName)) != null
+        val childVisible = listOf("Review this file.torrent", "Before.torrent", "Ignore.txt").any {
+            device.findObject(By.text(it)) != null
+        }
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG watched-root stage=$stage providerRow=$providerRow " +
+            "drawerOpen=$drawerOpen folderVisible=$folderVisible childVisible=$childVisible")
     }
 
     private fun pickerWitness(device: UiDevice, stage: String, launcherWaitClicked: Boolean) {
