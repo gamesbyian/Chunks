@@ -2860,7 +2860,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             expectedReviewToken.isBlank())
             return DeletePreparation.Blocked("Invalid reviewed identity")
         val key = normal(infoHash)
-        // v2-only alert IDs are not yet correlated to a stable exact hash.
         if (key.length != 40)
             return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
         val handle = handles[key] ?: return DeletePreparation.Blocked("The transfer was not found", LocalDeleteDataDispatch.NOT_FOUND)
@@ -2874,7 +2873,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
             return DeletePreparation.Blocked("Review is stale")
-        val storage = try { handle.torrentFile()?.files() } catch (_: Exception) { null }
+        val storage = try {
+            val info = handle.torrentFile() ?: return DeletePreparation.Blocked("Payload metadata unavailable")
+            val hashes = info.infoHashes()
+            // A truncated v2 locator has the same length as a v1 digest.
+            if (!hashes.hasV1() || hashes.v1.toHex().lowercase(Locale.ROOT) != key)
+                return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+            info.files()
+        } catch (_: Exception) { null }
             ?: return DeletePreparation.Blocked("Payload metadata unavailable")
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
             return DeletePreparation.Blocked("Unsupported file count")

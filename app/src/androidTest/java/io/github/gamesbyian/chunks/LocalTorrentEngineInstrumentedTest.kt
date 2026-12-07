@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalResumeDatabase
 import io.github.gamesbyian.chunks.engine.LocalResumeDirectoryInventory
 import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
@@ -219,6 +220,13 @@ class LocalTorrentEngineInstrumentedTest {
             val checked = cold.recheckStopped(key)
             assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
             assertEquals(1_000_000, checked.status?.progressPpm)
+            if (!hybrid) {
+                val review = requireNotNull(cold.status(key))
+                val removal = cold.removeWithDataIfMatching(key, review.name, review.savePath,
+                    requireNotNull(review.nativeReviewToken))
+                assertEquals(LocalDeleteDataDispatch.REFUSED, removal.dispatch)
+                assertTrue(cold.status(key)?.stopped == true)
+            }
             assertArrayEquals(first, File(place, "fixture/a.bin").readBytes())
             assertArrayEquals(second, File(place, "fixture/b.bin").readBytes())
         }
