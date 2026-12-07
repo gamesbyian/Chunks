@@ -78,6 +78,23 @@ run_phase() {
     --require-executed --glob "$out/$method.xml" --output "$out/$method-digest.json" || digest_rc=$?
   # Every receipt is saved first; a failed phase still fails the script.
   if [[ "$result" != success || "$parse_rc" -ne 0 || "$digest_rc" -ne 0 ]]; then
+    # Read only fixed stages after the most recent controlled fixture click.
+    # A missing callback and a failed log read have different meanings.
+    local trace
+    if trace="$(timeout 5s adb logcat -d -v raw -s 'ChunksLocalAdd:I' '*:S' 2>/dev/null)"; then
+      awk '
+        /^CHUNKS_LOCAL_ADD_STAGE fixture-submit$/ { seen=1; count=0; next }
+        seen && /^CHUNKS_LOCAL_ADD_STAGE (click-received|review-stale|alias-invalid|duplicate|no-wanted-files|mutation-blocked|operation-started|place-missing|intent-refused|admission-requested|admission-refused|admission-client-busy|native-boundary-entered)$/ {
+          if (count < 16) stages[++count]=$0
+        }
+        END {
+          if (!seen) print "CHUNKS_LOCAL_ADD_STAGE fixture-submit-not-observed"
+          else if (!count) print "CHUNKS_LOCAL_ADD_STAGE callback-not-observed"
+          else for (i=1; i<=count; i++) print stages[i]
+        }' <<< "$trace" | tee "$out/$method-admission.txt"
+    else
+      printf '%s\n' 'CHUNKS_LOCAL_ADD_STAGE unavailable' | tee "$out/$method-admission.txt"
+    fi
     echo "CHUNKS_SECOND_ADD_MEDIA_PHASE_FAILED method=$method run=$result parse=$parse_rc digest=$digest_rc"
     exit 1
   fi
