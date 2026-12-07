@@ -1,6 +1,6 @@
 # App-wide text selection and copying
 
-Owner-approved 2026-12-07. Normative Android product and interaction contract; implementation and acceptance are pending. Information that a person might reasonably need elsewhere must be selectable or directly copyable. No screenshot/OCR dependency. Apply to existing and future Local and remote clients, including expanded protocol support. The [work queue](WORK-QUEUE.md) alone orders implementation.
+Owner-approved 2026-12-07. Normative Android product and interaction contract; implementation is partial and acceptance is pending. Information that a person might reasonably need elsewhere must be selectable or directly copyable. No screenshot/OCR dependency. Apply to existing and future Local and remote clients, including expanded protocol support. The [work queue](WORK-QUEUE.md) alone orders implementation.
 
 ## Behavior and interaction
 
@@ -13,6 +13,13 @@ Owner-approved 2026-12-07. Normative Android product and interaction contract; i
 ## Implementation and privacy
 
 Inventory current text and clipboard paths, including existing Copy magnet, hash, notes, errors and private-note export. Reuse shared Compose selection/value components (SelectionContainer/DisableSelection where appropriate), one narrow clipboard authority and existing exact-profile privacy gates, without reimplementing working share/export or introducing a second screen tree. Bind explicit action to currently authorized value and exact client/account/transfer generation; invalidate selection and pending copy on lock, disconnect where authorization is lost, scope change, disposal or stale identity. Do not retain private content in saved state, logs, analytics, accessibility of locked views or crash receipts. Recheck authorization at dispatch. Keep editable/password/secret fields outside generic containers; do not expose credentials, passkeys, tokens, hidden tracker data or unredacted diagnostic internals. Copy public-safe connection addresses without embedded credentials. Existing explicitly authorized private magnet/tracker/note sharing remains governed by its existing consent contract; selection must not bypass review or redaction. Mark authorized sensitive clips with Android's sensitive-content metadata on supported runtimes (compatible extras on older runtimes), never present it as prevention of clipboard access or a guarantee of erasure. Clipboard contents already copied leave app control; explain this when relevant, never clear unrelated clipboard data on lock, and never automatically copy or read the clipboard for this feature. Preserve existing bounded foreground Add clipboard-prefill behavior and source precedence under [ADD-SOURCE-INTAKE](ADD-SOURCE-INTAKE.md); copying a link must not submit or fetch anything.
+
+## First implementation coverage
+
+- Canonical Details uses native selection for names and the technical infohash. Its **Copy transfer information** menu copies the full displayed identities, reported save folder, exact rates and both displayed and exact sizes when present. The action requires a current observation and the active exact client and transfer.
+- The canonical rTorrent Files panel and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation or priority controls within the selectable rows disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection.
+- Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
+- Transfers inventory rows, remaining Files and Add surfaces, Places, Connections, Notes, Options, Discovery, other errors and existing clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
 
 ## Delivery and acceptance
 
