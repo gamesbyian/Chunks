@@ -3,23 +3,37 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import io.github.gamesbyian.chunks.model.TransferChangeRecords
+import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class HistoryPrompt(val edit: TransferObservationHistoryStore.Edit, val generation: String)
 
 /** Plain-language lines, newest change first. [time] formats an epoch time for display. */
 internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (Long) -> String = ::outcomeTime): List<String> {
@@ -31,22 +45,106 @@ internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (L
 }
 
 /**
- * F08.13: optional change record for the exact transfer in canonical Details, from current reads only while
- * Chunks runs. No I/O and no command.
+ * F02.11 and F08.13: observed changes for the exact transfer from current Details reads only.
+ * Saving those observations across app starts is an independent, device-local opt-in.
  */
 @Composable
-internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail) {
-    var revision by remember(detail.key) { mutableIntStateOf(0) }
-    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState) {
-        if (TransferChangeRecords.record(detail)) revision++
+internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerScope: String? = null) {
+    val context = LocalContext.current
+    val store = remember(context) { TransferObservationHistoryStore(context) }
+    val coroutineScope = rememberCoroutineScope()
+    val infoHash = detail.key.infoHash
+    var revision by remember(detail.key, ownerScope) { mutableIntStateOf(0) }
+    var history by remember(detail.key, ownerScope) { mutableStateOf<TransferObservationHistoryStore.History?>(null) }
+    var loaded by remember(detail.key, ownerScope) { mutableStateOf(false) }
+    var writing by remember(detail.key, ownerScope) { mutableStateOf(false) }
+    var notice by remember(detail.key, ownerScope) { mutableStateOf<String?>(null) }
+    var prompt by remember(detail.key, ownerScope) { mutableStateOf<HistoryPrompt?>(null) }
+    LaunchedEffect(detail.key, ownerScope, detail.observedAtEpochMillis, detail.readState, writing) {
+        if (TransferChangeRecords.record(detail, ownerScope)) revision++
+        if (ownerScope == null || writing) return@LaunchedEffect
+        val snapshot = TransferChangeRecords.of(detail.key, ownerScope).snapshot()
+        try {
+            val at = detail.observedAtEpochMillis.takeIf { detail.readState == TransferDetailReadState.CURRENT }
+            history = withContext(Dispatchers.IO) { store.observe(ownerScope, infoHash, at, snapshot.changes) }
+            loaded = true
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            history = null
+            loaded = false
+            notice = "Saved observations could not be read."
+        }
     }
-    val snapshot = remember(detail.key, revision) { TransferChangeRecords.of(detail.key).snapshot() }
+    fun edit(action: TransferObservationHistoryStore.Edit, expected: String?) {
+        val scope = ownerScope ?: return
+        if (!loaded || writing) return
+        writing = true
+        prompt = null
+        notice = null
+        coroutineScope.launch {
+            try {
+                history = withContext(Dispatchers.IO) { store.edit(scope, infoHash, expected, action) }
+                notice = when (action) {
+                    TransferObservationHistoryStore.Edit.ENABLE -> "New observations will be saved on this device."
+                    TransferObservationHistoryStore.Edit.CLEAR -> "Saved observations cleared."
+                    TransferObservationHistoryStore.Edit.DISABLE -> "Saving stopped and saved observations cleared."
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = "The saved history change could not be confirmed."
+            } finally {
+                writing = false
+            }
+        }
+    }
+    val snapshot = remember(detail.key, ownerScope, revision) { TransferChangeRecords.of(detail.key, ownerScope).snapshot() }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Changes seen", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("State changes Chunks saw between its own reads while open. Not proof of who or what made a " +
-                "change, and a change undone between two reads is not seen.", style = MaterialTheme.typography.bodySmall)
-            changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Text("Observed during current reads in Details. Changes between reads can be missed and their cause is unknown.",
+                style = MaterialTheme.typography.bodySmall)
+            val saved = history
+            if (saved == null) {
+                changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            } else {
+                Text("Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (saved.changes.isEmpty()) Text("No saved observations yet.")
+                saved.changes.asReversed().forEach {
+                    Text("${outcomeTime(it.atEpochMillis)}: ${it.text}.", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (loaded && ownerScope != null) {
+                if (saved == null) {
+                    OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, null) },
+                        enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Save future observations")
+                    }
+                } else {
+                    if (saved.changes.isNotEmpty()) {
+                        OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.CLEAR, saved.generation) },
+                            enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Clear saved observations…")
+                        }
+                    }
+                    OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.DISABLE, saved.generation) },
+                        enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Stop saving observations…")
+                    }
+                }
+                prompt?.let { reviewed ->
+                    val stopping = reviewed.edit == TransferObservationHistoryStore.Edit.DISABLE
+                    Text(if (stopping) "Stop saving and erase this transfer's saved observations?"
+                        else "Erase this transfer's saved observations and continue saving new ones?")
+                    LocalTransferConfirmationActions(
+                        confirmLabel = if (stopping) "Stop and clear" else "Clear saved observations",
+                        cancelLabel = "Cancel", enabled = !writing,
+                        onConfirm = { edit(reviewed.edit, reviewed.generation) }, onCancel = { prompt = null })
+                }
+            }
+            notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
     }
 }

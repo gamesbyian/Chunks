@@ -2,10 +2,12 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -14,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,7 +38,11 @@ import kotlinx.coroutines.withContext
 
 private sealed interface DiagnosisRun {
     data object Idle : DiagnosisRun
-    data class Watching(val token: Int, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
+    data class Watching(
+        val token: Int,
+        val window: SlowDownloadDiagnosis.Window,
+        val samples: List<SlowDownloadDiagnosis.Sample>
+    ) : DiagnosisRun
     /** The diagnosed read and samples; findings are drawn with the free-space reading once it arrives. */
     data class Done(val detail: UnifiedTransferDetail, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
     data object Cancelled : DiagnosisRun
@@ -58,9 +65,13 @@ internal fun SlowDownloadDiagnosisSection(
     /** Reads free space where this transfer saves; run off the main thread once per check. Null: no storage stage. */
     readFreeSpace: (suspend () -> SlowDownloadDiagnosis.FreeSpace)? = null
 ) {
-    var run by remember(detail.key) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
-    var nextToken by remember(detail.key) { mutableStateOf(0) }
-    var freeSpace by remember(detail.key) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
+    val readOwner = detail.readContinuity?.ownerGeneration
+    var run by remember(detail.key, readOwner) { mutableStateOf<DiagnosisRun>(DiagnosisRun.Idle) }
+    var nextToken by remember(detail.key, readOwner) { mutableStateOf(0) }
+    var freeSpace by remember(detail.key, readOwner) { mutableStateOf<SlowDownloadDiagnosis.FreeSpace?>(null) }
+    var window by rememberSaveable(detail.key.environment.value, detail.key.infoHash) {
+        mutableStateOf(SlowDownloadDiagnosis.Window.TEN_SECONDS)
+    }
     val watching = run as? DiagnosisRun.Watching
 
     // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O, no remote request).
@@ -76,11 +87,16 @@ internal fun SlowDownloadDiagnosisSection(
     }
 
     // Each newer current read is one watched sample; enough of them, over enough time, ends the watch.
-    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, watching?.token) {
+    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState, detail.readContinuity, watching?.token) {
         val current = run as? DiagnosisRun.Watching ?: return@LaunchedEffect
-        val samples = SlowDownloadDiagnosis.watch(current.samples, SlowDownloadDiagnosis.sample(detail))
-        run = if (SlowDownloadDiagnosis.enoughWatched(samples)) DiagnosisRun.Done(detail, samples)
-            else current.copy(samples = samples)
+        val sample = SlowDownloadDiagnosis.sample(detail)
+        val samples = SlowDownloadDiagnosis.watchDetail(current.samples, detail)
+        val stateExplainsDelay = sample != null && detail.observation?.let(SlowDownloadDiagnosis::conclusiveNow) == true
+        run = if (stateExplainsDelay || SlowDownloadDiagnosis.enoughWatched(samples, current.window)) {
+            DiagnosisRun.Done(detail, samples)
+        } else {
+            current.copy(samples = samples)
+        }
     }
     if (watching != null) LaunchedEffect(detail.key, watching.token) {
         delay(SlowDownloadDiagnosis.TIMEOUT_MILLIS)
@@ -93,17 +109,32 @@ internal fun SlowDownloadDiagnosisSection(
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Diagnose slow download", style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            Text("Watches this transfer's current reads for at least ${SlowDownloadDiagnosis.MIN_SPAN_MILLIS / 1000}s. " +
-                "It sends no extra request and changes nothing.", style = MaterialTheme.typography.bodySmall)
+            Text("Watch this transfer's progress using the client's current reads.", style = MaterialTheme.typography.bodySmall)
+            Text("Observation window", style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SlowDownloadDiagnosis.Window.entries.forEach { choice ->
+                    FilterChip(
+                        selected = choice == (watching?.window ?: window),
+                        enabled = watching == null,
+                        onClick = { window = choice },
+                        label = { Text("${choice.seconds} seconds") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
             val status: List<String> = when (val state = run) {
                 DiagnosisRun.Idle -> emptyList()
                 is DiagnosisRun.Watching -> {
                     val span = if (state.samples.size < 2) 0
                         else (state.samples.last().atEpochMillis - state.samples.first().atEpochMillis) / 1000
-                    listOf("Watching current reads: ${state.samples.size} so far, ${span}s watched.")
+                    if (current) listOf("Watching current reads: ${state.samples.size} so far, ${span}s watched.")
+                    else listOf("Waiting for a current read. ${detail.readState.explanation}")
                 }
-                is DiagnosisRun.Done -> diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
-                    "Tested: read from the client now. Inferred: a likely cause, not proven. Unknown: not reported."
+                is DiagnosisRun.Done -> {
+                    val context = if (current) emptyList() else listOf("Results from the last check. ${detail.readState.explanation}")
+                    context + diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
+                        "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence."
+                }
                 DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
                 is DiagnosisRun.TimedOut -> listOf("Stopped after ${SlowDownloadDiagnosis.TIMEOUT_MILLIS / 60_000} min: " +
                     "only ${state.reads} current reads arrived, so the check could not finish. Nothing was changed.")
@@ -122,7 +153,7 @@ internal fun SlowDownloadDiagnosisSection(
                     val token = ++nextToken
                     run = if (observation != null && first != null && SlowDownloadDiagnosis.conclusiveNow(observation))
                         DiagnosisRun.Done(detail, listOf(first))
-                    else DiagnosisRun.Watching(token, listOfNotNull(first))
+                    else DiagnosisRun.Watching(token, window, listOfNotNull(first))
                 }) { Text(if (run == DiagnosisRun.Idle) "Diagnose" else "Diagnose again") }
                 if (!current) Text("Needs a current read: ${detail.readState.explanation}",
                     style = MaterialTheme.typography.bodySmall)

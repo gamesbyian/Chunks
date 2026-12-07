@@ -14,7 +14,7 @@
 - **Stopping tracking** removes only the outcome record. It never stops, moves or deletes a job, its files or its note.
 - **Evidence:** `TransferOutcomeTest`: JVM and Robolectric Compose through the real Details panel, plus mutation checks for monotonicity, the current-read requirement and the user-mark aggregate.
 
-**Not yet implemented:** multi-transfer Tasks, milestone kinds beyond these two, MF04 checkpoints and **Continue**, a Tasks entry, redacted export, and installed, physical or TalkBack evidence.
+**First MF04 slice:** Details can save a private next step and present it with the saved time and last settled verified progress. **Continue task** compares it with the current exact transfer observation and explains reconnect, recheck or error states. A checkpoint carries human-readable intent and updates only its private record. Multi-transfer Tasks, further milestones, a Tasks entry, reviewed redacted export and installed, physical and TalkBack evidence remain open.
 
 ## Purpose and boundaries
 

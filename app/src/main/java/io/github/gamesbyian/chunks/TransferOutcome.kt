@@ -30,8 +30,11 @@ internal data class OutcomeObservation(
     val source: OutcomeEvidenceSource
 ) {
     /** Only an affirmative, current, settled 100% read counts; unknown is never complete. */
-    val verifiesData: Boolean get() = current && progressPpm == 1_000_000 && metadataPending != true &&
-        checkingExistingData != true && !hasError
+    val verifiesData: Boolean get() = settledProgressPpm == 1_000_000
+
+    val settledProgressPpm: Int? get() = progressPpm?.takeIf {
+        current && metadataPending != true && checkingExistingData != true && !hasError && it in 0..1_000_000
+    }
 
     companion object {
         fun of(transfer: UnifiedTransferObservation, current: Boolean, local: Boolean) = OutcomeObservation(
@@ -43,12 +46,25 @@ internal data class OutcomeObservation(
 
 internal data class OutcomeReceipt(val observedAtMillis: Long, val source: OutcomeEvidenceSource)
 
+/** A person's next step and the progress shown when it was saved. Contains no executable operation. */
+internal data class OutcomeCheckpoint(
+    val nextStep: String,
+    val savedAtMillis: Long,
+    val progressPpm: Int?
+) {
+    init {
+        require(TransferOutcome.validGoal(nextStep) && savedAtMillis >= 0)
+        require(progressPpm == null || progressPpm in 0..1_000_000)
+    }
+}
+
 internal data class TransferOutcome(
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
     val dataVerified: OutcomeReceipt? = null,
     val ownGoal: String? = null,
-    val ownGoalMarkedAtMillis: Long? = null
+    val ownGoalMarkedAtMillis: Long? = null,
+    val checkpoint: OutcomeCheckpoint? = null
 ) {
     init {
         require(createdAtMillis >= 0 && updatedAtMillis >= createdAtMillis)
@@ -84,8 +100,15 @@ internal data class TransferOutcome(
         return copy(ownGoalMarkedAtMillis = if (done) now else null, updatedAtMillis = maxOf(updatedAtMillis, now))
     }
 
+    fun withNextStep(step: String?, observation: OutcomeObservation, now: Long): TransferOutcome {
+        val action = step?.trim()?.takeIf { it.isNotEmpty() }
+        return copy(checkpoint = action?.let { OutcomeCheckpoint(it, now, observation.settledProgressPpm) },
+            updatedAtMillis = maxOf(updatedAtMillis, now))
+    }
+
     companion object {
-        const val SCHEMA = 1
+        const val LEGACY_SCHEMA = 1
+        const val CHECKPOINT_SCHEMA = 2
         const val MAX_GOAL_LENGTH = 200
         fun validGoal(value: String) = value.isNotBlank() && value.length <= MAX_GOAL_LENGTH &&
             value.none { it == '\u0000' || it == '\n' || it == '\r' }

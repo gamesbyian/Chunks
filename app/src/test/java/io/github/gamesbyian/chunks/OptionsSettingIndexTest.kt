@@ -26,6 +26,9 @@ class OptionsSettingIndexTest {
         assertEquals(listOf(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS), LocalOptionsShortcut.search("queue"))
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("qbittorrent"))
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("preallocate"))
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("speed schedule"))
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("alt-speed-time-day"))
+        assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("scheduler_days"))
         assertEquals(OptionsCategory.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS.category)
     }
 
