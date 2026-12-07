@@ -17,10 +17,18 @@ if [[ "${CHUNKS_R8_API:-35}" == 37 ]]; then
   trap 'rm -rf -- "$temp_dir"' EXIT
   pkg=io.github.gamesbyian.chunks
   identity="$out/qaminified-installed-identity.txt"
-  printf 'CHUNKS_R8_RUNTIME: api=37 abi=x86_64 commit=%s tree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" | tee "$identity"
+  revision="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' \
+    "${ANDROID_HOME:?}/system-images/android-37.0/google_apis/x86_64/source.properties")"
+  [[ "$revision" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+  printf 'CHUNKS_R8_RUNTIME: api=37 abi=x86_64 image_revision=%s commit=%s tree=%s\n' \
+    "$revision" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" | tee "$identity"
   verify_apk() {
-    local package="$1" apk="$2" path proof
-    timeout 120s adb install "$apk" | tr -d '\r\n' | grep -Fxq Success
+    local package="$1" apk="$2" path proof reply
+    if ! reply="$(timeout 120s adb install "$apk" 2>&1)" ||
+        [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" != 1 ]]; then
+      printf 'CHUNKS_R8_INSTALL: package=%s unverified\n' "$package" >&2
+      return 1
+    fi
     path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')"
     [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
     proof="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh "$apk" "${path#package:}" "$temp_dir/installed.apk")"
@@ -28,6 +36,8 @@ if [[ "${CHUNKS_R8_API:-35}" == 37 ]]; then
   }
   verify_apk "$pkg" "$out/apk/qaMinified/app-qaMinified.apk"
   verify_apk "$pkg.test" "$out/apk/androidTest/qaMinified/app-qaMinified-androidTest.apk"
+  version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
+  [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
   case_name="$pkg.MinifiedBuildSmokeInstrumentedTest#nativeEngineMovesExactBytesAndComposeRenders"
   status=0
   timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
