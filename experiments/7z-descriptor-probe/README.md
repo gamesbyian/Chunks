@@ -22,6 +22,14 @@ On Java 17 and Debian 13, ordinary LZMA2, AES header-encrypted and three-volume 
 
 Android compatibility, isolated descriptor transport, cancellation and memory containment, secure interactive password handling, format breadth, output manifests and owned publication/recovery remain open. Java 17 source-file execution and the synthetic CLI password handling are fixture techniques. No production dependencies or extraction behavior change.
 
+## Isolated Linux process witness
+
+`qualify-contained.sh` generates the same encrypted three-volume fixture and runs the decoder in pinned Debian 13 with Docker networking disabled. The container verifies its 128 MiB cgroup memory and 48-process limits before running Java. It has a read-only root and fixture mount, a bounded temporary filesystem, no Linux capabilities and a wall-clock timeout. It matched the source digest, refused the wrong password without a digest and preserved every fixture input. This measures host containment for one bounded member. Android process isolation and containment under broader hostile inputs remain open.
+
+```sh
+bash experiments/7z-descriptor-probe/qualify-contained.sh /path/to/7zz /path/to/jdk17 /path/to/jars
+```
+
 ## API 29 DEX feasibility
 
 Build-tools 36.0.0 R8 shrank the same probe and its four pinned jars against the Android 29 SDK. Java 11 bytecode was used for the probe. The DEX with volume handling was 85,232 bytes with SHA-256 `e0c072963b830fc225619f6743be8b23180f3b6ab16d757196ac0dd1209439cf`.
