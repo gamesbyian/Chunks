@@ -63,6 +63,30 @@ class PortableSetupTest {
         assertEquals(6, parsed.skipped)
     }
 
+    @Test fun documentReadIsBoundedStrictUtf8AndClosesTheStream() {
+        val entries = listOf(Entry(RemoteBackendKind.DELUGE, "Équipe", "https://d.example.com/json"))
+        val bytes = PortableSetup.export(entries).toByteArray(Charsets.UTF_8)
+        var closed = false
+        val stream = object : java.io.ByteArrayInputStream(bytes) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                super.read(b, off, minOf(3, len))
+            override fun close() { closed = true; super.close() }
+        }
+        assertEquals(Parsed.Ok(entries, 0), PortableSetup.readStream(stream))
+        assertTrue(closed)
+        assertTrue(PortableSetup.readStream(byteArrayOf(0xc3.toByte(), 0x28).inputStream()) is Parsed.Refused)
+        assertTrue(PortableSetup.readStream(ByteArray(PortableSetup.MAX_TEXT * 4 + 1).inputStream()) is Parsed.Refused)
+        assertTrue(PortableSetup.readStream((" ".repeat(PortableSetup.MAX_TEXT + 1)).byteInputStream()) is Parsed.Refused)
+        val stalled = object : java.io.InputStream() {
+            override fun read(): Int = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        assertTrue(PortableSetup.readStream(stalled) is Parsed.Refused)
+        org.junit.Assert.assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            PortableSetup.readStream(bytes.inputStream()) { true }
+        }
+    }
+
     @Test fun sameAddressTemplatesRemainSeparateAndPreviewMatchesExport() {
         val first = Entry(RemoteBackendKind.DELUGE, "Account A", "https://d.example.com/json")
         val second = first.copy(label = "Account B")
