@@ -1,10 +1,10 @@
 # Host probe for bounded 7z reads
 
-This experiment tests a candidate decoder for the Local-only 7z requirement in [Storage and extraction](../../docs/STORAGE-AND-EXTRACTION.md). It opens a seekable read-only channel, selects one exact nonempty regular member from the decoded header, streams it to an independent SHA-256 comparison and writes no decoded files. Missing Unix type evidence, symlinks, directories, multiple entries, missing CRC and an over-budget expansion are refused here. The scope is deliberately one canonical fixture member so this probe can establish decoder feasibility before Android staging and publication are considered.
+This experiment tests a candidate decoder for the Local-only 7z requirement in [Storage and extraction](../../docs/STORAGE-AND-EXTRACTION.md). It opens a read-only seekable channel over a single archive or up to eight explicitly ordered same-base volumes. It selects one exact nonempty regular member from the decoded header and streams it to an independent SHA-256 comparison. The probe writes neither a joined archive nor decoded files. Missing Unix type evidence, symlinks, directories, multiple entries, missing CRC and an over-budget expansion are refused here.
 
 ## Reproduce on a disposable Linux host
 
-Use Java 17, the executable `usr/lib/7zip/7zz` extracted from the [Debian 7-Zip package](https://deb.debian.org/debian/pool/main/7/7zip/), and a directory containing only the four pinned jars. Check SHA-256 before executing any artifact.
+Use Java 17, Python 3.9 or later, the executable `usr/lib/7zip/7zz` extracted from the [Debian 7-Zip package](https://deb.debian.org/debian/pool/main/7/7zip/), and a directory containing the four pinned jars. Check SHA-256 before executing any artifact.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -18,13 +18,13 @@ Use Java 17, the executable `usr/lib/7zip/7zz` extracted from the [Debian 7-Zip 
 bash experiments/7z-descriptor-probe/qualify.sh /path/to/7zz /path/to/jdk17 /path/to/jars
 ```
 
-On Java 17 and Debian 13, the ordinary LZMA2 and AES header-encrypted inputs matched independent payload hashes. Wrong password, truncation, a real Unix symlink entry and an expanded-byte limit below the member size all refused without returning a digest. The fixture archives and input payload kept their original hashes. The test used a 1 MiB input bound, a decoder-reported 32 MiB memory limit and a separate streamed output limit. Decoder limits still require process containment and resource measurements with broader inputs.
+On Java 17 and Debian 13, ordinary LZMA2, AES header-encrypted and three-volume AES header-encrypted inputs matched independent payload hashes. Wrong passwords, omitted and reordered volumes, truncation, a real Unix symlink entry and an expanded-byte limit below the member size all refused without returning a digest. The archives, volume files and original payloads kept their input hashes. The test used a 1 MiB aggregate input bound, a decoder-reported 32 MiB memory limit and a separate streamed output limit. Decoder limits still require process containment and resource measurements with broader inputs.
 
 Android compatibility, isolated descriptor transport, cancellation and memory containment, secure interactive password handling, format breadth, output manifests and owned publication/recovery remain open. Java 17 source-file execution and the synthetic CLI password handling are fixture techniques. No production dependencies or extraction behavior change.
 
 ## API 29 DEX feasibility
 
-Build-tools 36.0.0 R8 shrank the same probe and its four pinned jars against the Android 29 SDK. Java 11 bytecode was used for the probe. The DEX was 82,392 bytes with SHA-256 `deb94a695c8d015cfe82491060608f62b74142e785d5a57abdd7d330b75d1785`.
+Build-tools 36.0.0 R8 shrank the same probe and its four pinned jars against the Android 29 SDK. Java 11 bytecode was used for the probe. The DEX with volume handling was 85,232 bytes with SHA-256 `e0c072963b830fc225619f6743be8b23180f3b6ab16d757196ac0dd1209439cf`.
 
 ```sh
 bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk17 /path/to/Android/SDK /path/to/jars

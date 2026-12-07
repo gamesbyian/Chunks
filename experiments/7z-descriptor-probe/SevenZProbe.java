@@ -1,20 +1,28 @@
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
+import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel;
 
 /** Host witness for a single, nonempty, verified regular member. Produces a digest and no files. */
 class SevenZProbe {
+    private static final long MAX_INPUT = 1024 * 1024;
+
     public static void main(String[] args) throws Exception {
-        if (args.length != 3) throw new IllegalArgumentException("Pass archive, expected member, and byte limit");
+        if (args.length < 3 || args.length > 10)
+            throw new IllegalArgumentException("Pass archive, expected member, byte limit, and any following volumes");
         char[] password = System.getenv().getOrDefault("CHUNKS_7Z_FIXTURE_PASSWORD", "").toCharArray();
-        try (var channel = FileChannel.open(Paths.get(args[0]), StandardOpenOption.READ)) {
+        try (var channel = openInput(args)) {
             long inputBytes = channel.size();
-            if (inputBytes > 1024 * 1024) throw new IOException("Fixture input limit");
             var reader = SevenZFile.builder()
                 .setSeekableByteChannel(channel)
                 .setMaxMemoryLimitKiB(32 * 1024)
@@ -52,6 +60,44 @@ class SevenZProbe {
             }
         } finally {
             Arrays.fill(password, '\0');
+        }
+    }
+
+    private static SeekableByteChannel openInput(String[] args) throws IOException {
+        var first = Paths.get(args[0]).toAbsolutePath().normalize();
+        var name = first.getFileName().toString();
+        var volumeCount = args.length - 2;
+        if (volumeCount > 1 ? !name.endsWith(".7z.001") : !name.endsWith(".7z"))
+            throw new IOException("Unrecognized archive or first volume");
+        var channels = new ArrayList<SeekableByteChannel>();
+        long firstSize = 0;
+        long total = 0;
+        try {
+            for (int i = 0; i < volumeCount; i++) {
+                Path path = first;
+                if (i > 0) {
+                    path = Paths.get(args[i + 2]).toAbsolutePath().normalize();
+                    String suffix = String.format(Locale.ROOT, "%03d", i + 1);
+                    Path expected = first.resolveSibling(name.substring(0, name.length() - 3) + suffix);
+                    if (!path.equals(expected)) throw new IOException("Volume does not match the exact ordered set");
+                }
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing or nonregular volume");
+                var channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+                channels.add(channel);
+                long size = channel.size();
+                if (i == 0) firstSize = size;
+                if (size < 1 || size > MAX_INPUT - total || size > firstSize ||
+                    (i + 1 < volumeCount && size != firstSize)) throw new IOException("Volume size outside bounds");
+                total += size;
+            }
+            if (channels.size() == 1) return channels.get(0);
+            return new MultiReadOnlySeekableByteChannel(channels);
+        } catch (IOException | RuntimeException failure) {
+            for (var channel : channels) {
+                try { channel.close(); }
+                catch (IOException closeFailure) { failure.addSuppressed(closeFailure); }
+            }
+            throw failure;
         }
     }
 }
