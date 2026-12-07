@@ -243,6 +243,8 @@ class LocalEngineService : Service() {
 
     private fun refresh() {
         if (stopping) return
+        val speedConfirmed = try { LocalEngineHolder.refreshSpeedCalendar(this) }
+        catch (_: Exception) { false }
         // A failed inventory read does not prove that all transfers stopped.
         // Shutting down the foreground service on a transient engine exception
         // could interrupt an active download without warning.
@@ -285,7 +287,7 @@ class LocalEngineService : Service() {
         }
         // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
         var retriesWaiting = 0
-        if (observed != null) try {
+        if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
                 retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
                     engine.resume(hash, readbackTimeoutMs = 2_000L).outcome

@@ -8,13 +8,14 @@ import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.File
+import java.time.Instant
 
 /** Owns the process's native engine and its persisted startup settings. */
 internal object LocalEngineHolder {
-    private var engine: LocalTorrentEngine? = null
+    @Volatile private var engine: LocalTorrentEngine? = null
+    private val speedEnforcement = LocalSpeedCalendarEnforcement()
 
     /** The running engine, if the user has added anything; never starts networking. */
-    @Synchronized
     fun current(): LocalTorrentEngine? = engine
 
     /**
@@ -23,7 +24,12 @@ internal object LocalEngineHolder {
      */
     @Synchronized
     fun get(context: Context): LocalTorrentEngine {
-        engine?.let { return it }
+        engine?.let {
+            check(refreshSpeedCalendar(context)) { "The running engine's speed limits could not be verified" }
+            return it
+        }
+        val savedCalendar = checkNotNull(LocalSpeedCalendarStore(context).read()) { "Local speed calendar is unreadable" }
+        val startupLimits = savedCalendar.effective(rateLimitsPreferred(context), Instant.now())
         // The upstream portable backend avoids the reproduced Android 15 FUSE
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
         // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
@@ -34,7 +40,7 @@ internal object LocalEngineHolder {
         val verified = LocalEngineStartupSettings.open(
             candidate = candidate,
             savedDht = dhtPreferred(context) && proxy == null,
-            savedLimits = rateLimitsPreferred(context),
+            savedLimits = startupLimits,
             start = { it.start() },
             setDht = { running, desired -> running.setDhtEnabled(desired) },
             setLimits = { running, desired -> running.setRateLimits(desired) },
@@ -52,6 +58,7 @@ internal object LocalEngineHolder {
         try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }
         catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.
+        speedEnforcement.confirm(startupLimits)
         engine = verified
         return verified
     }
@@ -87,17 +94,52 @@ internal object LocalEngineHolder {
      */
     @Synchronized
     fun setRateLimitsPreferred(context: Context, limits: LocalRateLimits): Boolean {
+        val calendar = LocalSpeedCalendarStore(context).read() ?: return false
+        val desired = calendar.effective(limits, Instant.now())
         val running = engine
         return LocalRateLimitPreferenceTransaction.commitIfApplied(
-            requested = limits,
-            applyToRunningEngine = running?.let { { it.setRateLimits(limits) } },
-            savePreference = { value ->
+            requested = desired,
+            applyToRunningEngine = running?.let { live -> { speedEnforcement.applyReviewed(desired, live::setRateLimits) } },
+            savePreference = {
                 prefs(context).edit()
-                    .putInt("download-limit", value.downloadBytesPerSecond)
-                    .putInt("upload-limit", value.uploadBytesPerSecond)
+                    .putInt("download-limit", limits.downloadBytesPerSecond)
+                    .putInt("upload-limit", limits.uploadBytesPerSecond)
                     .commit()
             }
         )
+    }
+
+    @Synchronized
+    fun refreshSpeedCalendar(context: Context, now: Instant = Instant.now()): Boolean {
+        val live = engine ?: return true
+        val store = LocalSpeedCalendarStore(context)
+        val state = store.read() ?: return false
+        if (state.overrideWindow?.let { now >= it.end } == true) store.save(state.copy(overrideWindow = null))
+        val desired = state.effective(rateLimitsPreferred(context), now)
+        return speedEnforcement.reconcile(desired, read = live::rateLimits, apply = live::setRateLimits)
+    }
+
+    @Synchronized
+    fun readSpeedCalendar(context: Context): LocalSpeedCalendarStatus {
+        val now = Instant.now()
+        val state = LocalSpeedCalendarStore(context).read()
+        val live = engine
+        return LocalSpeedCalendarStatus(state, now, state?.effective(rateLimitsPreferred(context), now),
+            live != null, live?.let { runCatching { it.rateLimits() }.getOrNull() })
+    }
+
+    @Synchronized
+    fun saveSpeedCalendar(context: Context, expected: LocalSpeedCalendarState?, proposed: LocalSpeedCalendarState): Boolean {
+        val store = LocalSpeedCalendarStore(context)
+        if (store.read() != expected || (expected == null && proposed.calendar != null)) return false
+        val now = Instant.now()
+        if (proposed.overrideWindow != null && (proposed.calendar != expected?.calendar ||
+                proposed.calendar?.windowAt(now) != proposed.overrideWindow)) return false
+        val desired = proposed.effective(rateLimitsPreferred(context), now)
+        val live = engine
+        if (live != null && !speedEnforcement.reconcile(desired, explicit = true,
+                read = live::rateLimits, apply = live::setRateLimits)) return false
+        return store.save(proposed)
     }
 
     fun peerProxySaved(context: Context) = runCatching { LocalPeerProxyStore(context).read() != null }.getOrDefault(true)
