@@ -1329,7 +1329,7 @@ class ProtocolClientInstalledJourneyTest {
             retainedEntry(hash, "REMOVE")?.optString("s") in setOf("POSSIBLE_WRITE", "UNKNOWN"))
         stage("remove-receipt-survived-process-death")
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             rule.waitForIdle()
             rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
             val viewExactProfile = hasTestTag("protocol-profile-view-$profileId") and isEnabled()
@@ -1339,8 +1339,25 @@ class ProtocolClientInstalledJourneyTest {
             }
             LazyComposeActions.activateOnce(rule, viewExactProfile)
             val card = hasTestTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPTS)
-            waitFor("Transfers offers the removed job's receipt", 90_000) {
-                runCatching { scrollToNode(card); true }.getOrDefault(false)
+            try {
+                waitFor("Transfers offers the removed job's receipt", 90_000) {
+                    runCatching { scrollToNode(card); true }.getOrDefault(false)
+                }
+            } catch (failure: AssertionError) {
+                var focused = "unavailable"
+                runCatching { scenario.onActivity { focused = it.hasWindowFocus().toString() } }
+                fun seen(matcher: androidx.compose.ui.test.SemanticsMatcher) = runCatching {
+                    rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty().toString()
+                }.getOrDefault("unavailable")
+                val receipt = runCatching { retainedEntry(hash, "REMOVE")?.optString("s") }.getOrNull()
+                val state = when (receipt) {
+                    "POSSIBLE_WRITE", "UNKNOWN" -> receipt
+                    null -> "unavailable"
+                    else -> "unexpected"
+                }
+                stage("remove-card-not-observed focused=$focused transfersSearch=${seen(hasTestTag(ChunksSemantics.TRANSFERS_SEARCH))} " +
+                    "exactProfileAction=${seen(viewExactProfile)} receiptCard=${seen(card)} retainedState=$state")
+                throw failure
             }
             assertTrue("The removed job has no row to open", !visible(name))
             assertTrue(visible("Remove: the previous request may have reached this client"))
@@ -1422,8 +1439,17 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 stage("add-fault-$fault-dispatched-once")
 
-                waitFor("exact real daemon job while the response is withheld") {
-                    runBlocking { independentRead(pendingHash) }?.runState == ClientRunState.STOPPED
+                var observedState = "unavailable"
+                try {
+                    waitFor("exact real daemon job while the response is withheld") {
+                        val state = runBlocking { independentRead(pendingHash) }?.runState
+                        observedState = state?.name ?: "absent"
+                        state == ClientRunState.STOPPED
+                    }
+                } catch (failure: AssertionError) {
+                    val counters = runCatching { responseFault.addDiagnostic() }.getOrDefault("relay=unavailable")
+                    stage("add-fault-$fault-stopped-job-not-observed daemonState=$observedState $counters")
+                    throw failure
                 }
                 addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
                 addJourney.awaitTransferReceipt("Adding", "Add unverified", "Present, origin unverified")
