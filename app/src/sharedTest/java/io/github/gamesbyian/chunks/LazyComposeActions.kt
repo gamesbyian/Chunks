@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -112,15 +113,19 @@ internal object LazyComposeActions {
             val node = nodes.singleOrNull()
             if (node != null && SemanticsActions.OnClick in node.config &&
                 SemanticsProperties.Disabled !in node.config) {
-                val sameEnabledNode = target and isEnabled() and
-                    SemanticsMatcher("same click target") { it.id == node.id }
                 var dispatched = false
                 try {
-                    rule.onNode(sameEnabledNode, useUnmergedTree).performSemanticsAction(SemanticsActions.OnClick) { click ->
-                        dispatched = true
-                        if (!click()) throw AssertionError("The one-shot click action returned false")
+                    // Re-fetch the full match before selecting its action, so
+                    // a newly composed duplicate cannot be hidden by an ID filter.
+                    val current = rule.onNode(target, useUnmergedTree).fetchSemanticsNode()
+                    val click = current.config.getOrNull(SemanticsActions.OnClick)?.action
+                    if (current.id == node.id && SemanticsProperties.Disabled !in current.config && click != null) {
+                        rule.runOnUiThread {
+                            dispatched = true
+                            if (!click()) throw AssertionError("The one-shot click action returned false")
+                        }
+                        return
                     }
-                    return
                 } catch (failure: Throwable) {
                     // Only a re-fetch failure, raised before the click, may be re-located.
                     if (dispatched || !undispatched(failure)) throw failure
