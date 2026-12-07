@@ -1,12 +1,29 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Cadence policy for automatic read-only restore of saved, non-active profiles. */
 class SavedProfileAutoReadTest {
+    @Test fun manualAndUnrecognizedModesSuppressAutomaticDiscoveryOfAnUnloadedProfile() {
+        assertEquals(RemoteInventoryRefresh.ADAPTIVE, RemoteInventoryRefresh.read(null))
+        val manual = RemoteInventoryRefresh.read("manual")
+        assertFalse(SavedProfileAutoRead.due(null, null, 1_000L, manual))
+        assertFalse(CombinedProtocolRefreshPolicy.due(null, null, 1_000L, manual))
+        assertEquals(RemoteInventoryRefresh.MANUAL, RemoteInventoryRefresh.read("invalid"))
+    }
+
+    @Test fun boundedModeRespectsActualCadenceSingleFlightAndFailureBackoff() {
+        val mode = RemoteInventoryRefresh.THIRTY_SECONDS
+        assertFalse(mode.due(false, false, true, 1_000L, 30_999L))
+        assertTrue(mode.due(false, false, true, 1_000L, 31_000L))
+        assertFalse(mode.due(true, false, true, 1_000L, 90_001L))
+        assertFalse(mode.due(false, true, true, 1_000L, 300_999L))
+        assertTrue(mode.due(false, true, true, 1_000L, 301_000L))
+    }
     private val scope = "https://a.example/RPC2\u0000ann"
     private val ok = SavedServerListing(listOf(RemoteTransfer("a".repeat(40), "ISO", 1, 1, true, "/d")),
         observedAtEpochMillis = 1_000, sourceAliasScope = scope)

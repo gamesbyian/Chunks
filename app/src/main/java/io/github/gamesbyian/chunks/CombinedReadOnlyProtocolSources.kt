@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,24 +114,20 @@ internal data class CombinedProtocolSources(
 )
 
 internal object CombinedProtocolRefreshPolicy {
-    private const val HEALTHY_REFRESH_MS = 60_000L
-
     fun due(
         listing: CombinedReadOnlyProtocolListing?,
         lastAttemptAt: Long?,
-        nowMillis: Long
-    ): Boolean {
-        if (listing?.loading == true) return false
-        if (lastAttemptAt == null || listing == null || nowMillis < lastAttemptAt) return true
-        return nowMillis - lastAttemptAt >=
-            (if (listing.failed) 300_000L else HEALTHY_REFRESH_MS)
-    }
+        nowMillis: Long,
+        mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE
+    ): Boolean = mode.due(listing?.loading == true, listing?.failed == true,
+        listing != null, lastAttemptAt, nowMillis)
 
     fun project(
         profile: CombinedReadOnlyProtocolProfile,
         listing: CombinedReadOnlyProtocolListing?,
         unlocked: Boolean,
-        clock: Long
+        clock: Long,
+        mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE
     ): EnvironmentTransferSnapshot {
         val id = profile.environment
         if (!unlocked) return EnvironmentTransferSnapshot(id, EnvironmentAvailability.LOCKED,
@@ -139,8 +139,10 @@ internal object CombinedProtocolRefreshPolicy {
         return last.copy(
             availability = if (current.loading || current.failed || aged) EnvironmentAvailability.STALE
                 else EnvironmentAvailability.LIVE,
-            readContinuity = InventoryReadContinuity(current.witness, HEALTHY_REFRESH_MS + 2 * SavedProfileAutoRead.TICK_MS,
-                pending = current.loading && !current.failed && !aged)
+            readContinuity = mode.periodMillis?.let { period ->
+                InventoryReadContinuity(current.witness, period + 2 * SavedProfileAutoRead.TICK_MS,
+                    pending = current.loading && !current.failed && !aged)
+            }
         )
     }
 }
@@ -155,8 +157,10 @@ internal object CombinedProtocolRefreshPolicy {
 internal fun rememberCombinedProtocolSources(
     profiles: List<CombinedReadOnlyProtocolProfile>,
     privacyAllowed: Set<EnvironmentId>,
-    nowMillis: Long
+    nowMillis: Long,
+    refreshMode: RemoteInventoryRefresh?
 ): CombinedProtocolSources {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policyEpoch = TransferPrivacyPolicyStore.revision
     val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
     val identities = profiles.map { it.id to it.identityWitness }
@@ -214,19 +218,22 @@ internal fun rememberCombinedProtocolSources(
         }
     }
     val latestRefresh = rememberUpdatedState<(EnvironmentId) -> Unit>({ refresh(it) })
-    LaunchedEffect(Unit) {
-        while (true) {
-            val clock = System.currentTimeMillis()
-            currentProfiles.value.values.forEach { profile ->
-                val id = profile.environment
-                val witness = profile.identityWitness
-                if (currentActive.value[id] == witness &&
-                    CombinedProtocolRefreshPolicy.due(
-                        listings[id]?.takeIf { it.witness == witness },
-                        attempts[SavedProfileAutoRead.Key(id, witness)], clock
-                    )) latestRefresh.value(id)
+    LaunchedEffect(lifecycle, refreshMode) {
+        if (refreshMode?.periodMillis == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val clock = System.currentTimeMillis()
+                currentProfiles.value.values.forEach { profile ->
+                    val id = profile.environment
+                    val witness = profile.identityWitness
+                    if (currentActive.value[id] == witness &&
+                        CombinedProtocolRefreshPolicy.due(
+                            listings[id]?.takeIf { it.witness == witness },
+                            attempts[SavedProfileAutoRead.Key(id, witness)], clock, refreshMode
+                        )) latestRefresh.value(id)
+                }
+                delay(SavedProfileAutoRead.TICK_MS)
             }
-            delay(SavedProfileAutoRead.TICK_MS)
         }
     }
 
@@ -236,7 +243,8 @@ internal fun rememberCombinedProtocolSources(
             policyEpoch == TransferPrivacyPolicyStore.revision &&
             lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
         // An accepted read can be newer than the catalog's last scheduler tick.
-        CombinedProtocolRefreshPolicy.project(profile, listings[id], unlocked, maxOf(nowMillis, System.currentTimeMillis()))
+        CombinedProtocolRefreshPolicy.project(profile, listings[id], unlocked,
+            maxOf(nowMillis, System.currentTimeMillis()), refreshMode ?: RemoteInventoryRefresh.MANUAL)
     }
     return CombinedProtocolSources(sources, listings, latestRefresh.value)
 }
