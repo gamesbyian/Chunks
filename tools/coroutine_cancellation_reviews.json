@@ -1,5 +1,21 @@
 [
  {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalChecksumManifestDocument.kt",
+  "kind": "broad-catch",
+  "fingerprint": "15db318e1598faba30136928",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Android CancellationSignal is called only after the continuation was cancelled. A provider failure here cannot restore the caller or release capacity early."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalChecksumManifestDocument.kt",
+  "kind": "broad-catch",
+  "fingerprint": "6cb718fc41651d063c1292c7",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Blocking provider worker. Coroutine cancellation is handled first and propagates to the continuation. Android read failures publish only a refusal while the caller still exists."
+ },
+ {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/CombinedTransfersScreen.kt",
   "kind": "runCatching",
   "fingerprint": "228be0e4c21b26a302f72922",

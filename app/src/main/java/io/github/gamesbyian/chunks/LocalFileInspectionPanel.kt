@@ -40,7 +40,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /** Explicit read only; no preview, native flush or file read is launched on composition. */
@@ -124,12 +123,7 @@ internal fun LocalFileInspectionPanel(
             manifestOutcome = null
             manifestPage = 0
             runRead {
-                val worker = currentCoroutineContext()[Job]
-                val result = runInterruptible(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        LocalChecksumManifest.review(input, algorithm, shown.files) { worker?.isActive != true }
-                    } ?: LocalChecksumManifest.ReviewResult.Refused("The selected checksum document could not be opened.")
-                }
+                val result = LocalChecksumManifestDocument.review(context, uri, algorithm, shown.files)
                 when (result) {
                     is LocalChecksumManifest.ReviewResult.Ready -> manifest = result.plan
                     is LocalChecksumManifest.ReviewResult.Refused -> notice = result.reason

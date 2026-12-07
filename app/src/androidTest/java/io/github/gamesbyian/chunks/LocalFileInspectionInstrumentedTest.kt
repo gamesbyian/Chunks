@@ -24,6 +24,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
+import io.github.gamesbyian.chunks.debug.HeldChecksumDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -33,7 +34,13 @@ import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Random
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -289,6 +296,35 @@ class LocalFileInspectionInstrumentedTest {
             local.close()
             root.deleteRecursively()
             documents.deleteRecursively()
+        }
+    }
+
+    @Test fun cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt() = runBlocking {
+        val token = UUID.randomUUID().toString().replace("-", "")
+        val directory = HeldChecksumDocumentsProvider.directory(context, token).apply { check(mkdir()) }
+        val release = File(directory, "release")
+        val finished = File(directory, "pipe-closed")
+        val row = "${sha256("known bytes".toByteArray())} *owned.bin\n"
+        File(directory, "manifest.sha256").writeText(row)
+        fun uri(mode: String) = DocumentsContract.buildDocumentUri(HeldChecksumDocumentsProvider.authority(context), "$token/$mode")
+        val algorithm = LocalChecksumComparison.Algorithm.SHA256
+        val pending = async { LocalChecksumManifestDocument.review(context, uri("held"), algorithm, emptyList()) }
+        try {
+            withTimeout(5_000) { while (!File(directory, "pipe-held").isFile) delay(25) }
+            assertFalse(pending.isCompleted)
+            withTimeout(2_000) { pending.cancelAndJoin() }
+            assertTrue(pending.isCancelled)
+            assertFalse(finished.exists())
+            val next = withTimeout(5_000) { LocalChecksumManifestDocument.review(context, uri("ready"), algorithm, emptyList()) }
+            assertTrue(next is LocalChecksumManifest.ReviewResult.Ready)
+            next as LocalChecksumManifest.ReviewResult.Ready
+            assertEquals("owned.bin", next.plan.entries.single().row.path)
+            assertFalse(release.exists())
+            assertFalse(finished.exists())
+        } finally {
+            release.createNewFile()
+            withTimeout(5_000) { while (!finished.isFile) delay(25) }
+            directory.deleteRecursively()
         }
     }
 }
