@@ -3401,6 +3401,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (raw == null || error.value() != 0) null else AddTorrentParams(raw)
             } catch (_: Exception) { null }
             if (params == null) { problems += store.savedSourceName(key); continue }
+            // libtorrent can restore renamed backing files while torrentFile()
+            // continues to report the declared paths. Reservation, consent and
+            // Remove readback all use that declared roster. Keep the resume
+            // record intact and refuse native admission until the effective
+            // roster can be used consistently across those operations.
+            val usesDeclaredLayout = try { params.swig().get_renamed_files().isEmpty() }
+                catch (_: Exception) { false }
+            if (!usesDeclaredLayout) {
+                problems += "${store.savedSourceName(key)} (native file layout is unsupported)"
+                continue
+            }
             // A single invalid native record must not abort restoration of
             // unrelated, valid transfers. Preserve every failed input on disk.
             // The saved verified-piece claim, read from the record itself rather

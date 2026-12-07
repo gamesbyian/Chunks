@@ -112,6 +112,27 @@ class InstrumentationStreamTests(unittest.TestCase):
         self.assertNotIn("private.invalid", result.stdout)
         self.assertNotIn("third.party", result.stdout)
 
+    def test_failed_exact_case_keeps_the_safe_location_and_failed_receipt(self):
+        cls = "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest"
+        method = "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"
+        location = f"{cls}.{method}(InstalledWatchedFolderPickerInstrumentedTest.kt:132)"
+        raw = stream(event(cls, method, -2).replace(
+            "INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: https://private.invalid/token\n"
+            f"  at {location}\n"
+            "INSTRUMENTATION_STATUS_CODE: -2"))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, report = Path(tmp) / "raw.txt", Path(tmp) / "TEST.xml"
+            source.write_text(raw)
+            result = subprocess.run([sys.executable, "tools/parse_instrumentation_stream.py",
+                                     "--raw", str(source), "--junit", str(report),
+                                     "--require-case", f"{cls}#{method}"],
+                                    text=True, capture_output=True)
+            self.assertEqual("1", ET.parse(report).getroot().get("failures"))
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(f"CHUNKS_PREBUILT_FAILURE_LOCATION: {location}", result.stdout)
+        self.assertNotIn("private.invalid", result.stdout + result.stderr)
+
     def test_only_named_failed_stopped_magnet_emits_bounded_predicates(self):
         cls = "io.github.gamesbyian.chunks.LocalStoppedRecheckInstrumentedTest"
         method = "stoppedMagnetOverPartialDataVerifiesWhenMetadataArrives"
