@@ -20,7 +20,8 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 - The canonical rTorrent Files panel and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation or priority controls within the selectable rows disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection.
 - Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
 - The Add magnet summary offers the exact infohash and selectable display name or validation error. Local Places offers the displayed location name. rTorrent Places offers the exact current browsed path. Connections setup export selects reviewed entries and copies the bounded sanitized setup through the shared clipboard.
-- Transfers inventory rows, remaining Files, Add and Places surfaces, other Connections screens, Notes, Options, Discovery, other errors and remaining clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
+- Transfers has a temporary **Select transfer text** mode under **Filters and sort**. It suspends row activation and batch selection and offers full-name copying for the already authorized current row. Done or Back restores the ordinary list.
+- Remaining Files, Add and Places surfaces, other Connections screens, Notes, Options, Discovery, other errors and remaining clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
 
 ## Delivery and acceptance
 
