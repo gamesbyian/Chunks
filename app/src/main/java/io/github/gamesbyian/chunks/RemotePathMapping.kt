@@ -77,10 +77,13 @@ internal object RemotePaths {
 internal interface MappedTree {
     /** The chosen folder itself, or null when it can no longer be read (access removed, share gone). */
     fun root(): Node?
-    fun children(folder: Node): List<Node>
-    fun open(file: Node): InputStream
+    fun children(folder: Node, rowLimit: Int, checkActive: () -> Unit = {}): Listing
+    /** Open exactly the requested range, or report that a nonzero offset cannot be sought. */
+    fun open(file: Node, offset: Long, length: Long): InputStream
 
     data class Node(val id: String, val name: String, val folder: Boolean, val size: Long?, val uri: String, val mime: String?)
+    data class Listing(val nodes: List<Node>, val rows: Int, val truncated: Boolean)
+    class NonSeekable : IOException()
 }
 
 /** Why a mapping test or lookup did not prove anything; each names what to check, never a secret. */
@@ -93,13 +96,34 @@ internal sealed interface MappingCheck {
 
     enum class Reason {
         BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
-        FOLDER_UNAVAILABLE, MISSING, ONLY_DIFFERENT_CASE, AMBIGUOUS, SIZE_DIFFERS, HASH_DIFFERS, READ_FAILED
+        FOLDER_UNAVAILABLE, MISSING, ONLY_DIFFERENT_CASE, AMBIGUOUS, SIZE_DIFFERS, HASH_DIFFERS, READ_FAILED,
+        READ_LIMIT
     }
 }
 
 internal object RemotePathMapper {
     /** Pieces read per check: the first, the last, and the one holding each file's middle byte, up to this many. */
     const val MAX_PIECES = 16
+    const val MAX_PROVIDER_ROWS = 50_000
+    const val MAX_SAMPLE_BYTES = 128L * 1024 * 1024
+    const val MAX_STREAM_SKIP_BYTES = 16L * 1024 * 1024
+
+    private class ReadLimit : IOException()
+
+    private class DirectoryReads(private val tree: MappedTree) {
+        private var remaining = MAX_PROVIDER_ROWS
+        private val byFolder = HashMap<String, Map<String, List<MappedTree.Node>>>()
+
+        fun children(folder: MappedTree.Node, checkActive: () -> Unit): Map<String, List<MappedTree.Node>> =
+            byFolder.getOrPut(folder.id) {
+                if (remaining == 0) throw ReadLimit()
+                val listing = tree.children(folder, remaining, checkActive)
+                checkActive()
+                if (listing.truncated || listing.rows > remaining) throw ReadLimit()
+                remaining -= listing.rows
+                listing.nodes.groupBy { it.name }
+            }
+    }
 
     /**
      * The test-read: [torrent] must be complete on its client, [metainfo] must be
@@ -125,9 +149,9 @@ internal object RemotePathMapper {
         val digests = TorrentMetainfoReader.v1PieceHashes(bytes)
         val layout = preview.files.ifEmpty { listOf(io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
 
-        val listing = HashMap<String, List<MappedTree.Node>>()
-        fun children(folder: MappedTree.Node) = listing.getOrPut(folder.id) { tree.children(folder) }
-        val start = try { tree.root() } catch (_: IOException) { null } catch (_: SecurityException) { null }
+        val operation = currentCoroutineContext()
+        val directories = DirectoryReads(tree)
+        val start = try { tree.root()?.takeIf { it.folder } } catch (_: IOException) { null } catch (_: SecurityException) { null }
             ?: return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
 
         // Resolve every real file first, by exact name at each level, and compare sizes.
@@ -135,20 +159,22 @@ internal object RemotePathMapper {
         val nodes = ArrayList<MappedTree.Node?>()
         for (file in layout) {
             if (file.padding) { nodes += null; continue }
-            currentCoroutineContext().ensureActive()
+            operation.ensureActive()
             val parts = below + file.path.split('/')
             if (!parts.all(RemotePaths::safeSegment)) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
             var at = start
             for ((i, part) in parts.withIndex()) {
                 val last = i == parts.lastIndex
-                val list = try { children(at) }
+                val names = try { directories.children(at, operation::ensureActive) }
+                    catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
                     catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED, describe(parts.take(i))) }
                     catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
+                val list = names[part] ?: names.entries.firstOrNull { it.key.equals(part, ignoreCase = true) }?.value.orEmpty()
                 val exact = list.filter { it.name == part }
                 at = when {
                     exact.size > 1 -> return refuse(MappingCheck.Reason.AMBIGUOUS, describe(parts.take(i + 1)))
                     exact.size == 1 && exact[0].folder != last -> exact[0]
-                    exact.isEmpty() && list.any { it.name.equals(part, ignoreCase = true) } ->
+                    exact.isEmpty() && list.isNotEmpty() ->
                         return refuse(MappingCheck.Reason.ONLY_DIFFERENT_CASE, describe(parts.take(i + 1)))
                     else -> return refuse(MappingCheck.Reason.MISSING, describe(parts.take(i + 1)))
                 }
@@ -167,25 +193,41 @@ internal object RemotePathMapper {
             start0 += file.sizeBytes
         }
         val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()
+        if (chosen.sumOf { piece -> minOf(preview.pieceLength, preview.sizeBytes - piece.toLong() * preview.pieceLength) } >
+            MAX_SAMPLE_BYTES) return refuse(MappingCheck.Reason.READ_LIMIT)
         val sha = MessageDigest.getInstance("SHA-1")
+        val streamBudget = StreamBudget()
         for (piece in chosen) {
-            currentCoroutineContext().ensureActive()
+            operation.ensureActive()
             val offset = piece.toLong() * preview.pieceLength
             val length = minOf(preview.pieceLength, preview.sizeBytes - offset)
             sha.reset()
-            try { readRange(tree, layout, nodes, offset, length, sha) }
+            try { readRange(tree, layout, nodes, offset, length, sha, streamBudget) }
+            catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
             catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
             catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
             if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))
                 return refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
+        operation.ensureActive()
         return MappingCheck.Verified(chosen.size, found)
+    }
+
+    private class StreamBudget {
+        private var remaining = MAX_STREAM_SKIP_BYTES
+
+        fun admitSkip(bytes: Long) {
+            if (bytes > remaining) throw ReadLimit()
+            remaining -= bytes
+        }
     }
 
     private suspend fun readRange(
         tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
-        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest
+        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest,
+        streamBudget: StreamBudget
     ) {
+        val operation = currentCoroutineContext()
         var fileStart = 0L
         val buffer = ByteArray(64 * 1024)
         for ((index, file) in layout.withIndex()) {
@@ -198,18 +240,29 @@ internal object RemotePathMapper {
                     var left = to - from
                     java.util.Arrays.fill(buffer, 0)
                     while (left > 0) { val n = minOf(left, buffer.size.toLong()).toInt(); sha.update(buffer, 0, n); left -= n }
-                } else tree.open(node).use { input ->
-                    var skip = from - fileStart
-                    while (skip > 0) {
-                        val skipped = input.skip(skip)
-                        if (skipped <= 0) { if (input.read() < 0) throw IOException("short file") else skip-- } else skip -= skipped
+                } else {
+                    val fileOffset = from - fileStart
+                    var skip = 0L
+                    val stream = try { tree.open(node, fileOffset, to - from) }
+                    catch (unseekable: MappedTree.NonSeekable) {
+                        if (fileOffset == 0L) throw unseekable
+                        streamBudget.admitSkip(fileOffset)
+                        skip = fileOffset
+                        tree.open(node, 0, to - fileStart)
                     }
-                    var left = to - from
-                    while (left > 0) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                        if (n < 0) throw IOException("short file")
-                        sha.update(buffer, 0, n); left -= n
+                    stream.use { input ->
+                        var left = to - from
+                        while (skip > 0 || left > 0) {
+                            operation.ensureActive()
+                            val requested = if (skip > 0) skip else left
+                            val n = input.read(buffer, 0, minOf(requested, buffer.size.toLong()).toInt())
+                            if (n <= 0) throw IOException("short or stalled file")
+                            if (skip > 0) skip -= n
+                            else {
+                                sha.update(buffer, 0, n)
+                                left -= n
+                            }
+                        }
                     }
                 }
             }
@@ -224,9 +277,14 @@ internal object RemotePathMapper {
      */
     fun locate(rule: RemotePathRule, tree: MappedTree, path: String): MappedTree.Node? {
         val parts = RemotePaths.below(rule.remoteRoot, path) ?: return null
-        var at = tree.root() ?: return null
-        for (part in parts) at = tree.children(at).singleOrNull { it.name == part } ?: return null
-        return at
+        return try {
+            val directories = DirectoryReads(tree)
+            var at = tree.root() ?: return null
+            for (part in parts) {
+                at = directories.children(at, checkActive = {})[part]?.singleOrNull() ?: return null
+            }
+            at
+        } catch (_: IOException) { null } catch (_: SecurityException) { null }
     }
 
     private fun describe(parts: List<String>) = parts.joinToString("/")
@@ -247,5 +305,6 @@ internal object RemotePathMapper {
         MappingCheck.Reason.SIZE_DIFFERS -> "${check.detail} has a different size in the folder you chose."
         MappingCheck.Reason.HASH_DIFFERS -> "The files in the folder you chose do not match this torrent. It may be a different folder with the same names."
         MappingCheck.Reason.READ_FAILED -> "A file in the folder you chose could not be read."
+        MappingCheck.Reason.READ_LIMIT -> "This check needs more folder entries or file data than Chunks can read safely. Try a smaller completed transfer or a narrower folder."
     }
 }
