@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.model.MetainfoReview
 import io.github.gamesbyian.chunks.model.MetainfoShareCopy
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.io.FilterInputStream
 import java.util.concurrent.CountDownLatch
@@ -29,7 +30,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.Entry
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.Vectors
 
 /**
  * F08.13 against real libtorrent: the review of a private transfer's definition, read back from the engine, names
@@ -56,6 +59,16 @@ class LocalMetainfoReviewTest {
             .comment("Downloaded from https://tracker.example.org/details?id=7&passkey=$passkey")
             .setPrivate(true).generate().entry().bencode()
         return bytes to requireNotNull(root.parentFile)
+    }
+
+    private fun publicComparisonDefinition(torrent: ByteArray, rootName: String? = null): ByteArray {
+        // Keep the declared order and piece hashes from the real definition.
+        // Scanning a copied folder can enumerate its members in a different order.
+        val original = Entry.bdecode(torrent)
+        val info = requireNotNull(original.dictionary()["info"])
+        info.dictionary()["private"] = Entry(0L)
+        if (rootName != null) info.dictionary()["name"] = Entry(rootName)
+        return Entry.fromMap(mapOf("info" to info)).bencode()
     }
 
     @Test fun thePrivateDefinitionShowsHostsAndPrivacyButNeverThePasskey() {
@@ -106,8 +119,6 @@ class LocalMetainfoReviewTest {
         val (torrent, save) = privateTorrent()
         val payload = File(save, "payload")
         val originalBytes = File(payload, "a.bin").readBytes()
-        val renamed = File(temp.newFolder("candidate"), "different-root")
-        assertTrue(payload.copyRecursively(renamed))
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
         val hash = (engine.addStopped(torrent, save) as LocalAddResult.AddedStopped).status.infoHash
         val port = EngineLocalDetailsPort(engine)
@@ -119,7 +130,7 @@ class LocalMetainfoReviewTest {
             SharedTorrentDocument.readStream(bytes.inputStream()))
 
         assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT, compare(torrent))
-        val sameLayout = imported(payload)
+        val sameLayout = publicComparisonDefinition(torrent)
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, compare(sameLayout))
         var reads = 0
         val tooMany = LocalCrossSeedComparison.compareBatch({ port }, hash, source,
@@ -143,7 +154,8 @@ class LocalMetainfoReviewTest {
         assertTrue(batch.candidates[2].report.verification != null)
         assertEquals(LocalCrossSeedComparison.Batch.Cancelled,
             LocalCrossSeedComparison.compareBatch({ port }, hash, source, 2, cancelled = { true }) { error("Must not read") })
-        val renamedDefinition = SharedTorrentDocument.readStream(imported(renamed).inputStream())
+        val renamedDefinition = SharedTorrentDocument.readStream(publicComparisonDefinition(torrent,
+            rootName = "different-root").inputStream())
         assertEquals(LocalCrossSeedComparison.Result.MAPPING_NEEDED, compare(renamedDefinition.bytes))
         val report = LocalCrossSeedComparison.compareReport(port, hash, source, renamedDefinition)
         val selectedLayout = requireNotNull(report.selected)
@@ -181,8 +193,10 @@ class LocalMetainfoReviewTest {
         assertFalse(selectedLayout.toString().contains("payload"))
         assertFalse(selectedLayout.rows.first().toString().contains("payload"))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, compare(imported(payload, 32 * 1024)))
-        File(renamed, "a.bin").writeBytes(originalBytes.copyOf().also { it[0] = it[0].inc() })
-        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(imported(renamed)))
+        val changed = Entry.bdecode(sameLayout)
+        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(sameLayout).also { it[0] = it[0].inc() }
+        requireNotNull(changed.dictionary()["info"]).swig().set("pieces", Vectors.bytes2byte_vector(pieceHashes))
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(changed.bencode()))
         assertEquals(listOf(hash), engine.completeIdentityInventory())
         assertTrue(requireNotNull(engine.status(hash)).stopped)
         assertArrayEquals(originalBytes, File(payload, "a.bin").readBytes())
@@ -322,10 +336,9 @@ class LocalMetainfoReviewTest {
     private fun batchFixture(): BatchFixture {
         val (torrent, place) = privateTorrent()
         val port = newStoppedPort(torrent, place)
-        val hash = requireNotNull(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1)
+        val hash = requireNotNull(TorrentMetainfoReader.preview(torrent).infoHashV1)
         val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
-        val candidate = TorrentBuilder().path(File(place, "payload")).pieceSize(64 * 1024)
-            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val candidate = publicComparisonDefinition(torrent)
         val positive = LocalCrossSeedComparison.compareReport(port, hash, source,
             SharedTorrentDocument.readStream(candidate.inputStream()))
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, positive.result)
