@@ -1,11 +1,19 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -18,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +48,7 @@ internal fun LocalFileInspectionPanel(
     infoHash: String,
     engineProvider: () -> LocalDetailsPort?
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var review by remember(infoHash) { mutableStateOf<LocalFileInspection.Review?>(null) }
     var expanded by remember(infoHash) { mutableStateOf(false) }
@@ -49,6 +59,12 @@ internal fun LocalFileInspectionPanel(
     var includeLegacy by remember(infoHash) { mutableStateOf(false) }
     var comparisonAlgorithm by remember(infoHash) { mutableStateOf(LocalChecksumComparison.Algorithm.SHA256) }
     var page by remember(infoHash) { mutableStateOf(0) }
+    var manifestMenu by remember(infoHash) { mutableStateOf(false) }
+    var manifestAlgorithm by remember(infoHash) { mutableStateOf(LocalChecksumComparison.Algorithm.SHA256) }
+    var manifest by remember(infoHash) { mutableStateOf<LocalChecksumManifest.Plan?>(null) }
+    var manifestOutcome by remember(infoHash) { mutableStateOf<LocalChecksumManifest.Outcome?>(null) }
+    var manifestPage by remember(infoHash) { mutableStateOf(0) }
+    var manifestReading by remember(infoHash) { mutableStateOf(false) }
     var task by remember(infoHash) { mutableStateOf<Job?>(null) }
     val progressFlow = remember(infoHash) { MutableStateFlow(0L) }
     val progress by progressFlow.collectAsState()
@@ -63,9 +79,10 @@ internal fun LocalFileInspectionPanel(
                 notice = "Inspection cancelled. No checksum was accepted."
                 throw cancel
             } catch (_: Exception) {
-                outcome = LocalFileInspection.Outcome.Refused("Independent inspection could not be completed.")
+                notice = "Independent inspection could not be completed."
             } finally {
                 task = null
+                manifestReading = false
             }
         }
         task = job
@@ -80,10 +97,40 @@ internal fun LocalFileInspectionPanel(
         outcome = null
         supplied = ""
         notice = null
+        manifest = null
+        manifestOutcome = null
         runRead {
             review = withContext(Dispatchers.IO) { engineProvider()?.checksumReview(infoHash) }
             if (review == null)
                 notice = "No eligible files could be reviewed. This version supports completed wanted files of a complete local transfer, up to 64 GiB each."
+        }
+    }
+
+    val manifestContract = remember {
+        object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(context: Context, input: Array<String>): Intent =
+                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+    }
+    val manifestPicker = rememberLauncherForActivityResult(manifestContract) { uri ->
+        val shown = review
+        if (uri?.scheme == "content" && shown != null && !busy) {
+            val algorithm = manifestAlgorithm
+            notice = null
+            selected = null
+            outcome = null
+            manifest = null
+            manifestOutcome = null
+            manifestPage = 0
+            runRead {
+                val result = LocalChecksumManifestDocument.review(context, uri, algorithm, shown.files)
+                when (result) {
+                    is LocalChecksumManifest.ReviewResult.Ready -> manifest = result.plan
+                    is LocalChecksumManifest.ReviewResult.Refused -> notice = result.reason
+                }
+            }
+        } else if (uri != null && shown != null) {
+            notice = "Choose a checksum document from the Android file picker."
         }
     }
 
@@ -97,6 +144,8 @@ internal fun LocalFileInspectionPanel(
                     outcome = null
                     supplied = ""
                     notice = null
+                    manifest = null
+                    manifestOutcome = null
                 } else loadReview()
             },
             enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -107,6 +156,43 @@ internal fun LocalFileInspectionPanel(
         notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val shown = review
         if (shown != null) {
+            Box {
+                OutlinedButton(onClick = { manifestMenu = true }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Choose checksum manifest…") }
+                DropdownMenu(expanded = manifestMenu, onDismissRequest = { manifestMenu = false }) {
+                    LocalChecksumComparison.Algorithm.entries.forEach { algorithm ->
+                        DropdownMenuItem(text = { Text(manifestFormat(algorithm)) }, onClick = {
+                            manifestMenu = false
+                            manifestAlgorithm = algorithm
+                            try {
+                                manifestPicker.launch(arrayOf("*/*"))
+                            } catch (_: ActivityNotFoundException) {
+                                notice = "The Android file picker is unavailable."
+                            }
+                        })
+                    }
+                }
+            }
+            manifest?.let { plan ->
+                ChecksumManifestReview(plan, manifestOutcome, manifestPage, { manifestPage = it }, busy) {
+                    selected = null
+                    outcome = null
+                    notice = null
+                    manifestOutcome = null
+                    manifestReading = true
+                    manifestPage = 0
+                    progressFlow.value = 0
+                    runRead {
+                        val result = withContext(Dispatchers.IO) {
+                            val worker = currentCoroutineContext()[Job]
+                            engineProvider()?.inspectChecksumManifest(shown, plan,
+                                cancelled = { worker?.isActive != true }, onProgress = { progressFlow.value = it })
+                                ?: LocalChecksumManifest.Outcome.Refused("The local client is unavailable.")
+                        }
+                        manifestOutcome = result
+                    }
+                }
+            }
             OutlinedButton(onClick = { includeLegacy = !includeLegacy }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics { stateDescription = if (includeLegacy) "On" else "Off" }) {
@@ -157,8 +243,11 @@ internal fun LocalFileInspectionPanel(
         }
         if (busy) {
             val file = selected
-            Text(if (file == null) "Reviewing local files…" else
-                "Reading " + progress + " of " + file.sizeBytes * 2 + " bytes (two passes)…")
+            Text(when {
+                manifestReading -> "Read $progress of ${(manifest?.totalBytes ?: 0) * 2} planned bytes (two passes)…"
+                file != null -> "Reading $progress of ${file.sizeBytes * 2} bytes (two passes)…"
+                else -> "Preparing checksum review…"
+            })
             OutlinedButton(onClick = { task?.cancel() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel inspection") }
         }
@@ -204,5 +293,53 @@ internal fun LocalFileInspectionPanel(
             }
             null -> Unit
         }
+    }
+}
+
+private fun manifestFormat(algorithm: LocalChecksumComparison.Algorithm) =
+    (if (algorithm == LocalChecksumComparison.Algorithm.CRC32) "SFV / " else "GNU ") + algorithm.label
+
+@Composable
+private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: LocalChecksumManifest.Outcome?,
+    page: Int, setPage: (Int) -> Unit, busy: Boolean, compare: () -> Unit) {
+    val compared = (outcome as? LocalChecksumManifest.Outcome.Compared)?.rows
+    val heading = "${manifestFormat(plan.algorithm)} · ${plan.entries.size} rows · ${plan.eligibleCount} exact eligible files"
+    Text(heading)
+    if (outcome is LocalChecksumManifest.Outcome.Refused)
+        Text(outcome.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (compared != null) {
+        val counts = compared.groupingBy { it.status }.eachCount()
+        Text("${counts[LocalChecksumManifest.Status.MATCH] ?: 0} matched, " +
+            "${counts[LocalChecksumManifest.Status.DIFFERENT] ?: 0} differed, " +
+            "${counts[LocalChecksumManifest.Status.UNLISTED] ?: 0} had no eligible file, " +
+            "${counts[LocalChecksumManifest.Status.UNREADABLE] ?: 0} could not be read.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    Text("The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces.",
+        style = MaterialTheme.typography.bodySmall)
+    val pageSize = 8
+    val start = page * pageSize
+    val end = minOf(start + pageSize, plan.entries.size)
+    Text("Manifest rows ${start + 1}–$end of ${plan.entries.size}")
+    for (index in start until end) {
+        val entry = plan.entries[index]
+        val label = compared?.get(index)?.status?.label
+            ?: if (entry.file != null) "Ready to compare" else LocalChecksumManifest.Status.UNLISTED.label
+        Text("${entry.row.path} — $label", style = MaterialTheme.typography.bodySmall)
+    }
+    if (plan.entries.size > pageSize) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { setPage(page - 1) }, enabled = page > 0,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous rows") }
+            OutlinedButton(onClick = { setPage(page + 1) }, enabled = end < plan.entries.size,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next rows") }
+        }
+    }
+    if (plan.totalBytes > LocalPinnedPayloadRead.MAX_BYTES)
+        Text("The eligible files exceed 64 GiB in total. Choose a smaller manifest.")
+    if (plan.canRead && compared == null) {
+        OutlinedButton(onClick = compare, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Compare ${plan.eligibleCount} manifest files") }
+        Text("${plan.totalBytes} bytes of eligible files, read twice.", style = MaterialTheme.typography.bodySmall)
     }
 }

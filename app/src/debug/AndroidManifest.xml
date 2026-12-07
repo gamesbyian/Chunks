@@ -12,6 +12,13 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <provider
+            android:name=".debug.HeldChecksumDocumentsProvider"
+            android:authorities="${applicationId}.debug.checksumdocs"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:process=":checksum_fixture" />
         <!-- Adversarial test provider: createDocument returns a preexisting URI. -->
         <provider
             android:name=".debug.ReusedUriDocumentsProvider"

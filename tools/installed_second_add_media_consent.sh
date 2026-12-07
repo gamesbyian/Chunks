@@ -84,7 +84,7 @@ run_phase() {
     if trace="$(timeout 5s adb logcat -d -v raw -s 'ChunksLocalAdd:I' '*:S' 2>/dev/null)"; then
       awk -v marker="CHUNKS_LOCAL_ADD_STAGE fixture-submit phase=$method" '
         $0 == marker { seen=1; count=0; next }
-        seen && /^CHUNKS_LOCAL_ADD_STAGE (click-received|review-stale|alias-invalid|duplicate|no-wanted-files|mutation-blocked|operation-started|place-missing|intent-refused|admission-requested|admission-refused|admission-client-busy|native-boundary-entered)$/ {
+        seen && /^CHUNKS_LOCAL_ADD_STAGE (click-received|review-stale|alias-invalid|duplicate|no-wanted-files|mutation-blocked|operation-started|place-missing|intent-refused|admission-requested|admission-refused|admission-client-busy|ticket-frozen|place-and-artwork-check|place-check-refused|artwork-check-refused|place-and-artwork-ready|partial-adoption-refused|native-boundary-entered|unverified-native-result|prewrite-failure|operation-cancelled|operation-failed)$/ {
           if (count < 16) stages[++count]=$0
         }
         END {

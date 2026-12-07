@@ -1,0 +1,17 @@
+--- a/include/libtorrent/file_storage.hpp
++++ b/include/libtorrent/file_storage.hpp
+@@ -775,0 +776,1 @@
++		// Retain the raw-path accessor used by the pinned libtorrent4j binding.
+@@ -776,0 +778,1 @@
++		std::map<file_index_t, std::string> export_filenames() const;
+--- a/src/file_storage.cpp
++++ b/src/file_storage.cpp
+@@ -307,0 +308,8 @@
++		return ret;
++	}
++
++	std::map<file_index_t, std::string> renamed_files::export_filenames() const
++	{
++		std::map<file_index_t, std::string> ret;
++		for (auto const& [idx, entry] : m_renamed_files)
++			ret.emplace(idx, entry.path);

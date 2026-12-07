@@ -45,7 +45,7 @@ safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
   timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
-    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|after-confirmation) count=[12]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
 }
 
@@ -84,11 +84,20 @@ adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 
 raw="$RUNNER_TEMP/chunks-prebuilt-status-$index.txt"
 junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-chunks-prebuilt-$index.xml"
+hardlink_case='io.github.gamesbyian.chunks.LocalEngineScreenInstrumentedTest#realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames'
+if (( index == 1 )); then
+  if ! bash tools/installed_local_hardlink_remove.sh \
+      "app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-local-hardlink.xml"; then
+    isolated_failed=1
+    echo 'CHUNKS_PREBUILT_INSTRUMENT: isolated physical hardlink case failed'
+  fi
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+fi
 # The exact disposable-daemon mapping method is required by its own protocol lane.
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping" \
+  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case" \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?
