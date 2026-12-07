@@ -15,28 +15,40 @@ internal object LocalChecksumComparison {
 
     fun compare(algorithm: Algorithm, observed: String, supplied: String, exactPath: String): State {
         if (supplied.isBlank()) return State.NONE
-        if (supplied.length > MAX_INPUT || supplied.any { it == '\r' || it == '\n' ||
-                it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() })
-            return State.INVALID
-        val hex = "[0-9a-fA-F]{" + algorithm.digits + "}"
+        if (!validLine(supplied)) return State.INVALID
         val value = supplied.trim()
-        if (Regex(hex).matches(value)) return match(observed, value)
-        // GNU checksum form: digest + space + text/binary marker + exact name.
-        // Escaped GNU filenames, multiple lines and BSD syntax are unsupported.
-        val row = if (algorithm == Algorithm.CRC32)
-            Regex("(.+) ($hex)").matchEntire(supplied)?.let { it.groupValues[2] to it.groupValues[1] }
-        else
-            Regex("($hex) [ *](.+)").matchEntire(supplied)?.let { it.groupValues[1] to it.groupValues[2] }
-        if (row == null) return State.INVALID
-        if (!safeRelativePath(exactPath) || row.second != exactPath) return State.WRONG_FILE
-        return match(observed, row.first)
+        if (Regex(hexPattern(algorithm)).matches(value)) return match(observed, value)
+        val row = namedRow(algorithm, supplied) ?: return State.INVALID
+        if (!safeRelativePath(exactPath) || row.path != exactPath) return State.WRONG_FILE
+        return match(observed, row.digest)
     }
+
+    data class Row(val path: String, val digest: String)
+
+    private fun hexPattern(algorithm: Algorithm) = "[0-9a-fA-F]{" + algorithm.digits + "}"
+
+    // GNU checksum form: digest + space + text/binary marker + exact name.
+    // SFV uses exact name + space + CRC-32. BSD and GNU escaped rows are unsupported.
+    private val namedPatterns = Algorithm.entries.associateWith { algorithm ->
+        val hex = hexPattern(algorithm)
+        Regex(if (algorithm == Algorithm.CRC32) "(.+) ($hex)" else "($hex) [ *](.+)")
+    }
+
+    fun namedRow(algorithm: Algorithm, line: String): Row? {
+        val fields = namedPatterns.getValue(algorithm).matchEntire(line)?.groupValues ?: return null
+        return if (algorithm == Algorithm.CRC32) Row(fields[1], fields[2]) else Row(fields[2], fields[1])
+    }
+
+    fun validLine(line: String) = line.length <= MAX_INPUT && line.none(::unsafeCharacter)
+
+    private fun unsafeCharacter(ch: Char) =
+        ch.isISOControl() || Character.getType(ch) == Character.FORMAT.toInt()
 
     private fun match(observed: String, expected: String) =
         if (observed.equals(expected, ignoreCase = true)) State.MATCHES else State.DIFFERS
 
-    private fun safeRelativePath(path: String) =
+    fun safeRelativePath(path: String) =
         path.isNotEmpty() && !path.startsWith('/') && !path.contains('\\') &&
-            path.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() } &&
+            path.none(::unsafeCharacter) &&
             path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 }

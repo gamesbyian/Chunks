@@ -61,7 +61,7 @@ fi
 echo "$outA" | tail -20
 # A healthy adb logcat producer can receive SIGPIPE from a `grep -q` pipeline.
 # Capture the complete successful command before looking for the arming witness.
-logA="$(adb logcat -d -s ChunksDeath:I)"
+logA="$(timeout 8s adb logcat -d -s ChunksDeath:I)"
 mapfile -t arming < <(grep -Eo 'CHUNKS_DEATH armed pid=[1-9][0-9]{0,6} hash=[0-9a-f]{40}$' <<< "$logA")
 [[ "${#arming[@]}" == 1 ]] || {
   echo "CHUNKS_DEATH: phase A arming identity missing or ambiguous"; exit 1;
@@ -87,6 +87,24 @@ if [[ "$probe" != absent ]]; then
     echo "CHUNKS_DEATH: armed process still alive"
   elif [[ "$probe" =~ ^present[[:blank:]][1-9][0-9]{0,6}$ ]]; then
     echo "CHUNKS_DEATH: replacement process started before phase B"
+    replacement_pid="${probe##* }"
+    if events="$(timeout 8s adb logcat -b events -d -v brief -s am_proc_start 2>/dev/null)"; then
+      # am_proc_start lists user, PID, UID, process, hosting type and component.
+      # Keep only an allowlisted hosting type for the observed replacement process.
+      start_type="$(awk -F '[][]' -v pid="$replacement_pid" -v pkg="$pkg" '
+        /am_proc_start/ {
+          split($2, fields, ",")
+          if (fields[2] == pid && fields[4] == pkg) {
+            type = fields[5]
+            if (type !~ /^(service|activity|content provider|broadcast|added application|restart)$/) type = "other"
+          }
+        }
+        END { print (type == "" ? "unobserved" : type) }
+      ' <<< "$events")"
+      printf 'CHUNKS_DEATH: replacement_hosting=%s\n' "$start_type"
+    else
+      echo 'CHUNKS_DEATH: replacement_hosting=unavailable'
+    fi
   else
     echo "CHUNKS_DEATH: malformed process observation"
   fi
