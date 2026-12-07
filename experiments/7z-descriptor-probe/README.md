@@ -1,0 +1,23 @@
+# Host probe for bounded 7z reads
+
+This experiment tests a candidate decoder for the Local-only 7z requirement in [Storage and extraction](../../docs/STORAGE-AND-EXTRACTION.md). It opens a seekable read-only channel, selects one exact nonempty regular member from the decoded header, streams it to an independent SHA-256 comparison and writes no decoded files. Missing Unix type evidence, symlinks, directories, multiple entries, missing CRC and an over-budget expansion are refused here. The scope is deliberately one canonical fixture member so this probe can establish decoder feasibility before Android staging and publication are considered.
+
+## Reproduce on a disposable Linux host
+
+Use Java 17, the executable `usr/lib/7zip/7zz` extracted from the [Debian 7-Zip package](https://deb.debian.org/debian/pool/main/7/7zip/), and a directory containing only the four pinned jars. Check SHA-256 before executing any artifact.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `7zip-standalone_25.01+dfsg-1~deb13u2_amd64.deb` | `7cd1563a6bf989c97aa8c12266cf892c1821eb737aeb9bba28d8e7f6613bd495` |
+| `commons-compress-1.28.0.jar` | `e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca` |
+| `commons-io-2.20.0.jar` | `df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72` |
+| `commons-lang3-3.18.0.jar` | `4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720` |
+| `xz-1.10.jar` | `95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888` |
+
+```sh
+bash experiments/7z-descriptor-probe/qualify.sh /path/to/7zz /path/to/jdk17 /path/to/jars
+```
+
+On Java 17 and Debian 13, the ordinary LZMA2 and AES header-encrypted inputs matched independent payload hashes. Wrong password, truncation, a real Unix symlink entry and an expanded-byte limit below the member size all refused without returning a digest. The fixture archives and input payload kept their original hashes. The test used a 1 MiB input bound, a decoder-reported 32 MiB memory limit and a separate streamed output limit. Decoder limits still require process containment and resource measurements with broader inputs.
+
+Android compatibility, isolated descriptor transport, cancellation and memory containment, secure interactive password handling, format breadth, output manifests and owned publication/recovery remain open. Java 17 source-file execution and the synthetic CLI password handling are fixture techniques. No production dependencies or extraction behavior change.
