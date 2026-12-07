@@ -291,6 +291,30 @@ class LocalTorrentEngineTest {
         for ((name, bytes) in source.files) assertArrayEquals(name, bytes, File(source.root, name).readBytes())
     }
 
+    @Test fun newlyLinkedFileBlocksNativeDeletionAfterACleanPreview() {
+        val source = fixture(v1Only = true)
+        val instance = engine()
+        val added = added(instance.addStopped(source.torrent, source.root.parentFile))
+        val review = requireNotNull(instance.status(added.infoHash))
+        assertEquals(LocalDeleteDataPreview.Reviewed(2), instance.previewDeleteWithData(review))
+        val payload = File(source.root, "episode.bin")
+        val outside = File(temp.newFolder("another-library"), "shared-episode.bin")
+        Files.createLink(outside.toPath(), payload.toPath())
+        val expected = "A payload file has multiple hardlinks"
+        assertEquals(LocalDeleteDataPreview.Blocked(expected), instance.previewDeleteWithData(review))
+        val receipt = instance.removeWithDataIfMatching(review.infoHash, review.name, review.savePath,
+            review.nativeReviewToken)
+        assertEquals(LocalDeleteDataDispatch.REFUSED, receipt.dispatch)
+        assertEquals(expected, receipt.reason)
+        assertEquals(LocalDeleteDataReadback.UNAVAILABLE, receipt.payloadReadback())
+        assertEquals(review.nativeReviewToken, instance.status(review.infoHash)?.nativeReviewToken)
+        assertTrue(instance.removeKeepingDataIfMatching(review.infoHash, review.name, review.savePath,
+            review.nativeReviewToken))
+        assertNull(instance.status(review.infoHash))
+        assertTrue(Files.isSameFile(payload.toPath(), outside.toPath()))
+        assertArrayEquals(source.files.getValue("episode.bin"), outside.readBytes())
+    }
+
     /** Invariant control `local-delete-ignores-unsafe-path`: a payload path that cannot be proven contained is never deleted. */
     @Test fun removeWithDataRefusesWhenAPayloadDirectoryWasSwappedForASymlinkAfterReview() {
         val source = fixture()
@@ -301,6 +325,8 @@ class LocalTorrentEngineTest {
         val moved = File(destination, "moved-away-payload")
         assertTrue(source.root.renameTo(moved))
         java.nio.file.Files.createSymbolicLink(source.root.toPath(), moved.toPath())
+        assertEquals(LocalDeleteDataPreview.Blocked("Torrent payload path crosses a symbolic link"),
+            instance.previewDeleteWithData(status))
         val receipt = instance.removeWithDataIfMatching(status.infoHash, status.name, status.savePath, status.nativeReviewToken)
         assertEquals("an uncontained payload path is never deleted: ${receipt.reason}",
             LocalDeleteDataDispatch.REFUSED, receipt.dispatch)

@@ -121,7 +121,8 @@ class LocalEngineScreenInstrumentedTest {
             MaterialTheme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     LocalTransferCard(status, busy = false, onToggle = {},
-                        onRemove = { kept++ }, onRemoveData = { deleted++ })
+                        onRemove = { kept++ }, onRemoveData = { deleted++ },
+                        previewRemoveData = { io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview.Reviewed(1) })
                 }
             }
         }
