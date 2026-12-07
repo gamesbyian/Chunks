@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -124,6 +125,77 @@ class LocalRenamedFileReviewInstrumentedTest {
         } finally {
             engine.close()
             work.deleteRecursively()
+            chosen.deleteRecursively()
+        }
+    }
+
+    @Test fun chooseAnIndependentMultiFileMemberAndCompareItsEveryPieceFromTheProvider() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val place = Files.createTempDirectory(context.cacheDir.toPath(), "multi-renamed-job-").toFile()
+        val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val chosen = Files.createTempDirectory(base.toPath(), "multi-renamed-candidate-").toFile()
+        val series = File(place, "Series").apply { check(mkdir()) }
+        val members = linkedMapOf("first.bin" to Random(10).nextBytes(17_777),
+            "shared.bin" to Random(11).nextBytes(14_991), "episode.bin" to Random(12).nextBytes(18_017))
+        val definition = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Series",
+            members.map { (name, bytes) ->
+                TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }
+            }, pieceLength = 16_384))
+        for (name in listOf("first.bin", "shared.bin")) File(series, name).writeBytes(members.getValue(name))
+        val candidate = File(chosen, "renamed-episode.bin")
+        val selected = members.getValue("episode.bin")
+        candidate.writeBytes(selected)
+        val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
+            "root/${candidate.relativeTo(base).invariantSeparatorsPath}")
+        val request = AtomicInteger(-1)
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                                             input: I, options: ActivityOptionsCompat?) {
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, contract.createIntent(context, input).action)
+                    request.set(requestCode)
+                }
+            }
+        }
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                val job = (engine.addStoppedChecked(definition.torrent, place) as LocalAddResult.AddedStopped).status
+                rule.setContent {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
+                    }
+                }
+                rule.onNodeWithText("Check a renamed file…").performClick()
+                rule.waitUntil(20_000) {
+                    rule.onAllNodesWithText("Which file was renamed?").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals("No provider picker before choosing the original file", -1, request.get())
+                rule.onNodeWithText("Series/first.bin").assertDoesNotExist()
+                rule.onNodeWithText("Series/shared.bin").assertDoesNotExist()
+                rule.onNodeWithText("Series/episode.bin").performClick()
+                rule.waitUntil(20_000) { request.get() != -1 }
+                rule.runOnIdle {
+                    owner.activityResultRegistry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK,
+                        Intent().setData(uri))
+                }
+                val message = "Every torrent piece covering Series/episode.bin matches the selected file. " +
+                    "The transfer still uses its current folder."
+                rule.waitUntil(20_000) {
+                    rule.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
+                }
+                val after = requireNotNull(engine.status(job.infoHash))
+                assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
+                assertEquals(job.nativeReviewToken, after.nativeReviewToken)
+                assertEquals(job.savePath, after.savePath)
+                assertTrue(after.stopped)
+                assertFalse(File(series, "episode.bin").exists())
+                for (name in listOf("first.bin", "shared.bin"))
+                    assertArrayEquals(members.getValue(name), File(series, name).readBytes())
+                assertArrayEquals(selected, candidate.readBytes())
+            }
+        } finally {
+            place.deleteRecursively()
             chosen.deleteRecursively()
         }
     }
