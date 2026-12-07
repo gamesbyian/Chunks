@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -134,19 +135,26 @@ internal object LocalCrossSeedComparison {
         data object Cancelled : Batch
     }
 
+    suspend fun compareSelectedBatch(currentPort: () -> LocalDetailsPort?, hash: String, source: Source,
+                                     count: Int, read: (Int) -> SharedTorrentDocument.Reviewed): Batch =
+        withContext(Dispatchers.IO) {
+            val operation = currentCoroutineContext()
+            compareBatch(currentPort, hash, source, count, cancelled = { !operation.isActive }, read = read)
+        }
+
     /** Explicit local selection only. Retain reports, never original documents
      * or URIs; a source change invalidates the entire batch, not just its tail.
      */
-    fun compareBatch(port: LocalDetailsPort, hash: String, source: Source, count: Int,
+    fun compareBatch(currentPort: () -> LocalDetailsPort?, hash: String, source: Source, count: Int,
                      cancelled: () -> Boolean = { false },
                      read: (Int) -> SharedTorrentDocument.Reviewed): Batch {
         if (count !in 1..MAX_BATCH_CANDIDATES) return Batch.TooMany
         try {
-            if (!source.current(port.status(hash))) return Batch.SourceChanged
             val rows = ArrayList<Candidate>(count)
             for (index in 0 until count) {
                 if (cancelled()) return Batch.Cancelled
-                if (!source.current(port.status(hash))) return Batch.SourceChanged
+                if (!source.current(currentPort()?.status(hash))) return Batch.SourceChanged
+                if (cancelled()) return Batch.Cancelled
                 val candidate = try {
                     read(index)
                 } catch (cancel: CancellationException) {
@@ -155,14 +163,17 @@ internal object LocalCrossSeedComparison {
                     null
                 }
                 if (cancelled()) return Batch.Cancelled
-                val report = if (candidate == null) Report(Result.DOCUMENT_UNAVAILABLE)
-                    else compareReport(port, hash, source, candidate)
-                if (report.result == Result.SOURCE_CHANGED || !source.current(port.status(hash)))
+                val report = if (candidate == null) {
+                    Report(Result.DOCUMENT_UNAVAILABLE)
+                } else {
+                    val port = currentPort() ?: return Batch.SourceChanged
+                    compareReport(port, hash, source, candidate)
+                }
+                if (report.result == Result.SOURCE_CHANGED || !source.current(currentPort()?.status(hash)))
                     return Batch.SourceChanged
                 rows += Candidate(index + 1, candidate?.preview?.name, report)
             }
-            if (cancelled()) return Batch.Cancelled
-            return if (source.current(port.status(hash))) Batch.Compared(rows) else Batch.SourceChanged
+            return if (cancelled()) Batch.Cancelled else Batch.Compared(rows)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -468,6 +479,7 @@ internal object LocalCrossSeedComparison {
 internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> LocalDetailsPort?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentEngine by rememberUpdatedState(engine)
     var captured by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Source?>(null) }
     var working by remember(infoHash) { mutableStateOf(false) }
     var result by remember(infoHash) { mutableStateOf<LocalCrossSeedComparison.Report?>(null) }
@@ -522,13 +534,9 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
         } else {
             batchJob = scope.launch {
                 try {
-                    batch = withContext(Dispatchers.IO) {
-                        val port = engine() ?: return@withContext LocalCrossSeedComparison.Batch.SourceChanged
-                        val job = currentCoroutineContext()
-                        LocalCrossSeedComparison.compareBatch(port, infoHash, source, documents.size,
-                            cancelled = { !job.isActive }) { index ->
-                            SharedTorrentDocument.read(context.contentResolver, documents[index])
-                        }
+                    batch = LocalCrossSeedComparison.compareSelectedBatch({ currentEngine() }, infoHash, source,
+                        documents.size) { index ->
+                        SharedTorrentDocument.read(context.contentResolver, documents[index])
                     }
                 } finally {
                     working = false
