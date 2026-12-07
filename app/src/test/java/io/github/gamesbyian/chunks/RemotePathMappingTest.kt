@@ -21,11 +21,16 @@ internal class FileMappedTree(private val root: File?) : MappedTree {
     val opened = ArrayList<String>()
     var listings = 0
     override fun root() = root?.takeIf { it.isDirectory }?.let(::node)
-    override fun children(folder: MappedTree.Node): List<MappedTree.Node> {
+    override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
         listings++
-        return (File(folder.id).listFiles() ?: throw java.io.IOException("unlisted")).sortedBy { it.name }.map(::node)
+        val files = File(folder.id).listFiles() ?: throw java.io.IOException("unlisted")
+        val nodes = files.take(rowLimit).map { checkActive(); node(it) }
+        return MappedTree.Listing(nodes, nodes.size, truncated = files.size > rowLimit)
     }
-    override fun open(file: MappedTree.Node): InputStream { opened += file.name; return File(file.id).inputStream() }
+    override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+        opened += file.name
+        return File(file.id).inputStream().apply { channel.position(offset) }
+    }
     private fun node(f: File) = MappedTree.Node(f.path, f.name, f.isDirectory, if (f.isDirectory) null else f.length(),
         f.toURI().toString(), null)
 }
@@ -89,6 +94,58 @@ class RemotePathMappingTest {
         write(half, "Album", files + ("two.flac" to bytes(33_333)))
         assertEquals(MappingCheck.Reason.HASH_DIFFERS, (RemotePathMapper.check("/downloads", FileMappedTree(half),
             torrent(fx.infoHashV1, fx.totalBytes, "/downloads"), fx.torrent) as MappingCheck.Refused).reason)
+    }
+
+    @Test fun incompleteProviderInventoryCannotProveAFolderEvenWhenTheMatchingNamesAreVisible() = runBlocking {
+        val (fx, files) = fixture()
+        val device = temp.newFolder("large listing")
+        write(device, "Album", files)
+        val base = FileMappedTree(device)
+        val budgets = mutableListOf<Int>()
+        val provider = object : MappedTree by base {
+            override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
+                budgets += rowLimit
+                val listing = base.children(folder, rowLimit, checkActive)
+                return if (folder.id == device.path)
+                    listing.copy(rows = RemotePathMapper.MAX_PROVIDER_ROWS - 1)
+                else listing
+            }
+        }
+        val result = RemotePathMapper.check("/downloads", provider,
+            torrent(fx.infoHashV1, fx.totalBytes, "/downloads"), fx.torrent) as MappingCheck.Refused
+        assertEquals(MappingCheck.Reason.READ_LIMIT, result.reason)
+        assertEquals(listOf(RemotePathMapper.MAX_PROVIDER_ROWS, 1), budgets)
+        assertTrue(base.opened.isEmpty())
+    }
+
+    @Test fun seekableRangesStillVerifyWhenAStreamingProviderWouldExceedItsDiscardBudget() = runBlocking {
+        val device = temp.newFolder("streams")
+        val file = File(device, "large.bin")
+        file.outputStream().use { output ->
+            val chunk = bytes(1024 * 1024)
+            repeat(20) {
+                chunk[0] = it.toByte()
+                output.write(chunk)
+            }
+            output.write(42)
+        }
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("large.bin",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("large.bin"), file.length()) { file.inputStream() }),
+            pieceLength = 1024 * 1024))
+        val t = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val base = FileMappedTree(device)
+        val direct = RemotePathMapper.check("/downloads", base, t, fx.torrent) as MappingCheck.Verified
+        assertEquals(3, direct.pieces)
+        base.opened.clear()
+        val streaming = object : MappedTree by base {
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                if (offset != 0L) throw MappedTree.NonSeekable()
+                return base.open(file, offset, length)
+            }
+        }
+        val refused = RemotePathMapper.check("/downloads", streaming, t, fx.torrent) as MappingCheck.Refused
+        assertEquals(MappingCheck.Reason.READ_LIMIT, refused.reason)
+        assertEquals(listOf("large.bin", "large.bin"), base.opened)
     }
 
     @Test fun eachRefusalNamesWhatToCheckAndReadsNothingItNeedNot() = runBlocking {
