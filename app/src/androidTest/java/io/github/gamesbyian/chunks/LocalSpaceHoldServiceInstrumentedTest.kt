@@ -47,6 +47,7 @@ class LocalSpaceHoldServiceInstrumentedTest {
         val notifications = context.getSystemService(NotificationManager::class.java)
         val work = Files.createTempDirectory(context.cacheDir.toPath(), "local-space-hold-").toFile()
         val hashes = ArrayList<String>()
+        var testFailure: Throwable? = null
         try {
             val seedDirectory = work.resolve("completed").apply { check(mkdir()) }
             val sources = work.resolve("sources").apply { check(mkdir()) }
@@ -122,16 +123,24 @@ class LocalSpaceHoldServiceInstrumentedTest {
             assertEquals(LocalTransferState.SEEDING, engine.status(seed)?.state)
             assertArrayEquals(seedBytes, completed.readBytes())
             assertEquals(0L, requireNotNull(engine.status(download)).payloadDownloadedBytes)
+        } catch (failure: Throwable) {
+            testFailure = failure
+            throw failure
         } finally {
-            context.stopService(Intent(context, LocalEngineService::class.java))
-            val saved = store.setSettings(previous.settings)
-            val removed = hashes.map { engine.removeKeepingData(it) }.all { it }
-            val restored = store.writeMarks(previous.marks, previous.lastFreeBytes)
-            notifications.cancel(LocalSpaceGuardText.NOTIFICATION_ID)
-            val deleted = work.deleteRecursively()
-            assertTrue("All test-owned state must be restored", saved && removed && restored && deleted)
-            assertEquals(previous, LocalSpaceGuardStore(context).read())
-            assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+            try {
+                context.stopService(Intent(context, LocalEngineService::class.java))
+                val saved = store.setSettings(previous.settings)
+                val removed = hashes.map { engine.removeKeepingData(it) }.all { it }
+                val restored = store.writeMarks(previous.marks, previous.lastFreeBytes)
+                notifications.cancel(LocalSpaceGuardText.NOTIFICATION_ID)
+                val deleted = work.deleteRecursively()
+                assertTrue("All test-owned state must be restored", saved && removed && restored && deleted)
+                assertEquals(previous, LocalSpaceGuardStore(context).read())
+                assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+            } catch (cleanupFailure: Throwable) {
+                val original = testFailure ?: throw cleanupFailure
+                original.addSuppressed(cleanupFailure)
+            }
         }
     }
 
