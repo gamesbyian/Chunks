@@ -82,3 +82,11 @@ jobs:
             grep -Fx 'OK (2 tests)' "$RUNNER_TEMP/api29-openwith.raw" &&
             bash tools/local_intake_journey.sh &&
             bash tools/android10_downloads_revocation.sh
+      - name: Retain API 29 installed APK identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api29-downloads-installed-identity-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-api29-downloads/installed-identity.txt
+          if-no-files-found: ignore
+          retention-days: 14

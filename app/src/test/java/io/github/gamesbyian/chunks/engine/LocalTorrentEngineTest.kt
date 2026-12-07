@@ -18,6 +18,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.int_string_map
+import org.libtorrent4j.swig.libtorrent
 
 /**
  * Real libtorrent sessions transferring real bytes over loopback BitTorrent
@@ -1289,6 +1293,50 @@ class LocalTorrentEngineTest {
             restarted.restoreProblems.toSet())
         assertTrue(wrongName.isFile && garbage.isFile)
         assertEquals("not bencode", garbage.readText())
+    }
+
+    @Test fun mappedResumeIsRetainedWithoutRegisteringItsNativeHandle() {
+        val state = temp.newFolder("mapped-resume-state")
+        val place = temp.newFolder("mapped-resume-place")
+        val payload = ByteArray(48_777) { (it * 31).toByte() }
+        val original = File(place, "original.bin").apply { writeBytes(payload) }
+        val renamed = File(place, "renamed.bin")
+        val definition = TorrentBuilder().path(original).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val first = persistentEngine(state)
+        val mapped = added(first.addStopped(definition, place))
+        val ordinary = added(first.addStopped(fixture(v1Only = true).torrent, temp.newFolder("ordinary-place")))
+        first.close()
+
+        val mappedResume = LocalResumeEventStore.open(state, state.listFiles().orEmpty().toList()).use { store ->
+            val error = error_code()
+            val raw = requireNotNull(libtorrent.read_resume_data_ex(
+                Vectors.bytes2byte_vector(requireNotNull(store.current(mapped.infoHash))), error))
+            assertEquals(0, error.value())
+            raw.set_renamed_files(int_string_map().apply { put(0, renamed.name) })
+            Vectors.byte_vector2bytes(libtorrent.write_resume_data_buf_ex(raw)).also {
+                store.save(mapped.infoHash, it)
+            }
+        }
+        Files.move(original.toPath(), renamed.toPath())
+        val unrelated = ByteArray(payload.size) { 77 }
+        original.writeBytes(unrelated)
+
+        val restarted = persistentEngine(state)
+        assertEquals(listOf(ordinary.infoHash), restarted.completeIdentityInventory())
+        assertTrue(requireNotNull(restarted.status(ordinary.infoHash)).stopped)
+        assertEquals(listOf("${mapped.infoHash}.resume-event (native file layout is unsupported)"),
+            restarted.restoreProblems)
+        assertEquals(LocalDeleteDataDispatch.NOT_FOUND, restarted.removeWithDataIfMatching(
+            mapped.infoHash, mapped.name, mapped.savePath, mapped.nativeReviewToken).dispatch)
+        assertTrue(restarted.addStoppedChecked(definition, place) is LocalAddResult.Refused)
+        restarted.close()
+
+        LocalResumeEventStore.open(state, state.listFiles().orEmpty().toList()).use { store ->
+            assertArrayEquals(mappedResume, store.current(mapped.infoHash))
+        }
+        assertArrayEquals(unrelated, original.readBytes())
+        assertArrayEquals(payload, renamed.readBytes())
     }
 
     private fun conflictingFixture(): Fixture {
