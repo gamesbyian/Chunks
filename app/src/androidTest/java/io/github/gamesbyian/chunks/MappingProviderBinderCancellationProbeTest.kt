@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MappingProviderBinderCancellationProbeTest {
-    @Test fun heldDocumentOpenNeedsAnExplicitPlatformCancellationSignal() {
+    @Test fun readOnlyResolverDropsSignalButDirectProviderClientDeliversIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = context.contentResolver
         val authority = context.packageName + ".debug.mappingcancelprobe"
@@ -42,22 +42,34 @@ class MappingProviderBinderCancellationProbeTest {
             } while (SystemClock.elapsedRealtime() < deadline)
             error("The fixture never reached its provider open")
         }
-        try {
-            val existing = worker.submit<Boolean> {
+        fun requireUnsignalledOpen(signal: CancellationSignal? = null, open: () -> Unit) {
+            val pending = worker.submit<Boolean> {
                 try {
-                    SafMappedTree(context, tree).open(node, 0, 1).close()
+                    open()
                     false
                 } catch (_: FileNotFoundException) { true }
             }
             assertFalse(awaitProvider().getBoolean("supports_cancel"))
-            assertFalse(existing.isDone)
+            signal?.cancel()
+            assertFalse(pending.isDone)
             resolver.call(uri, "release", null, null)
-            assertTrue(existing.get(3, TimeUnit.SECONDS))
+            assertTrue(pending.get(3, TimeUnit.SECONDS))
+        }
+        try {
+            requireUnsignalledOpen { SafMappedTree(context, tree).open(node, 0, 1).close() }
+            // On Android 15 the resolver's read-only overload routes through
+            // DocumentsProvider's wildcard typed open, which drops the signal.
+            val resolverSignal = CancellationSignal()
+            requireUnsignalledOpen(resolverSignal) {
+                resolver.openAssetFileDescriptor(uri, "r", resolverSignal)?.close()
+            }
 
             val signal = CancellationSignal()
             val controlled = worker.submit<Boolean> {
                 try {
-                    resolver.openAssetFileDescriptor(uri, "r", signal)?.close()
+                    requireNotNull(resolver.acquireContentProviderClient(uri)).use { client ->
+                        client.openAssetFile(uri, "r", signal)?.close()
+                    }
                     false
                 } catch (_: OperationCanceledException) { true }
             }

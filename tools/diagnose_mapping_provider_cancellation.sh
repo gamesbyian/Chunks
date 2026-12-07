@@ -19,7 +19,7 @@ from xml.etree import ElementTree
 
 suite = ElementTree.parse(sys.argv[1]).getroot()
 expected = {
-    "heldDocumentOpenNeedsAnExplicitPlatformCancellationSignal",
+    "readOnlyResolverDropsSignalButDirectProviderClientDeliversIt",
     "cancellationAfterOpenDoesNotReleaseAnAlreadyObtainedPipe",
 }
 cases = suite.findall("testcase")
