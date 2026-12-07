@@ -80,20 +80,21 @@ class TransferChangeRecord(private val maxChanges: Int = MAX_CHANGES) {
 /** Process-only registry by exact transfer identity; the least recently recorded transfer is evicted. */
 object TransferChangeRecords {
     const val MAX_TRANSFERS = 32
-    private val records = LinkedHashMap<UnifiedTransferKey, TransferChangeRecord>(16, 0.75f, true)
+    private data class OwnerTransfer(val key: UnifiedTransferKey, val ownerScope: String?)
+    private val records = LinkedHashMap<OwnerTransfer, TransferChangeRecord>(16, 0.75f, true)
 
-    @Synchronized fun of(key: UnifiedTransferKey): TransferChangeRecord {
-        val record = records.getOrPut(key) { TransferChangeRecord() }
+    @Synchronized fun of(key: UnifiedTransferKey, ownerScope: String? = null): TransferChangeRecord {
+        val record = records.getOrPut(OwnerTransfer(key, ownerScope)) { TransferChangeRecord() }
         while (records.size > MAX_TRANSFERS) records.remove(records.keys.first())
         return record
     }
 
     /** Only a CURRENT read with its own observation time is considered. */
-    fun record(detail: UnifiedTransferDetail): Boolean {
+    fun record(detail: UnifiedTransferDetail, ownerScope: String? = null): Boolean {
         val observation = detail.observation ?: return false
         val at = detail.observedAtEpochMillis ?: return false
         if (detail.readState != TransferDetailReadState.CURRENT || at < 0) return false
-        return of(detail.key).record(at, ObservedTransferState.of(observation))
+        return of(detail.key, ownerScope).record(at, ObservedTransferState.of(observation))
     }
 
     @Synchronized internal fun clearForTest() = records.clear()

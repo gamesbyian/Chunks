@@ -75,7 +75,8 @@ internal fun UnifiedTransferDetailPanel(
     localOperations: (@Composable () -> Unit)? = null,
     /** Display-name (Chunks alias) editor for an authorized owner; never renames payload. */
     rename: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
-    collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null
+    collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
+    historyScope: String? = null
 ) {
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
@@ -110,7 +111,7 @@ internal fun UnifiedTransferDetailPanel(
             collections?.invoke(transfer)
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
-            TransferChangeRecordSection(detail)
+            TransferChangeRecordSection(detail, historyScope)
             TransferSwarmHealthSection(detail)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
             similar?.invoke(transfer)

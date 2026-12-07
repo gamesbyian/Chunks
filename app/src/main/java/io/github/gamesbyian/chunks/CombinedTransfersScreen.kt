@@ -1260,6 +1260,7 @@ internal fun CombinedTransfersScreen(
         Box(Modifier.weight(1f)) {
         UnifiedTransferDetailPanel(
             detail = details,
+            historyScope = renameScope,
             rename = if (renameScope == null) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
                     io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)
