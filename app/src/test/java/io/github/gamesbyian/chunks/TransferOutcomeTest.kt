@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** MF02 first slice: one exact transfer's optional device-local outcome. */
+/** An exact transfer's optional device-local outcome and manual checkpoint. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xhdpi")
 class TransferOutcomeTest {
@@ -110,6 +110,36 @@ class TransferOutcomeTest {
         assertEquals("The current read shows less than complete. The earlier receipt stays until you clear it.", lines[1])
     }
 
+    @Test fun aCheckpointExtendsAnExistingOutcomeWithoutChangingItsReceiptOrGoal() {
+        val legacy = """{"schema":1,"created":1,"updated":4,"verifiedAt":2,"verifiedSource":"LOCAL_ENGINE","goal":"Watch","goalMarkedAt":4}"""
+        val original = TransferOutcomeStore.decode(legacy)
+        assertNull(original.checkpoint)
+        val saved = original.withNextStep("  Check playback  ", read(999_999, current = false), 5)
+        assertEquals(OutcomeCheckpoint("Check playback", 5, null), saved.checkpoint)
+        assertEquals(original.dataVerified, saved.dataVerified)
+        assertEquals(original.ownGoalMarkedAtMillis, saved.ownGoalMarkedAtMillis)
+        assertEquals(saved, TransferOutcomeStore.decode(TransferOutcomeStore.encode(saved)))
+        val cleared = saved.withNextStep(null, read(500_000), 6)
+        assertEquals(original.copy(updatedAtMillis = 6), TransferOutcomeStore.decode(TransferOutcomeStore.encode(cleared)))
+        for (checkpoint in listOf("""{"nextStep":"x","savedAt":5,"progressPpm":1000001}""",
+            """{"nextStep":"x","savedAt":5,"operation":"retry"}""")) {
+            try {
+                TransferOutcomeStore.decode("""{"schema":2,"created":1,"updated":5,"checkpoint":$checkpoint}""")
+                fail("Accepted an invalid checkpoint")
+            } catch (_: IllegalStateException) { }
+        }
+    }
+
+    @Test fun aCheckpointUsesOnlySettledProgressEvenWhenTheCurrentReadReportsComplete() {
+        val start = TransferOutcome.start(1)
+        for (unsettled in listOf(read(1_000_000, checking = true), read(1_000_000, error = true))) {
+            assertNull(unsettled.settledProgressPpm)
+            assertEquals(OutcomeCheckpoint("Check playback", 5, null),
+                start.withNextStep("Check playback", unsettled, 5).checkpoint)
+        }
+        assertEquals(1_000_000, start.withNextStep("Check playback", read(1_000_000), 5).checkpoint?.progressPpm)
+    }
+
     private val key = UnifiedTransferKey.of(EnvironmentId("outcome-details-test"), hash)
     private fun detail(ppm: Int) = UnifiedTransferDetails.resolve(key, listOf(EnvironmentTransferSnapshot(key.environment,
         EnvironmentAvailability.LIVE, true, 100L, listOf(UnifiedTransferObservation(key, "Film", "Film", 100L, ppm,
@@ -162,5 +192,44 @@ class TransferOutcomeTest {
         waitText("Stopped tracking this outcome.")
         assertNull(store.read(scope, hash).outcome)
         rule.onNodeWithText("Film").assertExists()
+    }
+
+    @Test fun detailsReopensTheSavedNextStepAndShowsCurrentProgressWithoutWriting() {
+        val store = TransferOutcomeStore(context)
+        val initial = TransferOutcome.start(100)
+        assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, store.save(scope, hash, null, initial).status)
+        val shown = mutableStateOf(true)
+        val current = mutableStateOf(detail(600_000))
+        rule.setContent {
+            if (shown.value) ChunksTheme {
+                val details = current.value
+                UnifiedTransferDetailPanel(details, "Test client", onBack = {}, collections = { transfer ->
+                    TransferOutcomeSection(scope, transfer.key.infoHash,
+                        OutcomeObservation.of(transfer, details.readState == TransferDetailReadState.CURRENT, true)) { 1_000L }
+                })
+            }
+        }
+        waitText("Save a next step")
+        rule.onNodeWithText("Save a next step").performScrollTo().performClick()
+        rule.onNodeWithText("Your next step").performScrollTo().performTextInput("Check playback")
+        rule.onNodeWithText("Save next step").performScrollTo().performClick()
+        waitText("Next step saved on this device.")
+        val stored = store.read(scope, hash).outcome
+        assertEquals(OutcomeCheckpoint("Check playback", 1_000L, 600_000), stored?.checkpoint)
+        assertNull(store.read("another client", hash).outcome)
+
+        shown.value = false
+        rule.waitForIdle()
+        current.value = detail(750_000)
+        shown.value = true
+        waitText("Continue task")
+        rule.onNodeWithText("Continue task").performScrollTo().performClick()
+        waitText("Your next step: Check playback")
+        waitText("Verified progress when saved was 60%. The client now reports 75%.")
+        assertEquals(stored, store.read(scope, hash).outcome)
+
+        rule.onNodeWithText("Clear next step").performScrollTo().performClick()
+        waitText("Next step cleared.")
+        assertEquals(initial.copy(updatedAtMillis = 1_000L), store.read(scope, hash).outcome)
     }
 }

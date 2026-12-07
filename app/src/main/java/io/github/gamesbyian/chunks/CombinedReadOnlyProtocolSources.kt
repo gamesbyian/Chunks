@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentOperation
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.InventoryReadContinuity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -109,6 +110,8 @@ internal data class CombinedProtocolSources(
 )
 
 internal object CombinedProtocolRefreshPolicy {
+    private const val HEALTHY_REFRESH_MS = 60_000L
+
     fun due(
         listing: CombinedReadOnlyProtocolListing?,
         lastAttemptAt: Long?,
@@ -117,7 +120,28 @@ internal object CombinedProtocolRefreshPolicy {
         if (listing?.loading == true) return false
         if (lastAttemptAt == null || listing == null || nowMillis < lastAttemptAt) return true
         return nowMillis - lastAttemptAt >=
-            (if (listing.failed) 300_000L else 60_000L)
+            (if (listing.failed) 300_000L else HEALTHY_REFRESH_MS)
+    }
+
+    fun project(
+        profile: CombinedReadOnlyProtocolProfile,
+        listing: CombinedReadOnlyProtocolListing?,
+        unlocked: Boolean,
+        clock: Long
+    ): EnvironmentTransferSnapshot {
+        val id = profile.environment
+        if (!unlocked) return EnvironmentTransferSnapshot(id, EnvironmentAvailability.LOCKED,
+            inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
+        val current = listing?.takeIf { it.witness == profile.identityWitness }
+        val last = current?.snapshot ?: return EnvironmentTransferSnapshot(id, EnvironmentAvailability.OFFLINE,
+            inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
+        val aged = EnvironmentSnapshots.serverInventoryIsOutOfDate(last.observedAtEpochMillis, clock)
+        return last.copy(
+            availability = if (current.loading || current.failed || aged) EnvironmentAvailability.STALE
+                else EnvironmentAvailability.LIVE,
+            readContinuity = InventoryReadContinuity(current.witness, HEALTHY_REFRESH_MS + 2 * SavedProfileAutoRead.TICK_MS,
+                pending = current.loading && !current.failed && !aged)
+        )
     }
 }
 
@@ -208,28 +232,11 @@ internal fun rememberCombinedProtocolSources(
 
     val sources = profiles.map { profile ->
         val id = profile.environment
-        val listing = listings[id]?.takeIf { it.witness == profile.identityWitness }
         val unlocked = id in privacyAllowed && active[id] == profile.identityWitness &&
             policyEpoch == TransferPrivacyPolicyStore.revision &&
             lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
-        val last = listing?.snapshot
-        when {
-            !unlocked -> EnvironmentTransferSnapshot(id, EnvironmentAvailability.LOCKED,
-                inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
-            last == null -> EnvironmentTransferSnapshot(id, EnvironmentAvailability.OFFLINE,
-                inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
-            else -> EnvironmentTransferSnapshot(id,
-                // The caller's clock ticks every few seconds; a read accepted
-                // since the last tick must not look "from the future" (STALE),
-                // which disabled Details controls after every refresh.
-                if (listing?.loading == true || listing?.failed == true ||
-                    EnvironmentSnapshots.serverInventoryIsOutOfDate(last.observedAtEpochMillis,
-                        maxOf(nowMillis, System.currentTimeMillis())))
-                    EnvironmentAvailability.STALE else EnvironmentAvailability.LIVE,
-                inventoryComplete = last.inventoryComplete,
-                observedAtEpochMillis = last.observedAtEpochMillis,
-                transfers = last.transfers)
-        }
+        // An accepted read can be newer than the catalog's last scheduler tick.
+        CombinedProtocolRefreshPolicy.project(profile, listings[id], unlocked, maxOf(nowMillis, System.currentTimeMillis()))
     }
     return CombinedProtocolSources(sources, listings, latestRefresh.value)
 }

@@ -1276,6 +1276,7 @@ internal fun CombinedTransfersScreen(
         Box(Modifier.weight(1f)) {
         UnifiedTransferDetailPanel(
             detail = details,
+            privateOwnerScope = renameScope,
             rename = if (renameScope == null) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
                     io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)
@@ -1288,11 +1289,6 @@ internal fun CombinedTransfersScreen(
                             .getOrDefault(false)
                     },
                     identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment))
-            }),
-            collections = if (renameScope == null) null else ({ transfer ->
-                DetailsCollections(renameScope, transfer.key.infoHash, transfer.displayName,
-                    OutcomeObservation.of(transfer, details.readState == TransferDetailReadState.CURRENT,
-                        focusedKey.environment == EnvironmentSnapshots.LOCAL))
             }),
             environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) "Local"
                 else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel

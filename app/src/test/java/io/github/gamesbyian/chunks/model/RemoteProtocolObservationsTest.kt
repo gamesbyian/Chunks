@@ -131,6 +131,22 @@ class RemoteProtocolObservationsTest {
             transmission(transmissionRow())).single().hasError)
     }
 
+    @Test fun diagnosticsKeepQueuedDownloadsSeparateFromCheckingSeedingAndMissingCounters() {
+        val tx = RemoteProtocolObservations.transmission(envT, transmission(transmissionRow(status = 3))).single()
+        val q = RemoteProtocolObservations.qbittorrent(envQ, qb(qbRow(state = "queuedDL"))).single()
+        val d = RemoteProtocolObservations.deluge(envD, deluge(delugeRow(state = "Queued", done = 80))).single()
+        assertTrue(listOf(tx, q, d).all { it.waitingToDownload && it.started == null })
+        assertEquals(listOf(75L, 40L, 80L), listOf(tx, q, d).map { it.completedPayloadBytes })
+        assertFalse(RemoteProtocolObservations.transmission(envT,
+            transmission(transmissionRow(status = 5))).single().waitingToDownload)
+        assertFalse(RemoteProtocolObservations.qbittorrent(envQ, qb(qbRow(state = "queuedUP"))).single().waitingToDownload)
+        assertFalse(RemoteProtocolObservations.deluge(envD,
+            deluge(delugeRow(state = "Queued", done = null))).single().waitingToDownload)
+        val checking = RemoteProtocolObservations.transmission(envT, transmission(transmissionRow(status = 2))).single()
+        assertEquals(true, checking.checkingExistingData)
+        assertFalse(checking.waitingToDownload)
+    }
+
     @Test fun serverReportedFolderIsNotRetargetedOrPromotedToLocalPlace() {
         val a = RemoteProtocolObservations.transmission(envT, transmission(transmissionRow())).single()
         val b = RemoteProtocolObservations.qbittorrent(envQ, qb(qbRow())).single()
