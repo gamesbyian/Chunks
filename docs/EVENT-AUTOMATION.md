@@ -2,6 +2,10 @@
 
 > **Authority:** owner-approved niche advanced automation (D-NICHE-AUTOMATION-20261029). This contract owns optional `When → If → Then` rules driven by observed Chunks events and safe actions. [SMART-SEEDING-RULES](SMART-SEEDING-RULES.md) remains canonical for ratio, time, bandwidth, tracker-based assignment, rule precedence and seeding-group runtime. [INTAKE-QUEUE-AND-POLICIES](INTAKE-QUEUE-AND-POLICIES.md) owns Discovery and source auto-add. [REMOTE-INTEGRATIONS-AND-PREFERENCES](REMOTE-INTEGRATIONS-AND-PREFERENCES.md) owns the existing media-manager handoff boundary. **Status:** planned; no claim of a persistent server agent or working webhook delivery.
 
+## Local completion notice
+
+Local Details can opt the current running download into **Notify when selected files finish**. Chunks observes the exact native job while its foreground download service runs. It sends one generic device notification after the engine reports all selected bytes complete. Stop, removal, native job replacement, a wanted-byte count change or a process restart ends that watch. The action requires Android notification access and visible transfer activity. Delivery never starts, stops or changes a job.
+
 ## Purpose, niche scope and exclusions
 
 Enable a capable user to express practical automation without learning Lua or shell scripts: **When this torrent completes on My Seedbox, notify me and offer a Plex refresh**; **When seeding stops after its existing rule, call my authorized webhook**; **Once a week, show all paused transfers that are safe to resume**. Chunks should make rules legible, previewable, reversible where possible and honest about Android/background limitations.

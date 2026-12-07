@@ -252,6 +252,7 @@ class LocalEngineService : Service() {
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null) {
+            LocalCompletionNotices.observe(this, observed)
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
             }

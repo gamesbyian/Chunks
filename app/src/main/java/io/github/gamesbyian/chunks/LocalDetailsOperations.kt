@@ -328,6 +328,7 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
             io.github.gamesbyian.chunks.engine.LocalTransferState.FINISHED,
             io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING))
         LocalPieceMapPanel(shown, engine)
+    LocalCompletionNoticePanel(shown, current = !stale && allowPieceMap) { engine()?.status(infoHash) }
     if (!stale && shown.metadataKnown && shown.progressPpm == 1_000_000) LocalLibraryCopyPanel(shown)
 }
 
