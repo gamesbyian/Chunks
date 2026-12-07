@@ -36,7 +36,14 @@ class InvariantControlTests(unittest.TestCase):
 
     def test_only_fresh_selected_cases_determine_the_outcome(self):
         scenarios = (
-            ("<failure/>", "matches", "*T.matches", 1, "KILLED"),
+            ("<failure>AssertionError\n\tat app.T.matches(T.kt:8)</failure>",
+             "matches", "*T.matches", 1, "KILLED"),
+            ("<failure>AssertionError\n\tat app.T$matches$1.invokeSuspend(T.kt:8)</failure>",
+             "matches[1]", "*T.matches", 1, "KILLED"),
+            ("<failure>LinkageError\n\tat app.T.before(T.kt:4)</failure>",
+             "matches", "*T.matches", 1, "ERROR-unproven-test-failure"),
+            ("<failure>AssertionError\n\tat app.T.after(T.kt:14)</failure>",
+             "matches", "*T.matches", 1, "ERROR-unproven-test-failure"),
             ("", "matches", "*T", 0, "SURVIVED"),
             ("<failure/>", "other", "*T.matches", 1, "ERROR-no-junit-witness"),
             ("<failure/>", "classMethod", "*T", 1, "ERROR-no-junit-witness"),

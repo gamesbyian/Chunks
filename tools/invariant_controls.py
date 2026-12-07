@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from fnmatch import fnmatchcase
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,11 +71,22 @@ def test_verdict(directory: Path, before: dict, patterns: list[str], exit_code: 
             # Test runners can emit initialization errors as synthetic cases.
             if method in {"classMethod", "initializationError", "executionError"}:
                 continue
-            if not any(fnmatchcase(cls, pattern) or fnmatchcase(f"{cls}.{method}", pattern)
+            method_name = method.split("[", 1)[0]
+            if not any(fnmatchcase(cls, pattern) or fnmatchcase(f"{cls}.{method_name}", pattern)
                        for pattern in patterns):
                 continue
+            failure = case.find("failure")
+            if failure is None:
+                failure = case.find("error")
+            if failure is not None:
+                # JUnit names fixture failures after the test too. Require an
+                # actual frame in that test or its Kotlin suspend continuation.
+                direct = re.escape(f"{cls}.{method_name}")
+                suspend = re.escape(f"{cls}${method_name}$") + r"[\w$]+\.invokeSuspend"
+                if not re.search(r"(?m)^\s*at (?:" + direct + "|" + suspend + r")\(", failure.text or ""):
+                    return "ERROR-unproven-test-failure"
+                failed = True
             executed = True
-            failed |= case.find("failure") is not None or case.find("error") is not None
     if not executed:
         return "ERROR-no-junit-witness"
     if failed and exit_code != 0:
