@@ -60,13 +60,36 @@ echo "$outA" | tail -20
 # A healthy adb logcat producer can receive SIGPIPE from a `grep -q` pipeline.
 # Capture the complete successful command before looking for the arming witness.
 logA="$(adb logcat -d -s ChunksDeath:I)"
-grep -Fq "CHUNKS_DEATH armed" <<< "$logA" || {
-  echo "CHUNKS_DEATH: phase A never armed"; exit 1;
+mapfile -t arming < <(grep -Eo 'CHUNKS_DEATH armed pid=[1-9][0-9]{0,6} hash=[0-9a-f]{40}$' <<< "$logA")
+[[ "${#arming[@]}" == 1 ]] || {
+  echo "CHUNKS_DEATH: phase A arming identity missing or ambiguous"; exit 1;
 }
+armed_pid="${arming[0]#* pid=}"
+armed_pid="${armed_pid%% *}"
 # Phase A must have died by its own SIGKILL, not passed or been skipped.
 grep -Fq "Process crashed" <<< "$outA" || { echo "CHUNKS_DEATH: phase A did not die as intended"; exit 1; }
 sleep 3
-if adb shell pidof "$pkg" >/dev/null 2>&1; then echo "CHUNKS_DEATH: process still alive"; exit 1; fi
+# A transport or pidof error is not proof of absence. Preserve the distinction
+# between the armed process still running and an early system replacement.
+probe="$(timeout 8s adb shell "if pid=\$(pidof -s $pkg 2>&1); then
+    printf 'present %s\\n' \"\$pid\"
+  else
+    rc=\$?
+    if [ \"\$rc\" = 1 ] && [ -z \"\$pid\" ]; then echo absent; else exit 2; fi
+  fi" | tr -d '\r\n')" || {
+  echo "CHUNKS_DEATH: could not verify process absence"; exit 1;
+}
+if [[ "$probe" != absent ]]; then
+  if [[ "$probe" == "present $armed_pid" ]]; then
+    echo "CHUNKS_DEATH: armed process still alive"
+  elif [[ "$probe" =~ ^present[[:space:]][1-9][0-9]{0,6}$ ]]; then
+    echo "CHUNKS_DEATH: replacement process started before phase B"
+  else
+    echo "CHUNKS_DEATH: malformed process observation"
+  fi
+  exit 1
+fi
+echo "CHUNKS_DEATH: no process present before phase B"
 outB=$(timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r -e class "$cls#phaseB_restoredStoppedWithBytesIntactAndRechecks" -e chunksDeathPhase b "$runner")
 echo "$outB" | tail -20
 adb logcat -d -s ChunksDeath:I | tail -5

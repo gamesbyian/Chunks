@@ -22,7 +22,7 @@ case "${1:-}" in
   logcat)
     if [[ "${2:-}" == -d ]]; then
       if [[ "${MOCK_ARM_MISSING:-0}" != 1 ]]; then
-        printf 'CHUNKS_DEATH armed hash=0123456789012345678901234567890123456789\n'
+        printf 'CHUNKS_DEATH armed pid=1234 hash=0123456789012345678901234567890123456789\n'
       fi
       if [[ "${MOCK_LOG_FAILURE:-0}" == 1 ]]; then exit 23; fi
     fi
@@ -45,9 +45,16 @@ case "${1:-}" in
       esac
       exit 0
     fi
-    if [[ "${1:-}" == pidof ]]; then
-      [[ "${MOCK_PROCESS_ALIVE:-0}" == 1 ]]
-      exit
+    if [[ "${1:-}" == *'pidof -s io.github.gamesbyian.chunks'* ]]; then
+      case "${MOCK_PROCESS_PROBE:-absent}" in
+        absent) echo absent ;;
+        original) echo 'present 1234' ;;
+        replacement) echo 'present 4321' ;;
+        malformed) echo 'present possibly' ;;
+        transport_error) exit 18 ;;
+        *) exit 19 ;;
+      esac
+      exit 0
     fi
     if [[ "${1:-} ${2:-}" == 'am instrument' ]]; then
       if [[ " $* " == *phaseA_seedUnderServiceThenDieWithoutWarning* ]]; then
@@ -92,7 +99,7 @@ env -u ADB_SERIAL -u ANDROID_SERIAL bash "$root/process_death_repro.sh" > "$tmp/
 [[ -e "$MOCK_PHASE_A" && -e "$MOCK_PHASE_B" ]]
 grep -q 'OK (1 test)' "$tmp/positive.log"
 
-for fixture in MOCK_ARM_MISSING MOCK_NO_CRASH MOCK_PROCESS_ALIVE MOCK_LOG_FAILURE; do
+for fixture in MOCK_ARM_MISSING MOCK_NO_CRASH MOCK_LOG_FAILURE; do
   rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
   if env -u ADB_SERIAL -u ANDROID_SERIAL "$fixture=1" bash "$root/process_death_repro.sh" > "$tmp/$fixture.log" 2>&1; then
     echo "False-positive process death acceptance: $fixture" >&2; exit 1
@@ -100,6 +107,17 @@ for fixture in MOCK_ARM_MISSING MOCK_NO_CRASH MOCK_PROCESS_ALIVE MOCK_LOG_FAILUR
   [[ ! -e "$MOCK_PHASE_B" ]] || {
     echo "Recovery phase was entered despite broken phase A: $fixture" >&2; exit 1;
   }
+done
+for pair in 'original:armed process still alive' 'replacement:replacement process started before phase B' \
+  'malformed:malformed process observation' 'transport_error:could not verify process absence'; do
+  rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
+  outcome="${pair%%:*}"
+  expected="${pair#*:}"
+  if env -u ADB_SERIAL -u ANDROID_SERIAL "MOCK_PROCESS_PROBE=$outcome" bash "$root/process_death_repro.sh" > "$tmp/$outcome.log" 2>&1; then
+    echo "Unverified absence accepted: $outcome" >&2; exit 1
+  fi
+  [[ -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
+  grep -Fq "$expected" "$tmp/$outcome.log"
 done
 for outcome in false_ok skip fail other_negative duplicate command_failure \
   terminal_missing terminal_failed terminal_duplicate terminal_mixed; do
