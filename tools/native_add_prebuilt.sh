@@ -13,6 +13,11 @@ test "$(cat "$dir/source-sha")" = "$GITHUB_SHA"
 test -s "$dir/chunks-app.apk"
 test -s "$dir/chunks-test.apk"
 (cd "$dir" && sha256sum -c SHA256SUMS)
+emulator="$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '[:space:]')"
+if [[ "$emulator" != 1 ]]; then
+  echo 'CHUNKS_PREBUILT_INSTRUMENT: refusing device mutations without a verified emulator'
+  exit 1
+fi
 adb shell wm size 1080x2400
 adb shell wm density 420
 adb shell settings put system font_scale 1.0
@@ -27,8 +32,12 @@ adb shell pm list instrumentation | grep -F \
 # Preserve the established clean emulator starting conditions for the controlled
 # HTTPS journey. Run the system picker after that journey on shard 0, but before
 # the broad suites on both shards.
+isolated_failed=0
 if (( index == 0 )); then
-  bash tools/installed_second_add_media_consent.sh
+  if ! bash tools/installed_second_add_media_consent.sh; then
+    isolated_failed=1
+    echo 'CHUNKS_PREBUILT_INSTRUMENT: controlled media failed; preserving its receipt before independent tests'
+  fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 fi
 
@@ -36,7 +45,7 @@ safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
   timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
-    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|other) showRootsVisible=(true|false))$' |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
 }
 
@@ -61,9 +70,13 @@ python3 tools/parse_instrumentation_stream.py --raw "$picker_raw" --junit "$pick
 picker_receipt_status=$?
 set -e
 if (( picker_adb_status != 0 || picker_receipt_status != 0 )); then
+  isolated_failed=1
   echo "CHUNKS_PREBUILT_INSTRUMENT: watched-picker shard=$index adb_exit=$picker_adb_status receipt_exit=$picker_receipt_status"
   safe_focus_diagnostics
-  exit 1
+  # Close either known emulator DocumentsUI variant after preserving the picker
+  # failure. Its separate task can otherwise retain focus through an app clear.
+  timeout 15s adb shell am force-stop --user 0 com.google.android.documentsui
+  timeout 15s adb shell am force-stop --user 0 com.android.documentsui
 fi
 # Same disposable emulator and exact APKs, no replay. Restore the original
 # clean app starting state before the remaining independent journeys.
@@ -97,6 +110,10 @@ for attempt in 1 2 3; do
 done
 if (( adb_status != 0 || junit_status != 0 )); then
   echo "CHUNKS_PREBUILT_INSTRUMENT: actual instrumentation failed; examine JUnit receipt"
+  exit 1
+fi
+if (( isolated_failed )); then
+  echo "CHUNKS_PREBUILT_INSTRUMENT: shard=$index completed broad tests with a retained isolated failure"
   exit 1
 fi
 echo "CHUNKS_PREBUILT_INSTRUMENT: shard=$index completed with real JUnit and screenshots"

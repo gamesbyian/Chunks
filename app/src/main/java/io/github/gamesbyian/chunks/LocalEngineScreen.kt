@@ -477,14 +477,22 @@ internal fun LocalEngineScreen(
         mutableStateOf<Map<String, LocalProgressHistory.ObservedDelta>>(emptyMap())
     }
 
+    fun localTorrentAddWitness(stage: String) {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            android.util.Log.i("ChunksLocalAdd", "CHUNKS_LOCAL_ADD_STAGE $stage")
+        }
+    }
+
     // The admission/observation gate is process-wide: navigating away and back
     // must not revive controls before a post-command native read succeeds.
     fun performLocalMutation(
         retainAddAfterNavigation: Boolean = false,
+        onBlocked: (() -> Unit)? = null,
         operation: suspend () -> Unit
     ) {
         if (busy || inventoryFrame.stale || !LocalScreenReader.revision.beginMutation()) {
             message = "A prior native action needs a fresh confirmed transfer list before another change."
+            onBlocked?.invoke()
             return
         }
         // A new native mutation invalidates cross-command growth attribution.
@@ -1125,19 +1133,25 @@ internal fun LocalEngineScreen(
                 }
             }
             val addTorrent: () -> Unit = confirm@{
+                localTorrentAddWitness("click-received")
                 val add = add ?: return@confirm
-                if (!localReviewedMetainfoIsCurrent(magnet, sourceReading) || pending !== add) return@confirm
+                if (!localReviewedMetainfoIsCurrent(magnet, sourceReading) || pending !== add) {
+                    localTorrentAddWitness("review-stale")
+                    return@confirm
+                }
                 // Freeze on the explicit Add click before native admission or
                 // any suspension. Editing a different draft cannot redirect a
                 // previously verified job's Chunks-only list name.
                 val frozenAlias = runCatching {
                     normalizedUniversalAddAlias(addAliasState?.value.orEmpty())
                 }.getOrElse {
+                    localTorrentAddWitness("alias-invalid")
                     noteProblem("That display name contains unsupported characters or exceeds 160 characters. Nothing was added.")
                     return@confirm
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
                         add.preview.infoHashV1, transfers, hasConfirmedLocalInventory && !inventoryStale)) {
+                    localTorrentAddWitness("duplicate")
                     noteProblem("This exact torrent already exists on this device. No second Add was sent. Open its transfer card instead.")
                     return@confirm
                 }
@@ -1164,6 +1178,7 @@ internal fun LocalEngineScreen(
                 var priorityNote: String? = null
                 var skipConfirmed = true
                 if (addFiles != null && frozenSkips.size >= addFiles.orEmpty().size && frozenSkips.isNotEmpty()) {
+                    localTorrentAddWitness("no-wanted-files")
                     noteProblem("Choose at least one file to download. Nothing was added.")
                     return@confirm
                 }
@@ -1174,8 +1189,11 @@ internal fun LocalEngineScreen(
                 val frozenDeletable = frozenOriginal != null && originalDeletable
                 originalAddDocument.note = null
                 var submittedBytes: ByteArray? = null
-                performLocalMutation(retainAddAfterNavigation = true) localDocument@{
+                performLocalMutation(retainAddAfterNavigation = true,
+                    onBlocked = { localTorrentAddWitness("mutation-blocked") }) localDocument@{
+                    localTorrentAddWitness("operation-started")
                     val selected = selectedPlace ?: run {
+                        localTorrentAddWitness("place-missing")
                         noteProblem("Choose a verified local download location before Add. Nothing was sent.")
                         return@localDocument
                     }
@@ -1189,6 +1207,7 @@ internal fun LocalEngineScreen(
                                 selectedDraft, autoStart, allowArtwork)
                         }
                     } catch (_: IllegalArgumentException) {
+                        localTorrentAddWitness("intent-refused")
                         noteProblem("This .torrent source or subfolder is invalid. Nothing was sent.")
                         return@localDocument
                     }
@@ -1229,6 +1248,7 @@ internal fun LocalEngineScreen(
                                             "Partial files were not reused: " + adoption.problem +
                                                 ". Nothing was added. Review the folder and try again.") to null
                                     boundary.enter()
+                                    localTorrentAddWitness("native-boundary-entered")
                                     submittedBytes = authorizedBytes
                                     // The ONE native Local Add sequence (shared with the
                                     // shared-port LocalTorrentClient): checked stopped Add →
@@ -1281,6 +1301,7 @@ internal fun LocalEngineScreen(
                     var ticket: io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Ticket? = null
                     try {
                         val result = if (session != null && frozenIntent != null) {
+                            localTorrentAddWitness("admission-requested")
                             val submitted = UniversalAddSubmission.admitAndRun(localAttemptController,
                                 session.coordinator, frozenIntent, localAddCapabilities(),
                                 localAddAvailability(inventoryReadyAtClick), acquireMutationGate = { true },
@@ -1293,9 +1314,11 @@ internal fun LocalEngineScreen(
                                 followUp = LocalNativeAddObserver(session))
                             val run = when (submitted) {
                                 is UniversalAddSubmission.RunResult.Refused -> {
+                                    localTorrentAddWitness("admission-refused")
                                     noteLocalAdmissionRefused(submitted.decision); return@localDocument
                                 }
                                 is UniversalAddSubmission.RunResult.ClientBusy -> {
+                                    localTorrentAddWitness("admission-client-busy")
                                     noteProblem("Another local Add is still settling. Nothing was sent.")
                                     return@localDocument
                                 }

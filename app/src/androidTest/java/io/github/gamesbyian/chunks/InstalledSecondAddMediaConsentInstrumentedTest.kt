@@ -294,6 +294,11 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
             add.activate(ChunksSemantics.ADD_ARTWORK_CHOICE)
             requireChoice(ToggleableState.Off)
         }
+        val phase = InstrumentationRegistry.getArguments().getString("chunks_media_phase")
+        if (phase == "phaseA_submitTwoSourcesAndRefreshInventory" ||
+            phase == "phaseB_restoredExclusionAndFreshPositiveControl") {
+            android.util.Log.i("ChunksLocalAdd", "CHUNKS_LOCAL_ADD_STAGE fixture-submit phase=$phase")
+        }
         add.submit()
         awaitStoppedRegistration(scenario, expectedHash)
         waitForTag(ChunksSemantics.ADD_ANOTHER)
