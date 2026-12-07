@@ -62,6 +62,31 @@ install_checked app app/build/outputs/apk/debug/app-debug.apk
 install_checked instrumentation -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
+
+timeout_device_witness() {
+  # Observe a hung invocation before the workflow tears down its emulator.
+  # Print only fixed states. The commands never alter the invocation or grants.
+  local state boot system_server target_process
+  state="$(timeout 5s adb get-state 2>/dev/null)" || state=unavailable
+  case "$state" in device|offline|unauthorized) ;; *) state=unavailable ;; esac
+  boot="$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" || boot=unavailable
+  case "$boot" in 1) boot=complete ;; 0|'') boot=incomplete ;; *) boot=unavailable ;; esac
+  # `pidof` is observational. A successful system-server read is an
+  # independent control before treating a missing app PID as meaningful.
+  system_server="$(timeout 5s adb shell pidof system_server 2>/dev/null | tr -d '\r\n')" || system_server=
+  target_process=unavailable
+  if [[ "$system_server" =~ ^[0-9]+$ ]]; then
+    local target_pid target_status=0
+    target_pid="$(timeout 5s adb shell pidof io.github.gamesbyian.chunks 2>/dev/null | tr -d '\r\n')" || target_status=$?
+    if (( target_status == 0 )) && [[ "$target_pid" =~ ^[0-9]+$ ]]; then
+      target_process=present
+    elif (( target_status == 1 )) && [[ -z "$target_pid" ]]; then
+      target_process=not-reported
+    fi
+  fi
+  printf 'CHUNKS_ANDROID10_TIMEOUT_DEVICE: adb_state=%s boot=%s target_process=%s\n' "$state" "$boot" "$target_process"
+}
+
 fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label
  if [ "$1" -ne 0 ] || ! grep -q "^$2" "$log" ||
     grep -qE '^INSTRUMENTATION_STATUS_CODE: -(1|2|3|4)' "$log"; then
@@ -78,6 +103,9 @@ print("CHUNKS_ANDROID10_INTERRUPTED: adb_exit=" + str(status) + " " + interrupte
 for location in failure_locations(raw):
     print("CHUNKS_ANDROID10_FAILURE_LOCATION: " + location)
 PY
+  if [[ "$1" == 124 || "$1" == 137 ]]; then
+    timeout_device_witness
+  fi
   echo "::error::$3 failed, or a test was skipped"
   exit 1
  fi

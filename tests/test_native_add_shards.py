@@ -80,10 +80,12 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
                 ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
                 ("LocalTorrentEngineInstrumentedTest", "nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration"),
+                ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
+                ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
             )
         }
         self.assertEqual(expected, REQUIRED_NATIVE_WITNESS_IDS)
-        self.assertEqual(3, self.check()["required_native_witnesses_passed"])
+        self.assertEqual(5, self.check()["required_native_witnesses_passed"])
         self.change(1, lambda d: d["test_cases"][-1].update(id_sha256="f" * 64))
         with self.assertRaisesRegex(ValueError, "required native witness"):
             self.check()
@@ -92,11 +94,13 @@ class ShardedNativeAddTests(unittest.TestCase):
         # Exercise the actual producer, not another copy of the hash formula.
         from ci_failure_digest import make_digest
         import xml.etree.ElementTree as ET
-        suite = ET.Element("testsuite", tests="3", failures="0", errors="0", skipped="0")
+        suite = ET.Element("testsuite", tests="5", failures="0", errors="0", skipped="0")
         for cls, method in (
             ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
             ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
             ("LocalTorrentEngineInstrumentedTest", "nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration"),
+                ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
+                ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
         ):
             ET.SubElement(suite, "testcase", classname="io.github.gamesbyian.chunks." + cls, name=method)
         path = self.root / "witnesses.xml"
@@ -104,6 +108,20 @@ class ShardedNativeAddTests(unittest.TestCase):
         receipt = make_digest([str(path)], "success", "fixture", env={})
         self.assertEqual(REQUIRED_NATIVE_WITNESS_IDS,
                          {c["id_sha256"] for c in receipt["test_cases"] if c["outcome"] == "passed"})
+
+    def test_each_watched_picker_journey_must_be_present_and_pass(self):
+        for method in ("selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview",
+                       "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"):
+            ident = hashlib.sha256(("io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest"
+                                    + "\\0" + method).encode()).hexdigest()
+            path, original = self.receipt(1)
+            try:
+                self.change(1, lambda d: next(c for c in d["test_cases"] if c["id_sha256"] == ident)
+                            .update(id_sha256="f" * 64))
+                with self.assertRaisesRegex(ValueError, "required native witness"):
+                    self.check()
+            finally:
+                path.write_text(json.dumps(original))
 
     def test_required_native_witness_cannot_use_generic_skip_allowance(self):
         def skip(d):

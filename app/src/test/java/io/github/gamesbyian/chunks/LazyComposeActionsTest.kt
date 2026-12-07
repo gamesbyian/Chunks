@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -166,12 +168,26 @@ class LazyComposeActionsTest {
     @Test fun aFailureAfterTheActionIsNeverRetried() {
         var clicks = 0
         rule.setContent {
-            Button(onClick = { clicks++; throw IllegalStateException("handler failed") }) { Text("Add transfer") }
+            Button(onClick = { clicks++; throw IllegalStateException("unattached node inside click handler") }) {
+                Text("Add transfer")
+            }
         }
         val failure = runCatching {
             LazyComposeActions.activateOnce(rule, hasText("Add transfer"), timeoutMillis = 2_000)
         }.exceptionOrNull()
         assertTrue("$failure", failure is IllegalStateException)
         assertEquals("a dispatched one-shot action is never repeated", 1, clicks)
+    }
+
+    @Test fun aClickThatReturnsFalseFailsWithoutDispatchingAgain() {
+        var clicks = 0
+        rule.setContent {
+            Text("Submit", Modifier.semantics { onClick { clicks++; false } })
+        }
+        val failure = runCatching {
+            LazyComposeActions.activateOnce(rule, hasText("Submit"), timeoutMillis = 2_000)
+        }.exceptionOrNull()
+        assertEquals("The one-shot click action returned false", failure?.message)
+        assertEquals(1, clicks)
     }
 }
