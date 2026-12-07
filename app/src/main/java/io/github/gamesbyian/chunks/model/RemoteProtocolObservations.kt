@@ -26,7 +26,7 @@ internal object RemoteProtocolObservations {
             progressPpm = progress(transfer.totalBytes, transfer.completedBytes),
             started = when (transfer.nativeStatus) {
                 0 -> false // TR_STATUS_STOPPED
-                4, 6 -> true // active download or seed only; queued/checking unknown
+                4, 6 -> true // active download or seed only
                 else -> null
             },
             downloadBytesPerSecond = transfer.downloadBytesPerSecond,
@@ -36,7 +36,10 @@ internal object RemoteProtocolObservations {
             metadataPending = false.takeIf { transfer.totalBytes > 0 },
             // The server's directory is presentation evidence, never Place
             // authorization or proof that any path exists on this device.
-            reportedSaveFolder = transfer.reportedDirectory.takeIf { it.isNotBlank() }
+            reportedSaveFolder = transfer.reportedDirectory.takeIf { it.isNotBlank() },
+            checkingExistingData = true.takeIf { transfer.nativeStatus == 2 },
+            waitingToDownload = transfer.nativeStatus == 3,
+            completedPayloadBytes = validCompletedBytes(transfer.totalBytes, transfer.completedBytes)
         )
     })
 
@@ -68,7 +71,10 @@ internal object RemoteProtocolObservations {
                 (transfer.totalSizeBytes ?: 0) > 0 -> false
                 else -> null
             },
-            reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() }
+            reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },
+            checkingExistingData = true.takeIf { transfer.state == "checkingDL" || transfer.state == "checkingUP" },
+            waitingToDownload = transfer.state == "queuedDL",
+            completedPayloadBytes = validCompletedBytes(transfer.selectedSizeBytes, transfer.completedBytes)
         )
     })
 
@@ -93,7 +99,13 @@ internal object RemoteProtocolObservations {
             swarm = transfer.swarm,
             hasError = transfer.state == "Error",
             metadataPending = false.takeIf { (transfer.totalSizeBytes ?: 0) > 0 },
-            reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() }
+            reportedSaveFolder = transfer.reportedSavePath?.takeIf { it.isNotBlank() },
+            checkingExistingData = true.takeIf { transfer.state == "Checking" },
+            waitingToDownload = transfer.state == "Queued" &&
+                validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes)?.let {
+                    it < requireNotNull(transfer.totalSizeBytes)
+                } == true,
+            completedPayloadBytes = validCompletedBytes(transfer.totalSizeBytes, transfer.completedBytes)
         )
     })
 
@@ -112,9 +124,11 @@ internal object RemoteProtocolObservations {
     }
 
     private fun progress(total: Long?, completed: Long?): Int? {
-        if (total == null || completed == null || total <= 0 ||
-            completed < 0 || completed > total) return null
-        return (completed.toDouble() / total.toDouble() * 1_000_000.0)
+        val valid = validCompletedBytes(total, completed) ?: return null
+        return (valid.toDouble() / requireNotNull(total) * 1_000_000.0)
             .toInt().coerceIn(0, 1_000_000)
     }
+
+    private fun validCompletedBytes(total: Long?, completed: Long?): Long? =
+        completed?.takeIf { total != null && total > 0 && it in 0..total }
 }

@@ -528,6 +528,10 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals("Bandwidth view preserved exact transfer inventory", inventory,
             runBlocking { witness.torrents().map { it.hash }.toSet() })
         stage("native-bandwidth-confirmed-" + kind.name.lowercase())
+        if (witness is TransmissionClient) {
+            verifyInstalledTransmissionScheduleDays(rule, witness)
+            stage("native-schedule-custom-days-verified-and-restored-transmission")
+        }
 
         val before = runBlocking { requireNotNull(witness.nativeBandwidth()) }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
