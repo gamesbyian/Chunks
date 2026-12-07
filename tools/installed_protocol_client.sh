@@ -360,6 +360,18 @@ run_local_add_death() {
 }
 # Independent runners own their own emulator and daemon state. The foreign
 # document is deliberately first on a fresh AVD, without earlier instrumentation.
+if [[ "${CHUNKS_FOCUSED_TRANSMISSION_414:-false}" == true ]]; then
+  test "$lane" = local-document
+  test "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+  test -s "$out/transmission-4.1.4-identity.txt"
+  start_proxy transmission 19191
+  adb reverse tcp:19091 tcp:19091 >/dev/null
+  adb reverse tcp:19191 tcp:19191 >/dev/null
+  run_one TRANSMISSION http://127.0.0.1:19091/transmission/rpc http://127.0.0.1:19191/transmission/rpc chunks chunkspass positive
+  python3 tools/parse_instrumentation_stream.py --raw "$out/instrumentation-TRANSMISSION-positive.txt" \
+    --junit "$out/TEST-transmission-4.1.4-installed.xml"
+  exit 0
+fi
 case "$lane" in
   transmission-rtorrent)
     run_pair TRANSMISSION http://127.0.0.1:19091/transmission/rpc http://127.0.0.1:19191/transmission/rpc chunks chunkspass || failed=1

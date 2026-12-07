@@ -111,6 +111,9 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Start checksum-pinned Transmission 4.1.4 for the isolated diagnosis
+        if: inputs.diagnostic_local_document
+        run: bash tools/diagnose_transmission_414.sh
       - name: Prepare emulator
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
@@ -126,7 +129,9 @@ jobs:
           disk-size: 2048M
           emulator-boot-timeout: 600
           disable-animations: true
-          script: bash tools/installed_protocol_client.sh ${{ matrix.lane }}
+          script: >-
+            if [ '${{ inputs.diagnostic_local_document }}' = true ]; then CHUNKS_FOCUSED_TRANSMISSION_414=true bash tools/installed_protocol_client.sh local-document;
+            else bash tools/installed_protocol_client.sh '${{ matrix.lane }}'; fi
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
