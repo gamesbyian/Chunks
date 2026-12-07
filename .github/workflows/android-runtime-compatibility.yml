@@ -9,6 +9,12 @@ on:
       - 'tools/android_runtime_compatibility.init.gradle'
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Paired runtime journeys'
+        type: choice
+        options: [smoke, storage]
+        default: smoke
 
 permissions:
   contents: read
@@ -83,6 +89,7 @@ jobs:
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
+      CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
     steps:
       - uses: actions/checkout@v4
       - name: Reuse the exact APK pair across both runtimes

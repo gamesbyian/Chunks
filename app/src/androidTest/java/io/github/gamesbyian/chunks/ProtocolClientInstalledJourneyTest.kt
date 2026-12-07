@@ -279,7 +279,7 @@ class ProtocolClientInstalledJourneyTest {
             else -> error("rTorrent has its own installed journeys")
         }
         typeInto("Password", pass)
-        clickOnce(ChunksSemantics.CONNECTION_CONNECT, "Connect")
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT), useUnmergedTree = true)
         recordStage("connect-dispatched-once")
     }
 

@@ -1221,6 +1221,7 @@ internal fun LocalEngineScreen(
                         java.util.concurrent.atomic.AtomicReference<LocalAddResult?>) ->
                         Pair<LocalAddResult, io.github.gamesbyian.chunks.engine.LocalCommandResult?> =
                         { boundary, returned -> withContext(Dispatchers.IO) {
+                            localTorrentAddWitness("place-and-artwork-check")
                             val preflight = prepareLocalAddPlaceAndArtwork(
                                 root = LocalDownloadPlaces.materialize(selected),
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,
@@ -1229,11 +1230,18 @@ internal fun LocalEngineScreen(
                                     key != null && mediaController?.prepareForAdd(key, false) == true
                                 })
                             when (preflight) {
-                                LocalAddArtworkPreflight.InvalidPlace -> LocalAddResult.Refused(
-                                    "The download location or subfolder is unavailable, nonempty or unsafe. Nothing was added.") to null
-                                LocalAddArtworkPreflight.PreferenceNotSaved -> LocalAddResult.Refused(
-                                    "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata.") to null
+                                LocalAddArtworkPreflight.InvalidPlace -> {
+                                    localTorrentAddWitness("place-check-refused")
+                                    LocalAddResult.Refused(
+                                        "The download location or subfolder is unavailable, nonempty or unsafe. Nothing was added.") to null
+                                }
+                                LocalAddArtworkPreflight.PreferenceNotSaved -> {
+                                    localTorrentAddWitness("artwork-check-refused")
+                                    LocalAddResult.Refused(
+                                        "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata.") to null
+                                }
                                 is LocalAddArtworkPreflight.Ready -> {
+                                    localTorrentAddWitness("place-and-artwork-ready")
                                     val engine = LocalEngineHolder.get(context)
                                     // The shared ticket freezes the exact reviewed
                                     // bytes: never execute with the mutable screen
@@ -1244,10 +1252,12 @@ internal fun LocalEngineScreen(
                                     // (never replaced) before the checked Add verifies pieces.
                                     val adoption = io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan
                                         .adoptReviewed(authorizedBytes, preflight.folder, reviewedRecovery)
-                                    if (adoption is io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Adoption.Refused)
+                                    if (adoption is io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Adoption.Refused) {
+                                        localTorrentAddWitness("partial-adoption-refused")
                                         return@withContext LocalAddResult.Refused(
                                             "Partial files were not reused: " + adoption.problem +
                                                 ". Nothing was added. Review the folder and try again.") to null
+                                    }
                                     boundary.enter()
                                     localTorrentAddWitness("native-boundary-entered")
                                     submittedBytes = authorizedBytes
@@ -1309,6 +1319,7 @@ internal fun LocalEngineScreen(
                                 submittedAtEpochMillis = System.currentTimeMillis(),
                                 freeze = { minted ->
                                     session.bindPlace(minted, selected)
+                                    localTorrentAddWitness("ticket-frozen")
                                     admitted = minted
                                     LocalNativeAddExecutor(session, selected, { it.first }, nativeAdd)
                                 },
@@ -1330,6 +1341,7 @@ internal fun LocalEngineScreen(
                                     wroteNative = run.writeMayHaveHappened; run.result
                                 }
                                 is io.github.gamesbyian.chunks.model.UniversalAddRun.Failed -> {
+                                    localTorrentAddWitness(if (run.writeMayHaveHappened) "unverified-native-result" else "prewrite-failure")
                                     inventoryFrame = inventoryFrame.copy(stale = true)
                                     noteProblem(if (run.writeMayHaveHappened)
                                         "Torrent Add may have reached the native engine. Check the next fresh exact transfer list; no retry occurred."
@@ -1417,10 +1429,12 @@ internal fun LocalEngineScreen(
                             addExpanded = false
                         }
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        localTorrentAddWitness("operation-cancelled")
                         throw cancel
                     } catch (_: Exception) {
-                        // Only post-Add bookkeeping can fail here: the lifecycle already
-                        // settled the ticket from what the native engine returned.
+                        localTorrentAddWitness("operation-failed")
+                        // The owner still reconciles from a fresh exact inventory after an
+                        // exception outside the lifecycle result.
                         inventoryFrame = inventoryFrame.copy(stale = true)
                         noteProblem("Torrent Add may have reached the native engine. Check the next fresh exact transfer list; no retry occurred.")
                     }
