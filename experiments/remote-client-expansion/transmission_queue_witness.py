@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from aria2_queue_witness import metainfo, wait_for
 
 
-def qualify(binary, scratch, *, overnight=False):
+def qualify(binary, scratch, *, overnight=False, faketime=None, instant=None):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -33,7 +33,13 @@ def qualify(binary, scratch, *, overnight=False):
         "download-queue-enabled": True,
         "download-queue-size": 1,
     }))
-    if overnight:
+    process_env = os.environ.copy()
+    if instant is not None:
+        zone = ZoneInfo("America/New_York")
+        tz = zone.key
+        offset = int((instant - datetime.now(timezone.utc)).total_seconds())
+        process_env.update(LD_PRELOAD=faketime, FAKETIME=f"{offset:+d}s", FAKETIME_DONT_FAKE_MONOTONIC="1")
+    elif overnight:
         # Put the daemon near 00:30 without modifying the host time. The
         # chosen offset is within 12 hours and stays fixed for this run.
         utc = datetime.now(timezone.utc)
@@ -47,7 +53,7 @@ def qualify(binary, scratch, *, overnight=False):
     process = subprocess.Popen([
         binary, "-f", "-g", str(config), "-p", str(port), "-w", str(payload_dir),
         "-O", "-Y", "-M", "-C", "--no-incomplete-dir",
-    ], cwd=scratch, env={**os.environ, "TZ": tz},
+    ], cwd=scratch, env={**process_env, "TZ": tz},
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     session_id = None
@@ -78,12 +84,12 @@ def qualify(binary, scratch, *, overnight=False):
             return False
         return True
 
-    fields = ["id", "hashString", "queuePosition", "status", "downloadDir"]
+    fields = ["id", "hashString", "queuePosition", "status", "downloadDir", "addedDate"]
 
     def roster():
         rows = call("torrent-get", {"fields": fields})["torrents"]
         assert len(rows) == 3 and sorted(row["queuePosition"] for row in rows) == [0, 1, 2]
-        assert all(row["status"] == 0 and Path(row["downloadDir"]) == payload_dir for row in rows)
+        assert all(row["status"] == 0 and Path(row["downloadDir"]) == payload_dir for row in rows), rows
         return sorted(rows, key=lambda row: row["queuePosition"])
 
     try:
@@ -95,11 +101,17 @@ def qualify(binary, scratch, *, overnight=False):
         hashes = []
         for path in paths:
             path.write_bytes(payload)
+            if instant is not None:
+                # Avoid future-dated files relative to the disposable daemon clock.
+                file_time = instant.timestamp() - 60
+                os.utime(path, (file_time, file_time))
             torrent, key = metainfo(path.name.encode(), payload)
             added = call("torrent-add", {"metainfo": base64.b64encode(torrent).decode(),
                                          "paused": True})
             assert added["torrent-added"]["hashString"] == key
             hashes.append(key)
+        wait_for(lambda: [row["status"] for row in
+            call("torrent-get", {"fields": ["status"]})["torrents"]] == [0] * len(hashes))
         before = roster()
         assert [row["hashString"] for row in before] == hashes
 
@@ -118,7 +130,7 @@ def qualify(binary, scratch, *, overnight=False):
         call("queue-move-top", {"ids": [missing]})
         assert roster() == before, "An absent hash must never reorder another job"
 
-        local = datetime.now(zone)
+        local = (instant or datetime.now(timezone.utc)).astimezone(zone)
         today = 1 << ((local.weekday() + 1) % 7)
 
         def verify_schedule(begin, end, day, expected):
@@ -130,7 +142,17 @@ def qualify(binary, scratch, *, overnight=False):
             wait_for(lambda: call("session-get", {"fields": ["alt-speed-enabled"]})["alt-speed-enabled"] is expected)
             assert call("session-get", {"fields": list(schedule)}) == schedule
 
-        if overnight:
+        if instant is not None:
+            assert all(abs(row["addedDate"] - instant.timestamp()) < 30 for row in before)
+            if local.month == 3:
+                # 02:15–02:45 never occurs. A window spanning the jump stays active.
+                verify_schedule(135, 165, today, False)
+                verify_schedule(75, 225, today, True)
+            else:
+                # Both distinct UTC instants have the same repeated 01:30 wall time.
+                assert local.hour == 1 and local.minute == 30
+                verify_schedule(75, 105, today, True)
+        elif overnight:
             assert local.hour == 0
             yesterday = 1 << (local.weekday() % 7)
             # At 00:30 the active 23:00–01:00 interval began on yesterday's date.
@@ -157,7 +179,10 @@ def qualify(binary, scratch, *, overnight=False):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
-    calendar = "overnight start-day selection" if overnight else "daemon-local calendar time"
+    if instant is not None:
+        calendar = f"DST at {local.isoformat()}"
+    else:
+        calendar = "overnight start-day selection" if overnight else "daemon-local calendar time"
     print(f"Transmission {version}: exact stopped queue move, stable bystanders, absent-hash no-op, "
           f"and {calendar} passed")
 
@@ -165,11 +190,17 @@ def qualify(binary, scratch, *, overnight=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("daemon", type=lambda path: str(Path(path).resolve(strict=True)))
+    parser.add_argument("--faketime", type=lambda path: str(Path(path).resolve(strict=True)))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="chunks-transmission-") as scratch:
         qualify(args.daemon, Path(scratch))
     with tempfile.TemporaryDirectory(prefix="chunks-transmission-overnight-") as scratch:
         qualify(args.daemon, Path(scratch), overnight=True)
+    if args.faketime:
+        for month, day, hour in [(3, 8, 6), (3, 8, 7), (11, 1, 5), (11, 1, 6)]:
+            instant = datetime(2026, month, day, hour, 30, tzinfo=timezone.utc)
+            with tempfile.TemporaryDirectory(prefix="chunks-transmission-dst-") as scratch:
+                qualify(args.daemon, Path(scratch), faketime=args.faketime, instant=instant)
 
 
 if __name__ == "__main__":
