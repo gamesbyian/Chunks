@@ -226,4 +226,53 @@ class LocalDetailsOperationsInstrumentedTest {
             selected.delete()
         }
     }
+
+    @Test fun verifiesUnpaddedMultifilePiecesAcrossFileBoundariesWithoutWriting() {
+        // Deliberately encode an unpadded v1 layout instead of relying on a
+        // native builder's alignment policy. The first piece spans a and b.
+        val root = File(work, "cross-seed-multi").apply { mkdirs() }
+        val a = ByteArray(9_001).also { Random(61).nextBytes(it) }
+        val b = ByteArray(20_123).also { Random(62).nextBytes(it) }
+        val first = File(root, "a.bin").apply { writeBytes(a) }
+        val empty = File(root, "empty.bin").apply { writeBytes(byteArrayOf()) }
+        val second = File(root, "z.bin").apply { writeBytes(b) }
+        val bytes = a + b
+        fun definition(privateTorrent: Boolean): ByteArray {
+            val pieces = bytes.asList().chunked(16 * 1024).flatMap { chunk ->
+                java.security.MessageDigest.getInstance("SHA-1").digest(chunk.toByteArray()).asList()
+            }.toByteArray()
+            val rows = listOf(first, empty, second).joinToString("") {
+                "d6:lengthi${it.length()}e4:pathl${it.name.length}:${it.name}ee"
+            }
+            val prefix = "d4:infod5:filesl" + rows + "e4:name${root.name.length}:${root.name}" +
+                "12:piece lengthi16384e6:pieces${pieces.size}:"
+            return prefix.toByteArray() + pieces + (if (privateTorrent) "7:privatei1eee" else "ee").toByteArray()
+        }
+        val original = definition(true)
+        val candidate = definition(false)
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(original, work) as LocalAddResult.AddedStopped).status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source,
+            SharedTorrentDocument.readStream(candidate.inputStream()))
+        assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, report.result)
+        val ticket = requireNotNull(report.verification)
+        assertEquals(3, ticket.members.size)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        val changed = b.copyOf().also { it[0] = it[0].inc() }
+        second.writeBytes(changed)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertArrayEquals(changed, second.readBytes())
+        second.delete()
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE, LocalCrossSeedComparison.verify(port, hash, ticket))
+        second.writeBytes(b)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.status(hash)).stopped)
+        assertArrayEquals(a, first.readBytes())
+        assertArrayEquals(b, second.readBytes())
+        assertTrue(empty.isFile && empty.length() == 0L)
+    }
+
 }

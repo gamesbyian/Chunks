@@ -260,6 +260,35 @@ class LocalMetainfoReviewTest {
             LocalCrossSeedComparison.verifyPieceStream(bytes.inputStream(), Long.MAX_VALUE, pieceLength, hashes, pinned))
     }
 
+    @Test fun pieceAccumulatorCarriesAnUnalignedPieceAcrossMembersIncludingAnEmptyFile() {
+        val first = ByteArray(9_001).also { Random(61).nextBytes(it) }
+        val second = ByteArray(20_123).also { Random(62).nextBytes(it) }
+        val bytes = first + second
+        val pieceLength = 16 * 1024
+        val hashes = bytes.asList().chunked(pieceLength).flatMap { chunk ->
+            java.security.MessageDigest.getInstance("SHA-1").digest(chunk.toByteArray()).asList()
+        }.toByteArray()
+        fun sha256(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun check(members: List<ByteArray>): LocalCrossSeedComparison.Verification {
+            val pieces = LocalCrossSeedComparison.PieceAccumulator(bytes.size.toLong(), pieceLength, hashes)
+            for (member in members) assertTrue(LocalCrossSeedComparison.consumeMember(member.inputStream(),
+                member.size.toLong(), sha256(member), pieces, ByteArray(4093)) { false })
+            return pieces.finish()
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, check(listOf(first, byteArrayOf(), second)))
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, check(listOf(second, byteArrayOf(), first)))
+        val corrupted = second.copyOf().also { it[0] = it[0].inc() }
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, check(listOf(first, byteArrayOf(), corrupted)))
+        val incomplete = LocalCrossSeedComparison.PieceAccumulator(bytes.size.toLong(), pieceLength, hashes)
+        assertTrue(LocalCrossSeedComparison.consumeMember(first.inputStream(), first.size.toLong(),
+            sha256(first), incomplete, ByteArray(4093)) { false })
+        assertEquals(LocalCrossSeedComparison.Verification.UNAVAILABLE, incomplete.finish())
+        val changed = LocalCrossSeedComparison.PieceAccumulator(bytes.size.toLong(), pieceLength, hashes)
+        assertFalse(LocalCrossSeedComparison.consumeMember(corrupted.inputStream(), corrupted.size.toLong(),
+            sha256(second), changed, ByteArray(4093)) { false })
+    }
+
     @Test fun definitionLayoutPreviewIsBoundedAndIncludesPaddingAndZeroLengthOffsets() {
         val files = (0 until 12).map { index ->
             io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile("root/file-$index",
