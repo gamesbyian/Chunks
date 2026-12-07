@@ -129,8 +129,11 @@ internal fun SlowDownloadDiagnosisSection(
                     if (current) listOf("Watching current reads: ${state.samples.size} so far, ${span}s watched.")
                     else listOf("Waiting for a current read. ${detail.readState.explanation}")
                 }
-                is DiagnosisRun.Done -> diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
-                    "Tested: read from the client now. Inferred: a likely cause, not proven. Unknown: not reported."
+                is DiagnosisRun.Done -> {
+                    val context = if (current) emptyList() else listOf("Results from the last check. ${detail.readState.explanation}")
+                    context + diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace)) +
+                        "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence."
+                }
                 DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
                 is DiagnosisRun.TimedOut -> listOf("Stopped after ${SlowDownloadDiagnosis.TIMEOUT_MILLIS / 60_000} min: " +
                     "only ${state.reads} current reads arrived, so the check could not finish. Nothing was changed.")

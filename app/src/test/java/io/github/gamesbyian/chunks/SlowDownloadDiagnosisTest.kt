@@ -194,8 +194,12 @@ class SlowDownloadDiagnosisTest {
                 substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Completed bytes (tested): Completed bytes did not grow in 12s.").assertExists()
-        rule.onNodeWithText("Tested: read from the client now. Inferred: a likely cause, not proven. Unknown: not reported.")
+        rule.onNodeWithText("Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence.")
             .assertExists()
+        current.value = detail(35_000, availability = EnvironmentAvailability.STALE)
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Results from the last check.", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test fun withoutEnoughCurrentReadsTheCheckStopsAndSaysSo() {
