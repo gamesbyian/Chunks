@@ -120,7 +120,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Private note", style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            Text("Stored in Chunks on this device for this client and transfer. Never sent to the torrent client or trackers.",
+            Text("Stored in Chunks on this device for this client and transfer.",
                 style = MaterialTheme.typography.bodySmall)
             val current = observed
             when {
@@ -182,6 +182,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                     }
                     OutlinedButton(onClick = { draft = current; editing = true; status = null },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit private note") }
+                    PrivateTransferNoteShare(scope, infoHash, current, store) { reload++ }
                 }
             }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall,

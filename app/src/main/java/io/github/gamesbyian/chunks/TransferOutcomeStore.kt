@@ -18,7 +18,7 @@ internal class TransferOutcomeStore(context: Context) {
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 
         internal fun encode(outcome: TransferOutcome): String = JSONObject().apply {
-            put("schema", TransferOutcome.SCHEMA)
+            put("schema", if (outcome.checkpoint == null) TransferOutcome.LEGACY_SCHEMA else TransferOutcome.CHECKPOINT_SCHEMA)
             put("created", outcome.createdAtMillis)
             put("updated", outcome.updatedAtMillis)
             outcome.dataVerified?.let {
@@ -27,13 +27,24 @@ internal class TransferOutcomeStore(context: Context) {
             }
             outcome.ownGoal?.let { put("goal", it) }
             outcome.ownGoalMarkedAtMillis?.let { put("goalMarkedAt", it) }
+            outcome.checkpoint?.let { checkpoint ->
+                put("checkpoint", JSONObject().apply {
+                    put("nextStep", checkpoint.nextStep)
+                    put("savedAt", checkpoint.savedAtMillis)
+                    checkpoint.progressPpm?.let { put("progressPpm", it) }
+                })
+            }
         }.toString()
 
-        /** Throws on anything but an exact schema-1 record. */
+        /** Preserve existing outcomes and refuse unknown or incomplete records. */
         internal fun decode(raw: String): TransferOutcome {
             val json = try { JSONObject(raw) } catch (error: JSONException) { throw IllegalStateException("Unreadable outcome") }
-            check(json.optInt("schema", -1) == TransferOutcome.SCHEMA) { "Unsupported outcome schema" }
-            val known = setOf("schema", "created", "updated", "verifiedAt", "verifiedSource", "goal", "goalMarkedAt")
+            val schema = json.optInt("schema", -1)
+            check(schema == TransferOutcome.LEGACY_SCHEMA || schema == TransferOutcome.CHECKPOINT_SCHEMA) {
+                "Unsupported outcome schema"
+            }
+            val fields = setOf("schema", "created", "updated", "verifiedAt", "verifiedSource", "goal", "goalMarkedAt")
+            val known = if (schema == TransferOutcome.CHECKPOINT_SCHEMA) fields + "checkpoint" else fields
             check(json.keys().asSequence().all { it in known }) { "Unknown outcome field" }
             fun long(name: String): Long? = if (!json.has(name)) null else (json.get(name) as? Number)?.toLong()
                 ?.takeIf { it >= 0 } ?: throw IllegalStateException("Invalid $name")
@@ -44,11 +55,30 @@ internal class TransferOutcomeStore(context: Context) {
             check((verifiedAt == null) == (source == null)) { "Incomplete receipt" }
             val goal = if (json.has("goal")) json.get("goal") as? String ?: throw IllegalStateException("Invalid goal") else null
             return try {
+                val checkpoint = if (schema == TransferOutcome.CHECKPOINT_SCHEMA) {
+                    decodeCheckpoint(json.opt("checkpoint") as? JSONObject ?: error("Invalid checkpoint"))
+                } else null
                 TransferOutcome(requireNotNull(long("created")), requireNotNull(long("updated")),
-                    verifiedAt?.let { OutcomeReceipt(it, requireNotNull(source)) }, goal, long("goalMarkedAt"))
+                    verifiedAt?.let { OutcomeReceipt(it, requireNotNull(source)) }, goal, long("goalMarkedAt"),
+                    checkpoint)
             } catch (error: IllegalArgumentException) {
                 throw IllegalStateException("Invalid outcome")
             }
+        }
+
+        private fun decodeCheckpoint(json: JSONObject): OutcomeCheckpoint {
+            val fields = setOf("nextStep", "savedAt", "progressPpm")
+            check(json.keys().asSequence().all { it in fields }) { "Unknown checkpoint field" }
+            val step = json.opt("nextStep") as? String ?: error("Invalid checkpoint next step")
+            val savedAt = when (val value = json.opt("savedAt")) {
+                is Int -> value.toLong()
+                is Long -> value
+                else -> error("Invalid checkpoint time")
+            }
+            val progress = if (json.has("progressPpm")) {
+                json.get("progressPpm") as? Int ?: error("Invalid checkpoint progress")
+            } else null
+            return OutcomeCheckpoint(step, savedAt, progress)
         }
     }
 

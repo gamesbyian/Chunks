@@ -40,4 +40,25 @@ class RecentRemotePlaceStoreInstrumentedTest {
         }
         assertEquals(before, RecentRemotePlaceStore(context).places(scope))
     }
+
+    @Test fun clearRecentKeepsTheExactDefaultAndLeavesAnotherAccountUnchanged() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = RecentRemotePlaceStore(context)
+        val scope = "https://test.invalid/RPC2\u0000clear-recent"
+        val other = "https://test.invalid/RPC2\u0000keep-recent"
+        try {
+            assertTrue(store.recordVerifiedCustom(scope, "/downloads/recent"))
+            assertTrue(store.recordVerifiedCustom(other, "/downloads/other"))
+            assertTrue(store.setSavedDefault(scope, "/downloads/pinned"))
+            assertTrue(store.clearRecent(scope))
+            val reopened = RecentRemotePlaceStore(context)
+            assertEquals(emptyList<String>(), reopened.places(scope))
+            assertEquals("/downloads/pinned", reopened.savedDefault(scope))
+            assertEquals(listOf("/downloads/other"), reopened.places(other))
+        } finally {
+            store.clearRecent(scope)
+            store.clearRecent(other)
+            store.setSavedDefault(scope, null)
+        }
+    }
 }
