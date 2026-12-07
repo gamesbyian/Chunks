@@ -2012,6 +2012,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { null }
 
+    /** In-memory identity for reviewed file text; this check never calls native code. */
+    internal fun fileCopyGeneration(infoHash: String): String? = nativeReviewTokens[normal(infoHash)]
+
     /** Files with progress and selection, or null if unknown or metadata is not yet known. */
     @Synchronized
     fun files(infoHash: String, limit: Int = 10_000): List<LocalTransferFile>? {

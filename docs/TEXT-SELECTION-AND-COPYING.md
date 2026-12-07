@@ -17,7 +17,7 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 ## First implementation coverage
 
 - Canonical Details uses native selection for names and the technical infohash. Its **Copy transfer information** menu copies the full displayed identities, reported save folder, exact rates and both displayed and exact sizes when present. The action requires a current observation and the active exact client and transfer.
-- The canonical rTorrent Files panel and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation or priority controls within the selectable rows disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection.
+- Canonical Local and rTorrent Files and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation and file selection or priority controls within the panel disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection. Local copying is bound to the same native transfer generation that produced the file read.
 - Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
 - Transfers inventory rows, remaining Files and Add surfaces, Places, Connections, Notes, Options, Discovery, other errors and existing clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
 

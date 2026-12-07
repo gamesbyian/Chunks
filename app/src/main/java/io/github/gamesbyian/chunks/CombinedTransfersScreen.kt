@@ -1313,7 +1313,9 @@ internal fun CombinedTransfersScreen(
                         if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
-                    LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale)
+                    LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
+                        copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
+                            null, null, protocolOwnerCurrent))
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
