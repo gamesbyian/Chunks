@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Run the same installed cases and APK bytes on disposable API 35 and 37 guests.
+set -euo pipefail
+
+pkg=io.github.gamesbyian.chunks
+expected_api="${CHUNKS_RUNTIME_API:?}"
+case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+[[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
+[[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
+[[ "$api" == "$expected_api" ]]
+[[ "$(timeout 10s adb shell getprop ro.product.cpu.abi | tr -d '\r\n')" == x86_64 ]]
+source_sha="$(git rev-parse HEAD)"
+source_tree="$(git rev-parse HEAD^{tree})"
+[[ "$source_sha" == "${GITHUB_SHA:?}" ]]
+
+out="${RUNNER_TEMP:?}/chunks-runtime-compatibility"
+mkdir -p "$out"
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+revision="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' \
+    "${ANDROID_HOME:?}/system-images/android-${CHUNKS_RUNTIME_IMAGE:?}/google_apis/x86_64/source.properties")"
+[[ "$revision" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s run=%s attempt=%s\n' \
+    "$api" "$revision" "$source_sha" "$source_tree" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" \
+    | tee "$out/installed-identity.txt"
+
+install_and_verify() {
+    local package="$1" apk="$2" reply path identity
+    reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || return 1
+    [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
+    if grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
+        return 1
+    fi
+    path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')" || return 1
+    [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || return 1
+    identity="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
+        "$apk" "${path#package:}" "$scratch/installed.apk")" || return 1
+    printf 'package=%s %s\n' "$package" "$identity" | tee -a "$out/installed-identity.txt"
+}
+
+install_and_verify "$pkg" app/build/outputs/apk/debug/app-debug.apk
+install_and_verify "$pkg.test" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
+[[ "$version" == "0.1.0-dev+${source_sha:0:12}" ]]
+printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
+
+cases=(
+    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
+    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
+    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
+    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
+    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+)
+failed=0
+for name in "${cases[@]}"; do
+    case_name="$pkg.$name"
+    method="${name#*#}"
+    printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
+    status=0
+    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        > "$scratch/instrumentation.txt" 2>&1 || status=$?
+    receipt=0
+    python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
+        --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
+    printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
+    if (( status != 0 || receipt != 0 )); then
+        failed=1
+    fi
+    # A timed-out invocation might still be running in Android. Do not reuse it.
+    if (( status == 124 || status == 137 )); then
+        exit 1
+    fi
+done
+exit "$failed"
