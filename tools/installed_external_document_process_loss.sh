@@ -22,12 +22,14 @@ adb logcat -b main -b system -b events -b crash -c ||
   { fail "could not isolate lifecycle logs"; exit 1; }
 
 # A real different-UID provider Activity prepares and grants the test document.
+# Let its own Android window acquire focus before it issues the single VIEW.
+# This keeps a launcher-owned input window from looking like an observed handoff.
 open_source() {
   local flags=""
   if [ "$#" -gt 0 ]; then flags="$1"; fi
   timeout 20s adb shell am start -W \
     -n "$pkg.test/io.github.gamesbyian.chunks.external.ExternalSourceSenderActivity" \
-    --es fixture_mode view --es fixture_target "$pkg" $flags \
+    --es fixture_mode view --es fixture_target "$pkg" --ez fixture_wait_for_focus true $flags \
     > "$scratch/source-launch.txt" 2>&1 || return 1
   grep -Fq 'Status: ok' "$scratch/source-launch.txt"
 }
@@ -146,6 +148,15 @@ diagnose_missing_source_review() {
   local ui_owner=unknown
   if app_pid >/dev/null 2>&1; then pid_present=true; fi
   if task_id >/dev/null 2>&1; then task_present=true; fi
+  local sender_focus=unavailable sender_log
+  if sender_log="$(timeout 5s adb logcat -d -s 'ChunksDocumentSender:I' '*:S' 2>/dev/null)"; then
+    sender_focus=not-reported
+    if grep -Eq 'CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched$' <<< "$sender_log"; then
+      sender_focus=observed
+    fi
+  fi
+  printf 'CHUNKS_DOCUMENT_SENDER_FOCUS: first_view=%s\n' "$sender_focus" |
+    tee "$out/document-sender-focus-diagnostic.txt"
   if [[ -s "$scratch/window.xml" ]]; then
     read -r xml_state ui_owner < <(python3 - "$scratch/window.xml" "$pkg" "$source_name" <<'PY_UI'
 import sys

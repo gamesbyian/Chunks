@@ -224,6 +224,16 @@
       ]
     },
     {
+      "id": "cold-resume-admits-native-file-map",
+      "invariant": "A cold resume with effective backing names outside the declared roster must stay out of the native session",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "if (!usesDeclaredLayout) {",
+      "new": "if (false) {",
+      "tests": [
+        "*LocalTorrentEngineTest.mappedResumeIsRetainedWithoutRegisteringItsNativeHandle"
+      ]
+    },
+    {
       "id": "reservation-allows-path-escape",
       "invariant": "A torrent path containing .. can never be reserved (no path escape)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",

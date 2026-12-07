@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.io.IOException;
  */
 public final class ExternalSourceSenderActivity extends Activity {
     private boolean finishAfterStop;
+    private Intent handoffWhenFocused;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -55,6 +57,27 @@ public final class ExternalSourceSenderActivity extends Activity {
         }
         handoff.setClipData(ClipData.newUri(getContentResolver(), "External torrent", uri));
         finishAfterStop = getIntent().getBooleanExtra("fixture_finish_after_stop", false);
+        if (view && getIntent().getBooleanExtra("fixture_wait_for_focus", false)) {
+            // Reproduce a VIEW from a foreground sender. Starting from
+            // onCreate can leave input with the launcher even after the
+            // destination Activity has resumed and drawn a window.
+            handoffWhenFocused = handoff;
+        } else {
+            dispatch(handoff);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || handoffWhenFocused == null || isFinishing()) return;
+        Intent handoff = handoffWhenFocused;
+        handoffWhenFocused = null;
+        dispatch(handoff);
+        Log.i("ChunksDocumentSender", "CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched");
+    }
+
+    private void dispatch(Intent handoff) {
         startActivity(handoff);
         if (!finishAfterStop) finish();
     }
