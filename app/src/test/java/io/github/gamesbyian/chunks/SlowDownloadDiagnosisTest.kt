@@ -199,10 +199,9 @@ class SlowDownloadDiagnosisTest {
     }
 
     @Test fun withoutEnoughCurrentReadsTheCheckStopsAndSaysSo() {
-        rule.mainClock.autoAdvance = false
         rule.setContent { ChunksTheme { Surface { UnifiedTransferDetailPanel(detail(1_000), "Test client", onBack = {}) } } }
-        rule.mainClock.advanceTimeByFrame()
         rule.onNodeWithText("Diagnose").performScrollTo().performClick()
+        rule.mainClock.autoAdvance = false
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("Watching current reads: 1 so far, 0s watched.").assertExists()
         rule.mainClock.advanceTimeBy(SlowDownloadDiagnosis.TIMEOUT_MILLIS + 1_000)
