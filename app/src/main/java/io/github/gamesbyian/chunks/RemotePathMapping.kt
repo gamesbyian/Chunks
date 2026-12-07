@@ -6,8 +6,18 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * F03.24: one remote client's own folder name ("/downloads" inside a container,
@@ -97,7 +107,7 @@ internal sealed interface MappingCheck {
     enum class Reason {
         BAD_ROOT, NOT_UNDER_ROOT, NOT_COMPLETE, NO_FOLDER_REPORTED, NO_METAINFO, METAINFO_MISMATCH,
         FOLDER_UNAVAILABLE, MISSING, ONLY_DIFFERENT_CASE, AMBIGUOUS, SIZE_DIFFERS, HASH_DIFFERS, READ_FAILED,
-        READ_LIMIT
+        READ_LIMIT, DIRECTORY_BUSY, DIRECTORY_TIMEOUT
     }
 }
 
@@ -107,12 +117,51 @@ internal object RemotePathMapper {
     const val MAX_PROVIDER_ROWS = 50_000
     const val MAX_SAMPLE_BYTES = 128L * 1024 * 1024
     const val MAX_STREAM_SKIP_BYTES = 16L * 1024 * 1024
+    private const val DIRECTORY_BUDGET_MILLIS = 20_000L
+    private val directoryCalls = Semaphore(2)
 
     private class ReadLimit : IOException()
+    private class DirectoryFailure(val reason: MappingCheck.Reason) : IOException()
+
+    /** Android can leave a directory Binder call held after the caller cancels. */
+    private suspend fun <T> readDirectory(deadline: TimeMark, read: (() -> Unit) -> T): T {
+        val remaining = (-deadline.elapsedNow()).inWholeMilliseconds
+        if (remaining <= 0) throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
+        val result = withTimeoutOrNull(remaining) {
+            val operation = currentCoroutineContext()
+            suspendCancellableCoroutine<Result<T>> { continuation ->
+                if (!directoryCalls.tryAcquire()) {
+                    continuation.resume(Result.failure(DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)))
+                    return@suspendCancellableCoroutine
+                }
+                try {
+                    Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                        val completed = try {
+                            runCatching {
+                                operation.ensureActive()
+                                read(operation::ensureActive)
+                            }
+                        } finally {
+                            // A timeout only ends the wait. Keep this slot until the provider call exits.
+                            directoryCalls.release()
+                        }
+                        continuation.resume(completed)
+                    }
+                } catch (_: RejectedExecutionException) {
+                    directoryCalls.release()
+                    continuation.resume(Result.failure(DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)))
+                }
+            }
+        } ?: throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
+        return result.getOrThrow()
+    }
 
     private class DirectoryReads(private val tree: MappedTree) {
         private var remaining = MAX_PROVIDER_ROWS
         private val byFolder = HashMap<String, Map<String, List<MappedTree.Node>>>()
+
+        suspend fun boundedChildren(folder: MappedTree.Node, deadline: TimeMark): Map<String, List<MappedTree.Node>> =
+            byFolder[folder.id] ?: readDirectory(deadline) { checkActive -> children(folder, checkActive) }
 
         fun children(folder: MappedTree.Node, checkActive: () -> Unit): Map<String, List<MappedTree.Node>> =
             byFolder.getOrPut(folder.id) {
@@ -134,7 +183,8 @@ internal object RemotePathMapper {
      * smaller torrent is tested by its own bytes.
      * Reads only; nothing on the remote client or in the folder is changed.
      */
-    suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?): MappingCheck {
+    suspend fun check(remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, metainfo: ByteArray?,
+                      directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
             torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
@@ -150,8 +200,11 @@ internal object RemotePathMapper {
         val layout = preview.files.ifEmpty { listOf(io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
 
         val operation = currentCoroutineContext()
+        val directoryDeadline = TimeSource.Monotonic.markNow() + directoryBudgetMillis.milliseconds
         val directories = DirectoryReads(tree)
-        val start = try { tree.root()?.takeIf { it.folder } } catch (_: IOException) { null } catch (_: SecurityException) { null }
+        val start = try { readDirectory(directoryDeadline) { tree.root() }?.takeIf { it.folder } }
+            catch (error: DirectoryFailure) { return refuse(error.reason) }
+            catch (_: IOException) { null } catch (_: SecurityException) { null }
             ?: return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
 
         // Resolve every real file first, by exact name at each level, and compare sizes.
@@ -165,8 +218,9 @@ internal object RemotePathMapper {
             var at = start
             for ((i, part) in parts.withIndex()) {
                 val last = i == parts.lastIndex
-                val names = try { directories.children(at, operation::ensureActive) }
+                val names = try { directories.boundedChildren(at, directoryDeadline) }
                     catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
+                    catch (error: DirectoryFailure) { return refuse(error.reason) }
                     catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED, describe(parts.take(i))) }
                     catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
                 val list = names[part] ?: names.entries.firstOrNull { it.key.equals(part, ignoreCase = true) }?.value.orEmpty()
@@ -306,5 +360,7 @@ internal object RemotePathMapper {
         MappingCheck.Reason.HASH_DIFFERS -> "The files in the folder you chose do not match this torrent. It may be a different folder with the same names."
         MappingCheck.Reason.READ_FAILED -> "A file in the folder you chose could not be read."
         MappingCheck.Reason.READ_LIMIT -> "This check needs more folder entries or file data than Chunks can read safely. Try a smaller completed transfer or a narrower folder."
+        MappingCheck.Reason.DIRECTORY_BUSY -> "Earlier folder reads are still waiting for their providers. Try again after they return."
+        MappingCheck.Reason.DIRECTORY_TIMEOUT -> "The folder's provider took too long to list its contents. Check the folder and try again."
     }
 }

@@ -8,7 +8,15 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -116,6 +124,64 @@ class RemotePathMappingTest {
         assertEquals(MappingCheck.Reason.READ_LIMIT, result.reason)
         assertEquals(listOf(RemotePathMapper.MAX_PROVIDER_ROWS, 1), budgets)
         assertTrue(base.opened.isEmpty())
+    }
+
+    @Test fun timeoutAndCancellationKeepHeldProviderDirectoriesFromAdmittingMoreCallsOrPublishing() = runBlocking {
+        val (fx, files) = fixture()
+        val device = temp.newFolder("held provider")
+        write(device, "Album", files)
+        val job = torrent(fx.infoHashV1, fx.totalBytes, "/downloads")
+        val started = CountDownLatch(2)
+        val released = CountDownLatch(1)
+        val finished = CountDownLatch(2)
+        val payloadOpens = AtomicInteger(0)
+        fun held(blocksRoot: Boolean): MappedTree {
+            val filesOnDisk = FileMappedTree(device)
+            fun waitForRelease() {
+                started.countDown()
+                check(released.await(8, TimeUnit.SECONDS))
+                finished.countDown()
+            }
+            return object : MappedTree by filesOnDisk {
+                override fun root(): MappedTree.Node? {
+                    if (blocksRoot) waitForRelease()
+                    return filesOnDisk.root()
+                }
+                override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing {
+                    if (!blocksRoot && folder.id == device.path) waitForRelease()
+                    return filesOnDisk.children(folder, rowLimit, checkActive)
+                }
+                override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
+                    payloadOpens.incrementAndGet()
+                    return filesOnDisk.open(file, offset, length)
+                }
+            }
+        }
+        val root = async(Dispatchers.Default) {
+            RemotePathMapper.check("/downloads", held(blocksRoot = true), job, fx.torrent)
+        }
+        val listing = async(Dispatchers.Default) {
+            RemotePathMapper.check("/downloads", held(blocksRoot = false), job, fx.torrent, directoryBudgetMillis = 2_000)
+        }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            root.cancelAndJoin()
+            assertEquals(MappingCheck.Refused(MappingCheck.Reason.DIRECTORY_TIMEOUT), withTimeout(4_000) { listing.await() })
+            val next = RemotePathMapper.check("/downloads", FileMappedTree(device), job, fx.torrent)
+            assertEquals(MappingCheck.Refused(MappingCheck.Reason.DIRECTORY_BUSY), next)
+        } finally {
+            released.countDown()
+        }
+        assertTrue(finished.await(3, TimeUnit.SECONDS))
+        withTimeout(3_000) {
+            var fresh = RemotePathMapper.check("/downloads", FileMappedTree(device), job, fx.torrent)
+            while (fresh == MappingCheck.Refused(MappingCheck.Reason.DIRECTORY_BUSY)) {
+                delay(10)
+                fresh = RemotePathMapper.check("/downloads", FileMappedTree(device), job, fx.torrent)
+            }
+            assertTrue(fresh is MappingCheck.Verified)
+        }
+        assertEquals(0, payloadOpens.get())
     }
 
     @Test fun seekableRangesStillVerifyWhenAStreamingProviderWouldExceedItsDiscardBudget() = runBlocking {

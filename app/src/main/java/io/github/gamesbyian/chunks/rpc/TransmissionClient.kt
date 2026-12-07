@@ -52,8 +52,15 @@ internal class TransmissionClient(
         val args = call("session-get", JSONObject().put("fields", fields), mutating = false,
             requireChallenge = requireChallenge)
         val step = speedUnit(args) ?: return null
-        fun rate(field: String): Long? =
-            exactWireInteger(args.opt(field))?.takeIf { it in 0..Long.MAX_VALUE / step }?.times(step)
+        fun rate(field: String): Long? {
+            // Transmission 4.1 reports normal limits as decimals even at whole native units.
+            val units = exactWireDecimal(args.opt(field)) ?: return null
+            return try {
+                Math.multiplyExact(units.longValueExact(), step).takeIf { it >= 0 }
+            } catch (_: ArithmeticException) {
+                null
+            }
+        }
         val download = rate("speed-limit-down") ?: return null
         val upload = rate("speed-limit-up") ?: return null
         val altDownload = rate("alt-speed-down") ?: return null
@@ -611,10 +618,10 @@ internal class TransmissionClient(
                             throw ClientRefusedException("Transmission did not authenticate this profile")
                         if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > TransmissionReadOnlyRpc.MAX_BODY)
                             throw FileSearchLimitReached()
+                        val observesSpeedUnits = method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"
                         val root = try {
-                            if (mutating || (method == "torrent-get" && args.has("ids")) ||
-                                (method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"))
-                                ExactRpcJson.objectBody(response.body)
+                            if (mutating || (method == "torrent-get" && args.has("ids")) || observesSpeedUnits)
+                                ExactRpcJson.objectBody(response.body, preserveDecimals = observesSpeedUnits)
                             else JSONObject(response.body)
                         } catch (_: Exception) {
                             if (mutating) throw ClientWriteUncertainException("Invalid Transmission reply")

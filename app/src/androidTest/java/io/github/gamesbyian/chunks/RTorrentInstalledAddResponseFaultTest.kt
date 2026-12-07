@@ -349,9 +349,23 @@ class RTorrentInstalledAddResponseFaultTest {
                     LazyComposeActions.activateOnce(rule, hasText("Find files across selected transfers"))
                     LazyComposeActions.replaceText(rule, hasTestTag("selected-file-search-query"), reported)
                     LazyComposeActions.activateOnce(rule, hasText("Search selected files"))
-                    rule.waitUntil(60_000) {
-                        rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty() &&
-                            rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size == 1
+                    try {
+                        rule.waitUntil(60_000) {
+                            rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty() &&
+                                rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size == 1
+                        }
+                    } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                        fun shown(text: String) = rule.onAllNodes(hasText(text, substring = true))
+                            .fetchSemanticsNodes().isNotEmpty()
+                        val observed = runCatching {
+                            "expanded=${shown("Close file search")} reading=${shown("Reading selected transfers")} " +
+                                "revoked=${shown("Search stopped because")} " +
+                                "coverage_gap=${shown("Some selected transfers were not fully searched")} " +
+                                "summary=${shown("matches in observed file metadata")} " +
+                                "exact_path=${rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty()} " +
+                                "open_actions=${rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size}"
+                        }.getOrDefault("ui_state=unavailable")
+                        throw AssertionError("Exact rTorrent metadata search result did not appear: $observed", failure)
                     }
                     assertFalse("Read-only file search must leave the stopped job stopped",
                         runBlocking { witness.listTransfers("main").single { it.hash.equals(hash, true) }.started })

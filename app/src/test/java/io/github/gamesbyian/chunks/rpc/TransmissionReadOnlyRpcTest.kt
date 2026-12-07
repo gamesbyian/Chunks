@@ -52,15 +52,19 @@ class TransmissionReadOnlyRpcTest {
           "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,
           "alt-speed-down":17,"alt-speed-up":3}"""
         fun reply(args: String) = response(200, """{"result":"success","arguments":$args}""")
-        val script = Scripted(reply(native), reply(native.replace(":1024", ":1090")),
+        val script = Scripted(reply(native), reply(native.replace(":75", ":75.0").replace(":4,", ":4.0,")),
+            reply(native.replace(":75", ":75.00000000000000001")),
+            reply(native.replace(":75", ":\"75.0\"")),
+            reply(native.replace(":1024", ":1090")),
             reply(native.replace(":75", ":9223372036854775807")),
             reply(native.replace(":true", ":1")),
             reply(native.replace("\"alt-speed-up\":3", "\"alt-speed-up\":3,\"alt-speed-up\":4")))
         val adapter: TorrentClient = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
-        assertEquals(NativeBandwidth(NativeBandwidth.Limit(false, 76800),
-            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024),
-            adapter.nativeBandwidth())
-        repeat(3) { assertNull(adapter.nativeBandwidth()) }
+        val expected = NativeBandwidth(NativeBandwidth.Limit(false, 76800),
+            NativeBandwidth.Limit(true, 4096), NativeBandwidth.Alternate(true, 17408, 3072), 1024)
+        assertEquals(expected, adapter.nativeBandwidth())
+        assertEquals(expected, adapter.nativeBandwidth())
+        repeat(5) { assertNull(adapter.nativeBandwidth()) }
         try {
             adapter.nativeBandwidth()
             fail("Ambiguous fields must be rejected")
@@ -174,6 +178,27 @@ class TransmissionReadOnlyRpcTest {
         assertEquals(2, request.getInt("id"))
         assertTrue(request.getJSONObject("params").getJSONArray("fields").toString().contains("hash_string"))
         assertEquals(75L, snapshot.torrents.single().completedBytes)
+    }
+
+    @Test fun authenticatedLegacyParserRefusalAllowsOneInventoryReadInTheLegacyDialect() = runBlocking {
+        val challenge = response(401, headers = mapOf("WWW-Authenticate" to listOf("Basic realm=\"Transmission\"")))
+        val refusesModern = response(200, """{"arguments":0,"result":"no method name"}""")
+        val script = Scripted(challenge, legacySession(18), challenge, refusesModern, challenge,
+            legacyTorrents(legacyRow(hashA)))
+        val result = client(script).inspect()
+        assertEquals(TransmissionReadOnlyRpc.Dialect.LEGACY, result.dialect)
+        assertTrue(result.challengedAuthentication)
+        assertEquals(hashA, result.torrents.single().hash)
+        assertEquals(listOf("session-get", "session-get", "torrent_get", "torrent_get", "torrent-get", "torrent-get"),
+            script.seen.map { JSONObject(it.body.decodeToString()).getString("method") })
+        assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
+
+        val unproven = Scripted(legacySession(18), refusesModern)
+        try {
+            client(unproven).inspect()
+            fail("Unauthenticated refusal permitted a fallback")
+        } catch (_: IOException) { }
+        assertEquals(2, unproven.seen.size)
     }
 
     @Test fun valid409TokenOnlyRetriesSameExactEndpointForRead() = runBlocking {
