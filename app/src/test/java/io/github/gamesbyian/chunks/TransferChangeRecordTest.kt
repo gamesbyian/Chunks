@@ -158,7 +158,7 @@ class TransferChangeRecordTest {
         val scope = "details-history-test"
         val current = mutableStateOf(detail(System.currentTimeMillis() - 10_000, true))
         rule.setContent {
-            ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}, historyScope = scope) } }
+            ChunksTheme { Surface { UnifiedTransferDetailPanel(current.value, "Test client", onBack = {}, privateOwnerScope = scope) } }
         }
         fun waitFor(text: String) = rule.waitUntil(5_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
