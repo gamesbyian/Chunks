@@ -58,4 +58,17 @@ class LocalMovedFolderFinderTest {
         assertTrue(LocalMovedFolderFinder.find(File(places, "gone"), entries, listOf(places)) is Result.NoneFound)
         assertTrue(LocalMovedFolderFinder.find(File(places, "gone"), entries, listOf(places)) { true } is Result.Unknown)
     }
+
+    @Test fun aFlatDirectoryWithOnlyFilesConsumesTheListingBudgetAndObservesCancellation() {
+        val places = temp.newFolder("flat-place")
+        val original = File(places, "gone")
+        repeat(12) { write(places, "unrelated-$it", 0) }
+        assertEquals(Result.NoneFound(truncated = true),
+            LocalMovedFolderFinder.find(original, entries, listOf(places), maxListedEntries = 4))
+        assertEquals(Result.NoneFound(truncated = false),
+            LocalMovedFolderFinder.find(original, entries, listOf(places), maxListedEntries = 20))
+        var polls = 0
+        assertEquals(Result.Unknown("Search stopped"),
+            LocalMovedFolderFinder.find(original, entries, listOf(places)) { ++polls == 5 })
+    }
 }

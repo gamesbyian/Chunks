@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
+import java.nio.file.Files
 
 /**
  * Read-only first stage of "Find files to restore transfer" (TRANSFER-FILE-RECOVERY) for a
@@ -16,6 +19,7 @@ internal object LocalMovedFolderFinder {
     const val MAX_DIRECTORIES = 4_000
     const val MAX_DEPTH = 6
     const val MAX_CANDIDATES = 8
+    private const val MAX_LISTED_ENTRIES = 50_000
 
     data class Entry(val path: String, val length: Long)
 
@@ -44,7 +48,16 @@ internal object LocalMovedFolderFinder {
         entries: List<Entry>,
         searchRoots: List<File>,
         cancelled: () -> Boolean = { false }
+    ): Result = find(originalFolder, entries, searchRoots, MAX_LISTED_ENTRIES, cancelled)
+
+    internal fun find(
+        originalFolder: File,
+        entries: List<Entry>,
+        searchRoots: List<File>,
+        maxListedEntries: Int,
+        cancelled: () -> Boolean = { false }
     ): Result {
+        require(maxListedEntries in 1..MAX_LISTED_ENTRIES)
         if (entries.isEmpty()) return Result.Unknown("The transfer has no files to look for")
         val atOriginal = try { entries.count { File(originalFolder, it.path).exists() } } catch (_: Exception) {
             return Result.Unknown("The original folder could not be read")
@@ -56,6 +69,7 @@ internal object LocalMovedFolderFinder {
         val originalCanonical = canonical(originalFolder)
         val candidates = ArrayList<Candidate>()
         var visited = 0
+        var remainingEntries = maxListedEntries
         var truncated = false
         val queue = ArrayDeque<Pair<File, Int>>()
         val roots = searchRoots.mapNotNull { root -> canonical(root)?.let { root to it } }.distinctBy { it.second }
@@ -74,8 +88,28 @@ internal object LocalMovedFolderFinder {
                 if (candidates.size >= MAX_CANDIDATES) { truncated = true; break }
             }
             if (depth >= MAX_DEPTH) continue
-            val children = try { dir.listFiles() } catch (_: Exception) { null } ?: continue
-            children.filter { it.isDirectory }.sortedBy { it.name }.forEach { queue.addLast(it to depth + 1) }
+            if (remainingEntries == 0) { truncated = true; continue }
+            val children = ArrayList<File>()
+            try {
+                Files.newDirectoryStream(dir.toPath()).use { listed ->
+                    val iterator = listed.iterator()
+                    while (remainingEntries > 0) {
+                        if (cancelled()) return Result.Unknown("Search stopped")
+                        if (!iterator.hasNext()) break
+                        val child = iterator.next().toFile()
+                        remainingEntries--
+                        if (child.isDirectory) children += child
+                    }
+                    if (remainingEntries == 0) truncated = true
+                }
+            } catch (_: IOException) {
+                truncated = true
+            } catch (_: DirectoryIteratorException) {
+                truncated = true
+            } catch (_: SecurityException) {
+                truncated = true
+            }
+            children.sortedBy { it.name }.forEach { queue.addLast(it to depth + 1) }
         }
         return if (candidates.isEmpty()) Result.NoneFound(truncated)
         else Result.Found(candidates.sortedWith(compareByDescending<Candidate> { it.complete }.thenByDescending { it.present }), truncated)
