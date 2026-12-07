@@ -121,10 +121,13 @@ internal object LazyComposeActions {
                     val click = current.config.getOrNull(SemanticsActions.OnClick)?.action
                     if (current.id == node.id && SemanticsProperties.Disabled !in current.config && click != null) {
                         rule.runOnUiThread {
+                            // A lazy row can leave the viewport between lookup and this UI turn.
+                            // Check attachment before invoking any part of the click action.
+                            if (!current.layoutInfo.isAttached || current.layoutInfo.isDeactivated) return@runOnUiThread
                             dispatched = true
                             if (!click()) throw AssertionError("The one-shot click action returned false")
                         }
-                        return
+                        if (dispatched) return
                     }
                 } catch (failure: Throwable) {
                     // Only a re-fetch failure, raised before the click, may be re-located.
