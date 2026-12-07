@@ -368,8 +368,7 @@ if [[ "${CHUNKS_FOCUSED_TRANSMISSION_414:-false}" == true ]]; then
   adb reverse tcp:19091 tcp:19091 >/dev/null
   adb reverse tcp:19191 tcp:19191 >/dev/null
   run_one TRANSMISSION http://127.0.0.1:19091/transmission/rpc http://127.0.0.1:19191/transmission/rpc chunks chunkspass positive
-  python3 tools/parse_instrumentation_stream.py --raw "$out/instrumentation-TRANSMISSION-positive.txt" \
-    --junit "$out/TEST-transmission-4.1.4-installed.xml"
+  python3 -m tools.verify_transmission_414_receipt "$out"
   exit 0
 fi
 case "$lane" in
