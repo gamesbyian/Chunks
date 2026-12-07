@@ -26,8 +26,9 @@ internal class LocalCheckedPayloadReservations {
 
     private val byPath = TreeMap<String, String>()
     private data class Reservation(val realRoot: Path, val foldedPaths: Set<String>)
-    private enum class Admission { NEW, REUSE_OR_CREATE, EXISTING_ONLY }
+    private enum class Admission { NEW, REUSE_OR_CREATE, EXISTING_ONLY, REBIND_TARGET, CONFIRM_REBIND }
     private val byOwner = HashMap<String, Reservation>()
+    private val rebindTargets = HashMap<String, Reservation>()
 
     /**
      * Called after the non-mutating path/target survey, before native Add.
@@ -46,6 +47,23 @@ internal class LocalCheckedPayloadReservations {
     @Synchronized
     fun matches(owner: String, root: File, relativePaths: List<String>): Boolean =
         checkReservation(owner, root, relativePaths, Admission.EXISTING_ONLY) == Result.Reserved
+
+    /** Keep the old reservation until the exact native destination is confirmed. */
+    @Synchronized
+    fun reserveRebindTarget(owner: String, root: File, relativePaths: List<String>): Result =
+        checkReservation(owner, root, relativePaths, Admission.REBIND_TARGET)
+
+    @Synchronized
+    fun confirmRebind(owner: String, root: File, relativePaths: List<String>): Boolean =
+        checkReservation(owner, root, relativePaths, Admission.CONFIRM_REBIND) == Result.Reserved
+
+    @Synchronized
+    fun isRebinding(owner: String): Boolean = rebindTargets.containsKey(owner)
+
+    @Synchronized
+    fun overlapsPendingRebind(owner: String, foldedPaths: Set<String>): Boolean =
+        rebindTargets.isNotEmpty() &&
+            foldedPaths.any { conflictsWithReserved(it, exceptOwner = owner, pendingOnly = true) }
 
     private fun checkReservation(
         owner: String, root: File, relativePaths: List<String>, admission: Admission
@@ -77,6 +95,25 @@ internal class LocalCheckedPayloadReservations {
         // Folded paths only establish inter-owner conflicts. A distinct real
         // root can have the same folded spelling as the previously claimed root.
         val claim = Reservation(realRoot, paths)
+        if (admission == Admission.CONFIRM_REBIND) {
+            if (rebindTargets[owner] != claim)
+                return Result.Refused("The native destination does not match the reserved folder")
+            val previous = byOwner.put(owner, claim)
+            previous?.foldedPaths?.forEach { path ->
+                if (path !in paths && byPath[path] == owner) byPath.remove(path)
+            }
+            rebindTargets.remove(owner)
+            return Result.Reserved
+        }
+        if (rebindTargets.containsKey(owner))
+            return Result.Refused("This transfer has an unconfirmed folder change")
+        if (admission == Admission.REBIND_TARGET) {
+            if (paths.any { conflictsWithReserved(it, exceptOwner = owner) })
+                return Result.Refused("Another checked transfer already reserves these download paths")
+            paths.forEach { byPath[it] = owner }
+            rebindTargets[owner] = claim
+            return Result.Reserved
+        }
         byOwner[owner]?.let { previous ->
             return if (admission != Admission.NEW && previous == claim) Result.Reserved
             else Result.Refused("This transfer already reserves different download paths")
@@ -100,30 +137,41 @@ internal class LocalCheckedPayloadReservations {
 
     @Synchronized
     fun release(owner: String) {
-        byOwner.remove(owner)?.foldedPaths?.forEach { path ->
-            if (byPath[path] == owner) byPath.remove(path)
+        val claims = listOfNotNull(byOwner.remove(owner), rebindTargets.remove(owner))
+        for (claim in claims) {
+            claim.foldedPaths.forEach { path ->
+                if (byPath[path] == owner) byPath.remove(path)
+            }
         }
     }
 
     @Synchronized
     fun clear() {
         byOwner.clear()
+        rebindTargets.clear()
         byPath.clear()
     }
 
-    private fun conflictsWithReserved(path: String): Boolean {
-        if (byPath.containsKey(path)) return true
+    private fun conflictsWithReserved(path: String, exceptOwner: String? = null, pendingOnly: Boolean = false): Boolean {
+        fun competing(owner: String): Boolean =
+            owner != exceptOwner && (!pendingOnly || owner in rebindTargets)
+        if (byPath[path]?.let(::competing) == true) return true
         // Exact parent-file conflicts. A nearby lexical key is not necessarily
         // the nearest path ancestor, so TreeMap.floorKey alone is insufficient.
         var end = path.lastIndexOf('/')
         while (end > 0) {
-            if (byPath.containsKey(path.substring(0, end))) return true
+            if (byPath[path.substring(0, end)]?.let(::competing) == true) return true
             end = path.lastIndexOf('/', end - 1)
         }
         // If a new payload path is the parent of any already-reserved file,
         // the first key at or above "path/" must begin with that prefix.
         val prefix = "$path/"
-        return byPath.ceilingKey(prefix)?.startsWith(prefix) == true
+        if (exceptOwner == null && !pendingOnly) return byPath.ceilingKey(prefix)?.startsWith(prefix) == true
+        for ((reserved, owner) in byPath.tailMap(prefix)) {
+            if (!reserved.startsWith(prefix)) break
+            if (competing(owner)) return true
+        }
+        return false
     }
 
     private fun fold(path: String): String =

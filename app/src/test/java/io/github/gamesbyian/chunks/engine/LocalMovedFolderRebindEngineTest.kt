@@ -54,12 +54,20 @@ class LocalMovedFolderRebindEngineTest {
         return Fixture(places, original, torrent, episode, extra)
     }
 
+    private fun competingTorrent(): ByteArray {
+        val show = temp.newFolder("torrent source", "Show")
+        File(show, "notes.txt").writeBytes(ByteArray(8 * 1024) { 7 })
+        File(show, "other.txt").writeBytes(byteArrayOf(1))
+        return TorrentBuilder().path(show).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+    }
+
     @Test fun aMovedFolderIsFoundReboundWithoutTouchingFilesVerifiedAndSeedsAfterRestart() {
         val f = fixture()
         val state = temp.newFolder("state")
         val device = engine(state)
-        val hash = (device.addStopped(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
-        device.resume(hash)
+        val hash = (device.addStoppedChecked(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
         wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
         assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
 
@@ -91,6 +99,12 @@ class LocalMovedFolderRebindEngineTest {
         assertTrue(checked.status!!.stopped)
         assertEquals(before, snapshot(f.places))
 
+        val competing = competingTorrent()
+        assertTrue(device.addStoppedChecked(competing, archive) is LocalAddResult.Refused)
+        assertTrue(device.addStoppedChecked(competing, f.original) is LocalAddResult.AddedStopped)
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+
         // The new folder survives an engine restart, and the job seeds from it.
         device.close(); engines.remove(device)
         val again = engine(state)
@@ -102,6 +116,46 @@ class LocalMovedFolderRebindEngineTest {
         assertArrayEquals(f.extra, File(archive, "Show/notes.txt").readBytes())
         assertFalse(File(f.original, "Show").exists())
         println("CHUNKS_MOVED_FOLDER_REBIND: hash=$hash files=2 verified_ppm=${checked.status!!.progressPpm} restart=seeding")
+    }
+
+    @Test fun anAlreadyReservedDestinationRefusesTheRebind() {
+        val f = fixture()
+        val device = engine()
+        val hash = (device.addStoppedChecked(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
+        val moved = File(f.places, "Moved").apply { mkdirs() }
+        assertTrue(File(f.original, "Show").renameTo(File(moved, "Show")))
+        val candidate = (device.findMovedFolder(hash, listOf(f.places)) as LocalMovedFolderFinder.Result.Found).candidates.single()
+        val before = snapshot(f.places)
+        assertTrue(device.addStoppedChecked(competingTorrent(), moved) is LocalAddResult.AddedStopped)
+        assertEquals(LocalMovedFolderRebind.Refused("Payload shared by another transfer"),
+            device.rebindMovedFolder(hash, candidate))
+        assertEquals(f.original.canonicalPath, File(device.status(hash)!!.savePath).canonicalPath)
+        assertEquals(before, snapshot(f.places))
+    }
+
+    @Test fun anUnconfirmedRebindRetainsBothClaimsAndRefusesFurtherNativeWriters() {
+        val f = fixture()
+        val device = engine()
+        val hash = (device.addStoppedChecked(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
+        val moved = File(f.places, "Moved").apply { mkdirs() }
+        assertTrue(File(f.original, "Show").renameTo(File(moved, "Show")))
+        val candidate = (device.findMovedFolder(hash, listOf(f.places)) as LocalMovedFolderFinder.Result.Found).candidates.single()
+        val before = snapshot(f.places)
+
+        assertTrue(device.rebindMovedFolder(hash, candidate, readbackTimeoutMs = 0) is LocalMovedFolderRebind.Uncertain)
+        wait(5_000) { device.status(hash)?.savePath == moved.canonicalPath }
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        assertEquals(LocalCommandOutcome.REFUSED, device.recheckStopped(hash).outcome)
+        assertTrue(device.rebindMovedFolder(hash, candidate) is LocalMovedFolderRebind.Refused)
+        val review = device.status(hash)!!
+        assertEquals(LocalDeleteDataDispatch.REFUSED, device.removeWithDataIfMatching(
+            hash, review.name, review.savePath, review.nativeReviewToken!!).dispatch)
+        val competing = competingTorrent()
+        for (place in listOf(f.original, moved)) {
+            val refused = device.addStoppedChecked(competing, place) as LocalAddResult.Refused
+            assertTrue(refused.reason, refused.reason.contains("reserves"))
+        }
+        assertEquals(before, snapshot(f.places))
     }
 
     @Test fun aFileThatChangedAfterTheScanRefusesTheRebind() {
@@ -132,10 +186,7 @@ class LocalMovedFolderRebindEngineTest {
     @Test fun theRecheckReadsTheMovedBytesSoACorruptedCopyIsNotCountedAsVerified() {
         val f = fixture()
         val device = engine()
-        val hash = (device.addStopped(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
-        device.resume(hash)
-        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
-        assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        val hash = (device.addStoppedChecked(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
         val moved = File(f.places, "Moved").apply { mkdirs() }
         assertTrue(File(f.original, "Show").renameTo(File(moved, "Show")))
         // Same size, different bytes: names and sizes match, content does not.
