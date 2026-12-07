@@ -42,7 +42,10 @@ install_and_verify() {
 install_and_verify "$pkg" app/build/outputs/apk/debug/app-debug.apk
 install_and_verify "$pkg.test" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
-[[ "$version" == "0.1.0-dev+${source_sha:0:12}" ]]
+if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
+    echo 'CHUNKS_RUNTIME: installed version did not identify the exact source' >&2
+    exit 1
+fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 
 cases=(

@@ -45,6 +45,8 @@ jobs:
           fi
       - name: Build one source-bound app and test APK pair
         id: freeze
+        env:
+          CHUNKS_SOURCE_SHA: ${{ github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
