@@ -180,7 +180,7 @@ run_pair() {
 # The fixture can preload via the direct daemon, but the installed app uses
 # only the independently counted, read-only relay for this profile.
 run_qbittorrent_mapping() {
-  local root phase raw status=0
+  local root phase raw status=0 relay_status=0
   root="$RUNNER_TEMP/interop/dl/chunks-qbit-mapping"
   phase=io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant
   raw="$out/instrumentation-QBITTORRENT-mapping.txt"
@@ -208,6 +208,19 @@ PYFIXTURE
     -e chunks_protocol_pass_b64 "$(b64 chunkspass)" "$runner" >"$raw" 2>&1 || status=$?
   tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' | tee "$out/stages-QBITTORRENT-mapping.txt" || true
   abort_on_instrument_timeout "$status" "QBITTORRENT-mapping"
+  curl -fsS --max-time 5 'http://127.0.0.1:18181/__chunks_add_response_fault/counts' |
+    python3 -c '
+import json
+import sys
+
+counts = json.load(sys.stdin)
+blocked, exports, logins, inventory = (counts["mapping_" + name] for name in
+    ("blocked", "exports", "login_responses", "inventory_reads"))
+print(f"CHUNKS_MAPPING_RELAY: blocked={blocked} successful_exports={exports} "
+      f"login_responses={logins} successful_inventory_reads={inventory}")
+if blocked != 0 or exports < 5 or logins < 1 or inventory < 1:
+    raise SystemExit("The mapping relay did not observe the required read-only traffic")
+' | tee "$out/qbittorrent-mapping-relay.txt" || relay_status=$?
   if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1 ||
     ! python3 tools/parse_instrumentation_stream.py --raw "$raw" \
       --junit "$out/TEST-qbittorrent-mapping.xml" --require-case "$phase"; then
@@ -222,17 +235,7 @@ PYFIXTURE
   done
   after=$(cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum) || return 1
   test "$before" = "$after" || { echo '::error::Disposable daemon backing bytes changed'; return 1; }
-  curl -fsS --max-time 5 'http://127.0.0.1:18181/__chunks_add_response_fault/counts' |
-    python3 -c '
-import json
-import sys
-
-counts = json.load(sys.stdin)
-blocked, exports = (counts[name] for name in ("mapping_blocked", "mapping_exports"))
-print(f"CHUNKS_MAPPING_RELAY: blocked={blocked} successful_exports={exports}")
-if blocked != 0 or exports < 5:
-    raise SystemExit("The mapping relay saw an unexpected request or too few successful exports")
-' | tee "$out/qbittorrent-mapping-relay.txt" || return 1
+  test "$relay_status" = 0 || return 1
   echo 'CHUNKS_INSTALLED_PROTOCOL: QBITTORRENT mapping passed' | tee -a "$GITHUB_STEP_SUMMARY"
 }
 failed=0

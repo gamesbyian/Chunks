@@ -29,11 +29,13 @@ def rpc(method, nested=()):
 class QBittorrentMappingRelayTests(unittest.TestCase):
     def test_mapping_relay_limits_the_app_to_authentication_and_known_reads(self):
         self.assertTrue(qbittorrent_mapping_allows("POST", "/api/v2/auth/login"))
+        self.assertTrue(qbittorrent_mapping_allows("POST", "/api/v2/torrents/uploadLimit"))
         self.assertTrue(qbittorrent_mapping_allows("GET", "/api/v2/torrents/info"))
         self.assertTrue(qbittorrent_mapping_allows("GET", "/api/v2/torrents/export"))
         for method, path in (
             ("POST", "/api/v2/torrents/add"), ("GET", "/api/v2/torrents/delete"),
             ("GET", "/api/v2/torrents/setLocation"), ("POST", "/api/v2/app/setPreferences"),
+            ("POST", "/api/v2/torrents/setUploadLimit"),
             ("POST", "/api/v2/torrents/info"), ("GET", "/api/v2/unknown"),
         ):
             self.assertFalse(qbittorrent_mapping_allows(method, path), (method, path))

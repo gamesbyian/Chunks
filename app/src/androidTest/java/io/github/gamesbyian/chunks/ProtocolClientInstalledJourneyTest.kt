@@ -348,8 +348,12 @@ class ProtocolClientInstalledJourneyTest {
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 connect(kind, appUrl, user, password)
-                fun openDetails() = LazyComposeActions.activateOnce(rule,
-                    hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$clientId.$hash"), 60_000)
+                val profiles = RememberedRemoteProtocolProfiles(context)
+                waitFor("Connect saved the exact disposable mapping client") {
+                    profiles.list().any { it.id == clientId && it.backend == kind && it.credentials.endpoint == appUrl }
+                }
+                fun openDetails() = clickOnce("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$clientId.$hash",
+                    "exact mapping job Details", 60_000)
                 fun activate(suffix: String) = LazyComposeActions.activateOnce(rule, hasTestTag("$REMOTE_PATHS_TAG.$suffix"))
                 fun awaitStatus(text: String) = waitFor("mapping status: $text", 30_000) {
                     val status = hasTestTag("$REMOTE_PATHS_TAG.status") and hasText(text, substring = true)
