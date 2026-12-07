@@ -105,7 +105,7 @@ class TransferChangeRecordTest {
         var now = 1_000_000L
         val store = TransferObservationHistoryStore(context) { now }
         assertNull(store.observe(owner, hash, now, listOf(ObservedChange(now, "Started"))))
-        val allowed = requireNotNull(store.edit(owner, hash, null, TransferObservationHistoryStore.Edit.ENABLE))
+        requireNotNull(store.edit(owner, hash, null, TransferObservationHistoryStore.Edit.ENABLE))
         assertEquals(emptyList<ObservedChange>(), store.observe(owner, hash, now,
             listOf(ObservedChange(now, "Started")))?.changes)
         now++
@@ -129,9 +129,33 @@ class TransferChangeRecordTest {
         assertFalse(persisted.contains(hash))
         assertFalse(persisted.contains("private-passkey"))
         now += TransferObservationHistoryStore.RETENTION_MILLIS + 1
-        assertEquals(emptyList<ObservedChange>(), reopened.observe(owner, hash, null, emptyList())?.changes)
-        reopened.edit(owner, hash, allowed.enabledAfter, TransferObservationHistoryStore.Edit.DISABLE)
-        assertNull(store.observe(owner, hash, null, emptyList()))
+        assertNull(reopened.observe(owner, hash, null, emptyList()))
+        assertTrue(context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test fun pruningExpiresUnopenedHistoriesAndMakesRoomWithoutDroppingARecentAccount() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE)
+        var now = 1_000_000L
+        val store = TransferObservationHistoryStore(context) { now }
+        val abandoned = (1 until TransferObservationHistoryStore.MAX_HISTORIES).map { "removed-account-$it" }
+        for (scope in abandoned + "active-account") {
+            store.edit(scope, key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+            now += 2
+            store.observe(scope, key.infoHash, now, listOf(ObservedChange(now, "Stopped")))
+        }
+        assertEquals(TransferObservationHistoryStore.MAX_HISTORIES, prefs.all.size)
+        assertTrue(runCatching { store.edit("new-account", key.infoHash, null,
+            TransferObservationHistoryStore.Edit.ENABLE) }.isFailure)
+        now += TransferObservationHistoryStore.RETENTION_MILLIS / 2
+        val recent = ObservedChange(now, "Started")
+        store.observe("active-account", key.infoHash, now, listOf(recent))
+        now += TransferObservationHistoryStore.RETENTION_MILLIS / 2 + 100L
+        TransferObservationHistoryStore(context) { now }.pruneExpired()
+        assertEquals(1, prefs.all.size)
+        assertEquals(listOf(recent), store.observe("active-account", key.infoHash, null, emptyList())?.changes)
+        store.edit("new-account", key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+        assertEquals(2, prefs.all.size)
     }
 
     @Test fun clearedHistoryRejectsAnOlderObservationAndAStaleEdit() {
@@ -172,6 +196,14 @@ class TransferChangeRecordTest {
         current.value = detail(System.currentTimeMillis(), false)
         waitFor(": Stopped.")
         assertEquals(listOf("Stopped"), store.observe(scope, key.infoHash, null, emptyList())?.changes?.map { it.text })
+        rule.onNodeWithText("Stop saving observations…").performScrollTo().performClick()
+        val newer = requireNotNull(store.edit(scope, key.infoHash, started, TransferObservationHistoryStore.Edit.CLEAR))
+        rule.waitUntil(5_000) { System.currentTimeMillis() > newer.enabledAfter }
+        current.value = detail(System.currentTimeMillis(), false, ppm = 1_000_000)
+        waitFor(": Completed.")
+        rule.onNodeWithText("Stop and clear").performScrollTo().performClick()
+        waitFor("The saved history change could not be confirmed.")
+        assertEquals(newer.enabledAfter, store.observe(scope, key.infoHash, null, emptyList())?.enabledAfter)
         rule.onNodeWithText("Stop saving observations…").performScrollTo().performClick()
         rule.onNodeWithText("Stop and clear").performScrollTo().performClick()
         waitFor("Saving stopped and saved observations cleared.")

@@ -33,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private data class HistoryPrompt(val edit: TransferObservationHistoryStore.Edit, val generation: Long)
+
 /** Plain-language lines, newest change first. [time] formats an epoch time for display. */
 internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (Long) -> String = ::outcomeTime): List<String> {
     val since = snapshot.firstSeenAt ?: return listOf("No current read yet, so nothing has been watched.")
@@ -57,7 +59,7 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
     var loaded by remember(detail.key, ownerScope) { mutableStateOf(false) }
     var writing by remember(detail.key, ownerScope) { mutableStateOf(false) }
     var notice by remember(detail.key, ownerScope) { mutableStateOf<String?>(null) }
-    var prompt by remember(detail.key, ownerScope) { mutableStateOf<TransferObservationHistoryStore.Edit?>(null) }
+    var prompt by remember(detail.key, ownerScope) { mutableStateOf<HistoryPrompt?>(null) }
     LaunchedEffect(detail.key, ownerScope, detail.observedAtEpochMillis, detail.readState, writing) {
         if (TransferChangeRecords.record(detail, ownerScope)) revision++
         if (ownerScope == null || writing) return@LaunchedEffect
@@ -74,10 +76,9 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             notice = "Saved observations could not be read."
         }
     }
-    fun edit(action: TransferObservationHistoryStore.Edit) {
+    fun edit(action: TransferObservationHistoryStore.Edit, expected: Long?) {
         val scope = ownerScope ?: return
         if (!loaded || writing) return
-        val expected = history?.enabledAfter
         writing = true
         prompt = null
         notice = null
@@ -108,7 +109,7 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             if (saved == null) {
                 changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             } else {
-                Text("Shows up to 50 saved observations from the past 30 days on this device.",
+                Text("Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change.",
                     style = MaterialTheme.typography.bodySmall)
                 if (saved.changes.isEmpty()) Text("No saved observations yet.")
                 saved.changes.asReversed().forEach {
@@ -117,30 +118,30 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             }
             if (loaded && ownerScope != null) {
                 if (saved == null) {
-                    OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE) },
+                    OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, null) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Save future observations")
                     }
                 } else {
                     if (saved.changes.isNotEmpty()) {
-                        OutlinedButton(onClick = { prompt = TransferObservationHistoryStore.Edit.CLEAR },
+                        OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.CLEAR, saved.enabledAfter) },
                             enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("Clear saved observations…")
                         }
                     }
-                    OutlinedButton(onClick = { prompt = TransferObservationHistoryStore.Edit.DISABLE },
+                    OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.DISABLE, saved.enabledAfter) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Stop saving observations…")
                     }
                 }
-                prompt?.let { action ->
-                    val stopping = action == TransferObservationHistoryStore.Edit.DISABLE
+                prompt?.let { reviewed ->
+                    val stopping = reviewed.edit == TransferObservationHistoryStore.Edit.DISABLE
                     Text(if (stopping) "Stop saving and erase this transfer's saved observations?"
                         else "Erase this transfer's saved observations and continue saving new ones?")
                     LocalTransferConfirmationActions(
                         confirmLabel = if (stopping) "Stop and clear" else "Clear saved observations",
                         cancelLabel = "Cancel", enabled = !writing,
-                        onConfirm = { edit(action) }, onCancel = { prompt = null })
+                        onConfirm = { edit(reviewed.edit, reviewed.generation) }, onCancel = { prompt = null })
                 }
             }
             notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

@@ -114,6 +114,7 @@ import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentInspectScreen
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreTarget
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.privacy.LocalTransferPrivacyGate
 import io.github.gamesbyian.chunks.privacy.GatedProtocolAdd
@@ -243,6 +244,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         TransferPrivacyRuntime.onForeground()
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                TransferObservationHistoryStore(applicationContext).pruneExpired()
+            } catch (_: IllegalStateException) {
+                android.util.Log.w("ChunksHistory", "Saved observation expiry could not be confirmed")
+            }
+        }
     }
 
     override fun onStop() {

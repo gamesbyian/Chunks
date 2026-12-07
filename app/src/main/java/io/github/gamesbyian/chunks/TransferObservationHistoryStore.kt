@@ -21,6 +21,10 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         val key = key(scope, hash)
         val current = readKey(key) ?: return@synchronized null
         val now = clock()
+        if (current.expired(now)) {
+            commit(key, null)
+            return@synchronized null
+        }
         val recent = current.recent(now)
         val newRows = if (at != null && at > current.enabledAfter && at in (now - RETENTION_MILLIS)..now &&
             at >= (recent.changes.lastOrNull()?.atEpochMillis ?: 0L)) {
@@ -34,23 +38,48 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
     fun edit(scope: String, hash: String, expectedEnabledAfter: Long?, edit: Edit): History? = synchronized(lock) {
         val key = key(scope, hash)
+        val now = clock()
+        pruneExpired(now)
         val before = readKey(key)
         check(before?.enabledAfter == expectedEnabledAfter) { "History changed before the edit" }
-        val now = clock()
         val next = when (edit) {
             Edit.ENABLE -> {
                 check(before == null && prefs.all.size < MAX_HISTORIES) { "History slots are full" }
-                History(now, emptyList())
+                History(nextGeneration(now), emptyList())
             }
             Edit.CLEAR -> {
                 check(before != null) { "History is not enabled" }
-                History(maxOf(before.enabledAfter + 1, now), emptyList())
+                History(nextGeneration(now, before.enabledAfter), emptyList())
             }
             Edit.DISABLE -> null
         }
         commit(key, next)
         next
     }
+
+    /** Also expires histories belonging to transfers that are no longer reachable in Details. */
+    fun pruneExpired() = synchronized(lock) { pruneExpired(clock()) }
+
+    private fun pruneExpired(now: Long) {
+        val existing = prefs.all
+        check(existing.size <= MAX_HISTORIES) { "History store exceeds capacity" }
+        existing.forEach { (key, value) ->
+            if (key in unverified || !digestPattern.matches(key) || value !is String) return@forEach
+            val current = try { decode(value) } catch (_: org.json.JSONException) { null }
+                catch (_: IllegalStateException) { null } ?: return@forEach
+            val next = if (current.expired(now)) null else current.recent(now)
+            if (next != current) commit(key, next)
+        }
+    }
+
+    private fun nextGeneration(now: Long, before: Long = 0L): Long {
+        val previous = maxOf(lastGeneration, before)
+        check(previous < Long.MAX_VALUE - 1 && now in 0 until Long.MAX_VALUE)
+        return maxOf(previous + 1, now).also { lastGeneration = it }
+    }
+
+    private fun History.expired(now: Long): Boolean =
+        (changes.lastOrNull()?.atEpochMillis ?: enabledAfter) < now - RETENTION_MILLIS
 
     private fun History.recent(now: Long) = copy(changes = changes.filter { it.atEpochMillis >= now - RETENTION_MILLIS })
 
@@ -109,8 +138,10 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         private const val MAX_PACKED = 8192
         internal const val PREFS = "chunks_observed_transfer_history_v1"
         private val lock = Any()
+        private var lastGeneration = 0L
         private val unverified = mutableSetOf<String>()
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+        private val digestPattern = Regex("[0-9a-f]{64}")
         private val absent = ObservedTransferState(false, false, false, false, false)
         private val present = ObservedTransferState(true, true, true, true, true)
         private val labels = (TransferChangeRecord.differences(absent, present) +
