@@ -239,9 +239,18 @@ def exclude_superseded_native_pr_run(repo: str, sha: str, checks: list[dict], ru
         raise ValueError("Superseded run job identity or terminal state is unverified")
 
     builders = [job for job in jobs if job["name"] == "build-once"]
-    compile_steps = [step.get("conclusion") for job in builders for step in job.get("steps", [])
+    if len(builders) != 1 or builders[0].get("conclusion") != "cancelled":
+        raise ValueError("Superseded run must have stopped before immutable APK compilation")
+    builder = builders[0]
+    steps = builder.get("steps")
+    if not isinstance(steps, list):
+        raise ValueError("Superseded run build step inventory is unverified")
+    compile_steps = [step.get("conclusion") for step in steps
                      if step.get("name") == "Compile immutable installed debug app/test APK pair once"]
-    if len(builders) != 1 or builders[0].get("conclusion") != "cancelled" or compile_steps != ["skipped"]:
+    # GitHub can create a canceled build job before assigning a runner or emitting steps.
+    unallocated = (steps == [] and type(builder.get("runner_id")) is int and
+                   builder["runner_id"] == 0 and builder.get("runner_name") == "")
+    if not unallocated and compile_steps != ["skipped"]:
         raise ValueError("Superseded run must have stopped before immutable APK compilation")
     for job in jobs:
         if job["name"] in ("select", "build-once"):

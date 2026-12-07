@@ -247,10 +247,14 @@ def cost_report(runs: list[dict]) -> dict:
             # GitHub can give both skipped and queued-then-cancelled records
             # reversed timestamps. Exclude a cancelled record only when the
             # API positively reports no runner and an empty step inventory.
+            runner_id, runner_name = job.get("runner_id"), job.get("runner_name")
+            no_runner = (
+                ("runner_id" in job and runner_id is None and
+                 "runner_name" in job and runner_name in (None, "")) or
+                (type(runner_id) is int and runner_id == 0 and runner_name == "")
+            )
             unallocated = job.get("conclusion") == "skipped" or (
-                job.get("conclusion") == "cancelled" and
-                "runner_id" in job and job["runner_id"] is None and
-                "runner_name" in job and job["runner_name"] in (None, "") and job.get("steps") == []
+                job.get("conclusion") == "cancelled" and no_runner and job.get("steps") == []
             )
             duration = 0.0 if unallocated else minutes(job.get("started_at"), job.get("completed_at"))
             if duration == 0 and job.get("conclusion") not in ("skipped", "cancelled", None):
