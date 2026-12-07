@@ -10,9 +10,11 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalMovedFolderFinder
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -104,6 +106,79 @@ class LocalMovedFolderRecoveryInstrumentedTest {
             release.countDown()
             engine.close()
             places.deleteRecursively()
+        }
+    }
+
+    @Test fun checkedJobStartsAgainAfterConfirmedFolderRecovery() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val work = Files.createTempDirectory(context.cacheDir.toPath(), "checked-folder-recovery-").toFile()
+        val places = work.resolve("places").apply { check(mkdir()) }
+        val original = places.resolve("Original").apply { check(mkdir()) }
+        val moved = places.resolve("Recovered")
+        val state = work.resolve("state").apply { check(mkdir()) }
+        val payload = original.resolve("payload.bin")
+        val bytes = ByteArray(51_321) { (it * 29).toByte() }
+        payload.writeBytes(bytes)
+        val torrent = TorrentBuilder().path(payload).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        val selected = moved.resolve(payload.name)
+        try {
+            val hash = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val job = (engine.addStoppedChecked(torrent, original) as LocalAddResult.AddedStopped).status
+                val hash = job.infoHash
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+                rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hash).outcome)
+                assertTrue(original.renameTo(moved))
+                val modified = selected.lastModified()
+
+                rule.setContent {
+                    ChunksTheme {
+                        LocalMovedFolderRecovery(hash,
+                            find = { roots, cancelled -> engine.findMovedFolder(hash, roots, cancelled) },
+                            rebind = { engine.rebindMovedFolder(hash, it) },
+                            recheck = { engine.recheckStopped(hash) },
+                            roots = { listOf(places) })
+                    }
+                }
+                rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND).performClick()
+                rule.waitUntil(20_000) {
+                    rule.onAllNodes(hasTestTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CANDIDATE))
+                        .fetchSemanticsNodes().size == 1
+                }
+                rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CANDIDATE).performClick()
+                assertEquals(job.savePath, engine.status(hash)?.savePath)
+                rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CONFIRM).performClick()
+                val checkedText = "Now using ${moved.canonicalPath}. Check finished: 100.0% verified on this device. " +
+                    "The transfer is still stopped."
+                rule.waitUntil(60_000) { rule.onAllNodesWithText(checkedText).fetchSemanticsNodes().isNotEmpty() }
+                val repaired = requireNotNull(engine.status(hash))
+                assertEquals(job.nativeReviewToken, repaired.nativeReviewToken)
+                assertEquals(moved.canonicalPath, repaired.savePath)
+                assertEquals(1_000_000, repaired.progressPpm)
+                assertTrue(repaired.stopped)
+                assertFalse(original.exists())
+                assertArrayEquals(bytes, selected.readBytes())
+                assertEquals(modified, selected.lastModified())
+
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+                rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
+                hash
+            }
+            LocalTorrentEngine(config).use { restarted ->
+                restarted.start()
+                assertEquals(listOf(hash), restarted.completeIdentityInventory())
+                assertEquals(moved.canonicalPath, restarted.status(hash)?.savePath)
+                assertEquals(LocalCommandOutcome.VERIFIED, restarted.resume(hash).outcome)
+                rule.waitUntil(30_000) { restarted.status(hash)?.state == LocalTransferState.SEEDING }
+            }
+            assertFalse(original.exists())
+            assertArrayEquals(bytes, selected.readBytes())
+            println("CHUNKS_INSTALLED_MOVED_FOLDER_REBIND: checked_ppm=1000000 same_session=seeding restart=seeding")
+        } finally {
+            work.deleteRecursively()
         }
     }
 }
