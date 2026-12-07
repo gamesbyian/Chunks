@@ -1,0 +1,139 @@
+package io.github.gamesbyian.chunks.rpc
+
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
+
+class TorrentV2DefinitionTest {
+    @Test fun officialCreatorV2MatchesFullNativeDigestAndFileGeometry() {
+        val bytes = fixture("v2")
+        val definition = TorrentMetainfoReader.inspectV2(bytes)
+        assertEquals(TorrentIdentity(null, V2), definition.identity)
+        assertEquals(listOf("a.bin", "b.bin"), definition.files.map { it.path })
+        assertEquals(listOf(3L, 65537L), definition.files.map { it.length })
+        assertEquals(listOf(0L, 32768L), definition.files.map { it.offset })
+        assertEquals(32768L, definition.pieceLength)
+
+        DesktopLibtorrent.ensureLoaded()
+        val native = TorrentInfo(bytes)
+        assertTrue(native.hasV2())
+        assertFalse(native.hasV1())
+        assertEquals(V2, native.infoHashes().swig().getV2().to_hex())
+        assertEquals(V2.take(40), native.infoHashes().best.toHex())
+        assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoReader.preview(bytes) }
+    }
+
+    @Test fun officialCreatorHybridHasBothDigestsAndNativeMatchingPayloadOffsets() {
+        val bytes = fixture("hybrid")
+        val definition = TorrentMetainfoReader.inspectV2(bytes)
+        assertEquals(TorrentIdentity(HYBRID_V1, HYBRID_V2), definition.identity)
+        DesktopLibtorrent.ensureLoaded()
+        val native = TorrentInfo(bytes)
+        assertTrue(native.hasV1() && native.hasV2())
+        assertEquals(HYBRID_V1, native.infoHashes().v1.toHex())
+        assertEquals(HYBRID_V2, native.infoHashes().swig().getV2().to_hex())
+        val files = native.files()
+        val payload = (0 until files.numFiles()).filterNot(files::padFileAt)
+        assertEquals(definition.files.map { it.offset }, payload.map(files::fileOffset))
+        assertEquals(definition.files.map { it.length }, payload.map(files::fileSize))
+        assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoReader.preview(bytes) }
+    }
+
+    @Test fun refusesCorruptWrongCountMissingAndUnsortedPieceLayers() {
+        val bytes = fixture("v2")
+        val lastLayerByte = bytes.lastIndex - 2
+        val corrupt = bytes.copyOf().apply { this[lastLayerByte] = (this[lastLayerByte].toInt() xor 1).toByte() }
+        assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoReader.inspectV2(corrupt) }
+        val missing = bytes.toString(Charsets.ISO_8859_1).substringBefore("12:piece layers") + "e"
+        assertThrows(IllegalStateException::class.java) {
+            TorrentMetainfoReader.inspectV2(missing.toByteArray(Charsets.ISO_8859_1))
+        }
+        for ((old, replacement) in listOf(
+            "96:" to "95:",
+            "12:meta versioni2e4:name7:fixture" to "4:name7:fixture12:meta versioni2e",
+            "12:meta versioni2e" to "12:meta versioni2e12:meta versioni2e",
+            "5:a.bin" to "2:.."
+        )) {
+            assertThrows(RuntimeException::class.java) { TorrentMetainfoReader.inspectV2(replace(bytes, old, replacement)) }
+        }
+    }
+
+    @Test fun refusesChangedHybridPaddingAndPathEvenWhenV1PieceCountIsPlausible() {
+        val bytes = fixture("hybrid")
+        for ((old, replacement) in listOf(
+            "4:pathl5:b.bin" to "4:pathl5:c.bin",
+            "6:lengthi32765e" to "6:lengthi32764e"
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                TorrentMetainfoReader.inspectV2(replace(bytes, old, replacement))
+            }
+        }
+    }
+
+    @Test fun exactMagnetTopicsRequireTheMatchingDefinitionAndVersionedStorageNeverTruncates() {
+        val hybrid = TorrentMetainfoReader.inspectV2(fixture("hybrid")).identity
+        val magnet = "magnet:?xt=urn%3Abtih%3A$HYBRID_V1&xt=urn:btmh:1220$HYBRID_V2"
+        assertTrue(TorrentMagnetTopics.parse(magnet).matches(hybrid))
+        assertFalse(TorrentMagnetTopics.parse(magnet).matches(TorrentIdentity(HYBRID_V1, V2)))
+        assertFalse(TorrentMagnetTopics.parse("magnet:?xt=urn:btih:${V2.take(40)}").matches(TorrentIdentity(null, V2)))
+        assertThrows(IllegalArgumentException::class.java) {
+            TorrentMagnetTopics.parse("$magnet&xt=urn:btmh:1220$V2")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TorrentMagnetTopics.parse("magnet:?xt=urn:btmh:1220${V2.take(40)}")
+        }
+        val sameLocator = TorrentIdentity(null, V2.dropLast(1) + "4")
+        for (identity in listOf(hybrid, TorrentIdentity(HYBRID_V1, null), TorrentIdentity(null, V2), sameLocator)) {
+            assertEquals(identity, TorrentIdentity.decode(identity.encode()))
+        }
+        assertFalse(sameLocator.encode() == TorrentIdentity(null, V2).encode())
+        assertNull(TorrentIdentity.decode(HYBRID_V1))
+        assertNull(TorrentIdentity.decode(hybrid.encode().replaceFirst("1:", "2:")))
+    }
+
+    @Test fun nativeResumeReadbackRetainsFullDigestsSeparatelyFromTheLegacyLocator() {
+        DesktopLibtorrent.ensureLoaded()
+        for (format in listOf("v2", "hybrid")) {
+            val bytes = fixture(format)
+            val expected = TorrentMetainfoReader.inspectV2(bytes).identity
+            val params = AddTorrentParams().apply { setTorrentInfo(TorrentInfo(bytes)) }
+            val saved = AddTorrentParams.writeResumeDataBuf(params)
+            val error = error_code()
+            val restored = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(saved), error)
+            assertEquals(0, error.value())
+            val info = requireNotNull(AddTorrentParams(restored).torrentInfo)
+            val native = info.infoHashes()
+            assertEquals(expected.v1, if (native.hasV1()) native.v1.toHex() else null)
+            assertEquals(expected.v2, native.swig().getV2().to_hex())
+            assertEquals(40, native.best.toHex().length)
+        }
+    }
+
+    // BEP 52 reference creator, piece size 32768, empty tracker. a.bin = "abc",
+    // b.bin = 65537 bytes with byte i equal to i % 251. Hashes are the creator's output.
+    private fun fixture(format: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/bep52/$format.torrent")).use { it.readBytes() }
+
+    private fun replace(bytes: ByteArray, old: String, replacement: String): ByteArray {
+        val text = bytes.toString(Charsets.ISO_8859_1)
+        assertTrue(text.contains(old))
+        return text.replaceFirst(old, replacement).toByteArray(Charsets.ISO_8859_1)
+    }
+
+    private companion object {
+        const val V2 = "f70d723b1225a9464475f4bd6eda3b8f3f8351e860161c0af4bb9a07b5ea5803"
+        const val HYBRID_V1 = "b70fcdad793557516af6ac2a212113772ef6d95e"
+        const val HYBRID_V2 = "833747dc06519439e142a286baeade438898b2a13abce011308593a4c5a46a51"
+    }
+}
