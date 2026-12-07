@@ -15,11 +15,21 @@ dir="/data/user/0/$pkg/files/local-remove-review-$ticket"
 raw="${RUNNER_TEMP:?}/chunks-local-hardlink.txt"
 junit="${1:?Local hardlink JUnit path required}"
 
+await_uid() {
+    local expected="$1" deadline=$((SECONDS + 25)) observed
+    while (( SECONDS < deadline )); do
+        if observed="$(timeout 3s adb shell id -u 2>/dev/null | tr -d '\r\n')" && [[ "$observed" == "$expected" ]]; then
+            return 0
+        fi
+        sleep 0.25
+    done
+    return 1
+}
+
 restore_adb() {
     local status=$?
     if [[ "$initial_uid" != 0 ]]; then
-        if ! (timeout 15s adb unroot >/dev/null && timeout 25s adb wait-for-device &&
-            [[ "$(timeout 5s adb shell id -u | tr -d '\r\n')" == "$initial_uid" ]]); then
+        if ! (timeout 15s adb unroot >/dev/null && await_uid "$initial_uid"); then
             echo 'CHUNKS_LOCAL_DELETE_FIXTURE: could not restore the original ADB identity'
             status=1
         fi
@@ -28,8 +38,7 @@ restore_adb() {
 }
 trap restore_adb EXIT
 timeout 15s adb root >/dev/null
-timeout 25s adb wait-for-device
-[[ "$(timeout 5s adb shell id -u | tr -d '\r\n')" == 0 ]]
+await_uid 0
 
 timeout --kill-after=10s 150s adb shell am instrument --user 0 -w -r \
     -e class "$case_name" -e chunksHardlinkFixture "$ticket" \
