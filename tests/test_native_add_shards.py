@@ -1,7 +1,9 @@
 """Offline fail-closed checks for full two-emulator native Add acceptance."""
 import json
 import hashlib
+import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -445,6 +447,99 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertIn('testInstrumentationRunnerArguments.notClass', shell)
         self.assertIn('screenshot_validation=delegated_to_coordinator', shell)
         self.assertNotIn('timeout-minutes: 35', workflow)
+
+
+class NativeAddRunnerIsolationTest(unittest.TestCase):
+    def run_shard(self, *, media_exit=0, picker_exit=0, clear_exit=0, emulator="1", emulator_exit=0):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prebuilt = root / "chunks-prebuilt"
+            prebuilt.mkdir()
+            source = "a" * 40
+            (prebuilt / "source-sha").write_text(source)
+            for apk in ("chunks-app.apk", "chunks-test.apk"):
+                (prebuilt / apk).write_bytes(b"fixture")
+            (prebuilt / "SHA256SUMS").write_text(f"{hashlib.sha256(b'fixture').hexdigest()}  chunks-app.apk\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            tools_dir = root / "tools"
+            tools_dir.mkdir()
+            (tools_dir / "installed_second_add_media_consent.sh").write_text(
+                'echo media >> "$TRACE"\nexit "$MEDIA_EXIT"\n')
+            fake_commands = {
+                "timeout": 'shift\nexec "$@"\n',
+                "python3": '''case "$*" in
+                    *--require-case*) exit "$PICKER_EXIT";;
+                esac
+                ''',
+                "adb": '''case "$*" in
+                    "shell getprop ro.kernel.qemu")
+                        echo emulator >> "$TRACE"
+                        echo "$IS_EMULATOR"
+                        exit "$EMULATOR_EXIT";;
+                    "shell wm size"*) echo resize >> "$TRACE";;
+                    "shell pm list instrumentation")
+                        echo 'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)';;
+                    "shell pm clear"*)
+                        echo clear >> "$TRACE"
+                        if (( CLEAR_EXIT )); then exit "$CLEAR_EXIT"; fi
+                        echo Success;;
+                    "shell am force-stop"*)
+                        echo "stop ${!#}" >> "$TRACE";;
+                    "shell am instrument"*" -e class "*)
+                        echo picker >> "$TRACE";;
+                    "shell am instrument"*" -e numShards "*)
+                        echo broad >> "$TRACE";;
+                    logcat*) echo diagnostic >> "$TRACE";;
+                esac
+                ''',
+            }
+            for name, body in fake_commands.items():
+                command = bin_dir / name
+                command.write_text("#!/usr/bin/env bash\n" + body)
+                command.chmod(0o700)
+            trace = root / "trace"
+            result = subprocess.run(
+                ["bash", str(ROOT / "tools/native_add_prebuilt.sh")], cwd=root,
+                env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": directory,
+                     "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2",
+                     "CHUNKS_NATIVE_ADD_SHARD_INDEX": "0", "TRACE": str(trace),
+                     "MEDIA_EXIT": str(media_exit), "PICKER_EXIT": str(picker_exit),
+                     "CLEAR_EXIT": str(clear_exit), "IS_EMULATOR": emulator,
+                     "EMULATOR_EXIT": str(emulator_exit)},
+                capture_output=True, text=True, check=False, timeout=12,
+            )
+            return result, trace.read_text().splitlines()
+
+    def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
+        for media_exit, picker_exit, expected in (
+            (1, 0, ["media", "clear", "picker", "clear", "broad"]),
+            (0, 1, ["media", "clear", "picker", "diagnostic", "stop com.google.android.documentsui",
+                    "stop com.android.documentsui", "clear", "broad"]),
+        ):
+            with self.subTest(media_exit=media_exit, picker_exit=picker_exit):
+                result, stages = self.run_shard(media_exit=media_exit, picker_exit=picker_exit)
+                self.assertEqual(["emulator", "resize", *expected], stages, result.stdout + result.stderr)
+                self.assertEqual(1, result.returncode)
+                self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
+
+    def test_failed_reset_still_blocks_the_following_invocation(self):
+        result, stages = self.run_shard(media_exit=1, clear_exit=1)
+        self.assertEqual(["emulator", "resize", "media", "clear"], stages, result.stdout + result.stderr)
+        self.assertNotEqual(0, result.returncode)
+
+    def test_all_green_uses_the_original_order_without_error_cleanup(self):
+        result, stages = self.run_shard()
+        self.assertEqual(["emulator", "resize", "media", "clear", "picker", "clear", "broad"],
+                         stages, result.stdout + result.stderr)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_physical_or_unverified_device_is_refused_before_any_mutation(self):
+        for emulator, emulator_exit in (("0", 0), ("", 0), ("1", 1)):
+            with self.subTest(emulator=emulator, emulator_exit=emulator_exit):
+                result, stages = self.run_shard(emulator=emulator, emulator_exit=emulator_exit)
+                self.assertEqual(["emulator"], stages, result.stdout + result.stderr)
+                self.assertNotEqual(0, result.returncode)
 
 
 if __name__ == "__main__":
