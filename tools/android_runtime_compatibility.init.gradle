@@ -1,0 +1,9 @@
+// Upgrade only the comparison's instrumentation runtime. The ordinary
+// Android 29/35 qualification uses the normal project dependency graph.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.dependencies.add('androidTestImplementation', 'androidx.test.espresso:espresso-core:3.7.0')
+        }
+    }
+}
