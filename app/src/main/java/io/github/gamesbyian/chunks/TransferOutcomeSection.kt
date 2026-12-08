@@ -40,11 +40,12 @@ internal fun TransferOutcomeSection(
     scope: String,
     infoHash: String,
     observation: OutcomeObservation,
+    copyOwner: DetailCopyOwner? = null,
     clock: () -> Long = System::currentTimeMillis
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferOutcomeStore(context) }
-    key(scope, infoHash) { ScopedTransferOutcome(scope, infoHash, observation, store, clock) }
+    key(scope, infoHash) { ScopedTransferOutcome(scope, infoHash, observation, store, copyOwner, clock) }
 }
 
 internal fun outcomeTime(millis: Long): String =
@@ -76,6 +77,7 @@ private fun ScopedTransferOutcome(
     infoHash: String,
     observation: OutcomeObservation,
     store: TransferOutcomeStore,
+    copyOwner: DetailCopyOwner?,
     clock: () -> Long
 ) {
     var loaded by remember { mutableStateOf(false) }
@@ -170,6 +172,11 @@ private fun ScopedTransferOutcome(
                             "Outcome: complete, including your own confirmation"
                     }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     dataMilestoneLines(current, observation).forEach { Text(it) }
+                    if (!saving && !writeUnverified && observation.current && copyOwner != null) {
+                        current.dataVerified?.let { receipt ->
+                            TransferOutcomeReceiptCopy(scope, infoHash, store, receipt, copyOwner)
+                        }
+                    }
                     if (current.dataVerified != null) OutlinedButton(
                         onClick = { requestSave(current, current.clearVerification(clock()), "Data receipt cleared.") },
                         enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear data receipt") }

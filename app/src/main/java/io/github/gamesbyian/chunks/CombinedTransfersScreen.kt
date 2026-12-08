@@ -1170,6 +1170,11 @@ internal fun CombinedTransfersScreen(
         val localMoveSession = localSource != null && localPrivacy.mayShow
         val localMoveReadable = localMoveSession &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
+        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
+            focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+            localFrame.entries.singleOrNull { it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) }
+                ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
+        } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
         val serverMoveReadable = serverMoveSession &&
             sourcesByEnvironment[focusedKey.environment]?.canClaimCompleteLiveInventory == true
@@ -1332,6 +1337,7 @@ internal fun CombinedTransfersScreen(
             localOperations = if (focusedKey.environment == EnvironmentSnapshots.LOCAL &&
                 localPrivacy?.mayShow != false &&
                 (details.readState == TransferDetailReadState.CURRENT || (moveReceipt != null && localMoveSession) ||
+                    localQueueRegistration != null ||
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1347,8 +1353,10 @@ internal fun CombinedTransfersScreen(
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
-                    if ((localMoveReadable && current && outbound.isNotEmpty()) ||
-                        (moveReceipt != null && localMoveSession)) {
+                    // A queue command temporarily invalidates inventory. Keep its exact-session
+                    // host and registration-scoped result across that refresh, even after settlement.
+                    if (localQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
+                        (localMoveReadable && current && outbound.isNotEmpty())) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1360,6 +1368,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            localQueueGeneration = localQueueRegistration,
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
@@ -1422,15 +1431,15 @@ internal fun CombinedTransfersScreen(
                         }
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
@@ -1441,7 +1450,7 @@ internal fun CombinedTransfersScreen(
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
                                 enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
-                                shareTag = null, explainFailure = null,
+                                shareTag = null, explainFailure = null, copyOwner = copyOwner,
                                 unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
                                     ".torrent definition for this transfer."
                             )

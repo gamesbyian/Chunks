@@ -1,0 +1,180 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+
+/** Read-only 7z inspection from the exact current Local torrent and pieces. */
+internal object LocalSevenZipInventory {
+    data class Review(val hash: String, val token: String, val place: String, val groups: List<SevenZipVolumeReview.Group>)
+
+    fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
+        val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES) ?: return null
+        val groups = SevenZipVolumeReview.groups(inventory.files) ?: return null
+        val status = inventory.status
+        return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups)
+    }
+
+    fun matches(engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group): Boolean {
+        val current = review(engine, reviewed.hash) ?: return false
+        return current.token == reviewed.token && current.place == reviewed.place && candidate in current.groups
+    }
+
+    fun verifyContents(
+        context: Context, engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group,
+        password: CharArray, authorized: () -> Boolean
+    ): LocalArchiveOutputManifest.Member? {
+        fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
+        fun current() = !cancelled() && matches(engine, reviewed, candidate)
+        if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
+        val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
+            reviewed.place, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return null
+        return staged.use {
+            val verified = it.withReadOnlyVolumes { volumes ->
+                LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
+            }
+            verified?.takeIf { current() }
+        }
+    }
+
+    fun inspect(engine: LocalTorrentEngine, review: Review, candidate: SevenZipVolumeReview.Group): SevenZipVolumeReview.Header {
+        val unconfirmed = SevenZipVolumeReview.Header.UNAVAILABLE
+        if (candidate !in review.groups || !candidate.canInspect) return unconfirmed
+        val snap = LocalArchiveInventory.captureVerifiedSmallGroup(engine, review.hash, review.token, review.place,
+            candidate.files) ?: return unconfirmed
+        return SevenZipVolumeReview.inspect(snap.sources())
+    }
+}
+
+@Composable
+internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?, copyOwner: DetailCopyOwner?) {
+    var open by remember(infoHash) { mutableStateOf(false) }
+    var busy by remember(infoHash) { mutableStateOf(false) }
+    var review by remember(infoHash) { mutableStateOf<LocalSevenZipInventory.Review?>(null) }
+    var group by remember(infoHash, review) { mutableStateOf(0) }
+    var selection by remember(infoHash) { mutableStateOf(Any()) }
+    var headers by remember(infoHash, review, selection) { mutableStateOf<SevenZipVolumeReview.Header?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (open) {
+                open = false
+                review = null
+            } else {
+                open = true
+                busy = true
+                scope.launch {
+                    try {
+                        review = runInterruptible(Dispatchers.IO) { engine()?.sevenZipReview(infoHash) }
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }) { Text(if (open) "Hide 7z archive review" else "Review 7z archive volumes…") }
+        val current = review
+        if (!open) return@Column
+        if (current == null) {
+            Text(if (busy) "Reading the transfer inventory…" else "Could not confirm a bounded, complete 7z inventory.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            return@Column
+        }
+        val candidate = current.groups.getOrNull(group)
+        if (candidate == null) {
+            Text("No 7z archive names found.", style = MaterialTheme.typography.bodySmall)
+            return@Column
+        }
+        val reviewedSelection = selection
+        val archiveOwner = copyOwner?.let { owner ->
+            DetailCopyOwner(listOf(owner.generation, current.token, reviewedSelection)) {
+                open && review === current && selection === reviewedSelection && owner.current()
+            }
+        }
+        val clipboard = archiveOwner?.let { owner ->
+            rememberInformationClipboard(owner.generation, sensitive = true, authorized = owner.current)
+        }
+        val archiveName = Modifier.testTag("chunks.local.7z.selected-archive")
+        if (clipboard != null) {
+            SelectableInformation(clipboard) {
+                Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
+            }
+            OutlinedButton(onClick = { clipboard.copy(candidate.path) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
+        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
+        Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to eight volumes."
+            else if (!candidate.canInspect) "Header checks need wanted, verified files totalling at most 8 MiB."
+            else "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = !busy && candidate.canInspect, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            busy = true
+            headers = null
+            scope.launch {
+                try {
+                    headers = runInterruptible(Dispatchers.IO) {
+                        engine()?.inspectSevenZipHeaders(current, candidate) ?: SevenZipVolumeReview.Header.UNAVAILABLE
+                    }
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text(if (busy) "Checking the 7z headers…" else "Check 7z headers") }
+        val status = when (headers) {
+            SevenZipVolumeReview.Header.CHECKED -> "Both header checksums match. Entry contents and passwords remain unverified."
+            SevenZipVolumeReview.Header.INCOMPLETE -> "The recorded header needs bytes beyond the listed volumes."
+            SevenZipVolumeReview.Header.INVALID -> "The 7z signature or a header checksum did not match."
+            SevenZipVolumeReview.Header.UNAVAILABLE -> "The exact source bytes or a supported header could not be confirmed."
+            null -> null
+        }
+        status?.let {
+            if (clipboard == null) Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            else SelectableInformation(clipboard) {
+                Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+        if (headers == SevenZipVolumeReview.Header.CHECKED && archiveOwner != null && clipboard != null) {
+            androidx.compose.runtime.key(archiveOwner.generation) {
+                LocalSevenZipContentsPanel(current, candidate, engine, archiveOwner, clipboard)
+            }
+        }
+        if (current.groups.size > 1) {
+            Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy && group > 0, onClick = {
+                    selection = Any()
+                    group--
+                },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous archive") }
+                OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = {
+                    selection = Any()
+                    group++
+                },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Next archive") }
+            }
+        }
+    }
+}
