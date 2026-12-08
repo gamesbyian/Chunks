@@ -26,6 +26,9 @@ class DelugeReviewedQueueTest {
         var duplicateQueue = false
         var expireBeforeDaemon = false
         var order = listOf(first, second, third)
+        var delayVisibleMove = false
+        var staleReadbacks = 0
+        private var nextOrder: List<String>? = null
         val writes = mutableListOf<Pair<String, String>>()
         var logins = 0
 
@@ -51,6 +54,11 @@ class DelugeReviewedQueueTest {
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
                         """"$hash":{"state":"Paused",$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":0}"""
                     }
+                    nextOrder?.let {
+                        staleReadbacks++
+                        order = it
+                        nextOrder = null
+                    }
                     result(rows.joinToString(",", "{", "}"))
                 }
                 "core.get_magnet_uri" -> {
@@ -69,7 +77,7 @@ class DelugeReviewedQueueTest {
                     val current = order.indexOf(target)
                     val moved = order.toMutableList()
                     moved.add(current + if (method == "core.queue_up") -1 else 1, moved.removeAt(current))
-                    order = moved
+                    if (delayVisibleMove) nextOrder = moved else order = moved
                     result("null")
                 }
                 else -> error("Unexpected Deluge method $method")
@@ -95,6 +103,21 @@ class DelugeReviewedQueueTest {
         assertEquals(listOf("core.queue_up" to third), wire.writes)
         assertEquals(listOf(first, third, second), wire.order)
         assertEquals(2, client.queueRoster().position(third))
+    }
+
+    @Test fun asynchronousAcknowledgementAllowsReadBackWithoutAnotherNativeWrite() = runBlocking {
+        val wire = Wire().apply { delayVisibleMove = true }
+        val client = client(wire)
+        val before = client.queueRoster()
+        var journaled = 0
+        val outcome = withContext(ClientOperationWriteBoundary { journaled++ }) {
+            client.moveInStoppedQueue(third, before, QueueOrderMove.EARLIER)
+        }
+        assertTrue(outcome is ClientOperationOutcome.Verified)
+        assertEquals(1, journaled)
+        assertEquals(1, wire.staleReadbacks)
+        assertEquals(listOf("core.queue_up" to third), wire.writes)
+        assertEquals(listOf(first, third, second), wire.order)
     }
 
     @Test fun ambiguousIdentitySharedWebUiAndDuplicatePositionFieldsRefuseBeforeWrite() = runBlocking {

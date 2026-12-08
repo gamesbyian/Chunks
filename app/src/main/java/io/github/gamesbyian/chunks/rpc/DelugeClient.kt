@@ -17,6 +17,7 @@ import org.json.JSONObject
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 /** Ordered as [QueueField]: downloading, seeding, overall. */
 private val DELUGE_QUEUE_KEYS = listOf("max_active_downloading", "max_active_seeding", "max_active_limit")
+private val DELUGE_QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)
 
 /**
  * Authenticated Deluge Web JSON-RPC client bound to ONE explicit daemon host
@@ -62,7 +63,7 @@ internal class DelugeClient(
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome = routed {
-        moveReviewedStoppedQueue(hash, reviewed, direction) { exact, beforeWrite ->
+        moveReviewedStoppedQueue(hash, reviewed, direction, DELUGE_QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
             core.moveQueue(exact, direction, beforeWrite)
         }
     }
