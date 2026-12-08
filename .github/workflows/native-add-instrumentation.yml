@@ -245,7 +245,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$INSPECT_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
-          [[ "$INSPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$INSPECT_COMMIT" == derive-head-tree || "$INSPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$INSPECT_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN" |
             jq -e --arg repo "$GITHUB_REPOSITORY" '
@@ -261,8 +261,21 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/archived-native-receipts
       - name: Inspect preserved evidence without building or qualifying a new candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           artifacts="$RUNNER_TEMP/archived-native-receipts"
+          if [[ "$INSPECT_COMMIT" == derive-head-tree ]]; then
+            first="$(jq -er .source_sha "$artifacts/chunks-native-add-receipt-shard-0-attempt-$INSPECT_ATTEMPT/digest.json")"
+            second="$(jq -er .source_sha "$artifacts/chunks-native-add-receipt-shard-1-attempt-$INSPECT_ATTEMPT/digest.json")"
+            head="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN" --jq .head_sha)"
+            [[ "$first" =~ ^[0-9a-f]{40}$ && "$second" == "$first" && "$head" =~ ^[0-9a-f]{40}$ ]]
+            actual_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$first" --jq .tree.sha)"
+            head_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha)"
+            [[ "$actual_tree" =~ ^[0-9a-f]{40}$ && "$actual_tree" == "$head_tree" ]]
+            printf 'CHUNKS_ARCHIVED_NATIVE_TREE: checkout=%s run_head=%s tree=%s\n' "$first" "$head" "$actual_tree"
+            INSPECT_COMMIT="$first"
+          fi
           python3 tools/select_native_add_attempts.py --artifacts "$artifacts" \
             --shards 2 --sha "$INSPECT_COMMIT" --shards-result success
           PYTHONPATH=tools python3 - "$artifacts" <<'PY'
