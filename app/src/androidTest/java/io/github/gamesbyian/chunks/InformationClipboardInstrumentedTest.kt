@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -47,8 +50,26 @@ class InformationClipboardInstrumentedTest {
         rule.setContent {
             ChunksTheme { Column(Modifier.padding(32.dp)) { MagnetDraftSummary(check) } }
         }
+        awaitClipboardFocus()
         rule.onNodeWithText("Copy infohash").performClick()
-        rule.runOnIdle { assertClipboard(hash) }
+        awaitClipboard(hash)
+    }
+
+    @Test fun effectiveClientLimitsCopyExactBytesPerSecond() {
+        rule.setContent {
+            ChunksTheme {
+                NativeBandwidthSettings("Fixture client", "qBittorrent", EnvironmentId("fixture"), editor = null) {
+                    BandwidthReading.Effective(EffectiveBandwidth(false, 1025L, 0L))
+                }
+            }
+        }
+        rule.waitUntil(5_000L) {
+            runCatching { rule.onNodeWithText("Copy exact bandwidth limits").fetchSemanticsNode() }.isSuccess
+        }
+        awaitClipboardFocus()
+        rule.onNodeWithText("Copy exact bandwidth limits").performClick()
+        awaitClipboard("Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
+            "Saved limits for the inactive mode are unavailable from this client.")
     }
 
     @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
@@ -71,11 +92,7 @@ class InformationClipboardInstrumentedTest {
                 }
             }
         }
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        // The full native suite can leave Android's clipboard preview open
-        // from a preceding case. Start this gesture with unobscured, focused content.
-        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
-        rule.waitUntil(8_000L) { rule.activity.window.decorView.hasWindowFocus() }
+        val device = awaitClipboardFocus()
         val node = rule.onNodeWithTag("selectable-fixture")
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -110,6 +127,29 @@ class InformationClipboardInstrumentedTest {
         } else {
             rule.runOnIdle { assertTrue(action!!.action()) }
         }
+        awaitClipboard(expected)
+    }
+
+    private fun awaitClipboardFocus(): UiDevice {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        // A previous instrumented case may leave Android's clipboard preview.
+        // Preserve the real foreground precondition before any gesture or write.
+        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+        var dismissedExactSystemAnr = false
+        var nextProbe = 0L
+        rule.waitUntil(15_000L) {
+            val focused = rule.activity.hasWindowFocus()
+            val now = SystemClock.elapsedRealtime()
+            if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
+                nextProbe = now + 500L
+                dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+            }
+            focused
+        }
+        return device
+    }
+
+    private fun awaitClipboard(expected: String) {
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
         rule.runOnIdle { assertClipboard(expected) }

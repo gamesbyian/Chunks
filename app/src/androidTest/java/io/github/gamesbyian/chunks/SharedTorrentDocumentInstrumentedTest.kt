@@ -37,6 +37,15 @@ class SharedTorrentDocumentInstrumentedTest {
         return uri
     }
 
+    @Test fun documentFixtureReadsExactBytesFromItsOwnProcess() {
+        val authority = FixtureDocumentsProvider.authority(context)
+        val provider = requireNotNull(context.packageManager.resolveContentProvider(authority, 0))
+        assertEquals("${context.packageName}:documents_fixture", provider.processName)
+        assertEquals(context.applicationInfo.uid, provider.applicationInfo.uid)
+        assertArrayEquals(goodBytes,
+            SharedTorrentDocument.read(context.contentResolver, document(goodBytes)).bytes)
+    }
+
     @Test fun androidShareChoosesExactlyOneSourceWhenTorrentAndTextBothExist() {
         val uri = document(goodBytes)
         val magnet = "magnet:?xt=urn:btih:" + "b".repeat(40) + "&dn=Shared"

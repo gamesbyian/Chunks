@@ -6,6 +6,7 @@ set -euo pipefail
 pkg=io.github.gamesbyian.chunks
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 cls=io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # Bound ADB calls so an unresponsive emulator cannot consume the whole job.
 adb_bounded() { timeout --signal=TERM --kill-after=5s 90s adb "$@"; }
 milestone() { printf 'CHUNKS_REBOOT [%s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -81,13 +82,29 @@ instrument_passed_once() {
     [[ "$(grep -c '^INSTRUMENTATION_CODE:' <<< "$output" || true)" == 1 ]] &&
     ! grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES|AssumptionViolatedException' <<< "$output"
 }
-adb_bounded logcat -c || true
-milestone "phase A instrumentation started"
-outA=$(adb_bounded shell am instrument -w -r -e class "$cls#phaseA_seedUnderServiceBeforeReboot" -e chunksRebootPhase a "$runner")
-echo "$outA" | tail -6
-instrument_passed_once "$outA" || {
-  echo "CHUNKS_REBOOT: phase A did not report exactly one passing, non-skipped test"; exit 1;
+run_probe() {
+  local phase="$1" method="$2" output status=0
+  milestone "phase $phase instrumentation started"
+  output=$(adb_bounded shell am instrument -w -r -e class "$cls#$method" \
+    -e chunksRebootPhase "${phase,,}" "$runner") || status=$?
+  if (( status != 0 )) || ! instrument_passed_once "$output"; then
+    printf '%s\n' "$output" | PYTHONPATH="$script_dir" python3 -c '
+import sys
+from parse_instrumentation_stream import failure_locations, interrupted_stream_witness
+
+phase, status = sys.argv[1:3]
+raw = sys.stdin.read()
+print(f"CHUNKS_REBOOT_FAILURE: phase={phase} adb_exit={status} {interrupted_stream_witness(raw)}")
+for location in failure_locations(raw):
+    print(f"CHUNKS_REBOOT_FAILURE_LOCATION: {location}")
+' "$phase" "$status"
+    echo "CHUNKS_REBOOT: phase $phase did not report exactly one passing, non-skipped test"
+    return 1
+  fi
+  printf '%s\n' "$output" | tail -6
 }
+adb_bounded logcat -c || true
+run_probe A phaseA_seedUnderServiceBeforeReboot
 adb_bounded logcat -d -s ChunksReboot:I | grep "CHUNKS_REBOOT armed" || { echo "CHUNKS_REBOOT: phase A never armed"; exit 1; }
 milestone "phase A passed; requesting reboot"
 timeout --signal=TERM --kill-after=5s 20s adb reboot || {
@@ -118,16 +135,11 @@ milestone "kernel_boot_id_changed=true"
 sleep 10
 if adb_bounded shell pidof "$pkg" >/dev/null 2>&1; then echo "CHUNKS_REBOOT: Chunks process started by itself after boot"; exit 1; fi
 adb_bounded logcat -c || true
-milestone "phase B instrumentation started"
-outB=$(adb_bounded shell am instrument -w -r -e class "$cls#phaseB_nothingStartsAfterBootAndRestoreIsStopped" -e chunksRebootPhase b "$runner")
-echo "$outB" | tail -6
+run_probe B phaseB_nothingStartsAfterBootAndRestoreIsStopped
 log_b="$(adb_bounded logcat -d -s ChunksReboot:I)" || {
   echo 'CHUNKS_REBOOT: post-reboot peer evidence unavailable' >&2; exit 1;
 }
 printf '%s\n' "$log_b" | tail -3
-instrument_passed_once "$outB" || {
-  echo "CHUNKS_REBOOT: phase B did not report exactly one passing, non-skipped test"; exit 1;
-}
 # A stopped-restore receipt cannot establish that manual Start after the
 # actual reboot can upload verified bytes to a second, initially empty peer.
 # Require the instrumentation's byte/hash and session-only Remove witness.
