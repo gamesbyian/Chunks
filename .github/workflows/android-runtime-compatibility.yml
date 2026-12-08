@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed expert display preferences round-trip
 
 on:
   pull_request:
