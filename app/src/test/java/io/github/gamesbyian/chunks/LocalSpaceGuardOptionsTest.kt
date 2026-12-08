@@ -46,8 +46,8 @@ class LocalSpaceGuardOptionsTest {
             "c".repeat(40) to LocalSpaceGuardPolicy.Mark.OVERRIDE), 512L * 1024 * 1024)
         rule.setContent { LocalSpaceGuardOptions() }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
-        rule.onNodeWithText("2 downloads are paused for low storage (512 MiB free at last check)", substring = true).assertExists()
-        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithText("1 download is paused for low storage (512 MiB free at last check)", substring = true).assertExists()
+        rule.onNodeWithText("1 low-storage pause request is unconfirmed", substring = true).assertExists()
         rule.onNodeWithTag("chunks.options.space_guard").assertIsOff().performClick()
         rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enabled }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }
