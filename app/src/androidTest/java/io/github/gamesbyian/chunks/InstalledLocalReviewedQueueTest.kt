@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,14 +67,25 @@ class InstalledLocalReviewedQueueTest {
             val action = { label: String ->
                 LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
             }
-            ActivityScenario.launch(MainActivity::class.java).use {
+            val launch = Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            ActivityScenario.launch<MainActivity>(launch).use {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
                 LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.TRANSFERS_SEARCH), selected,
                     useUnmergedTree = true)
                 val rowDetails = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$selected")
-                LazyComposeActions.activateOnce(rule, rowDetails, timeoutMillis = 60_000, useUnmergedTree = true)
-                // Keep a fixed stage label so a lost entry point never looks like a failed native move.
-                println("CHUNKS_LOCAL_QUEUE_UI: exact Details ready")
+                try {
+                    LazyComposeActions.activateOnce(rule, rowDetails, timeoutMillis = 60_000, useUnmergedTree = true)
+                } catch (failure: AssertionError) {
+                    val exactTitleObserved = rule.onAllNodesWithText("private queue fixture 3.bin", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    val emptyNotice = rule.onAllNodesWithText("No transfers to show in this view.", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                    val nativePresent = LocalEngineHolder.current() === engine && engine.status(selected) != null
+                    Log.i("ChunksLocalQueueFixture", "CHUNKS_LOCAL_QUEUE_UI stage=details " +
+                        "exact_title=$exactTitleObserved empty_notice=$emptyNotice native_present=$nativePresent")
+                    throw failure
+                }
                 for ((label, move) in listOf(
                     "Move to front…" to QueueOrderMove.FRONT,
                     "Move to back…" to QueueOrderMove.BACK,
@@ -82,7 +95,6 @@ class InstalledLocalReviewedQueueTest {
                     val before = engine.reviewedNativeQueue()
                     val expected = requireNotNull(before.move(selected, move))
                     action("Review queue order")
-                    println("CHUNKS_LOCAL_QUEUE_UI: exact roster in review")
                     action(label)
                     assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
                     action("Confirm queue move")

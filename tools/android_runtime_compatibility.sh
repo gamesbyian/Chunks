@@ -96,6 +96,11 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        if [[ "$name" == InstalledLocalReviewedQueueTest\#* ]]; then
+            timeout 10s adb logcat -d -s 'ChunksLocalQueueFixture:I' |
+                sed -nE 's/^.*(CHUNKS_LOCAL_QUEUE_UI stage=details exact_title=(true|false) empty_notice=(true|false) native_present=(true|false))$/\1/p' |
+                tail -3
+        fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
