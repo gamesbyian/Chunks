@@ -98,7 +98,8 @@ for name in "${cases[@]}"; do
         record_platform_failure | tee "$out/$method-failure.txt"
         if [[ "$name" == InstalledLocalReviewedQueueTest\#* ]]; then
             timeout 10s adb logcat -d -s 'ChunksLocalQueueFixture:I' |
-                sed -nE 's/^.*(CHUNKS_LOCAL_QUEUE_UI stage=details exact_title=(true|false) empty_notice=(true|false) native_present=(true|false))$/\1/p' |
+                sed -nE 's/^.*(CHUNKS_LOCAL_QUEUE_UI stage=details exact_title=(true|false) empty_notice=(true|false) native_present=(true|false))$/\1/p;
+                    s/^.*(CHUNKS_LOCAL_QUEUE_UI stage=confirmation confirmed=(true|false) refused=(true|false) uncertain=(true|false) native_reordered=(true|false))$/\1/p' |
                 tail -3
         fi
     fi

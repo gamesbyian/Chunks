@@ -110,11 +110,23 @@ class InstalledLocalReviewedQueueTest {
                     action(label)
                     assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
                     action("Confirm queue move")
-                    rule.waitUntil(20_000) {
-                        rule.mainClock.advanceTimeBy(1_200)
-                        val visible = rule.onAllNodesWithText("Change queue order: confirmed on this device.")
+                    val confirmation = "Change queue order: confirmed on this device."
+                    try {
+                        rule.waitUntil(20_000) {
+                            rule.mainClock.advanceTimeBy(1_200)
+                            val visible = rule.onAllNodesWithText(confirmation).fetchSemanticsNodes().isNotEmpty()
+                            visible && engine.reviewedNativeQueue() == expected
+                        }
+                    } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                        val confirmed = rule.onAllNodesWithText(confirmation).fetchSemanticsNodes().isNotEmpty()
+                        val refused = rule.onAllNodesWithText("Change queue order: not changed.", substring = true)
                             .fetchSemanticsNodes().isNotEmpty()
-                        visible && engine.reviewedNativeQueue() == expected
+                        val uncertain = rule.onAllNodesWithText("Change queue order: the reply was lost", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                        val reordered = runCatching { engine.reviewedNativeQueue() == expected }.getOrDefault(false)
+                        Log.i("ChunksLocalQueueFixture", "CHUNKS_LOCAL_QUEUE_UI stage=confirmation " +
+                            "confirmed=$confirmed refused=$refused uncertain=$uncertain native_reordered=$reordered")
+                        throw failure
                     }
                 }
             }
