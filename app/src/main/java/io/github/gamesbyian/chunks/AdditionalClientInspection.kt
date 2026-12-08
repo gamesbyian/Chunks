@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TransportFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -55,6 +56,10 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
 }
 
 private class InspectedFiles(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>)
+
+private class ClientInspectionFailure(val message: String, error: Throwable? = null) {
+    val transport = error?.let { TransportFailure.stageOf(it) }?.takeUnless { it == TransportFailure.Stage.UNKNOWN }?.explanation
+}
 
 private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
     withTimeout(45_000L) {
@@ -124,7 +129,7 @@ private fun AdditionalClientInspectionDialog(
     var secret by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<ClientInventoryReview?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<ClientInspectionFailure?>(null) }
     var page by remember { mutableStateOf(0) }
     var files by remember { mutableStateOf<InspectedFiles?>(null) }
     val busy = job != null
@@ -153,11 +158,11 @@ private fun AdditionalClientInspectionDialog(
                 val found = withTimeout(40_000L) { readFiles() }
                 if (result === review) files = InspectedFiles(row, found)
             } catch (_: TimeoutCancellationException) {
-                error = "The client did not answer before the file inspection timed out."
+                error = ClientInspectionFailure("The client did not answer before the file inspection timed out.")
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                error = "Could not confirm the selected file list. Read the current inventory again."
+            } catch (failure: Exception) {
+                error = ClientInspectionFailure("Could not confirm the selected file list. Read the current inventory again.", failure)
             } finally {
                 job = null
             }
@@ -206,7 +211,23 @@ private fun AdditionalClientInspectionDialog(
                     modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                 })
-                error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                error?.let { failure ->
+                    val reviewedClient = client
+                    val clipboard = rememberInformationClipboard(failure, sensitive = true) {
+                        client == reviewedClient && error === failure && job == null
+                    }
+                    SelectableInformation(clipboard) {
+                        Column {
+                            Text(failure.message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            failure.transport?.let { Text(it) }
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        clipboard.copy(listOfNotNull(reviewedClient.title, failure.message, failure.transport).joinToString("\n"))
+                    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Copy client inspection error")
+                    }
+                }
                 result?.let { current ->
                     val openFiles = files
                     if (openFiles != null) {
@@ -240,11 +261,12 @@ private fun AdditionalClientInspectionDialog(
                     try {
                         result = load(selected, credentials)
                     } catch (_: TimeoutCancellationException) {
-                        error = "The client did not answer before the inspection timed out."
+                        error = ClientInspectionFailure("The client did not answer before the inspection timed out.")
                     } catch (cancel: CancellationException) {
                         throw cancel
-                    } catch (_: Exception) {
-                        error = "Could not confirm this client. Check the HTTPS address, credentials and supported version."
+                    } catch (failure: Exception) {
+                        error = ClientInspectionFailure(
+                            "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
                     } finally {
                         job = null
                     }

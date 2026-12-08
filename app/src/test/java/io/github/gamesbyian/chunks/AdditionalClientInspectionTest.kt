@@ -11,7 +11,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
-import java.io.IOException
+import io.github.gamesbyian.chunks.rpc.TransportFailure
+import java.net.UnknownHostException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -60,7 +61,7 @@ class AdditionalClientInspectionTest {
     @Test fun loginErrorsKeepRawServerDetailsOutsideTheReview() {
         rule.setContent {
             ChunksTheme {
-                AdditionalClientInspection { _, _ -> throw IOException("Private synthetic internal server text") }
+                AdditionalClientInspection { _, _ -> throw UnknownHostException("Private synthetic internal server text") }
             }
         }
         rule.onNodeWithText("Inspect an additional client").performClick()
@@ -68,8 +69,19 @@ class AdditionalClientInspectionTest {
         rule.onNodeWithText("WebUI username").performScrollTo().performTextInput("fixture")
         rule.onNodeWithText("WebUI password").performScrollTo().performTextInput("disposable-secret")
         rule.onNodeWithText("Read inventory").performClick()
-        awaitText("Could not confirm this client. Check the HTTPS address, credentials and supported version.")
+        val message = "Could not confirm this client. Check the HTTPS address, credentials and supported version."
+        val stage = TransportFailure.Stage.DNS.explanation
+        awaitText(message)
+        awaitText(stage)
         rule.onNodeWithText("Private synthetic internal server text").assertDoesNotExist()
+        rule.onNodeWithText("Copy client inspection error").performScrollTo().performClick()
+        rule.runOnIdle {
+            val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+            assertEquals("BiglyBT\n$message\n$stage", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
+        rule.onNodeWithText("WebUI password").performScrollTo().performTextInput("different-fixture-token")
+        rule.onNodeWithText("Copy client inspection error").assertDoesNotExist()
     }
 
     private fun awaitText(text: String) {
