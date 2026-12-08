@@ -33,9 +33,9 @@ class InstalledSonarrConnectionTest {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("chunksSonarrCheck") == "authorized")
         val fixtureKey = requireNotNull(args.getString("chunksSonarrFixtureValue"))
-        val addresses = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
-        val status = "/api/v3/system/status"
-        val health = "/api/v3/health"
+        val observedRequests = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val statusPath = "/api/v3/system/status"
+        val healthPath = "/api/v3/health"
         val app = rule.activity.applicationContext
         val device = UiDevice.getInstance(instrumentation)
         val profiles = RememberedRemoteProtocolProfiles(app)
@@ -44,11 +44,11 @@ class InstalledSonarrConnectionTest {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) =
                 getSigned(uri, addresses, timeoutMs, emptyMap())
 
-            override fun getSigned(uri: URI, ips: List<InetAddress>, timeoutMs: Int,
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                    headers: Map<String, String>): TorrentLinkHop {
                 check(uri.scheme == "https" && uri.host == "192.0.2.1" && uri.rawQuery == null)
-                check(ips.single().hostAddress == "192.0.2.1" && uri.rawPath in setOf(status, health))
-                addresses += uri.rawPath to ("X-Api-Key" in headers)
+                check(addresses.single().hostAddress == "192.0.2.1" && uri.rawPath in setOf(statusPath, healthPath))
+                observedRequests += uri.rawPath to ("X-Api-Key" in headers)
                 val connection = URL("http://127.0.0.1:19098${uri.rawPath}").openConnection() as HttpURLConnection
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = timeoutMs
@@ -78,7 +78,7 @@ class InstalledSonarrConnectionTest {
             set("Sonarr API key", "0".repeat(32))
             press("Read version and health")
             await("Sonarr did not accept the API key for this check.")
-            assertEquals(listOf(status to false, status to true), addresses.toList())
+            assertEquals(listOf(statusPath to false, statusPath to true), observedRequests.toList())
             set("Sonarr API key", fixtureKey)
             press("Read version and health")
             val report = """
@@ -94,8 +94,8 @@ class InstalledSonarrConnectionTest {
             val clipboard = app.getSystemService(ClipboardManager::class.java)
             rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == report }
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-            assertEquals(listOf(status to false, status to true, status to false, status to true, health to true),
-                addresses.toList())
+            assertEquals(listOf(statusPath to false, statusPath to true, statusPath to false, statusPath to true,
+                healthPath to true), observedRequests.toList())
             press("Close")
             rule.waitUntil(12_000) { rule.onAllNodes(hasText("Copy Sonarr check")).fetchSemanticsNodes().isEmpty() }
             assertEquals(before, profiles.list().map { it.id })
