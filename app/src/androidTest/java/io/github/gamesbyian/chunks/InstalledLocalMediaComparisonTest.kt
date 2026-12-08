@@ -14,6 +14,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -35,6 +37,7 @@ class InstalledLocalMediaComparisonTest {
     @Test fun comparesTheExactTwoFilesInOneNativeSeedingJobAndRevokesTheCopy() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-media-comparison").toFile()
         val folder = root.resolve("Comparison collection").apply { check(mkdir()) }
         val names = listOf("tracks.mkv", "tracks.mp4")
@@ -80,7 +83,14 @@ class InstalledLocalMediaComparisonTest {
             names.forEachIndexed { index, name ->
                 assertTrue("File length · ${contents.getValue(name).size} bytes" in sections[index + 1].lines())
             }
-            rule.waitUntil(12_000) { rule.activity.hasWindowFocus() }
+            rule.waitUntil(15_000) {
+                if (!rule.activity.hasWindowFocus() && listOf(
+                        "Pixel Launcher isn't responding", "Messages isn't responding"
+                    ).any { device.findObject(By.text(it)) != null }) {
+                    device.findObject(By.text("Wait"))?.click()
+                }
+                rule.activity.hasWindowFocus()
+            }
             press("Copy media comparison")
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == displayed }
