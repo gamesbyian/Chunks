@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.hasClickAction
@@ -17,7 +18,9 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.nio.file.Files
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -71,12 +74,28 @@ class InstalledLocalSpeedCalendarTest {
                 val minute = Instant.now().atZone(ZoneOffset.UTC).truncatedTo(ChronoUnit.MINUTES)
                 val start = minute.minusMinutes(1)
                 val end = minute.plusMinutes(2)
-                val schedule = LocalSpeedCalendar(true, "Installed schedule", ZoneOffset.UTC,
+                val schedule = LocalSpeedCalendar(true, "Café 雪", ZoneOffset.UTC,
                     setOf(start.dayOfWeek), start.toLocalTime(), end.toLocalTime(), alternate)
                 assertTrue(LocalEngineHolder.saveSpeedCalendar(context, previous, LocalSpeedCalendarState(schedule)))
                 assertEquals(alternate, engine.rateLimits())
 
                 LazyComposeActions.activateOnce(rule, hasText("Speed calendar…") and hasClickAction())
+                LazyComposeActions.activateOnce(rule, hasText("Review saved speed calendar") and hasClickAction())
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                LazyComposeActions.activateOnce(rule, hasText("Copy calendar") and hasClickAction())
+                val expected = listOf(
+                    "Café 雪",
+                    "Local speed calendar enabled",
+                    "Time zone Z",
+                    "Starts on " + start.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()),
+                    "Window ${start.toLocalTime()} to ${end.toLocalTime()}",
+                    "Download limit 25600 B/s",
+                    "Upload limit 13312 B/s"
+                ).joinToString("\n")
+                rule.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                assertEquals(alternate, engine.rateLimits())
+                LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction())
                 LazyComposeActions.activateOnce(rule, hasText("Use normal limits until this window ends") and hasClickAction())
                 rule.waitUntil(15_000) { store.read()?.overrideWindow?.end == end.toInstant() }
                 assertEquals(normal, engine.rateLimits())
