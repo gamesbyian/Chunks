@@ -76,7 +76,7 @@ jobs:
 
   runtime-comparison:
     needs: build-runtime-apks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -158,18 +158,25 @@ jobs:
       - name: Start the pinned loopback Transmission fixture
         run: |
           set -euo pipefail
-          bash tools/apt_install_retry.sh transmission-daemon transmission-common
-          test "$(dpkg-query -W -f='${Version}' transmission-daemon)" = 4.0.5-1ubuntu0.1
-          test "$(dpkg-query -W -f='${Version}' transmission-common)" = 4.0.5-1ubuntu0.1
-          sudo systemctl stop transmission-daemon 2>/dev/null || true
           umask 077
           fixture="$RUNNER_TEMP/chunks-transmission-piece-map"
-          mkdir "$fixture"
+          mkdir -p "$fixture/source"
+          cp experiments/remote-client-expansion/transmission/piece_map_fixture.py tools/interop/loopback_tracker.py "$fixture/source/"
+          docker build --tag chunks-transmission-piece-fixture:4.0.5 --file - "$fixture/source" <<'DOCKERFILE'
+          FROM ubuntu:24.04
+          RUN apt-get -qq update && apt-get install -y -qq --no-install-recommends python3 transmission-daemon transmission-common \
+              && test "$(dpkg-query -W -f='${Version}' transmission-daemon)" = 4.0.5-1ubuntu0.1 \
+              && test "$(dpkg-query -W -f='${Version}' transmission-common)" = 4.0.5-1ubuntu0.1 \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
           password="$(python3 -c 'import secrets; print(secrets.token_hex(20))')"
           printf '::add-mask::%s\n' "$password"
           printf '::add-mask::%s\n' "$(printf %s "$password" | base64 -w 0)"
-          nohup env CHUNKS_TEST_TRANSMISSION_PASSWORD="$password" PYTHONPATH=tools/interop python3 \
-            experiments/remote-client-expansion/transmission/piece_map_fixture.py "$fixture" > "$fixture/result.log" 2>&1 &
+          docker run --detach --rm --init --network host --user "$(id -u):$(id -g)" \
+            --volume "$fixture:$fixture" --env CHUNKS_TEST_TRANSMISSION_PASSWORD="$password" \
+            chunks-transmission-piece-fixture:4.0.5 bash -c \
+            'exec python3 "$1/source/piece_map_fixture.py" "$1" > "$1/result.log" 2>&1' fixture "$fixture" \
+            > "$fixture/container"
           for attempt in {1..50}; do
             if [[ -f "$fixture/ready" ]]; then break; fi
             sleep 0.5
@@ -208,6 +215,7 @@ jobs:
             test -f "$fixture/verified"
             grep -Fx 'CHUNKS_TRANSMISSION_PIECES: exact stopped v1; 3 pieces, 0xA0, 18384 valid bytes; original preserved' "$fixture/result.log"
           fi
+          if [[ -s "$fixture/container" ]]; then docker stop --time 3 "$(cat "$fixture/container")" >/dev/null 2>&1 || true; fi
       - name: Recheck the independent bystander and retire the fixture
         if: always()
         run: |
