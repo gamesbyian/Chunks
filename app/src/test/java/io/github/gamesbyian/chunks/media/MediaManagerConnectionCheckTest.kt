@@ -106,5 +106,54 @@ class MediaManagerConnectionCheckTest {
         }
     }
 
+    @Test fun libraryFolderReadUsesOnlyTheSelectedManagersExactConfiguredRoots() = runBlocking {
+        for ((kind, version) in listOf(MediaManagerKind.SONARR to "4.0.20.3014", MediaManagerKind.RADARR to "7.0.3.10918")) {
+            val routes = mutableListOf<Pair<String, Boolean>>()
+            val client = MediaManagerConnectionCheck(kind, ServiceHttp { uri, headers ->
+                assertEquals(URI(address).rawAuthority, uri.rawAuthority)
+                routes += uri.rawPath to (headers["X-Api-Key"] == fixtureValue)
+                when (routes.size) {
+                    1 -> response(401, "")
+                    2 -> response(200, """{"appName":"${kind.title}","version":"$version"}""")
+                    else -> response(200, """[{"id":1,"path":"/library/Télévision  Archive","accessible":true,
+                        "freeSpace":12345678901,"unmappedFolders":[{"path":"/private/hidden"}]},
+                        {"id":7,"path":"D:\\Movies","accessible":false,"freeSpace":null}]""")
+                }
+            })
+            val checked = client.readLibraryFolders(address, fixtureValue)
+            assertEquals(MediaManagerCheckResult.LibraryFolders(version, listOf(
+                MediaManagerCheckResult.LibraryFolder("/library/Télévision  Archive", true, 12345678901L),
+                MediaManagerCheckResult.LibraryFolder("D:\\Movies", false, null)
+            )), checked)
+            assertFalse(checked.toString().contains("Télévision"))
+            assertFalse(checked.toString().contains("hidden"))
+            assertEquals(listOf("/sonarr/api/v3/system/status" to false, "/sonarr/api/v3/system/status" to true,
+                "/sonarr/api/v3/rootfolder" to true), routes)
+        }
+    }
+
+    @Test fun libraryFoldersRefuseAmbiguousRowsAndDistinguishEmptyFromUnavailable() = runBlocking {
+        val rows = listOf("""[{"id":1,"path":"/fixture","path":"/changed"}]""",
+            """[{"id":1,"path":"relative/path"}]""",
+            """[{"id":1,"path":"/fixture","accessible":"true"}]""",
+            """[{"id":1,"path":"/fixture"},{"id":1,"path":"/another"}]""",
+            """[{"id":1,"path":"/unsafe\u202e"}]""")
+        val version = "4.0.20.3014"
+        for (body in rows + "[]") {
+            var requests = 0
+            val client = MediaManagerConnectionCheck(MediaManagerKind.SONARR, ServiceHttp { _, _ ->
+                when (++requests) {
+                    1 -> response(401, "")
+                    2 -> response(200, """{"appName":"Sonarr","version":"$version"}""")
+                    else -> response(200, body)
+                }
+            })
+            val result = client.readLibraryFolders(address, fixtureValue)
+            assertEquals(if (body == "[]") MediaManagerCheckResult.LibraryFolders(version, emptyList())
+                else MediaManagerCheckResult.Refused.LIBRARY_RECEIPT, result)
+            assertEquals(3, requests)
+        }
+    }
+
     private fun response(status: Int, body: String) = status to body.toByteArray()
 }
