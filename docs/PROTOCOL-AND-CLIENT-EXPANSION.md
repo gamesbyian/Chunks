@@ -49,13 +49,15 @@ Use one capability-qualified adapter architecture, stable exact profile/principa
 | BiglyBT | First cohort | Headless JVM and RPC plugin; probe Transmission compatibility and differences, do not assume interchangeable wire contracts |
 | aria2 | First cohort | Pinned Linux daemon JSON-RPC; verify torrent-specific lifecycle, GID versus infohash, pause and data-removal semantics |
 | BitComet | First cohort | Investigate official Linux console/container and authenticated remote API; verify licensing, unattended install and real read/write semantics |
-| µTorrent Classic | Next cohort | Authorized Windows runner, WebUI, unattended provisioning and supported versions |
+| µTorrent Classic | Next cohort | Official Windows Classic 3.6.0 build 47390 package resolves through the vendor and has a pinned RainCo HK Limited signature. Windows verification runs without executing or distributing the installer. Unattended offline provisioning, license constraints, WebUI and client version/capabilities remain to be established. |
 | Synology Download Station | Next cohort, hardware-dependent | Official API and genuine authorized DSM/virtual DSM fixture or volunteer; mocks do not qualify |
 | Vuze | Conditional | Maintained compatible headless RPC, licensing and overlap with BiglyBT |
 | µTorrent Web | Investigate separately | Authorized Windows fixture; supported API and authentication, no assumption of Classic compatibility |
 | KTorrent and other maintained alternatives | Conditional | Verify actual supported interface, demand and reproducible provisioning before committing |
 
 Candidate order is engineering prioritization, not a commitment to unsupported or unmaintained APIs. Record feasibility, pinned versions, upstream references, licensing/redistribution, security, capability matrix and blocking dependencies before implementation. Stage independently, first read-only connection/inventory, then complete vertical daily-use journey. The initial UI architecture and truthful capability gates precede visual refinement; individual additional clients ship only after qualification. If a genuine fixture cannot be provisioned, retain the candidate as explicitly blocked/unqualified rather than inventing support or removing the requirement.
+
+The vendor BitComet Linux 2.23.1 binary runs directly on a pinned Ubuntu base with the vendor assets mounted read-only, a temporary profile, a nonprivileged account and an isolated loopback network. The fixture supplies ephemeral WebUI credentials through the vendor daemon’s supported environment settings. The fixture independently matches the running process to the checksum-verified vendor package and proves authenticated legacy task and statistics reads. The JSON task route returns App Access disabled with or without those legacy credentials. Token-authenticated structured inventory, identity and mutation capabilities remain unqualified. [Vendor Linux package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb)
 
 ## E4. Real-client qualification and operating plan
 

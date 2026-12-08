@@ -283,7 +283,7 @@ internal object LocalCompletionNotices {
 
     fun readHistory(context: Context): List<LocalCompletionHistoryStore.Receipt>? =
         synchronized(historyLock) {
-            if (!activityVisible(context)) return@synchronized null
+            if (!activityVisible(context) || retryHistoryAt != 0L) return@synchronized null
             try { LocalCompletionHistoryStore(context).read() } catch (_: Exception) { null }
         }
 
@@ -295,11 +295,15 @@ internal object LocalCompletionNotices {
             val receipts = entries.map {
                 LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome)
             }
-            if (LocalCompletionHistoryStore(context).append(receipts)) historyChanges.value++
+            val saved = LocalCompletionHistoryStore(context).append(receipts,
+                retryUnconfirmedWrite = retryHistoryAt != 0L)
             recordedEntries = entries
             retryHistoryAt = 0L
+            if (saved) historyChanges.value++
         } catch (_: Exception) {
+            val firstFailure = retryHistoryAt == 0L
             retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
+            if (firstFailure) historyChanges.value++
         }
     }
 

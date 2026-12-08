@@ -20,11 +20,14 @@ internal class LocalCompletionHistoryStore(context: Context) {
     fun read(now: Long = System.currentTimeMillis()): List<Receipt> = retained(readSaved(), now)
 
     /** Called by the single Local completion history owner, outside its watch lock. */
-    fun append(new: List<Receipt>, now: Long = System.currentTimeMillis()): Boolean {
+    fun append(
+        new: List<Receipt>, now: Long = System.currentTimeMillis(), retryUnconfirmedWrite: Boolean = false
+    ): Boolean {
         val before = readSaved()
         val combined = (before + new).distinctBy { it.key }
         val kept = retained(combined, now)
-        if (kept == before) return false
+        // A failed commit can update the process cache before it fails on disk.
+        if (kept == before && !retryUnconfirmedWrite) return false
         if (!save(kept)) throw IOException("Local completion history could not be saved")
         return true
     }

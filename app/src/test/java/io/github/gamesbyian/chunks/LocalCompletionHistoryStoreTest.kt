@@ -1,12 +1,15 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +67,41 @@ class LocalCompletionHistoryStoreTest {
             privacy.setMode(scope, TransferLockMode.NEVER, authenticatedForChange = true)
             store.clear()
         }
+    }
+
+    @Test fun cachedReceiptStillRequiresAWriteAfterAnUnconfirmedCommit() {
+        val backing = context.getSharedPreferences("completion-history-retry-test", Context.MODE_PRIVATE)
+        assertTrue(backing.edit().clear().commit())
+        var attempts = 0
+        val simulated = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                val delegate = backing.edit()
+                return object : SharedPreferences.Editor by delegate {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                        delegate.putString(key, value)
+                        return this
+                    }
+
+                    override fun commit(): Boolean {
+                        attempts++
+                        val saved = delegate.commit()
+                        return saved && attempts > 1
+                    }
+                }
+            }
+        }
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = simulated
+        }
+        val store = LocalCompletionHistoryStore(wrapped)
+        val now = System.currentTimeMillis()
+        val item = receipt(1, now, LocalCompletionWatches.Outcome.DELIVERED)
+        assertThrows(java.io.IOException::class.java) { store.append(listOf(item), now) }
+        assertEquals(listOf(item), store.read(now))
+        assertTrue(store.append(listOf(item), now, retryUnconfirmedWrite = true))
+        assertEquals(2, attempts)
+        assertEquals(listOf(item), store.read(now))
     }
 
     private fun receipt(id: Long, time: Long, outcome: LocalCompletionWatches.Outcome) =
