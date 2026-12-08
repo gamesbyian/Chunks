@@ -325,9 +325,11 @@ class AndroidCiTriggerContract(unittest.TestCase):
         # Both still execute real qaMinified APK and connected Android cases.
         workflow = (ROOT / ".github/workflows/minified-smoke.yml").read_text()
         smoke = (ROOT / "tools/minified_smoke.sh").read_text()
+        self.assertIn("gradle_runtime=(--daemon)", workflow)
+        self.assertIn('bash tools/retry_gradle_maven_central_429.sh "${gradle_runtime[@]}"', workflow)
         self.assertIn(
-            "gradle --daemon -Pchunks.testBuildType=qaMinified "
-            ":app:assembleQaMinified :app:assembleQaMinifiedAndroidTest", workflow)
+            "-Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest",
+            workflow)
         self.assertIn("timeout 900 gradle --daemon --info", smoke)
         self.assertIn(":app:connectedQaMinifiedAndroidTest", smoke)
         self.assertIn("CHUNKS_R8_BUILD_SECONDS=", workflow)

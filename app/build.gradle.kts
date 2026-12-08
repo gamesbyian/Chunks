@@ -125,6 +125,7 @@ android {
     // Instrumented tests normally target debug; the minified smoke workflow
     // passes -Pchunks.testBuildType=qaMinified.
     testBuildType = providers.gradleProperty("chunks.testBuildType").getOrElse("debug")
+    packaging.resources.merges += setOf("META-INF/LICENSE.txt", "META-INF/NOTICE.txt")
     buildFeatures { compose = true; resValues = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {
@@ -145,6 +146,11 @@ dependencies {
     // Bounded public torrent HTTPS only: pin validated DNS and guard the actual TCP endpoint.
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.google.zxing:core:3.5.4")
+    // Isolated 7z verification uses the exact decoder and supporting inputs qualified together.
+    implementation("org.apache.commons:commons-compress:1.28.0") { isTransitive = false }
+    implementation("commons-io:commons-io:2.20.0")
+    implementation("org.apache.commons:commons-lang3:3.18.0")
+    implementation("org.tukaani:xz:1.10")
     // Local engine: Arvid Norberg libtorrent via libtorrent4j (not rTorrent's libTorrent).
     val libtorrent4j = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")

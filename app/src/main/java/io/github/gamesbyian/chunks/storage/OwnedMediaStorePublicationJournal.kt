@@ -145,6 +145,14 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             return Evidence(operationId, phase, first[3], first[4], size, first[6], rowUri)
         }
 
+        fun readEvidence(context: Context, operationId: String): Evidence? {
+            if (!ID.matches(operationId)) return null
+            val path = journalRoot(context).resolve("$operationId.log")
+            val lines = try { ExclusiveFsyncJournal.readCompleteLines(path) }
+                catch (_: Exception) { return null }
+            return parse(operationId, lines)
+        }
+
         /**
          * Safe after process death. No insert/update/write/delete, no provider
          * enumeration by filename, no attempt to complete a pending operation.
@@ -154,10 +162,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         fun assess(context: Context, operationId: String): Assessment {
             val fail = Assessment(Verdict.NEEDS_ATTENTION, null, operationId)
             if (!ID.matches(operationId)) return fail
-            val path = journalRoot(context).resolve("$operationId.log")
-            val lines = try { ExclusiveFsyncJournal.readCompleteLines(path) }
-                catch (_: Exception) { return fail }
-            val e = parse(operationId, lines) ?: return fail
+            val e = readEvidence(context, operationId) ?: return fail
             val unsure = Assessment(Verdict.NEEDS_ATTENTION, e.phase, operationId)
             val rawUri = e.rowUri ?: return unsure
             val uri = Uri.parse(rawUri)
