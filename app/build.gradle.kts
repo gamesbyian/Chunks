@@ -120,6 +120,7 @@ android {
     sourceSets.getByName("androidTest") {
         kotlin.srcDir("src/sharedTest/java")
         assets.srcDir("src/test/resources/media-fixtures/embedded")
+        assets.srcDir("src/test/resources/media-fixtures/embedded")
         providers.gradleProperty("chunksArchiveTestJni").orNull?.let { jniLibs.srcDir(it) }
     }
     // Instrumented tests normally target debug; the minified smoke workflow
