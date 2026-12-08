@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -46,7 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.TorrentLinkCheck
+import io.github.gamesbyian.chunks.rememberInformationClipboard
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -79,6 +82,9 @@ internal fun DiscoverScreen(
     var gate by remember { mutableStateOf<DiscoveryGate?>(null) }
     val enabled = gate?.enabled == true
     val changingEnabled = DiscoveryResults.changingEnabled.value
+    var selectionTicket by remember { mutableStateOf<DiscoveryGate.Ticket?>(null) }
+    val activeSelection = selectionTicket?.takeIf { !changingEnabled && gate?.stillAllowed(it) == true }
+    BackHandler(activeSelection != null) { selectionTicket = null }
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
@@ -244,7 +250,9 @@ internal fun DiscoverScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+                OutlinedButton(onClick = {
+                    if (activeSelection != null) selectionTicket = null else onBack()
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
                 Text("Discover", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                     value = enabled, enabled = gate != null && !changingEnabled, role = Role.Switch, onValueChange = ::setEnabled
@@ -372,6 +380,13 @@ internal fun DiscoverScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                if (shownRows.isNotEmpty() || activeSelection != null)
+                    OutlinedButton(onClick = {
+                        selectionTicket = if (activeSelection == null) gate?.begin() else null
+                    }, enabled = !changingEnabled, modifier = Modifier.heightIn(min = 48.dp)
+                        .testTag("chunks.discover.select_text").semantics {
+                            stateDescription = if (activeSelection == null) "Result actions available" else "Selecting result text"
+                        }) { Text(if (activeSelection == null) "Select result text" else "Done selecting text") }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DiscoverSort.entries.forEach { option ->
                         androidx.compose.material3.FilterChip(selected = sort == option, onClick = { sort = option },
@@ -427,8 +442,13 @@ internal fun DiscoverScreen(
         }
         items(shownRows, key = { it.reviewKey }) { row ->
             val owner = row.authority
-            ResultCard(row, seen = seenStore?.isSeen(row.reviewKey) == true && seenRevision >= 0, onReview = review@{ source ->
-                if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
+            ResultCard(row, seen = seenStore?.isSeen(row.reviewKey) == true && seenRevision >= 0,
+                selection = activeSelection, copyAllowed = { ticket ->
+                    selectionTicket === ticket && gate?.stillAllowed(ticket) == true &&
+                        !DiscoveryResults.changingEnabled.value && owner?.current == true
+                }, onReview = review@{ source ->
+                if (selectionTicket?.let { gate?.stillAllowed(it) } == true ||
+                    gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
                 owner?.publish {
                     if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@publish
                     seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.reviewKey)) }; seenRevision++ } }
@@ -673,37 +693,65 @@ private fun feedStatus(state: FeedRefreshState?, enabled: Boolean): String = whe
 }
 
 @Composable
-private fun ResultCard(row: DiscoverRow, seen: Boolean, onReview: (ExternalAddSource) -> Unit) {
+private fun ResultCard(
+    row: DiscoverRow,
+    seen: Boolean,
+    selection: DiscoveryGate.Ticket?,
+    copyAllowed: (DiscoveryGate.Ticket) -> Boolean,
+    onReview: (ExternalAddSource) -> Unit
+) {
     val e = row.entry
+    val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
     Card(Modifier.fillMaxWidth().testTag("chunks.discover.result")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(e.title, fontWeight = FontWeight.Bold)
-            val facts = listOfNotNull(
-                "From " + row.feedLabels.joinToString(", "),
-                e.sizeBytes?.let(::sizeText),
-                e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
-                e.category,
-                e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
-                if (seen) "Reviewed before" else "New")
-            Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-            ReleaseTags.of(e.title).summary()?.let {
-                Text("Title says: $it", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("chunks.discover.release_tags"))
+            if (selection != null) {
+                val clipboard = rememberInformationClipboard(row to selection, sensitive = true) { copyAllowed(selection) }
+                SelectableInformation(clipboard) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ResultInformation(row, seen)
+                    }
+                }
+                OutlinedButton(onClick = { clipboard.copy(e.title) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.copy_title")
+                        .semantics { contentDescription = "Copy full title for ${e.title}" }) {
+                    Text("Copy full title")
+                }
+            } else {
+                ResultInformation(row, seen)
+                if (source != null) {
+                    Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .testTag("chunks.discover.review_add")) { Text("Review in Add") }
+                }
             }
-            val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
-            if (source != null) {
-                Text(if (e.magnet != null) "Magnet link" else "Torrent file link from " +
-                    (TorrentLinkCheck.inspect(e.torrentLink.orEmpty()) as? TorrentLinkCheck.Fetchable)?.uri?.host.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag("chunks.discover.review_add")) { Text("Review in Add") }
-            } else Text(when {
-                e.conflictingIdentity -> "This source lists conflicting torrent hashes. Check the original listing before adding."
-                e.insecureLinkOnly -> "This item only has an http:// torrent link. Chunks fetches HTTPS only."
-                else -> "This item has no usable magnet or HTTPS .torrent link."
-            }, style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+@Composable
+private fun ResultInformation(row: DiscoverRow, seen: Boolean) {
+    val e = row.entry
+    Text(e.title, fontWeight = FontWeight.Bold)
+    val facts = listOfNotNull(
+        "From " + row.feedLabels.joinToString(", "),
+        e.sizeBytes?.let(::sizeText),
+        e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
+        e.category,
+        e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
+        if (seen) "Reviewed before" else "New")
+    Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+    ReleaseTags.of(e.title).summary()?.let {
+        Text("Title says: $it", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("chunks.discover.release_tags"))
+    }
+    val sourceLabel = when {
+        e.magnet != null -> "Magnet link"
+        e.torrentLink != null -> "Torrent file link from " +
+            (TorrentLinkCheck.inspect(e.torrentLink) as? TorrentLinkCheck.Fetchable)?.uri?.host.orEmpty()
+        e.conflictingIdentity -> "This source lists conflicting torrent hashes. Check the original listing before adding."
+        e.insecureLinkOnly -> "This item only has an http:// torrent link. Chunks fetches HTTPS only."
+        else -> "This item has no usable magnet or HTTPS .torrent link."
+    }
+    Text(sourceLabel, style = MaterialTheme.typography.bodySmall)
 }
 
 private const val MAX_EXPLAINED = 50
