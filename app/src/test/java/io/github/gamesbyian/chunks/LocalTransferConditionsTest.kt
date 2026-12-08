@@ -36,6 +36,17 @@ class LocalTransferConditionsTest {
         assertEquals("Local start conditions are off.", localStartConditionReport(LocalTransferConditions(), observed, now))
     }
 
+    @Test fun detailsReportsTheNextExactOpeningOrClosingWithItsOffset() {
+        val window = LocalActivityWindow(ZoneId.of("America/New_York"), setOf(DayOfWeek.MONDAY),
+            LocalTime.of(18, 30), LocalTime.of(19, 15))
+        val saved = LocalTransferConditions(activityWindow = window)
+        val observed = DeviceTransferConditions(null, null, null, null)
+        val waiting = localStartConditionReport(saved, observed, Instant.parse("2026-12-07T23:00:00Z"))
+        assertTrue(waiting.contains("Local activity window opens 2026-12-07T18:30-05:00 (America/New_York)."))
+        val allowed = localStartConditionReport(saved, observed, Instant.parse("2026-12-07T23:45:00Z"))
+        assertTrue(allowed.contains("Local activity window closes 2026-12-07T19:15-05:00 (America/New_York)."))
+    }
+
     @Test fun uncertainPauseIsSentOnceUntilConditionsRecover() {
         val active = job("active", "generation-1")
         val held = active.copy(stopped = true)
