@@ -91,7 +91,7 @@ cat "$out"
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (23 tests)' "$out" || true)" == 1 ]] || {
+[[ "$(grep -Fxc 'OK (24 tests)' "$out" || true)" == 1 ]] || {
   echo 'CHUNKS_OWNED_DOCS: exact twenty-two tests not confirmed' >&2
   exit 1
 }
@@ -117,6 +117,7 @@ for case_name in \
   pathnameSwapDuringPinnedLibraryReadRefusesBeforeDestinationCreation \
   composeTwoFlatFilesPublishIndependentlyAndPreserveCanaryAndArchive \
   emptyRegularMembersPublishAsVerifiedExactRows \
+  checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal \
   userCancellationAfterFirstPublishedFileRetainsItsBytesAndSkipsNext \
   nestedUnknownAndTooManyMembersFailWithoutPublishingAnything \
   failureInsideSecondNewRowKeepsFirstAndLeavesExactPendingForReview \

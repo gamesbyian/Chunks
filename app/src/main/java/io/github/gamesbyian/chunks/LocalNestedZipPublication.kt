@@ -28,6 +28,7 @@ internal object LocalNestedZipPublication {
     ): String {
         if (cancelled() || !sha256.matches(reviewedSha256) || selected.archives.isEmpty() ||
             !validOutputName(selected.name, requestedName)) return "Review the exact nested file and output name again before saving."
+        val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(requestedName))
         val identity = JSONArray().put("nested-zip-member-v1").put(reviewedSha256)
             .put(JSONArray(selected.archives)).put(selected.name).toString()
         val operation = digest(identity.toByteArray(Charsets.UTF_8)).take(32)
@@ -43,7 +44,7 @@ internal object LocalNestedZipPublication {
         return try {
             val receipt = payload.inputStream().use {
                 OwnedMediaStoreDocumentPublication.publishVerified(context, requestedName,
-                    LocalSingleZipMediaStoreExport.mime(requestedName), it, payload.size.toLong(),
+                    mime, it, payload.size.toLong(),
                     digest(payload), exactOperationId = operation, cancelled = cancelled)
             }
             "Saved and verified: ${receipt.publishedName}"

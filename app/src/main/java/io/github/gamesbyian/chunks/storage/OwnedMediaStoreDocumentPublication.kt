@@ -34,17 +34,40 @@ import java.util.UUID
 internal object OwnedMediaStoreDocumentPublication {
     const val MAX_BYTES = 64 * 1024 * 1024
     const val EXPORT_FOLDER = "Chunks Exports"
-    private val safeName = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+    private val requestedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}")
+    private val publishedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,190}")
+    private val documentTypes = mapOf(
+        "txt" to "text/plain",
+        "json" to "application/json",
+        "torrent" to "application/x-bittorrent",
+        "chunksnap" to "application/octet-stream",
+        "bin" to "application/octet-stream"
+    )
+    private val mediaTypes = mapOf(
+        "mp4" to "video/mp4",
+        "mkv" to "video/x-matroska",
+        "srt" to "application/x-subrip",
+        "vtt" to "text/vtt"
+    )
     private const val CHUNK = 32 * 1024
 
-    fun flatMemberMime(name: String): String? {
-        if (!safeName.matches(name)) return null
-        return when (name.substringAfterLast('.')) {
-            "txt" -> "text/plain"
-            "json" -> "application/json"
-            "torrent" -> "application/x-bittorrent"
-            else -> "application/octet-stream"
-        }
+    fun flatMemberMime(name: String): String? =
+        documentTypes[extension(name, requestedStem)]
+
+    fun zipMemberMime(name: String): String? {
+        val extension = extension(name, requestedStem)
+        return documentTypes[extension] ?: mediaTypes[extension]
+    }
+
+    fun validPublication(name: String, mime: String, publishedName: Boolean): Boolean {
+        val extension = extension(name, if (publishedName) publishedStem else requestedStem)
+        return if (extension in documentTypes) mime in documentTypes.values else mediaTypes[extension] == mime
+    }
+
+    private fun extension(name: String, stem: Regex): String {
+        val dot = name.lastIndexOf('.')
+        if (dot < 1 || !stem.matches(name.substring(0, dot))) return ""
+        return name.substring(dot + 1)
     }
 
     data class Receipt(
@@ -183,10 +206,8 @@ internal object OwnedMediaStoreDocumentPublication {
         cancelled: () -> Boolean = { false }
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
-        require(safeName.matches(requestedName) &&
-            expectedSize in 0L..MAX_BYTES.toLong() &&
-            mime in setOf("application/json", "application/octet-stream",
-                "application/x-bittorrent", "text/plain")) {
+        require(validPublication(requestedName, mime, publishedName = false) &&
+            expectedSize in 0L..MAX_BYTES.toLong()) {
             "Unsafe or oversized standalone export"
         }
         if (cancelled()) throw IOException("Export was cancelled before creation")

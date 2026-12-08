@@ -32,11 +32,14 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
     companion object {
         private const val MAX_HISTORY = 512
         private val ID = Regex("[0-9a-f]{32}")
-        private val NAME =
-            Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+        private fun validName(name: String, kind: Kind): Boolean =
+            when (kind) {
+                Kind.ZIP -> OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null
+                Kind.LIBRARY -> OwnedMediaStoreDocumentPublication.flatMemberMime(name) != null
+            }
 
         fun begin(context: Context, names: List<String>, kind: Kind = Kind.ZIP): OwnedMediaStoreZipBatchJournal {
-            require(names.size in 2..8 && names.all { NAME.matches(it) } &&
+            require(names.size in 2..8 && names.all { validName(it, kind) } &&
                 names.distinct().size == names.size)
             val dir = root(context, kind)
             try { Files.createDirectory(dir) }
@@ -70,7 +73,7 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
                 first[1] != "INTENT" || first[2] != id) return null
             val count = first[3].toIntOrNull()?.takeIf { it in 2..8 } ?: return null
             val names = first[4].split('|')
-            if (names.size != count || names.any { !NAME.matches(it) } ||
+            if (names.size != count || names.any { !validName(it, kind) } ||
                 names.distinct().size != count) return null
             var verified = 0
             var terminal: String? = null

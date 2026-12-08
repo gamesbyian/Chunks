@@ -54,9 +54,6 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         private const val DIRECTORY = "owned-mediastore-publications"
         private val ID = Regex("[0-9a-f]{32}")
         private val SHA = Regex("[0-9a-f]{64}")
-        private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,190}\\.(json|chunksnap|torrent|txt|bin)")
-        private val MIME = setOf("application/json", "application/octet-stream",
-            "application/x-bittorrent", "text/plain")
         private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
         private fun validPayload(size: Long, sha256: String): Boolean =
@@ -71,7 +68,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             exactOperationId: String? = null
         ):
             OwnedMediaStorePublicationJournal {
-            require(NAME.matches(name) && mime in MIME && validPayload(size, sha256) &&
+            require(OwnedMediaStoreDocumentPublication.validPublication(name, mime, publishedName = true) &&
+                validPayload(size, sha256) &&
                 (exactOperationId == null || ID.matches(exactOperationId))) {
                 "Unsafe publication receipt"
             }
@@ -117,8 +115,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             if (!ID.matches(operationId) || lines.isNullOrEmpty()) return null
             val first = lines.first().split('\t')
             if (first.size != 7 || first[0] != VERSION || first[1] != "INTENT" ||
-                first[2] != operationId || !NAME.matches(first[3]) ||
-                first[4] !in MIME) return null
+                first[2] != operationId || !OwnedMediaStoreDocumentPublication.validPublication(
+                    first[3], first[4], publishedName = true)) return null
             val size = first[5].toLongOrNull()?.takeIf { validPayload(it, first[6]) } ?: return null
             var phase = Phase.INTENT
             var rowUri: String? = null
