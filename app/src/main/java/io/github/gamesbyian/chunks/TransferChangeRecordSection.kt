@@ -49,7 +49,11 @@ internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (L
  * Saving those observations across app starts is an independent, device-local opt-in.
  */
 @Composable
-internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerScope: String? = null) {
+internal fun TransferChangeRecordSection(
+    detail: UnifiedTransferDetail,
+    ownerScope: String? = null,
+    copyOwner: DetailCopyOwner? = null
+) {
     val context = LocalContext.current
     val store = remember(context) { TransferObservationHistoryStore(context) }
     val coroutineScope = rememberCoroutineScope()
@@ -100,21 +104,40 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
         }
     }
     val snapshot = remember(detail.key, ownerScope, revision) { TransferChangeRecords.of(detail.key, ownerScope).snapshot() }
+    val saved = history
+    val lines = when {
+        saved == null -> changeRecordLines(snapshot)
+        saved.changes.isEmpty() -> listOf("No saved observations yet.")
+        else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+    }
+    val recordCopy = copyOwner?.takeIf { detail.readState == TransferDetailReadState.CURRENT &&
+        !writing && prompt == null }?.let { owner ->
+        DetailCopyOwner(owner.generation to saved?.generation) {
+            !writing && prompt == null && history == saved && owner.current() &&
+                if (saved != null) {
+                    ownerScope != null && runCatching { store.confirmsReview(ownerScope, infoHash, saved) }.getOrDefault(false)
+                } else {
+                    val current = TransferChangeRecords.of(detail.key, ownerScope).snapshot()
+                    changeRecordLines(current) == lines
+                }
+        }
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Changes seen", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
             Text("Observed during current reads in Details. Changes between reads can be missed and their cause is unknown.",
                 style = MaterialTheme.typography.bodySmall)
-            val saved = history
-            if (saved == null) {
-                changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            } else {
+            if (saved != null) {
                 Text("Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change.",
                     style = MaterialTheme.typography.bodySmall)
-                if (saved.changes.isEmpty()) Text("No saved observations yet.")
-                saved.changes.asReversed().forEach {
-                    Text("${outcomeTime(it.atEpochMillis)}: ${it.text}.", style = MaterialTheme.typography.bodyMedium)
+            }
+            SelectableDetailText(recordCopy, lines) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
+            }
+            if ((saved?.changes ?: snapshot.changes).isNotEmpty()) {
+                CopyDetailValue(recordCopy, "Copy displayed changes", lines.joinToString("\n"))
             }
             if (loaded && ownerScope != null) {
                 if (saved == null) {
