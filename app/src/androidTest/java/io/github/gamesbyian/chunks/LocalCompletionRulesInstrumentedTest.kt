@@ -67,6 +67,9 @@ class LocalCompletionRulesInstrumentedTest {
         assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "completion-peer-fixture").toFile()
         try {
+            // Give the disposable guest one eligible default network. Otherwise
+            // making Wi-Fi metered may cause Android to prefer mobile data.
+            shell("svc data disable")
             wifi(false)
             val bytes = Random(208).nextBytes(512 * 1024)
             val fileName = "private selected fixture.bin"
@@ -111,7 +114,10 @@ class LocalCompletionRulesInstrumentedTest {
                     assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
                     wifi(true)
                     shell("cmd netpolicy set metered-network AndroidWifi true")
-                    rule.waitUntil(20_000) { DeviceTransferConditions.read(context).unmetered == false }
+                    rule.waitUntil(25_000) {
+                        val observed = DeviceTransferConditions.read(context)
+                        observed.wifi == true && observed.unmetered == false
+                    }
                     tap("Check current rule conditions")
                     await("Selected condition group confirmed now", substring = true)
                     await("Wi-Fi · confirmed now", substring = true)
@@ -168,6 +174,7 @@ class LocalCompletionRulesInstrumentedTest {
                 wifi(true)
                 shell("cmd netpolicy set metered-network AndroidWifi undefined")
             } finally {
+                shell("svc data enable")
                 manager.cancelAll()
                 assertTrue(LocalCompletionNotices.clearHistory(context))
                 root.deleteRecursively()
