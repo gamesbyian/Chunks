@@ -65,31 +65,27 @@ internal data class DeviceTransferConditions(
                 val connectivity = context.getSystemService(ConnectivityManager::class.java)
                 connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
             }.getOrNull()
-            val battery = batterySnapshot(context)
+            val battery = runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
             val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val percent = if (level != null && scale != null && scale > 0 && level in 0..scale)
                 (level * 100L / scale).toInt() else null
-            return DeviceTransferConditions(
-                wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-                unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
-                charging = chargingOf(battery),
-                batteryPercent = percent
-            )
-        }
-
-        private fun batterySnapshot(context: Context): Intent? = runCatching {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull()
-
-        private fun chargingOf(battery: Intent?): Boolean? =
-            when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
+            val charging = when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
                 BatteryManager.BATTERY_STATUS_CHARGING -> true
                 BatteryManager.BATTERY_STATUS_FULL ->
                     battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
                 BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
                 else -> null
             }
+            return DeviceTransferConditions(
+                wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                charging = charging,
+                batteryPercent = percent
+            )
+        }
     }
 }
 
