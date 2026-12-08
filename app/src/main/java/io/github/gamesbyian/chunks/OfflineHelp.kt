@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +16,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -122,8 +128,15 @@ internal fun OfflineHelpPanel() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.topic")
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
             ) { Text(item.title) }
-            if (expanded) Text(item.body, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$TAG.body"))
+            if (expanded) {
+                val clipboard = rememberInformationClipboard(item, sensitive = false) {
+                    open && topic == item.title
+                }
+                SelectableInformation(clipboard) {
+                    Text(item.body, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("$TAG.body"))
+                }
+            }
         }
     }
 }
@@ -139,9 +152,35 @@ internal fun WhatsNewPanel() {
         if (open) OfflineHelp.whatsNew.forEach { release ->
             Text(release.date, style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            release.changes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+            val clipboard = rememberInformationClipboard(release, sensitive = false) { open }
+            SelectableInformation(clipboard) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    release.changes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
         }
     }
+}
+
+@Composable
+internal fun ProjectReleaseNotes() {
+    val context = LocalContext.current
+    var unavailable by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = {
+        unavailable = try {
+            val page = Uri.parse("https://github.com/gamesbyian/Chunks/releases")
+            context.startActivity(Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE))
+            false
+        } catch (_: ActivityNotFoundException) {
+            true
+        } catch (_: SecurityException) {
+            true
+        }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Open published releases in browser")
+    }
+    if (unavailable) Text("Couldn't open the project releases page.",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 private const val TAG = "chunks.options.offline_help"
