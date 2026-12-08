@@ -12,6 +12,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.nio.file.Files
@@ -30,6 +33,7 @@ class InstalledLocalTransferIdTest {
     @Test fun canonicalDetailsLabelsPureV2LocatorAndCopiesItsSeparateFullDigest() {
         val activity = rule.activity
         val context = activity.applicationContext
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val engine = LocalEngineHolder.get(context)
         assertEquals(emptyList<String>(), engine.completeIdentityInventory())
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-transfer-id").toFile()
@@ -49,9 +53,17 @@ class InstalledLocalTransferIdTest {
             assertTrue(registered.status.stopped)
             fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
             fun await(label: String) = rule.waitUntil(25_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
+            fun foreground(): Boolean {
+                if (!activity.hasWindowFocus() && listOf(
+                        "Pixel Launcher isn't responding", "Messages isn't responding"
+                    ).any { device.findObject(By.text(it)) != null }) {
+                    device.findObject(By.text("Wait"))?.click()
+                }
+                return activity.hasWindowFocus()
+            }
             fun assertClipboard(expected: String) {
                 rule.waitUntil(12_000) {
-                    activity.hasWindowFocus() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
+                    foreground() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
                 }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
@@ -75,13 +87,14 @@ class InstalledLocalTransferIdTest {
             press("Show technical details")
             await("Local transfer ID: $localId")
             rule.onNode(hasText("Exact infohash: $localId")).assertDoesNotExist()
-            rule.waitUntil(12_000) { activity.hasWindowFocus() }
+            rule.waitUntil(15_000) { foreground() }
             press("Copy transfer information")
             rule.onNodeWithText("Copy Local transfer ID").performClick()
             assertClipboard(localId)
             press("Check full infohashes")
             await("v2 infohash · $digest")
             rule.onNode(hasText("Copy v1 infohash")).assertDoesNotExist()
+            rule.waitUntil(15_000) { foreground() }
             rule.onNodeWithText("Copy v2 infohash").performScrollTo().performClick()
             assertClipboard(digest)
             assertEquals(listOf(localId), engine.completeIdentityInventory())
