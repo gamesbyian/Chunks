@@ -1,0 +1,123 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.media.SonarrCheckResult
+import io.github.gamesbyian.chunks.media.SonarrConnectionCheck
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SonarrConnectionPanel() {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Check a Sonarr connection")
+    }
+    if (open) SonarrCheckDialog { open = false }
+}
+
+@Composable
+private fun SonarrCheckDialog(close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val adapter = remember { SonarrConnectionCheck() }
+    var address by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var result by remember { mutableStateOf<SonarrCheckResult?>(null) }
+
+    fun dismiss() {
+        job?.cancel()
+        key = ""
+        result = null
+        close()
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text("Check Sonarr connection") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Read Sonarr v4’s version and health over public HTTPS using a temporary API key.")
+                OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
+                    label = { Text("Sonarr HTTPS address") }, singleLine = true, enabled = job == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                OutlinedTextField(key, { if (it.length <= 128) { key = it; result = null } },
+                    label = { Text("Sonarr API key") }, singleLine = true, enabled = job == null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                val checked = result
+                if (checked != null) {
+                    val report = when (checked) {
+                        is SonarrCheckResult.Checked -> listOf(
+                            "Sonarr ${checked.version}", "Authenticated version and health check",
+                            "Notices · ${checked.notices}", "Warnings · ${checked.warnings}", "Errors · ${checked.errors}"
+                        ).joinToString("\n")
+                        is SonarrCheckResult.Refused -> checked.message
+                    }
+                    val clipboard = rememberInformationClipboard(checked, sensitive = true) { result === checked && job == null }
+                    SelectableInformation(clipboard) {
+                        Text(report, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Copy Sonarr check")
+                    }
+                }
+                if (job != null) Text("Reading Sonarr…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (job == null) "Close" else "Cancel check")
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = {
+                if (job != null) return@OutlinedButton
+                val requestedAddress = address
+                val requestedKey = key
+                key = ""
+                result = null
+                val request = scope.launch(start = CoroutineStart.LAZY) {
+                    try { result = adapter.read(requestedAddress, requestedKey) }
+                    finally { job = null }
+                }
+                job = request
+                request.start()
+            }, enabled = job == null && address.isNotBlank() && key.isNotBlank(),
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Read version and health") }
+        }
+    )
+}
