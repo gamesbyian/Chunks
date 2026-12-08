@@ -1,10 +1,12 @@
-name: Official µTorrent Classic package provenance
+name: Official µTorrent Classic and Linux Server fixtures
 
 on:
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/utorrent-classic-package.yml"
+      - "experiments/remote-client-expansion/run_utorrent_linux_vendor.sh"
+      - "experiments/remote-client-expansion/utorrent_server_fixture.py"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
@@ -16,6 +18,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  official-linux-server:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the isolated read-only vendor Server fixture
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash -n experiments/remote-client-expansion/run_utorrent_linux_vendor.sh
+          bash experiments/remote-client-expansion/run_utorrent_linux_vendor.sh
+          printf 'CHUNKS_UTORRENT_SOURCE: commit=%s tree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})"
+
   official-windows-package:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2022
