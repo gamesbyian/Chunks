@@ -155,6 +155,7 @@ class LocalZipArchiveReviewInstrumentedTest {
             rule.onNodeWithText("Copy reviewed member path…").performClick()
             rule.onNodeWithTag("chunks.zip.copy-member.0").performClick()
             awaitFocus()
+            rule.waitUntil(5_000) { system.primaryClip?.getItemAt(0)?.text?.toString() == exact }
             assertEquals(exact, system.primaryClip?.getItemAt(0)?.text?.toString())
             assertTrue(system.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             assertArrayEquals(bytes, context.contentResolver.openInputStream(uri)?.use { it.readBytes() })

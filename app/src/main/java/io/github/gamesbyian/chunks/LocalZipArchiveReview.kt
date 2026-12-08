@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,10 +17,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -256,14 +255,21 @@ internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Bool
                 }
             }
             val paths = review.inventory?.previewSourceNames.orEmpty()
-            if (paths.isNotEmpty()) Box {
-                OutlinedButton(onClick = { if (isCurrent()) choosingPath = true },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy reviewed member path…") }
-                DropdownMenu(expanded = choosingPath, onDismissRequest = { choosingPath = false }) {
+            if (paths.isNotEmpty()) {
+                if (!choosingPath) {
+                    OutlinedButton(onClick = { if (isCurrent()) choosingPath = true },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy reviewed member path…") }
+                } else {
+                    BackHandler { choosingPath = false }
+                    Text("Choose a member path to copy.", style = MaterialTheme.typography.bodySmall)
                     paths.forEachIndexed { index, path ->
-                        DropdownMenuItem(text = { Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            onClick = { choosingPath = false; clipboard.copy(path) },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.zip.copy-member.$index"))
+                        TextButton(onClick = { choosingPath = false; clipboard.copy(path) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.zip.copy-member.$index")) {
+                            Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    OutlinedButton(onClick = { choosingPath = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cancel path selection")
                     }
                 }
             }
