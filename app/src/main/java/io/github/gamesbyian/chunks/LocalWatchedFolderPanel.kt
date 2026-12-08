@@ -100,7 +100,7 @@ internal fun LocalWatchedFolderPanel(
     val listing = scan
     val disclosure = scannedDisclosure
     if (selected != null && listing != null && disclosure != null &&
-        currentFolderDisclosure(context, disclosure) && reviewingNames) {
+        folderDisclosureSessionCurrent(disclosure) && reviewingNames) {
         WatchedFolderNameCopyDialog(
             listing,
             authorized = {
@@ -190,10 +190,11 @@ internal fun LocalWatchedFolderPanel(
                 }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag("chunks.options.watch_folder.scan")) { Text("Scan folder") }
-            if (listing != null && disclosure != null && currentFolderDisclosure(context, disclosure) &&
+            if (listing != null && disclosure != null && folderDisclosureSessionCurrent(disclosure) &&
                 (listing.folderName.isNotEmpty() || listing.files.isNotEmpty())) {
                 OutlinedButton(onClick = {
-                    if (folderStore.canReviewNames(selected, listing)) reviewingNames = true
+                    if (currentFolderDisclosure(context, disclosure) &&
+                        folderStore.canReviewNames(selected, listing)) reviewingNames = true
                     else {
                         scan = null
                         message = "The folder could not be confirmed. Scan again."
@@ -296,5 +297,11 @@ private fun folderDisclosure(context: Context) = FolderDisclosure(
 )
 
 private fun currentFolderDisclosure(context: Context, expected: FolderDisclosure): Boolean =
-    folderDisclosure(context) == expected &&
+    folderDisclosureSessionCurrent(expected) &&
+        (context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) == expected.deviceSecure
+
+private fun folderDisclosureSessionCurrent(expected: FolderDisclosure): Boolean =
+    TransferPrivacyRuntime.visibilityRevision == expected.visibility &&
+        TransferPrivacyRuntime.lifecycleRevision == expected.lifecycle &&
+        TransferPrivacyPolicyStore.revision == expected.policy &&
         TransferPrivacyRuntime.session.mayView(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
