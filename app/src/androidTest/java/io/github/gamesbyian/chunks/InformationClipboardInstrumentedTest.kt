@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.EditText
@@ -113,7 +115,7 @@ class InformationClipboardInstrumentedTest {
             (location[0] + edit.totalPaddingLeft + horizontal.toInt() - edit.scrollX) to
                 (location[1] + edit.totalPaddingTop + (layout.getLineTop(0) + layout.getLineBottom(0)) / 2 - edit.scrollY)
         }
-        assertTrue(device.swipe(x, y, x, y, (ViewConfiguration.getLongPressTimeout() + 250) / 5))
+        platformLongPress(x, y)
         rule.runOnIdle {
             val start = minOf(edit.selectionStart, edit.selectionEnd)
             val end = maxOf(edit.selectionStart, edit.selectionEnd)
@@ -157,7 +159,7 @@ class InformationClipboardInstrumentedTest {
             }
             val x = position.x.toInt() + dx
             val y = position.y.toInt() + dy
-            assertTrue(device.swipe(x, y, x, y, (ViewConfiguration.getLongPressTimeout() + 250) / 5))
+            platformLongPress(x, y)
         } else {
             // The Compose dispatcher keeps the pointer down across the virtual timeout.
             rule.mainClock.autoAdvance = false
@@ -186,6 +188,19 @@ class InformationClipboardInstrumentedTest {
             rule.runOnIdle { assertTrue(action!!.action()) }
         }
         awaitClipboard(expected)
+    }
+
+    private fun platformLongPress(x: Int, y: Int) {
+        val startedAt = SystemClock.uptimeMillis()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun send(action: Int) {
+            val event = MotionEvent.obtain(startedAt, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try { SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 300L) }
+        finally { send(MotionEvent.ACTION_UP) }
     }
 
     private fun findNativeCopy(device: UiDevice): UiObject2? {
