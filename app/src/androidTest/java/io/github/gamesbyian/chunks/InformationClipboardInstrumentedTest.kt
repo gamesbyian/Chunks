@@ -146,15 +146,28 @@ class InformationClipboardInstrumentedTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
-        // The installed Compose test dispatcher drives long-press time. Keep the pointer
-        // down across the timeout before delivering the release and opening the toolbar.
-        rule.mainClock.autoAdvance = false
-        try {
-            node.performTouchInput { down(midpoint) }
-            rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
-            node.performTouchInput { up() }
-        } finally {
-            rule.mainClock.autoAdvance = true
+        if (via == CopyAction.PLATFORM_TOOLBAR) {
+            // Match the stock widget control with a real platform gesture and wall clock.
+            val position = node.fetchSemanticsNode().positionInWindow + midpoint
+            val (dx, dy) = rule.runOnIdle {
+                val decor = rule.activity.window.decorView
+                val screen = IntArray(2).also(decor::getLocationOnScreen)
+                val window = IntArray(2).also(decor::getLocationInWindow)
+                (screen[0] - window[0]) to (screen[1] - window[1])
+            }
+            val x = position.x.toInt() + dx
+            val y = position.y.toInt() + dy
+            assertTrue(device.swipe(x, y, x, y, (ViewConfiguration.getLongPressTimeout() + 250) / 5))
+        } else {
+            // The Compose dispatcher keeps the pointer down across the virtual timeout.
+            rule.mainClock.autoAdvance = false
+            try {
+                node.performTouchInput { down(midpoint) }
+                rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+                node.performTouchInput { up() }
+            } finally {
+                rule.mainClock.autoAdvance = true
+            }
         }
         val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
             useUnmergedTree = true)
