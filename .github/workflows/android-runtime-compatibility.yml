@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed cross-seed mapping clipboard
 
 on:
+  push:
+    branches: [qualification/installed-cross-seed-mapping-clipboard]
   pull_request:
     branches: [main]
     paths:
