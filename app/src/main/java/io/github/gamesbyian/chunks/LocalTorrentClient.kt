@@ -181,7 +181,7 @@ internal class LocalTorrentClient(
                     else runCatching { running.saveResumeDataFor(exact) }
                 LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
                 LocalCommandOutcome.REFUSED -> throw ClientRefusedException(
-                    if (started) "The local engine refused Start; review this transfer's folder first"
+                    result.refusalReason ?: if (started) "The local engine refused Start; review this transfer's folder first"
                     else "The local engine refused Stop")
                 LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local lifecycle change not confirmed")
             }
