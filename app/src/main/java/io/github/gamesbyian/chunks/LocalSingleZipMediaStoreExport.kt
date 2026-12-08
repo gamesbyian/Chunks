@@ -28,6 +28,9 @@ internal object LocalSingleZipMediaStoreExport {
 
     fun supports(name: String): Boolean = supportedName.matches(name)
 
+    fun supportedExtension(name: String): String? =
+        name.substringAfterLast('.', "").takeIf { supports("file.$it") }
+
     fun mime(name: String): String = when (name.substringAfterLast('.')) {
         "txt" -> "text/plain"
         "json" -> "application/json"
@@ -36,7 +39,7 @@ internal object LocalSingleZipMediaStoreExport {
     }
 
     fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
-        if (entry.isDirectory || !supports(entry.name) || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
+        if (entry.isDirectory || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
             entry.crc < 0) throw IOException("Unexpected ZIP member")
         val output = ByteArrayOutputStream(entry.size.toInt())
         val buffer = ByteArray(32 * 1024)
