@@ -250,6 +250,7 @@ internal fun LocalDetailsOperations(
         if (current) {
             LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
+            if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash)
