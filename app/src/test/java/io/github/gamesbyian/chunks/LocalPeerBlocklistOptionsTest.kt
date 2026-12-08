@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.net.Uri
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -90,7 +93,8 @@ class LocalPeerBlocklistOptionsTest {
         val port = Port(store)
         rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }) } }
         waitText("Using level1.p2p: 1 ranges, about 256 IPv4 addresses", "existing-list")
-        rule.onNodeWithText("SHA-256", substring = true).assertExists()
+        val savedDigest = requireNotNull(store.read()).second.sourceSha256
+        rule.onNodeWithText("SHA-256 ${savedDigest.take(16)}…", substring = true).assertExists()
         rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Replace with another file…").assertExists()
         assertEquals("nothing changes until asked", 0, port.removes)
@@ -128,5 +132,33 @@ class LocalPeerBlocklistOptionsTest {
         waitText("looks like a mistake. Nothing was changed.", "refused-file")
         assertEquals(0, rule.onAllNodesWithTag("$tag.use").fetchSemanticsNodes().size)
         assertNull(store.read())
+    }
+
+    @Test fun copyKeepsTheSavedAndReviewedFileDigestsSeparateWithoutApplyingEither() {
+        val store = LocalBlocklistStore(context).also { it.clear() }
+        val savedText = "Org:1.2.3.0-1.2.3.255\n"
+        val reviewedText = "10.0.0.0-10.0.0.255\n"
+        LocalPeerBlocklists.use(null, store, ready(savedText))
+        val port = Port(store, chosen = reviewedText)
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun expectCopy(label: String, text: String) {
+            rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
+            rule.runOnIdle {
+                assertEquals(digest(text), clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            }
+        }
+        rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }, chooseForTest = { Uri.parse("content://fixture/list") }) } }
+        chooseFile()
+        waitText("Copy reviewed blocklist SHA-256", "reviewed-copy")
+        expectCopy("Copy reviewed blocklist SHA-256", reviewedText)
+        expectCopy("Copy saved blocklist SHA-256", savedText)
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Copy reviewed blocklist SHA-256").assertDoesNotExist()
+        assertEquals(0, port.uses)
+        assertEquals(0, port.removes)
+        assertEquals(digest(savedText), store.read()?.second?.sourceSha256)
     }
 }

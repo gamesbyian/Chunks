@@ -123,7 +123,7 @@ internal object LocalPeerProxySettings {
     fun use(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal, proxy: LocalPeerProxy, dhtOn: Boolean): Result {
         if (dhtOn) return Result.Refused("Turn off DHT first: DHT cannot go through a proxy, so it stays off while one is set.")
         if (engine == null) {
-            return if (journal.write(proxy)) Result.Applied("Saved. Every transfer here will use ${proxy.host}:${proxy.port} from the start.")
+            return if (journal.write(proxy)) Result.Applied("Saved. Every transfer here will use ${address(proxy)} from the start.")
             else Result.Refused("The proxy could not be saved, so nothing was changed.")
         }
         if (engine.observed().any { !it.stopped })
@@ -137,7 +137,7 @@ internal object LocalPeerProxySettings {
             restore(engine, journal)
             return Result.Refused("The proxy could not be saved, so the engine was set back.")
         }
-        return Result.Applied("Peers and trackers now go only through ${proxy.host}:${proxy.port}, as the engine reports.")
+        return Result.Applied("Peers and trackers now go only through ${address(proxy)}, as the engine reports.")
     }
 
     /** Stopping is saved first, so a failed engine change leaves this device proxied (the safer side) until restart. */
@@ -153,9 +153,12 @@ internal object LocalPeerProxySettings {
         runCatching { engine.set(saved) }
     }
 
+    fun address(proxy: LocalPeerProxy): String =
+        (if (':' in proxy.host) "[${proxy.host}]" else proxy.host) + ":${proxy.port}"
+
     fun describe(saved: SavedPeerProxy?) = when (saved) {
         null -> "Not set: peers and trackers are reached directly."
-        is SavedPeerProxy.Usable -> "Set: ${saved.proxy.host}:${saved.proxy.port}" +
+        is SavedPeerProxy.Usable -> "Set: ${address(saved.proxy)}" +
             (if (saved.proxy.username != null) " with sign-in." else ".")
         is SavedPeerProxy.Unreadable -> "Set to ${saved.host}:${saved.port}, but its sign-in cannot be read on this device. " +
             "Nothing connects until you enter it again or stop using the proxy."
@@ -216,6 +219,8 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
     val port = remember(context) { portFactory(context) }
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<SavedPeerProxy?>(null) }
+    var savedReadable by remember { mutableStateOf(false) }
+    var copyOwner by remember { mutableStateOf<Any?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("") }
@@ -228,8 +233,14 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { fallback }
     }
+    suspend fun readSaved(allowCopy: Boolean) {
+        val read = io<Result<SavedPeerProxy?>?>(null) { Result.success(port.saved()) }
+        savedReadable = read != null
+        if (read != null) saved = read.getOrThrow()
+        copyOwner = if (savedReadable && allowCopy && saved is SavedPeerProxy.Usable) Any() else null
+    }
     LaunchedEffect(Unit) {
-        saved = io(null) { port.saved() }
+        readSaved(allowCopy = true)
         when (val s = saved) {
             is SavedPeerProxy.Usable -> { host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty() }
             is SavedPeerProxy.Unreadable -> { host = s.host; portText = s.port.toString() }
@@ -245,11 +256,15 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }) }
             .getOrElse { message = "That username or password is too long."; null }
     }
-    fun run(work: () -> String) {
+    fun run(changesSaved: Boolean = true, work: () -> LocalPeerProxySettings.Result) {
+        val hadCopy = copyOwner != null
+        copyOwner = null
         busy = true; message = null
         scope.launch {
-            message = io("The change could not be made.") { work() }
-            saved = io(saved) { port.saved() }
+            val result = io<LocalPeerProxySettings.Result>(
+                LocalPeerProxySettings.Result.Refused("The proxy setting could not be confirmed."), work)
+            message = result.text()
+            readSaved(allowCopy = if (changesSaved) result is LocalPeerProxySettings.Result.Applied else hadCopy)
             busy = false
         }
     }
@@ -259,8 +274,20 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
             "direct: if the proxy stops, transfers wait. Incoming peers, DHT, local discovery and port mapping stay off. " +
             "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups and " +
             "remote clients. A proxy is not anonymity on its own.", style = MaterialTheme.typography.bodySmall)
-        if (loaded) Text(LocalPeerProxySettings.describe(saved), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("$PEER_PROXY_TAG.state"))
+        if (loaded) {
+            val state = if (savedReadable) LocalPeerProxySettings.describe(saved) else "Saved proxy settings are unavailable."
+            val owner = copyOwner
+            val proxy = (saved as? SavedPeerProxy.Usable)?.proxy
+            Column(Modifier.testTag("$PEER_PROXY_TAG.state")) {
+                if (owner != null && proxy != null && !busy) {
+                    CopyableClientSettingValues(owner, displayed = listOf(state),
+                        complete = listOf(LocalPeerProxySettings.address(proxy)), copyLabel = "Copy saved proxy address",
+                        current = { !busy && copyOwner === owner })
+                } else {
+                    Text(state, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
         OutlinedTextField(host, { host = it }, label = { Text("Proxy address") }, singleLine = true, enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.host"))
         OutlinedTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
@@ -272,11 +299,13 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
             enabled = !busy, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth().testTag("$PEER_PROXY_TAG.password"))
-        OutlinedButton(onClick = { draft()?.let { p -> run { port.test(p) } } }, enabled = loaded && !busy,
+        OutlinedButton(onClick = {
+            draft()?.let { proxy -> run(changesSaved = false) { LocalPeerProxySettings.Result.Applied(port.test(proxy)) } }
+        }, enabled = loaded && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.test")) { Text("Test proxy") }
-        Button(onClick = { draft()?.let { p -> run { port.use(p).text() } } }, enabled = loaded && !busy,
+        Button(onClick = { draft()?.let { p -> run { port.use(p) } } }, enabled = loaded && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.use")) { Text("Use this proxy") }
-        if (saved != null) OutlinedButton(onClick = { run { port.stop().text() } }, enabled = !busy,
+        if (saved != null) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PEER_PROXY_TAG.stop")) { Text("Stop using the proxy") }
         if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
