@@ -248,12 +248,16 @@ class LocalEngineService : Service() {
         // A failed inventory read does not prove that all transfers stopped.
         // Shutting down the foreground service on a transient engine exception
         // could interrupt an active download without warning.
+        val liveEngine = LocalEngineHolder.current()
         val observed = try {
-            LocalEngineHolder.current()?.list().orEmpty()
+            liveEngine?.list().orEmpty()
         } catch (_: Exception) { null }
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null) {
+            LocalCompletionNotices.observe(this, observed) { key ->
+                liveEngine?.observeCompletion(key.hash, key.generation)
+            }
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
             }
@@ -291,7 +295,9 @@ class LocalEngineService : Service() {
             LocalEngineHolder.current()?.let { engine ->
                 retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
                     engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
-                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)).waiting
+                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)) {
+                    LocalWatchdog.unmetered(this)
+                }.waiting
             }
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(observed, retriesWaiting)
