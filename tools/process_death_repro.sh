@@ -90,18 +90,29 @@ if [[ "$probe" != absent ]]; then
     replacement_pid="${probe##* }"
     if events="$(timeout 8s adb logcat -b events -d -v brief -s am_proc_start 2>/dev/null)"; then
       # am_proc_start lists user, PID, UID, process, hosting type and component.
-      # Keep only an allowlisted hosting type for the observed replacement process.
-      start_type="$(awk -F '[][]' -v pid="$replacement_pid" -v pkg="$pkg" '
+      # Keep only fixed labels for the hosting type and any known app provider.
+      start_witness="$(awk -F '[][]' -v pid="$replacement_pid" -v pkg="$pkg" '
         /am_proc_start/ {
           split($2, fields, ",")
           if (fields[2] == pid && fields[4] == pkg) {
             type = fields[5]
             if (type !~ /^(service|activity|content provider|broadcast|added application|restart)$/) type = "other"
+            provider = ""
+            if (type == "content provider") {
+              component = fields[6]
+              provider = "other"
+              if (component ~ /(^|[.\/])(FixtureDocumentsProvider|fixturedocs)([}[:space:]]|$)/) provider = "debug-fixture-documents"
+              else if (component ~ /(^|[.\/])(ReusedUriDocumentsProvider|reuseduri)([}[:space:]]|$)/) provider = "debug-reused-uri-documents"
+              else if (component ~ /(^|[.\/])(HeldChecksumDocumentsProvider|checksumdocs)([}[:space:]]|$)/) provider = "debug-held-checksum-documents"
+            }
           }
         }
-        END { print (type == "" ? "unobserved" : type) }
+        END {
+          print "CHUNKS_DEATH: replacement_hosting=" (type == "" ? "unobserved" : type)
+          if (provider != "") print "CHUNKS_DEATH: replacement_provider=" provider
+        }
       ' <<< "$events")"
-      printf 'CHUNKS_DEATH: replacement_hosting=%s\n' "$start_type"
+      printf '%s\n' "$start_witness"
     else
       echo 'CHUNKS_DEATH: replacement_hosting=unavailable'
     fi
