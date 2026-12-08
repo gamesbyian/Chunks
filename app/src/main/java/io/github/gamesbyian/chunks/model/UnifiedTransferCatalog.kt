@@ -63,7 +63,9 @@ data class UnifiedTransferObservation(
     /** True only for an explicit native download queue state. */
     val waitingToDownload: Boolean = false,
     /** Exact completed-byte counter from the inventory, when the client reports one. */
-    val completedPayloadBytes: Long? = null
+    val completedPayloadBytes: Long? = null,
+    /** Local libtorrent counters, independent of verified bytes already on disk. */
+    val localPayloadTraffic: LocalPayloadTraffic? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -198,7 +200,8 @@ object UnifiedTransferObservations {
             swarm = item.swarm,
             trackers = item.trackers?.let { TrackerFacts.of(it.total, it.working, it.updating, it.failing) },
             stopsAfterCheck = item.stopsAfterCheck,
-            completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes }
+            completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes },
+            localPayloadTraffic = LocalPayloadTraffic.from(item)
         )
 
     fun fromRTorrent(environment: EnvironmentId, item: RemoteTransfer) =
