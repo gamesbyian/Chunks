@@ -158,8 +158,9 @@ jobs:
       - name: Start the pinned loopback Transmission fixture
         run: |
           set -euo pipefail
-          bash tools/apt_install_retry.sh transmission-daemon=4.0.5-1ubuntu0.1 transmission-common=4.0.5-1ubuntu0.1
+          bash tools/apt_install_retry.sh transmission-daemon transmission-common
           test "$(dpkg-query -W -f='${Version}' transmission-daemon)" = 4.0.5-1ubuntu0.1
+          test "$(dpkg-query -W -f='${Version}' transmission-common)" = 4.0.5-1ubuntu0.1
           sudo systemctl stop transmission-daemon 2>/dev/null || true
           umask 077
           fixture="$RUNNER_TEMP/chunks-transmission-piece-map"
