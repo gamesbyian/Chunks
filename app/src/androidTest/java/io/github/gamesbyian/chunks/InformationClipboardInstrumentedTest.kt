@@ -94,8 +94,7 @@ class InformationClipboardInstrumentedTest {
     @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse("naïve", CopyAction.ACCESSIBILITY)
 
     @Test fun androidAccessibilitySelectAllCopiesExactMultilineText() {
-        val text = "Before café 雪
-After naïve Ω"
+        val text = "Before café 雪\nAfter naïve Ω"
         rule.setContent {
             ChunksTheme {
                 val clipboard = rememberInformationClipboard(text, sensitive = true) { true }
