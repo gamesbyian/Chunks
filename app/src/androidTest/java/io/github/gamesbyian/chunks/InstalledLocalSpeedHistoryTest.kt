@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -13,11 +15,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
 import org.json.JSONArray
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -94,10 +98,37 @@ class InstalledLocalSpeedHistoryTest {
                 rule.waitUntil(25_000) { visible("1 gap without a current read") && visible("Stop saving speed samples") }
                 assertEquals(first.toString(), rows()?.getJSONArray(0)?.toString())
 
+                click("Review exact speed samples")
+                val report = hasText("Gap before this sample", substring = true)
+                rule.waitUntil(15_000) { rule.onAllNodes(report).fetchSemanticsNodes().size == 1 }
+                val reviewText = rule.onNode(report).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+                val saved = requireNotNull(rows())
+                val expectedLines = List(minOf(saved.length(), 8)) { index ->
+                    val row = saved.getJSONArray(index)
+                    val suffix = if (row.getBoolean(3)) " · Gap before this sample" else ""
+                    "${Instant.ofEpochMilli(row.getLong(0))} · Download: ${row.getLong(1)} B/s · Upload: ${row.getLong(2)} B/s$suffix"
+                }
+                assertTrue(reviewText.lines().size >= 2)
+                assertEquals(expectedLines.take(reviewText.lines().size), reviewText.lines())
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                val device = UiDevice.getInstance(instrumentation)
+                var recovered = false
+                rule.waitUntil(15_000) {
+                    var focused = false
+                    scenario.onActivity { focused = it.hasWindowFocus() }
+                    if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+                    focused
+                }
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                click("Copy displayed speed samples")
+                rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == reviewText }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+
                 click("Stop saving speed samples…")
                 assertTrue((rows()?.length() ?: 0) >= 2)
                 click("Stop and clear speed samples")
                 rule.waitUntil(20_000) { rows() == null && visible("Save future speed samples") }
+                rule.onNode(hasText("Copy displayed speed samples")).assertDoesNotExist()
                 assertTrue(engine.status(exact)?.stopped == true)
                 assertArrayEquals(bytes, original.readBytes())
             }
