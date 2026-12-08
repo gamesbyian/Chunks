@@ -38,7 +38,11 @@ class NativeQueueEditTest {
     private class Daemon(var value: NativeQueue) : TorrentClient {
         override val kind = TorrentClientKind.DELUGE
         val writes = mutableListOf<Pair<QueueField, QueueTarget>>()
-        override suspend fun nativeQueue() = value
+        val onNextRead = AtomicReference<(() -> Unit)?>()
+        override suspend fun nativeQueue(): NativeQueue {
+            onNextRead.getAndSet(null)?.invoke()
+            return value
+        }
         override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
             writes += field to target
             value = value.copy(seeds = NativeQueue.Limit(true, (target as QueueTarget.Slots).count))
@@ -104,9 +108,10 @@ class NativeQueueEditTest {
         rule.onNodeWithText("Queue position 3 · Waiting download").assertDoesNotExist()
         rule.onNodeWithText("Copy queue limit review").assertExists()
         assertTrue(daemon.writes.isEmpty())
-        current.set(roster(6))
+        // The native limits remain the same, but the reviewed jobs change during the fresh limits read.
+        daemon.onNextRead.set { current.set(roster(6)) }
         rule.onNodeWithText("Apply change").performScrollTo().performClick()
-        waitForText("The waiting or active jobs changed since this review. No limit change was sent.")
+        waitForText("No change sent: the waiting or active jobs changed since this review.")
         assertTrue(daemon.writes.isEmpty())
         assertEquals(2L, daemon.value.seeds.slots)
     }

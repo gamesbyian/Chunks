@@ -1539,11 +1539,10 @@ internal fun LocalEngineScreen(
                 },
                 destination = { addDestinationPicker?.invoke() },
                 saveTo = {
-                    LocalDownloadPlacePicker(
+                    LocalAddPlaceShortcutsPicker(
                         resolution = addPlaceResolution,
                         enabled = !busy && !inventoryStale && !placeSaving &&
                             localAddAttemptSession?.attemptedTicket == null,
-                        currentAdd = true,
                         defaultResolution = placeResolution,
                         onChoose = { choice -> currentAddPlaceId = LocalAddPlacePolicy.identity(choice.place) },
                         onUseDefault = { currentAddPlaceId = null },
@@ -2902,7 +2901,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
                     LocalOptionsShortcut.DISCOVER -> onDiscover != null
                     LocalOptionsShortcut.WATCHED_FOLDER -> onReviewFolderTorrent != null
-                    LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
+                    LocalOptionsShortcut.PRIVACY, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> privacyControlsHosted
                     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize != null
@@ -2950,6 +2949,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.PEER_LISTEN_PORT -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.listenPortRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
                     }
@@ -2968,6 +2971,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.downloadReceiptsRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
@@ -3083,6 +3090,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
+            LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
             DownloadSignInOptions()
         }
         } // privacy and network
@@ -3448,6 +3456,9 @@ internal fun LocalEngineScreen(
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
+        if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
+            DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
+        }
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
@@ -3709,12 +3720,14 @@ private class LocalScrollTargets {
     val dhtRequester = BringIntoViewRequester()
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()
+    val listenPortRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()
     val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
+    val downloadReceiptsRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
     val transferConditionsRequester = BringIntoViewRequester()
 }

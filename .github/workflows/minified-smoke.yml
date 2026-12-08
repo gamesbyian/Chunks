@@ -13,6 +13,7 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/MinifiedBuildSmokeInstrumentedTest.kt"
       - ".github/workflows/minified-smoke.yml"
       - "tools/minified_smoke.sh"
+      - "tools/retry_gradle_maven_central_429.sh"
       - "tools/ci_failure_digest.py"
       - "tools/require_minified_smoke_digest.py"
       # Offline gate-test-only edits are covered in documentation validation.
@@ -65,30 +66,15 @@ jobs:
           fi
       - name: Build R8-shrunk app and test APKs
         run: |
-          set -o pipefail
           # Keep the same Gradle 9.3.1 daemon warm for the connected smoke.
           # The old --no-daemon path had to launch Gradle again after emulator boot.
           start=$SECONDS
-          build_apks() {
-            if [[ "$CHUNKS_R8_API" == 37 ]]; then
-              gradle --daemon --init-script tools/android_runtime_compatibility.init.gradle \
-                -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
-            else
-              gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
-            fi
-          }
-          first_build_log="$RUNNER_TEMP/chunks-r8-first-build.log"
-          if build_apks 2>&1 | tee "$first_build_log"; then
-            :
-          else
-            build_status=$?
-            if ! grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^']+'.*Received status code 429" "$first_build_log"; then
-              exit "$build_status"
-            fi
-            echo '::warning::Maven Central rate-limited the R8 dependency download. Retrying the APK build once in 30 seconds.'
-            sleep 30
-            build_apks
+          gradle_runtime=(--daemon)
+          if [[ "$CHUNKS_R8_API" == 37 ]]; then
+            gradle_runtime+=(--init-script tools/android_runtime_compatibility.init.gradle)
           fi
+          bash tools/retry_gradle_maven_central_429.sh "${gradle_runtime[@]}" \
+            -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
           duration=$((SECONDS - start))
           echo "CHUNKS_R8_BUILD_SECONDS=$duration"
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

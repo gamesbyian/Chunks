@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.LocalConnectionPreset
 import java.io.File
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -32,6 +34,32 @@ class LocalConnectionLimitsEngineTest {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
         throw AssertionError("Timed out ${what()}")
+    }
+
+    @Test fun explicitListeningPortBindsExactlyAndNeverFallsBackIfOccupied() {
+        val address = java.net.InetAddress.getByName("127.0.0.1")
+        val requested = ServerSocket(0, 8, address).use { occupied ->
+            val port = occupied.localPort
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:" + port,
+                allowListenPortFallback = false)).use { engine ->
+                engine.start()
+                // Allow the native bind and any fallback to reach the observable socket state.
+                repeat(20) {
+                    assertEquals("An occupied fixed port cannot silently bind another port", 0, engine.listenPort())
+                    Thread.sleep(50)
+                }
+            }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 1_000) }
+            occupied.soTimeout = 1_000
+            occupied.accept().close()
+            port
+        }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:" + requested,
+            allowListenPortFallback = false)).use { engine ->
+            engine.start()
+            wait(5_000) { engine.listenPort() == requested }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", requested), 1_000) }
+        }
     }
 
     @Test fun presetsReadBackAndTheConnectionLimitCapsPeers() {

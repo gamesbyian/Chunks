@@ -10,19 +10,25 @@ class SettingsRegistryTest {
     @Test fun descriptorsHaveUniqueStableIdsAndOneCanonicalHome() {
         val descriptors = SettingsRegistry.descriptors
         assertEquals(descriptors.size, descriptors.map { it.id }.toSet().size)
-        assertTrue(descriptors.all { it.scope == SettingScope.GLOBAL })
-        assertTrue(descriptors.all { it.canonicalHome == OptionsCategory.ARTWORK })
+        val artwork = descriptors.filter { it.id.startsWith("artwork.") }
+        assertTrue(artwork.all { it.scope == SettingScope.GLOBAL && it.canonicalHome == OptionsCategory.ARTWORK })
+        val listenPort = requireNotNull(SettingsRegistry.definition("network.localListenPort"))
+        assertEquals(SettingScope.CLIENT, listenPort.scope)
+        assertEquals(OptionsCategory.PRIVACY, listenPort.canonicalHome)
+        assertEquals(SettingControl.TEXT, listenPort.control)
         assertNotNull(SettingsRegistry.definition("artwork.showArtwork"))
         assertNull(SettingsRegistry.definition("artwork.unknown"))
     }
 
     @Test fun pageComposesKnownSettingsInDeclaredOrder() {
-        val page = SettingsRegistry.pages.single()
+        val page = SettingsRegistry.pages.single { it.category == OptionsCategory.ARTWORK }
         assertEquals(OptionsCategory.ARTWORK, page.category)
         assertEquals(
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork"),
             SettingsRegistry.pageSettings(page).map { it.id }
         )
+        val privacy = SettingsRegistry.pages.single { it.category == OptionsCategory.PRIVACY }
+        assertEquals(listOf("network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
     }
 
     @Test fun reusedDefinitionHasNoIndependentValueOrPersistence() {

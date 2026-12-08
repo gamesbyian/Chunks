@@ -396,10 +396,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+      - name: Prefetch and verify Robolectric Android 15 runtime SDK
+        run: timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
       - name: Start containerised rTorrent and localhost SCGI proxy
         run: |
-          sudo timeout 180s apt-get update -qq
-          sudo timeout 180s env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx
+          bash tools/apt_install_retry.sh nginx
           mkdir -p "$RUNNER_TEMP/chunks-data" "$RUNNER_TEMP/chunks-rc"
           chmod 777 "$RUNNER_TEMP/chunks-data"
           cat > "$RUNNER_TEMP/chunks-rc/rtorrent.rc" <<EOF

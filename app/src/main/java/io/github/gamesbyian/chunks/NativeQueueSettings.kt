@@ -94,19 +94,17 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                         applying = true
                         scope.launch {
                             try {
-                                val freshPreview = if (queueActivity != null) readQueueActivity(queueActivity) else null
-                                result = if (queueActivity != null && (freshPreview == null || freshPreview != preview)) {
-                                    "The waiting or active jobs changed since this review. No limit change was sent."
-                                } else {
-                                    val outcome = try {
-                                        editor.apply(current, field, target)
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) {
-                                        SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                                val outcome = try {
+                                    editor.apply(current, field, target) {
+                                        if (queueActivity == null || (preview != null && readQueueActivity(queueActivity) == preview)) null
+                                        else "the waiting or active jobs changed since this review"
                                     }
-                                    queueOutcomeText(queueFieldName(field), outcome)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
                                 }
+                                result = queueOutcomeText(queueFieldName(field), outcome)
                             } finally {
                                 editing = null
                                 applying = false
@@ -170,8 +168,8 @@ private fun QueueEditReview(
             reading = false
         }
         val observed = preview
+        val lines = observed?.preview(field, chosen, reviewed)
         if (queueActivity != null) {
-            val lines = observed?.preview(field, chosen, reviewed)
             when {
                 reading -> Text("Reading current waiting and active jobs…")
                 lines == null -> Text("Could not confirm this client's waiting and active jobs. Go back and review again.")
@@ -180,7 +178,7 @@ private fun QueueEditReview(
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(chosen, observed) }, enabled = queueActivity == null || observed != null,
+            Button(onClick = { onApply(chosen, observed) }, enabled = queueActivity == null || lines != null,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }

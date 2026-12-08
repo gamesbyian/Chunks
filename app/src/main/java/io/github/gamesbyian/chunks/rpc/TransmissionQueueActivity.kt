@@ -46,7 +46,7 @@ internal data class TransmissionQueueActivity private constructor(private val ro
         val fields = listOf("id", "hashString", "queuePosition", "status", "name")
 
         fun read(array: JSONArray): TransmissionQueueActivity {
-            if (array.length() > TransmissionQueueRoster.MAX_ROWS) throw IOException("Transmission queue exceeds the review limit")
+            if (array.length() > ReviewedQueueRoster.MAX_ROWS) throw IOException("Transmission queue exceeds the review limit")
             val ordered = arrayOfNulls<Row>(array.length())
             val hashes = HashSet<String>()
             val ids = HashSet<Long>()
