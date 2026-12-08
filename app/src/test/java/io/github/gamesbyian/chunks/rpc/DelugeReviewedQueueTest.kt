@@ -26,7 +26,7 @@ class DelugeReviewedQueueTest {
         var duplicateQueue = false
         var expireBeforeDaemon = false
         var order = listOf(first, second, third)
-        var delayVisibleMove = false
+        var oldNativeRepliesAfterAcknowledgement = 0
         var staleReadbacks = 0
         private var nextOrder: List<String>? = null
         val writes = mutableListOf<Pair<String, String>>()
@@ -56,8 +56,10 @@ class DelugeReviewedQueueTest {
                     }
                     nextOrder?.let {
                         staleReadbacks++
-                        order = it
-                        nextOrder = null
+                        if (staleReadbacks >= oldNativeRepliesAfterAcknowledgement) {
+                            order = it
+                            nextOrder = null
+                        }
                     }
                     result(rows.joinToString(",", "{", "}"))
                 }
@@ -77,7 +79,7 @@ class DelugeReviewedQueueTest {
                     val current = order.indexOf(target)
                     val moved = order.toMutableList()
                     moved.add(current + if (method == "core.queue_up") -1 else 1, moved.removeAt(current))
-                    if (delayVisibleMove) nextOrder = moved else order = moved
+                    if (oldNativeRepliesAfterAcknowledgement > 0) nextOrder = moved else order = moved
                     result("null")
                 }
                 else -> error("Unexpected Deluge method $method")
@@ -106,7 +108,8 @@ class DelugeReviewedQueueTest {
     }
 
     @Test fun asynchronousAcknowledgementAllowsReadBackWithoutAnotherNativeWrite() = runBlocking {
-        val wire = Wire().apply { delayVisibleMove = true }
+        // An unchanged first observation includes both reads around the identity check.
+        val wire = Wire().apply { oldNativeRepliesAfterAcknowledgement = 2 }
         val client = client(wire)
         val before = client.queueRoster()
         var journaled = 0
@@ -115,9 +118,20 @@ class DelugeReviewedQueueTest {
         }
         assertTrue(outcome is ClientOperationOutcome.Verified)
         assertEquals(1, journaled)
-        assertEquals(1, wire.staleReadbacks)
+        assertEquals(2, wire.staleReadbacks)
         assertEquals(listOf("core.queue_up" to third), wire.writes)
         assertEquals(listOf(first, third, second), wire.order)
+    }
+
+    @Test fun changedRosterInsideAnIdentityBracketStaysUncertainWithoutRedispatch() = runBlocking {
+        val wire = Wire().apply { oldNativeRepliesAfterAcknowledgement = 1 }
+        val client = client(wire)
+        val before = client.queueRoster()
+        val outcome = withContext(ClientOperationWriteBoundary { }) {
+            client.moveInStoppedQueue(third, before, QueueOrderMove.EARLIER)
+        }
+        assertTrue(outcome is ClientOperationOutcome.Uncertain)
+        assertEquals(listOf("core.queue_up" to third), wire.writes)
     }
 
     @Test fun ambiguousIdentitySharedWebUiAndDuplicatePositionFieldsRefuseBeforeWrite() = runBlocking {
