@@ -1,0 +1,146 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.LocalClientPlaces
+import io.github.gamesbyian.chunks.LocalTorrentClient
+import io.github.gamesbyian.chunks.LocalWriteFence
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.torrent_flags_t
+
+/** Probe the pinned Local JNI queue before admitting any UI command to it. */
+class LocalNativeStoppedQueueTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun sharedPortChecksTheFullLocalRosterAndJournalsOnlyOneNativeMove() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("reviewed-source")
+        val payload = temp.newFolder("reviewed-downloads")
+        val keep = File(payload, "keep.bin").apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val rows = (1..3).map { index ->
+                val file = File(source, "review-$index.bin").apply { writeBytes(ByteArray(17_111) { index.toByte() }) }
+                val torrent = TorrentBuilder().path(file).pieceSize(16_384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                (engine.addStoppedChecked(torrent, payload) as LocalAddResult.AddedStopped).status.infoHash
+            }
+            val noPlaces = object : LocalClientPlaces {
+                override fun defaultDirectory(): String? = error("Queue review does not read Places")
+                override fun resolve(directory: String?): File? = error("Queue review does not select a Place")
+            }
+            val client = LocalTorrentClient({ engine }, places = noPlaces, fence = LocalWriteFence.singleWriter)
+            val from = withTimeout(10_000) {
+                var result = try { client.queueRoster() } catch (_: java.io.IOException) { null }
+                while (result == null) {
+                    delay(30)
+                    result = try { client.queueRoster() } catch (_: java.io.IOException) { null }
+                }
+                result
+            }
+            val target = rows.last()
+            assertEquals(3, from.position(target))
+            assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+            var writes = 0
+            withContext(ClientOperationWriteBoundary { writes++ }) {
+                assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+                assertEquals(1, writes)
+                assertTrue(client.moveInStoppedQueue(rows.first(), from, QueueOrderMove.LATER) is ClientOperationOutcome.Refused)
+                assertEquals(1, writes)
+            }
+            assertEquals(listOf(2, 3, 1), rows.map { client.queueRoster().position(it) })
+            assertTrue(engine.list().all { it.stopped && it.doneBytes == 0L })
+            assertEquals(listOf(keep.name), payload.list()?.toList())
+            assertArrayEquals(byteArrayOf(4, 3, 2, 1), keep.readBytes())
+        }
+    }
+
+    @Test fun pausedUnmanagedJobsHavePositionAndAllFourMovesPreserveBystanders() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("metainfo-source")
+        val payload = temp.newFolder("downloads")
+        val sentinel = File(payload, "unrelated.bin").apply { writeText("unchanged synthetic bytes") }
+        val canary = sentinel.readBytes()
+        val session = SessionManager(false)
+        val settings = SettingsPack().listenInterfaces("127.0.0.1:0")
+        settings.setEnableDht(false)
+        settings.setEnableLsd(false)
+        session.start(SessionParams(settings))
+        try {
+            val handles = (1..3).map { index ->
+                val fixture = File(source, "disposable-$index.bin").apply {
+                    writeBytes(ByteArray(16_801 + index) { index.toByte() })
+                }
+                val torrent = TorrentBuilder().path(fixture).pieceSize(16_384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                val params = AddTorrentParams().apply {
+                    setTorrentInfo(TorrentInfo.bdecode(torrent))
+                    setSavePath(payload.absolutePath)
+                    setFlags(torrent_flags_t().or_(TorrentFlags.PAUSED).or_(TorrentFlags.DUPLICATE_IS_ERROR))
+                }
+                val error = error_code()
+                val raw = session.swig().add_torrent(params.swig(), error)
+                assertEquals(0, error.value())
+                assertTrue(raw.is_valid)
+                TorrentHandle(raw)
+            }
+            val identities = handles.map { it.torrentFile().infoHash().toHex() }
+            assertEquals(3, identities.toSet().size)
+
+            fun observe(expected: List<Int>) {
+                val deadline = System.nanoTime() + 5_000_000_000L
+                do {
+                    val observed = handles.map { handle ->
+                        val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+                        assertTrue(flags.and_(TorrentFlags.PAUSED).non_zero())
+                        assertTrue(!flags.and_(TorrentFlags.AUTO_MANAGED).non_zero())
+                        assertEquals(payload.absolutePath, handle.savePath())
+                        handle.queuePosition()
+                    }
+                    assertEquals(identities, handles.map { it.torrentFile().infoHash().toHex() })
+                    if (observed == expected) return
+                    Thread.sleep(30)
+                } while (System.nanoTime() < deadline)
+                assertEquals(expected, handles.map(TorrentHandle::queuePosition))
+            }
+
+            val initial = listOf(0, 1, 2)
+            observe(initial)
+            with(handles.last()) {
+                queuePositionTop()
+                observe(listOf(1, 2, 0))
+                queuePositionDown()
+                observe(listOf(0, 2, 1))
+                queuePositionUp()
+                observe(listOf(1, 2, 0))
+                queuePositionBottom()
+                observe(initial)
+            }
+            assertEquals(listOf(sentinel.name), payload.list()?.toList())
+            assertArrayEquals(canary, sentinel.readBytes())
+        } finally {
+            session.stop()
+        }
+        println("CHUNKS_LOCAL_NATIVE_QUEUE: all four stopped moves and unchanged unrelated bytes")
+    }
+}
