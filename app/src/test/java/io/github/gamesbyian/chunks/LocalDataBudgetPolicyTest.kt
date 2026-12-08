@@ -74,8 +74,9 @@ class LocalDataBudgetPolicyTest {
         var usage: LocalDataBudgetPolicy.Usage? = LocalDataBudgetPolicy.Usage(0, 0, emptyMap(), null, 0)
         var marks: Map<String, LocalDataBudgetPolicy.Mark> = emptyMap()
         override fun read() = LocalDataBudgetStore.State(settings, usage, marks)
-        override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
-            if (failWrites) return false
+        override fun writeIfCurrent(expected: LocalDataBudgetStore.State, usage: LocalDataBudgetPolicy.Usage?,
+            marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
+            if (failWrites || read() != expected) return false
             this.usage = usage; this.marks = marks; return true
         }
     }

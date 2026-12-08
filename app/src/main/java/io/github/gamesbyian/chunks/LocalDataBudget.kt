@@ -121,8 +121,12 @@ internal object LocalDataBudgetPolicy {
 
 internal interface LocalDataBudgetJournal {
     fun read(): LocalDataBudgetStore.State
-    /** Must return only after the state is durable; false means nothing may be dispatched. */
-    fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean
+    /** Commits only while the observed policy and journal are still current. */
+    fun writeIfCurrent(
+        expected: LocalDataBudgetStore.State,
+        usage: LocalDataBudgetPolicy.Usage?,
+        marks: Map<String, LocalDataBudgetPolicy.Mark>
+    ): Boolean
 }
 
 /** Device-private settings, the period's count and the at-most-once hold journal. */
@@ -132,13 +136,16 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
     data class State(
         val settings: LocalDataBudgetPolicy.Settings,
         val usage: LocalDataBudgetPolicy.Usage?,
-        val marks: Map<String, LocalDataBudgetPolicy.Mark>
+        val marks: Map<String, LocalDataBudgetPolicy.Mark>,
+        val settingsRevision: Long = 0
     ) {
         val held get() = marks.count { it.value != LocalDataBudgetPolicy.Mark.OVERRIDE }
         val unconfirmed get() = marks.count { it.value == LocalDataBudgetPolicy.Mark.ATTEMPT }
     }
 
-    override fun read(): State = try {
+    override fun read(): State = synchronized(journalLock) { readLocked() }
+
+    private fun readLocked(): State = try {
         val settings = LocalDataBudgetPolicy.Settings(
             enabled = prefs.getBoolean(K_ENABLED, false),
             limitBytes = prefs.getLong(K_LIMIT, LocalDataBudgetPolicy.DEFAULT_LIMIT).coerceIn(256L * 1024 * 1024, 10_000 * LocalDataBudgetPolicy.GIB),
@@ -155,23 +162,31 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
                 c.keys().asSequence().associateWith { c.getLong(it) },
                 o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"))
         }
-        State(settings, usage, marks)
+        State(settings, usage, marks, settingsRevision)
     } catch (_: Exception) {
         // An unreadable journal reports the limit off with no marks: nothing new is paused
         // and nothing is resumed.
-        State(LocalDataBudgetPolicy.Settings(enabled = false), null, emptyMap())
+        State(LocalDataBudgetPolicy.Settings(enabled = false), null, emptyMap(), settingsRevision)
     }
 
     /** Turning the limit on starts a fresh count; bytes from before consent are never charged. */
-    fun setSettings(settings: LocalDataBudgetPolicy.Settings): Boolean {
+    fun setSettings(settings: LocalDataBudgetPolicy.Settings): Boolean = synchronized(journalLock) {
         val wasEnabled = prefs.getBoolean(K_ENABLED, false)
         val edit = prefs.edit().putBoolean(K_ENABLED, settings.enabled).putLong(K_LIMIT, settings.limitBytes)
             .putInt(K_DAY, settings.resetDay.coerceIn(1, 28)).putBoolean(K_METERED, settings.meteredOnly)
         if (settings.enabled != wasEnabled) edit.remove(K_USAGE)
-        return edit.commit()
+        // SharedPreferences can update its in-memory state even when commit fails.
+        // Invalidate work based on an earlier policy before attempting the write.
+        settingsRevision++
+        edit.commit()
     }
 
-    override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
+    override fun writeIfCurrent(
+        expected: State,
+        usage: LocalDataBudgetPolicy.Usage?,
+        marks: Map<String, LocalDataBudgetPolicy.Mark>
+    ): Boolean = synchronized(journalLock) {
+        if (readLocked() != expected) return@synchronized false
         val m = JSONObject(); marks.forEach { (k, v) -> m.put(k, v.name) }
         val edit = prefs.edit().putString(K_MARKS, m.toString())
         if (usage == null) edit.remove(K_USAGE) else {
@@ -179,11 +194,13 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
             edit.putString(K_USAGE, JSONObject().put("start", usage.periodStartMillis).put("used", usage.usedBytes)
                 .put("counters", c).put("last", usage.lastObservedMillis ?: -1).put("since", usage.countingSinceMillis).toString())
         }
-        return edit.commit()
+        edit.commit()
     }
 
     companion object {
         const val PREFS = "chunks_local_data_budget_v1"
+        private val journalLock = Any()
+        private var settingsRevision = 0L
         private const val K_ENABLED = "enabled"; private const val K_LIMIT = "limit_bytes"; private const val K_DAY = "reset_day"
         private const val K_METERED = "metered_only"; private const val K_USAGE = "usage"; private const val K_MARKS = "marks"
     }
@@ -247,12 +264,14 @@ internal object LocalDataBudget {
             // recounted from the stored snapshot next time: nothing is lost or counted twice.
             val stale = usage != null && (state.usage == null || newPeriod ||
                 now - (state.usage.lastObservedMillis ?: 0L) >= PERSIST_EVERY_MS || usage.counters.keys != state.usage.counters.keys)
-            if (marks != state.marks || stale || (usage == null) != (state.usage == null)) store.write(usage, marks.toMap())
+            if (marks != state.marks || stale || (usage == null) != (state.usage == null))
+                store.writeIfCurrent(state, usage, marks.toMap())
             return TickResult(0, usage, settings.limitBytes)
         }
         targets.forEach { marks[it.infoHash] = LocalDataBudgetPolicy.Mark.ATTEMPT }
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
-        if (!store.write(usage, marks.toMap())) return TickResult(0, usage, settings.limitBytes)
+        val reserved = state.copy(usage = usage, marks = marks.toMap())
+        if (!store.writeIfCurrent(state, reserved.usage, reserved.marks)) return TickResult(0, usage, settings.limitBytes)
         var held = 0
         targets.forEach { reviewed ->
             val hash = reviewed.infoHash
@@ -264,7 +283,7 @@ internal object LocalDataBudget {
                 LocalCommandOutcome.UNCERTAIN -> Unit
             }
         }
-        store.write(usage, marks.toMap())
-        return TickResult(held, usage, settings.limitBytes)
+        val settled = store.writeIfCurrent(reserved, usage, marks.toMap())
+        return TickResult(if (settled) held else 0, usage, settings.limitBytes)
     }
 }

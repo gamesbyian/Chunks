@@ -46,7 +46,9 @@ class LocalDataBudgetEngineTest {
         var marks: Map<String, Mark> = emptyMap()
         val writes = ArrayList<Map<String, Mark>>()
         override fun read() = LocalDataBudgetStore.State(settings, usage, marks)
-        override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, Mark>): Boolean {
+        override fun writeIfCurrent(expected: LocalDataBudgetStore.State, usage: LocalDataBudgetPolicy.Usage?,
+            marks: Map<String, Mark>): Boolean {
+            if (read() != expected) return false
             this.usage = usage; this.marks = marks; writes += marks; return true
         }
     }
