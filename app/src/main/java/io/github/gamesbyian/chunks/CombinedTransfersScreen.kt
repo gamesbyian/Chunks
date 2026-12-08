@@ -1161,6 +1161,11 @@ internal fun CombinedTransfersScreen(
         val localMoveSession = localSource != null && localPrivacy.mayShow
         val localMoveReadable = localMoveSession &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
+        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
+            focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+            localFrame.entries.singleOrNull { it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) }
+                ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
+        } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
         val serverMoveReadable = serverMoveSession &&
             sourcesByEnvironment[focusedKey.environment]?.canClaimCompleteLiveInventory == true
@@ -1323,6 +1328,7 @@ internal fun CombinedTransfersScreen(
             localOperations = if (focusedKey.environment == EnvironmentSnapshots.LOCAL &&
                 localPrivacy?.mayShow != false &&
                 (details.readState == TransferDetailReadState.CURRENT || (moveReceipt != null && localMoveSession) ||
+                    localQueueRegistration != null ||
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1338,8 +1344,10 @@ internal fun CombinedTransfersScreen(
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
-                    if ((localMoveReadable && current && outbound.isNotEmpty()) ||
-                        (moveReceipt != null && localMoveSession)) {
+                    // A queue command temporarily invalidates inventory. Keep its exact-session
+                    // host and registration-scoped result across that refresh, even after settlement.
+                    if (localQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
+                        (localMoveReadable && current && outbound.isNotEmpty())) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1351,6 +1359,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            localQueueGeneration = localQueueRegistration,
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
@@ -1413,15 +1422,15 @@ internal fun CombinedTransfersScreen(
                         }
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
@@ -1432,7 +1441,7 @@ internal fun CombinedTransfersScreen(
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
                                 enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
-                                shareTag = null, explainFailure = null,
+                                shareTag = null, explainFailure = null, copyOwner = copyOwner,
                                 unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
                                     ".torrent definition for this transfer."
                             )
@@ -1775,7 +1784,7 @@ internal fun CombinedTransfersScreen(
                         filtersActive = query.filter != UnifiedTransferFilter.ALL ||
                             query.sortKey != UnifiedSortKey.NAME ||
                             query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                            query.groupByEnvironment,
+                            query.groupingEnabled,
                         onFilters = {
                             disclosures.showingViewOptions = !disclosures.showingViewOptions
                             if (!disclosures.showingViewOptions) disclosures.showingSortOptions = false
@@ -1863,7 +1872,7 @@ internal fun CombinedTransfersScreen(
                 val name = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
                 Text((if (disclosures.showingSortOptions) "Hide" else "Change") + " sort & grouping · " +
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
-                    (if (query.groupByEnvironment) " · By client" else " · Together"))
+                    " · " + combinedGroupingLabel(query))
             }
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
@@ -1901,18 +1910,7 @@ internal fun CombinedTransfersScreen(
                     val current = query
                     update(current.copy(direction = TransferSortOrdering.reversed(current.direction)))
                 })
-            // Stacked so the label can wrap at 320dp and 200% text without pushing the switch off-screen.
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Group by client", style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f))
-                Switch(checked = query.groupByEnvironment,
-                    onCheckedChange = { update(query.copy(groupByEnvironment = it)) },
-                    // The Switch itself, not only its enclosing Row, must have
-                    // an accessible 48dp semantics/touch surface at large text.
-                    modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Group by client" })
-            }
+            CombinedGroupingControls(query, ::update)
         }
         // Batch controls appear immediately upon request, ahead of rows only
         // for that explicit task. They never consume the initial first fold.
@@ -2074,26 +2072,7 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
-        if (query.groupByEnvironment) {
-            result.groups.forEach { group ->
-                item(key = "header-" + group.source.environment.value) {
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EnvironmentDot(hueFor(group.source.environment))
-                        Text(labels[group.source.environment].orEmpty() + " · " + group.transfers.size +
-                            " shown", style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics { heading() })
-                    }
-                }
-                items(group.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                    showTransferRow(row)
-                }
-            }
-        } else {
-            items(result.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                showTransferRow(row)
-            }
-        }
+        combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow)
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.

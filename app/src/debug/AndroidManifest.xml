@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- Debug-only disposable SAF provider for instrumented extraction tests. -->
+        <!-- A DocumentsUI client may keep this fixture alive across Chunks process death. -->
         <provider
             android:name=".debug.FixtureDocumentsProvider"
             android:authorities="${applicationId}.debug.fixturedocs"
             android:exported="true"
             android:grantUriPermissions="true"
-            android:permission="android.permission.MANAGE_DOCUMENTS">
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:process=":documents_fixture">
             <intent-filter>
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>

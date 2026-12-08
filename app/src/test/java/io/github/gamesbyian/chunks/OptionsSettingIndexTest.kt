@@ -37,6 +37,12 @@ class OptionsSettingIndexTest {
         assertEquals(OptionsCategory.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS.category)
     }
 
+    @Test fun downloadsExportReceiptsOpenTheExistingDownloadsCategory() {
+        val receipts = LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS
+        assertTrue(receipts in LocalOptionsShortcut.search("export receipt"))
+        assertEquals(OptionsCategory.DOWNLOADS, receipts.category)
+    }
+
     @Test fun emptySearchShowsNoShortcuts() {
         assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("   "))
     }

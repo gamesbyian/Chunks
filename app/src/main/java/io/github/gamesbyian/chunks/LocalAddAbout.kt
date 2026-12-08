@@ -36,12 +36,13 @@ internal const val LOCAL_ENGINE_DETAILS =
 internal fun LocalEngineAbout() {
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(LOCAL_ENGINE_SUMMARY, style = MaterialTheme.typography.bodySmall)
+        val clipboard = rememberInformationClipboard(LOCAL_ENGINE_SUMMARY, sensitive = false) { true }
+        SelectableInformation(clipboard) { Text(LOCAL_ENGINE_SUMMARY, style = MaterialTheme.typography.bodySmall) }
         TextButton(onClick = { open = !open },
             modifier = Modifier.heightIn(min = 48.dp)
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) {
             Text(if (open) "Hide background details" else "About local downloads in the background")
         }
-        if (open) Text(LOCAL_ENGINE_DETAILS, style = MaterialTheme.typography.bodySmall)
+        if (open) SelectableInformation(clipboard) { Text(LOCAL_ENGINE_DETAILS, style = MaterialTheme.typography.bodySmall) }
     }
 }

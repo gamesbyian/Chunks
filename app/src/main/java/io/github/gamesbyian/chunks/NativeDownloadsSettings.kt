@@ -32,14 +32,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The client's download defaults: folders shown read-only, switches changed one reviewed field at a time. */
 @Composable
 internal fun NativeDownloadsSettings(label: String, kind: String, editor: ClientDownloadsEditor, load: suspend () -> NativeDownloads?) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var downloads by remember { mutableStateOf<NativeDownloads?>(null) }
-    var editing by remember { mutableStateOf<DownloadsField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var refresh by remember(editor) { mutableIntStateOf(0) }
+    var loading by remember(editor) { mutableStateOf(true) }
+    var downloads by remember(editor) { mutableStateOf<NativeDownloads?>(null) }
+    var editing by remember(editor) { mutableStateOf<DownloadsField?>(null) }
+    var applying by remember(editor) { mutableStateOf(false) }
+    var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(editor, refresh) {
         loading = true
         downloads = null
         try {
@@ -61,7 +61,11 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
             else -> "Could not confirm download settings for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = downloads
-        current?.let { downloadsLines(it).forEach { line -> Text(line) } }
+        current?.let {
+            CopyableClientSettingValues(editor, downloadsLines(it), "Copy download settings") {
+                downloads === current && !loading && !applying
+            }
+        }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {
