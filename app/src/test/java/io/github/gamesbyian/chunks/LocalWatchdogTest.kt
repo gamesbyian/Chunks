@@ -98,6 +98,30 @@ class LocalWatchdogTest {
         assertFalse(recovered.saved.getValue(hash).pending)
     }
 
+    @Test fun onlyNewDurablyEndedOptedInWatchesRequestNotification() {
+        val due = Watch(armed = true, failingSince = 0, failedStopped = true, notifyWhenEnded = true)
+        fun tick(journal: Journal, outcome: LocalCommandOutcome = LocalCommandOutcome.REFUSED) =
+            LocalWatchdog.tick(journal, { _, _ -> outcome }, listOf(failed), 11 * min, true)
+        for ((initial, reason) in listOf(due to Ended.REFUSED, due.copy(pending = true) to Ended.UNCERTAIN,
+            due.copy(attempts = LocalWatchdogPolicy.MAX_ATTEMPTS) to Ended.GAVE_UP)) {
+            val journal = Journal(mapOf(hash to initial))
+            assertEquals(1, tick(journal).endedWithNotice)
+            assertEquals(reason, journal.saved.getValue(hash).ended)
+            assertEquals(0, tick(Journal(journal.saved)).endedWithNotice)
+        }
+        assertEquals(0, tick(Journal(mapOf(hash to due.copy(notifyWhenEnded = false)))).endedWithNotice)
+        assertEquals(0, tick(Journal(mapOf(hash to due.copy(pending = true)), failWrites = 1)).endedWithNotice)
+        assertEquals(0, tick(Journal(mapOf(hash to due)), LocalCommandOutcome.NOT_FOUND).endedWithNotice)
+        val journal = Journal(mapOf(hash to due))
+        val uncertainWrite = LocalWatchdog.tick(journal, { _, _ ->
+            journal.failWrites = 1
+            LocalCommandOutcome.UNCERTAIN
+        }, listOf(failed), 11 * min, true)
+        assertEquals(0, uncertainWrite.endedWithNotice)
+        assertTrue(journal.saved.getValue(hash).pending)
+        assertEquals(1, tick(journal).endedWithNotice)
+    }
+
     @Test fun aRevokedWatchCannotBeDispatchedOrResurrectedDuringAnotherRetry() {
         val other = "b".repeat(40)
         val added = "c".repeat(40)

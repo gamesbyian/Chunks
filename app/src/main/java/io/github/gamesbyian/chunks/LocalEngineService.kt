@@ -32,6 +32,7 @@ class LocalEngineService : Service() {
         const val ACTION_STOP_ALL = "io.github.gamesbyian.chunks.action.STOP_LOCAL_TRANSFERS"
         private const val TICK_MS = 2_000L
         private const val CONDITIONS_NOTICE_ID = 4107
+        private const val WATCHDOG_NOTICE_ID = 4108
         private val conditionsPauses = LocalConditionPauses()
 
         fun start(context: Context) {
@@ -310,7 +311,7 @@ class LocalEngineService : Service() {
         var retriesWaiting = 0
         if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
-                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
+                val result = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
                     engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
                         !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
                             localConditionsPermitActivity(this) == true && networkPermits()
@@ -318,7 +319,9 @@ class LocalEngineService : Service() {
                 }, observed, System.currentTimeMillis(),
                     LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
                     LocalWatchdog.unmetered(this)
-                }.waiting
+                }
+                retriesWaiting = result.waiting
+                if (result.endedWithNotice > 0) postWatchdogNotice()
             }
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(observed, retriesWaiting)
@@ -455,6 +458,24 @@ class LocalEngineService : Service() {
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)
                 .build())
+    }
+
+    private fun postWatchdogNotice() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return
+        if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
+            channel.importance == NotificationManager.IMPORTANCE_NONE) return
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Chunks stopped retrying")
+            .setContentText("Open Transfers on this device for the reason.")
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build())
     }
 
     private fun privacyMode(): TransferLockMode = try {

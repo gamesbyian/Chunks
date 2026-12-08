@@ -31,6 +31,10 @@ class LocalDetailsWatchdogTest {
             current = current?.copy(unmeteredOnly = checked) ?: return false
             return true
         }
+        override fun setNotifyWhenEnded(infoHash: String, checked: Boolean): Boolean {
+            current = current?.copy(notifyWhenEnded = checked) ?: return false
+            return true
+        }
     }
 
     private fun waitText(text: String) = rule.waitUntil(5_000) {
@@ -49,6 +53,13 @@ class LocalDetailsWatchdogTest {
         rule.onNodeWithText("Retry only on unmetered networks").performClick()
         waitText("Retries wait for an unmetered connection.")
         assertEquals(true, port.current?.unmeteredOnly)
+        assertEquals(false, port.current?.notifyWhenEnded)
+        rule.onNodeWithText("Notify when retries end after a failure").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Watch end notice enabled.")
+        assertEquals(true, port.current?.notifyWhenEnded)
+        rule.onNodeWithText("Notify when retries end after a failure").performClick()
+        waitText("Watch end notice disabled.")
+        assertEquals(false, port.current?.notifyWhenEnded)
         rule.onNodeWithTag(WATCHDOG_TAG).performClick()
         waitText("Chunks no longer watches this transfer.")
         assertNull(port.current)
