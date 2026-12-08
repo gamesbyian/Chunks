@@ -39,6 +39,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -217,7 +218,10 @@ internal fun MediaTechnicalDetails(
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     if (!readAllowed()) return@withContext null
-                    val reviewed = runCatching(open).getOrNull() ?: return@withContext null
+                    val reviewed = try { open() }
+                    catch (_: IOException) { null }
+                    catch (_: SecurityException) { null }
+                    if (reviewed == null) return@withContext null
                     MediaTrackInspector.inspect(object : MediaByteSource {
                         override val size = reviewed.size
                         override fun read(offset: Long, length: Int): ByteArray {
