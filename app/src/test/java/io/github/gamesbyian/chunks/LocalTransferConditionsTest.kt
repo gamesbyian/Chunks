@@ -23,6 +23,19 @@ class LocalTransferConditionsTest {
         assertTrue(LocalTransferConditions().unmet(DeviceTransferConditions(null, null, null, null)).isEmpty())
     }
 
+    @Test fun detailsDistinguishesAnUnmetConditionFromAnUnavailableAndroidFact() {
+        val now = Instant.parse("2026-12-08T09:00:00Z")
+        val saved = LocalTransferConditions(requireWifi = true, requireCharging = true, minimumBatteryPercent = 50)
+        val observed = DeviceTransferConditions(wifi = null, unmetered = false, charging = false, batteryPercent = 50)
+        assertEquals(listOf("Wi-Fi", "charging"), saved.unmet(observed, now))
+        assertEquals(listOf(null, false, true), saved.checks(observed, now).map { it.meets })
+        val lines = localStartConditionReport(saved, observed, now).lines()
+        assertTrue("Wi-Fi · Android report unavailable" in lines)
+        assertTrue("Charging · Unmet" in lines)
+        assertTrue("Battery at 50% or higher · Met · 50%" in lines)
+        assertEquals("Local start conditions are off.", localStartConditionReport(LocalTransferConditions(), observed, now))
+    }
+
     @Test fun uncertainPauseIsSentOnceUntilConditionsRecover() {
         val active = job("active", "generation-1")
         val held = active.copy(stopped = true)

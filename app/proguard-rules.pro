@@ -11,3 +11,8 @@
 # Readable stack traces in bug reports; mapping.txt is kept as a CI artifact.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Commons Compress initializes an EnumMap from the actual 7z method enum at runtime.
+-keepclassmembers enum org.apache.commons.compress.archivers.sevenz.SevenZMethod {
+    public static org.apache.commons.compress.archivers.sevenz.SevenZMethod[] values();
+}
