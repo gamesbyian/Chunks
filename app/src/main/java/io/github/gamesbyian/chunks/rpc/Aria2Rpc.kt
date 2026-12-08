@@ -25,9 +25,10 @@ internal class Aria2Rpc(
     private val queueBinding = Any()
 
     val queueScope: String by lazy {
-        val normalized = listOf(endpoint.scheme.lowercase(Locale.ROOT), endpoint.host.lowercase(Locale.ROOT),
-            (if (endpoint.port != -1) endpoint.port else if (endpoint.scheme.equals("https", true)) 443 else 80).toString(),
-            endpoint.rawPath)
+        val address = this.endpoint
+        val normalized = listOf(address.scheme.lowercase(Locale.ROOT), address.host.lowercase(Locale.ROOT),
+            (if (address.port != -1) address.port else if (address.scheme.equals("https", true)) 443 else 80).toString(),
+            address.rawPath)
         val digest = MessageDigest.getInstance("SHA-256").digest(JSONArray(normalized).toString().encodeToByteArray())
         "aria2-queue:" + digest.joinToString("") { "%02x".format(it) }
     }
