@@ -110,6 +110,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
             LocalTorrentEngine(config).use { engine ->
                 engine.start()
+                assertNull(engine.exactStatus(fixture.identity))
                 val v2 = requireNotNull(fixture.identity.v2)
                 val wrongIdentity = fixture.identity.copy(v2 = v2.dropLast(1) + (if (v2.endsWith('0')) '1' else '0'))
                 assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, wrongIdentity) is LocalAddResult.Refused)
@@ -121,6 +122,13 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertEquals(fixture.key, engine.list().single().infoHash)
                 assertEquals(listOf(fixture.key), engine.completeIdentityInventory())
                 assertEquals(fixture.place.absolutePath, engine.exactStatus(fixture.key)?.savePath)
+                val exact = requireNotNull(engine.exactStatus(fixture.identity))
+                assertEquals(added.status.nativeReviewToken, exact.nativeReviewToken)
+                assertEquals(fixture.place.absolutePath, exact.savePath)
+                assertThrows(IOException::class.java) { engine.exactStatus(wrongIdentity) }
+                if (hybrid) {
+                    assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity.copy(v1 = null)) }
+                }
                 fixture.store().use { committed ->
                     assertEquals(fixture.identity, committed.boundIdentity(fixture.key))
                     assertArrayEquals(fixture.metainfo, committed.retainedMetainfo(fixture.key))
@@ -133,6 +141,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 assertTrue(requireNotNull(engine.exactStatus(fixture.key)).stopped)
+                assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckStopped(fixture.key).outcome)
                 assertEquals(0, engine.status(fixture.key)?.progressPpm)
             }
@@ -159,6 +168,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertTrue(engine.list().isEmpty())
             assertNull(engine.status(fixture.key))
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
             assertNull(engine.completeIdentityInventory())
             assertEquals(LocalCommandOutcome.UNCERTAIN, engine.resume(fixture.key).outcome)
             assertFalse(engine.removeKeepingData(fixture.key))
@@ -177,6 +187,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         LocalTorrentEngine(config).use { engine ->
             engine.start()
             assertNull(engine.exactStatus(fixture.key))
+            assertNull(engine.exactStatus(fixture.identity))
             assertTrue(engine.list().isEmpty())
             assertEquals(emptyList<String>(), engine.completeIdentityInventory())
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
@@ -206,6 +217,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertTrue(engine.restoreProblems.isNotEmpty())
             assertNull(engine.completeIdentityInventory())
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
