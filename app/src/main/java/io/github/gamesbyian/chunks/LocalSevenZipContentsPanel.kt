@@ -64,7 +64,8 @@ internal fun LocalSevenZipContentsPanel(
                 visualTransformation = PasswordVisualTransformation()
             )
             OutlinedButton(onClick = {
-                if (attempt != null || !owner.current()) return@OutlinedButton
+                if (attempt != null || !owner.current() || memberToSave !== result?.takeIf { reviewSave })
+                    return@OutlinedButton
                 val secret = password.toCharArray()
                 password = ""
                 if (memberToSave == null) result = null

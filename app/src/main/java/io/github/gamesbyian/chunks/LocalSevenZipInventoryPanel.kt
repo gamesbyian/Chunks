@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -117,11 +118,14 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
         val clipboard = archiveOwner?.let { owner ->
             rememberInformationClipboard(owner.generation, sensitive = true, authorized = owner.current)
         }
+        val archiveName = Modifier.testTag("chunks.local.7z.selected-archive")
         if (clipboard != null) {
-            SelectableInformation(clipboard) { Text(candidate.path, style = MaterialTheme.typography.titleSmall) }
+            SelectableInformation(clipboard) {
+                Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
+            }
             OutlinedButton(onClick = { clipboard.copy(candidate.path) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
-        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall)
+        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
         Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to eight volumes."
             else if (!candidate.canInspect) "Header checks need wanted, verified files totalling at most 8 MiB."
             else "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s",

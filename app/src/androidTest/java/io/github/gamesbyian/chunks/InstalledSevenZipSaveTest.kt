@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -76,6 +77,11 @@ class InstalledSevenZipSaveTest {
             }
             val checkedToken = requireNotNull(engine.status(hash)).nativeReviewToken
             val port = EngineLocalDetailsPort(engine)
+            val archives = requireNotNull(port.sevenZipReview(hash)).groups
+            assertEquals(2, archives.size)
+            val (exact, decoy) = archives
+            assertEquals(volumes.map { it.first }, exact.files.map { it.path.substringAfterLast('/') })
+            assertEquals("other.7z", decoy.files.single().path.substringAfterLast('/'))
             rule.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -86,6 +92,9 @@ class InstalledSevenZipSaveTest {
             }
             rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performScrollTo().performClick()
             tap("Review 7z archive volumes…")
+            val selectedArchive = rule.onNodeWithTag("chunks.local.7z.selected-archive", useUnmergedTree = true)
+            await("Archive 1 of 2")
+            selectedArchive.assertTextEquals(exact.path)
             await("Check 7z headers")
             tap("Check 7z headers")
             await("Review 7z contents check")
@@ -101,12 +110,12 @@ class InstalledSevenZipSaveTest {
             assertEquals(before, receipts())
             LazyComposeActions.activateOnce(rule, hasText("Next archive") and hasClickAction())
             await("Archive 2 of 2")
-            await("other.7z")
+            selectedArchive.assertTextEquals(decoy.path)
             rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
             assertEquals(before, receipts())
             LazyComposeActions.activateOnce(rule, hasText("Previous archive") and hasClickAction())
             await("Archive 1 of 2")
-            await("fixture.7z")
+            selectedArchive.assertTextEquals(exact.path)
             rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
             tap("Check 7z headers")
             await("Review 7z contents check")
