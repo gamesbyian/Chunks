@@ -142,9 +142,14 @@ internal class QBittorrentClient(
     }
 
     override suspend fun moveInStoppedQueue(
-        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
-    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge, QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
-        val action = if (edge == QueueOrderEdge.FRONT) "topPrio" else "bottomPrio"
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction, QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
+        val action = when (direction) {
+            QueueOrderMove.FRONT -> "topPrio"
+            QueueOrderMove.EARLIER -> "increasePrio"
+            QueueOrderMove.LATER -> "decreasePrio"
+            QueueOrderMove.BACK -> "bottomPrio"
+        }
         form("torrents/$action", "hashes" to exact, beforeWrite = beforeWrite, reauthenticate = false)
     }
 

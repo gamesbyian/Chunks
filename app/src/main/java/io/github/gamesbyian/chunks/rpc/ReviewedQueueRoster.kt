@@ -7,12 +7,12 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class QueueOrderEdge { FRONT, BACK }
+internal enum class QueueOrderMove { FRONT, EARLIER, LATER, BACK }
 
 internal interface ReviewedQueueClient {
     suspend fun queueRoster(): ReviewedQueueRoster
     suspend fun moveInStoppedQueue(
-        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome
 }
 
@@ -35,14 +35,21 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 
-    fun targetPosition(edge: QueueOrderEdge) = if (edge == QueueOrderEdge.FRONT) 1 else size
+    fun targetPosition(current: Int, direction: QueueOrderMove): Int = when (direction) {
+        QueueOrderMove.FRONT -> 1
+        QueueOrderMove.EARLIER -> maxOf(1, current - 1)
+        QueueOrderMove.LATER -> minOf(size, current + 1)
+        QueueOrderMove.BACK -> size
+    }
 
-    fun move(hash: String, edge: QueueOrderEdge): ReviewedQueueRoster? {
+    fun move(hash: String, direction: QueueOrderMove): ReviewedQueueRoster? {
         val current = position(hash) ?: return null
-        if (!allStopped || current == targetPosition(edge)) return null
-        val selected = rows[current - 1]
-        val others = rows - selected
-        return copy(rows = if (edge == QueueOrderEdge.FRONT) listOf(selected) + others else others + selected)
+        val target = targetPosition(current, direction)
+        if (!allStopped || current == target) return null
+        val reordered = rows.toMutableList()
+        val selected = reordered.removeAt(current - 1)
+        reordered.add(target - 1, selected)
+        return copy(rows = reordered.toList())
     }
 
     companion object {
@@ -105,12 +112,12 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
 internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
     hash: String,
     reviewed: ReviewedQueueRoster,
-    edge: QueueOrderEdge,
+    direction: QueueOrderMove,
     readbackDelaysMillis: List<Long> = listOf(0L),
     write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit
 ): ClientOperationOutcome {
     val exact = ClientHashes.requireHash(hash)
-    val expected = reviewed.move(exact, edge)
+    val expected = reviewed.move(exact, direction)
         ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
     val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
         ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
