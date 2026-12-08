@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -381,6 +383,28 @@ class ProtocolClientInstalledJourneyTest {
         }
     }
 
+    private fun awaitPieceClipboardFocus(scenario: ActivityScenario<MainActivity>) {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val packageName = InstrumentationRegistry.getInstrumentation().targetContext.packageName
+        var nextProbe = 0L
+        var waitClicked = false
+        var focused = false
+        try {
+            waitFor("Chunks clipboard window focus") {
+                scenario.onActivity { focused = it.hasWindowFocus() }
+                val now = SystemClock.elapsedRealtime()
+                if (!focused && !waitClicked && now >= nextProbe) {
+                    nextProbe = now + 500L
+                    waitClicked = dismissExactUnrelatedSystemAnr(device)
+                }
+                focused
+            }
+        } finally {
+            android.util.Log.i("ChunksPieceWitness", "CHUNKS_SAFE_DIAG remote-piece-focus " +
+                "focused=$focused foregroundIsChunks=${device.currentPackageName == packageName} waitClicked=$waitClicked")
+        }
+    }
+
     @Test fun qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport() {
         val exact = args.getString("chunks_protocol_piece_map")
         assumeTrue("Requires a digest-pinned disposable qBittorrent", exact?.matches(Regex("[0-9a-f]{40}")) == true)
@@ -413,11 +437,7 @@ class ProtocolClientInstalledJourneyTest {
                 "Piece 3 · 1 downloaded · 0 requested or downloading · 0 not downloaded"
             )
             waitFor("native two-of-three piece states") { visible(summary) && rows.all(::visible) }
-            waitFor("Chunks clipboard window focus") {
-                var focused = false
-                scenario.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
+            awaitPieceClipboardFocus(scenario)
             activate("Copy reviewed piece states")
             val expected = (listOf(summary) + rows).joinToString("\n")
             var sensitive = false
@@ -470,11 +490,7 @@ class ProtocolClientInstalledJourneyTest {
             val rows = listOf("Piece 1 · 1 reported verified · 0 absent", "Piece 2 · 0 reported verified · 1 absent",
                 "Piece 3 · 1 reported verified · 0 absent")
             waitFor("corroborated bitfield") { visible(summary) && rows.all(::visible) }
-            waitFor("Chunks clipboard window focus") {
-                var focused = false
-                scenario.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
+            awaitPieceClipboardFocus(scenario)
             activate("Copy reviewed piece states")
             val expected = (listOf(summary) + rows).joinToString("\n")
             waitFor("exact Transmission review clipboard") {

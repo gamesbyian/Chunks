@@ -133,6 +133,8 @@ REQUIRED_NATIVE_WITNESS_IDS = frozenset(
         ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
         ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
         ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
+        ("LocalPeerListeningPortInstrumentedTest",
+         "savedPortAppliesOnNextEngineStartAndTheLiveSocketStaysOnItsReadBackPort"),
     )
 )
 

@@ -67,6 +67,7 @@ cases=(
     'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
     'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
     'InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo'
+    'LocalPeerListeningPortInstrumentedTest#savedPortAppliesOnNextEngineStartAndTheLiveSocketStaysOnItsReadBackPort'
     'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
@@ -173,6 +174,11 @@ for name in "${cases[@]}"; do
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
     printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
+    if [[ "$scope" == remote-piece-maps ]]; then
+        timeout 5s adb logcat -d -s 'ChunksPieceWitness:I' '*:S' 2>/dev/null |
+            grep -Eo 'CHUNKS_SAFE_DIAG remote-piece-focus focused=(true|false) foregroundIsChunks=(true|false) waitClicked=(true|false)$' |
+            tail -n 1 || true
+    fi
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"

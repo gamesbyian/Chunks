@@ -51,6 +51,10 @@ Prior-art basis (research, not an external implementation dependency): [Android 
 | --- | --- | --- |
 | **Speed limits** in Options → Seeding & limits and Options search | Device-local `SPEED_LIMITS` shortcut and existing normal rate preferences in `LocalEngineHolder`. The calendar editor stores its profile and reviewed override together in `local-speed-calendar.json`. | An enabled calendar sets the effective limits during its resolved window. The reviewed normal-limits override expires with that window, and manual edits set the normal profile. The editor reports the current native readback separately from values saved for the next startup. |
 
+## Local listening port
+
+Options → Privacy & network → Local peer listening port and Options search refer to the same Local client preference. A reviewed port is saved immediately for the next native session. Port 0 lets Android select a port as before. A chosen fixed value disables native adjacent-port and automatic-port fallback. Check current listening port reads the existing engine without starting one.
+
 ## Required evidence before claiming complete
 
 - Registry uniqueness, stable IDs, control type/scope, missing references, canonical homes, duplicate placements and intentional cross-page reuse.
@@ -67,4 +71,4 @@ Prior-art basis (research, not an external implementation dependency): [Android 
 - `media/MediaSettingsStore.kt` is an existing authoritative domain preference store.
 - `OPTIONS-INFORMATION-ARCHITECTURE.md` governs category taxonomy, scope, persistence and immediate apply.
 
-The initial `SettingsRegistry.kt` is only a **non-UI metadata foundation** for selected shipped media preferences, not a second settings store, a replacement screen or evidence that the app has a schema-driven renderer. Continue according to the single ranked `WORK-QUEUE.md`; do not create a new development queue.
+`SettingsRegistry.kt` is a **non-UI metadata catalog** for selected shipped preferences, not a second settings store, a replacement screen or evidence that the app has a schema-driven renderer. Continue according to the single ranked `WORK-QUEUE.md`; do not create a new development queue.
