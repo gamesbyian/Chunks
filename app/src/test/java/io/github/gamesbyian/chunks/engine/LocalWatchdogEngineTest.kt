@@ -63,7 +63,10 @@ class LocalWatchdogEngineTest {
         val journal = Journal()
         assertTrue(LocalWatchdog.watch(journal, hash))
         var sent = 0
-        val port = LocalWatchdog.Port { sent++; device.resume(it, readbackTimeoutMs = 5_000).outcome }
+        val port = LocalWatchdog.Port { review, allow ->
+            sent++
+            device.resumeAfterWatchdogError(review, readbackTimeoutMs = 5_000, conditionsPermit = allow)?.outcome
+        }
         fun tick(now: Long) = LocalWatchdog.tick(journal, port, device.list(), now, online = true)
 
         assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
@@ -81,6 +84,12 @@ class LocalWatchdogEngineTest {
         assertEquals("nothing is sent inside the cooldown", 0, sent)
 
         folder.delete(); folder.mkdirs()
+        val stale = failed.copy(nativeReviewToken = failed.nativeReviewToken + ":retired")
+        assertEquals(LocalCommandOutcome.REFUSED,
+            device.resumeAfterWatchdogError(stale, readbackTimeoutMs = 0) { error("Stale command reached dispatch") }?.outcome)
+        assertEquals(null, device.resumeAfterWatchdogError(failed, readbackTimeoutMs = 0) { false })
+        assertTrue(device.status(hash)?.retryableError == true)
+        assertTrue(device.status(hash)?.stopped == true)
         val result = tick(1_000 + LocalWatchdogPolicy.COOLDOWN_MS)
         assertEquals("one Start", 1, sent)
         assertEquals(1, result.started)
