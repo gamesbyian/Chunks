@@ -143,9 +143,8 @@ class InformationClipboardInstrumentedTest {
         val replacement = "Replaced résumé"
         node.performTextReplacement(replacement)
         node.assertTextEquals(replacement, includeEditableText = true)
-        node.performSemanticsAction(SemanticsActions.SetSelection) { setSelection ->
-            assertTrue(setSelection(replacement.length, replacement.length, false))
-        }
+        assertEquals(TextRange(replacement.length),
+            node.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
         awaitClipboardFocus()
         assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         node.assertTextEquals(replacement + "café", includeEditableText = true)
