@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -116,6 +117,29 @@ class LocalResumeSaveRequestsTest {
         assertFalse(next.awaitConfirmed(0))
         saves.complete("one", a, true)
         assertTrue(next.awaitConfirmed(0))
+    }
+
+    @Test fun shutdownSettlesTheLastRequestWhileItsNativeCallbackCompletes() {
+        val saves = LocalResumeSaveRequests<Handle>()
+        val handle = Handle(1)
+        val start = CyclicBarrier(2)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            repeat(4_000) {
+                val request = saves.acquire("hash", handle) {}
+                val completion = worker.submit {
+                    start.await(3, TimeUnit.SECONDS)
+                    saves.complete("hash", handle, true)
+                }
+                start.await(3, TimeUnit.SECONDS)
+                saves.cancelAll()
+                completion.get(3, TimeUnit.SECONDS)
+                assertTrue(request.awaitSettled(0))
+                assertEquals(null, saves.pendingFor("hash", handle))
+            }
+        } finally {
+            worker.shutdownNow()
+        }
     }
 
     @Test fun failedNativeInvocationDoesNotPreventAnotherHashFromSaving() {
