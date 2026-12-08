@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
-import java.security.MessageDigest
 
 /** Immutable, content-verified local .torrent preview; never starts a transfer. */
 data class TorrentMetainfoPreview(
@@ -94,6 +94,36 @@ object TorrentMetainfoReader {
         val root = reader.readRoot()
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         require(info["meta version"] == null) { "BitTorrent v2/hybrid not yet supported" }
+        return v1Preview(root, info, reader.identity(v1 = true, v2 = false))
+    }
+
+    /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
+    internal fun inspectV2(bytes: ByteArray): TorrentV2Definition {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
+        require(info["meta version"] == 2L) { "Expected BitTorrent metainfo version 2" }
+        val name = cleanPart(info["name"])
+        val alternateName = info["name.utf-8"]
+        require(alternateName == null || cleanPart(alternateName) == name) { "Conflicting v2 torrent names" }
+        val pieceLength = positive(info["piece length"])
+        require(pieceLength in 16_384..64L * 1024 * 1024 && (pieceLength and (pieceLength - 1)) == 0L) {
+            "Unsupported v2 piece length"
+        }
+        val hasV1 = listOf("pieces", "files", "length").any(info::containsKey)
+        val identity = reader.identity(v1 = hasV1, v2 = true)
+        val definition = TorrentV2Layout.read(
+            identity, name, info["file tree"], root["piece layers"], pieceLength, info["files"] != null, ::cleanPart
+        )
+        if (hasV1) {
+            val v1 = v1Preview(root, info, identity)
+            TorrentV2Layout.requireHybridMatch(name, v1, info, definition.files)
+        }
+        return definition
+    }
+
+    private fun v1Preview(root: Map<*, *>, info: Map<*, *>, identity: TorrentIdentity): TorrentMetainfoPreview {
         val name = cleanPart(info["name.utf-8"] ?: info["name"])
         val pieceLength = positive(info["piece length"])
         require(pieceLength <= 64 * 1024 * 1024L) { "Unsupported piece length" }
@@ -152,10 +182,7 @@ object TorrentMetainfoReader {
         require(expectedPieces == pieces.size.toLong() / 20L) {
             "Torrent piece hashes do not match payload size and piece length"
         }
-        val hash = MessageDigest.getInstance("SHA-1")
-            .digest(bytes.copyOfRange(reader.infoStart, reader.infoEnd))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
-        return TorrentMetainfoPreview(name, hash, fileCount, total, pieceLength, trackerCount(root),
+        return TorrentMetainfoPreview(name, requireNotNull(identity.v1), fileCount, total, pieceLength, trackerCount(root),
             trackerHosts(root), info["private"] == 1L, layout)
     }
 
@@ -242,12 +269,14 @@ object TorrentMetainfoReader {
         return name
     }
 
-    private class Reader(private val source: ByteArray) {
+    private class Reader(private val source: ByteArray, private val canonicalBinaryKeys: Boolean = false) {
         var index = 0
         var infoStart = -1
         var infoEnd = -1
         var nodes = 0
         val rootEntries = LinkedHashMap<String, IntRange>()
+        fun identity(v1: Boolean, v2: Boolean): TorrentIdentity =
+            TorrentIdentity.fromInfoBytes(source, infoStart, infoEnd, v1, v2)
         fun readRoot(): Map<String, Any> {
             val root = parse(0, true) as? Map<String, Any> ?: error("Torrent root is not a dictionary")
             require(index == source.size) { "Extra bytes after torrent metadata" }
@@ -285,11 +314,18 @@ object TorrentMetainfoReader {
                 'd' -> {
                     index++
                     val values = LinkedHashMap<String, Any>()
+                    var previousKey: String? = null
                     while (index < source.size && source[index].toInt().toChar() != 'e') {
                         val entryStart = index
                         val keyBytes = readBytes()
-                        val key = keyBytes.toString(Charsets.UTF_8)
+                        val key = if (canonicalBinaryKeys) {
+                            // ISO-8859-1 is a reversible byte mapping and preserves unsigned byte order.
+                            keyBytes.toString(Charsets.ISO_8859_1).also {
+                                require(previousKey == null || previousKey < it) { "Noncanonical v2 dictionary keys" }
+                            }
+                        } else keyBytes.toString(Charsets.UTF_8)
                         require(key !in values) { "Duplicate torrent dictionary key" }
+                        previousKey = key
                         val valueStart = index
                         val value = parse(depth + 1)
                         if (root && key == "info") {

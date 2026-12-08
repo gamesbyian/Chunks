@@ -1,0 +1,124 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
+import java.io.File
+import java.util.Locale
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.InfoHash
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.add_torrent_params
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
+
+/** Read the full native digests and prove a legacy association against the retained definition. */
+internal object LocalResumeIdentity {
+    fun read(info: TorrentInfo): TorrentIdentity = read(info.infoHashes())
+
+    private fun read(hashes: InfoHash): TorrentIdentity = TorrentIdentity(
+        if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT) else null,
+        if (hashes.hasV2()) hashes.swig().getV2().to_hex().lowercase(Locale.ROOT) else null
+    )
+
+    /** Prove the original definition against a particular native metainfo readback. */
+    fun verifyV2Definition(bytes: ByteArray, info: TorrentInfo): TorrentV2Definition? {
+        return try {
+            val definition = TorrentMetainfoReader.inspectV2(bytes)
+            if (!info.isValid || read(info) != definition.identity || !matchesLayout(info, definition)) null
+            else definition
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Prove the initial serialized state against the exact Place and original reviewed definition. */
+    fun verifyInitialV2Snapshot(snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File): TorrentIdentity? {
+        if (!reviewedPlace.isAbsolute) return null
+        return try {
+            val vector = Vectors.bytes2byte_vector(snapshot)
+            val error = error_code()
+            try {
+                val raw = libtorrent.read_resume_data_ex(vector, error) ?: return null
+                try {
+                    if (error.value() != 0 || !isColdRegistration(raw, reviewedPlace)) return null
+                    val params = AddTorrentParams(raw)
+                    val info = params.torrentInfo ?: return null
+                    val identity = verifyV2Definition(metainfo, info)?.identity ?: return null
+                    // The native parser can retain the embedded hybrid info even
+                    // when only one of its two resume-header digests is present.
+                    identity.takeIf { read(params.infoHashes) == identity }
+                } finally { raw.delete() }
+            } finally {
+                error.delete()
+                vector.delete()
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun isColdRegistration(raw: add_torrent_params, place: File): Boolean {
+        if (raw.getSave_path() != place.absolutePath || raw.getPart_file_dir().isNotEmpty()) return false
+        val renamed = raw.get_renamed_files()
+        try { if (renamed.isNotEmpty()) return false } finally { renamed.delete() }
+        val flags = raw.getFlags()
+        if (!flags.and_(TorrentFlags.PAUSED).non_zero() || flags.and_(TorrentFlags.AUTO_MANAGED).non_zero() ||
+            flags.and_(TorrentFlags.SEED_MODE).non_zero()) return false
+
+        // Existing bytes in the Place are candidates for a real recheck. A
+        // fresh registration cannot import completion claims from another job.
+        val have = raw.get_have_pieces()
+        val verified = raw.get_verified_pieces()
+        val unfinished = raw.get_unfinished_pieces()
+        return try { have.none_set() && verified.none_set() && unfinished.isEmpty() }
+        finally {
+            unfinished.delete()
+            verified.delete()
+            have.delete()
+        }
+    }
+
+    private fun matchesLayout(info: TorrentInfo, definition: TorrentV2Definition): Boolean {
+        val nativeFiles = info.files()
+        if (nativeFiles.pieceLength().toLong() != definition.pieceLength ||
+            nativeFiles.numFiles() !in definition.files.size..definition.files.size * 2) return false
+        var payloadIndex = 0
+        var pieceCount = 0L
+        for (index in 0 until nativeFiles.numFiles()) {
+            if (nativeFiles.padFileAt(index)) continue
+            val declared = definition.files.getOrNull(payloadIndex++) ?: return false
+            if (nativeFiles.fileSize(index) != declared.length ||
+                nativeFiles.filePath(index) != definition.declaredBackingPath(declared)) return false
+            // Empty files don't occupy any piece and can sit on either side of padding.
+            if (declared.length == 0L) continue
+            if (nativeFiles.fileOffset(index) != declared.offset) return false
+            pieceCount = (declared.offset + declared.length - 1) / definition.pieceLength + 1
+            val root = nativeFiles.swig().root(index)
+            try {
+                if (root.to_hex() != declared.piecesRoot) return false
+            } finally {
+                root.delete()
+            }
+        }
+        return payloadIndex == definition.files.size && nativeFiles.numPieces().toLong() == pieceCount
+    }
+
+    fun exportNativeMetainfo(params: AddTorrentParams): ByteArray? = try {
+        val torrent = libtorrent.write_torrent_file_buf_ex(params.swig())
+        try {
+            if (torrent.size !in 1..TorrentMetainfoReader.MAX_BYTES) null else Vectors.byte_vector2bytes(torrent)
+        } finally {
+            torrent.delete()
+        }
+    } catch (_: Exception) {
+        // Preserve the legacy row if its exact original definition cannot be recovered.
+        null
+    }
+
+    fun verifyLegacyV1Definition(bytes: ByteArray, native: TorrentIdentity): TorrentIdentity? = try {
+        TorrentIdentity(TorrentMetainfoReader.preview(bytes).infoHashV1, null).takeIf { it == native }
+    } catch (_: Exception) {
+        null
+    }
+}

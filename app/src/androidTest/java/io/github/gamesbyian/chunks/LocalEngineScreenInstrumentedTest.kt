@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.content.ContentValues
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.system.Os
@@ -189,6 +190,11 @@ class LocalEngineScreenInstrumentedTest {
             val deleteLabel = "Remove transfer and data"
             rule.waitUntil(5_000) { rule.onAllNodesWithText(deleteLabel).fetchSemanticsNodes().size == 1 }
             rule.onNodeWithText(deleteLabel).performScrollTo().assertIsEnabled()
+            val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(root))
+            fun backing() = ParcelFileDescriptor.open(payload, ParcelFileDescriptor.MODE_READ_ONLY).use {
+                LocalReattachmentBackingProof.observe(place, payload.name, bytes.size.toLong(), it.fileDescriptor)
+            }
+            checkNotNull(backing()) { "Single-link fixture must pass the backing proof before the second name exists" }
             if (ticket == null) Os.link(payload.absolutePath, sibling.absolutePath)
             else {
                 // The disposable emulator's host plants the second name only after this clean review.
@@ -199,6 +205,7 @@ class LocalEngineScreenInstrumentedTest {
             }
             assertTrue(Files.isSameFile(sibling.toPath(), payload.toPath()))
             assertEquals(2L, Os.lstat(payload.absolutePath).st_nlink)
+            assertNull("The same inode through a second name must block the backing proof", backing())
             rule.onNodeWithText(deleteLabel).performClick()
             assertEquals(LocalDeleteDataDispatch.REFUSED, dispatched)
             assertEquals(listOf(review.infoHash), local.completeIdentityInventory())
@@ -622,11 +629,11 @@ class LocalEngineScreenInstrumentedTest {
             rule.onNodeWithText("Save speed limits").assertIsEnabled()
             capture("local-engine-speed-limits-real-compose")
             rule.onNodeWithText("Save speed limits").performClick()
-            // Native settings now require confirmed readback before durable save.
-            // Never accept the older optimistic "Saved"/"Applied" strings.
+            // The normal profile is saved only after any running engine confirms the effective limits.
+            // A configured activity window can retain its own effective rates.
             rule.waitUntil(10_000) {
                 rule.onAllNodesWithText(
-                    "Speed limits verified (if the engine is running) and saved on this device."
+                    "Normal limits saved. The calendar can use different limits during its window."
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(512 * 1024, prefs.getInt("download-limit", -1))

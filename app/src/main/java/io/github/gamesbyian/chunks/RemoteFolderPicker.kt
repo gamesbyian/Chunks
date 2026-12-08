@@ -186,8 +186,19 @@ internal fun RemoteFolderPicker(
                         maxLines = 3
                     )
                 } else {
-                    Text(currentPage?.path ?: current ?: "Checking remote folders…",
-                        style = MaterialTheme.typography.bodySmall)
+                    val path = currentPage?.path
+                    if (path == null) {
+                        Text(current ?: "Checking remote folders…", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        val clipboard = rememberInformationClipboard(remote to currentPage, sensitive = true) {
+                            !manualMode && !creating && !reconciling && (result as? RemoteDirectoryLookup.Ready)?.page === currentPage
+                        }
+                        SelectableInformation(clipboard) {
+                            Text(path, style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { clipboard.copy(path) }, enabled = !creating && !reconciling,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy folder path") }
+                    }
                     val crumbs = remoteFolderBreadcrumbs(root, currentPage?.path)
                     if (crumbs.isNotEmpty()) {
                         // Follow the selected directory so deep paths do not open with

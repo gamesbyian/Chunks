@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentCapabilities
@@ -298,7 +299,8 @@ internal fun CombinedTransferRow(
     expanded: Boolean = false,
     onToggleExpanded: (() -> Unit)? = null,
     /** Quick operations shown only while expanded (Start/Stop through the canonical command path). */
-    quickControls: (@Composable () -> Unit)? = null
+    quickControls: (@Composable () -> Unit)? = null,
+    presentation: TransferRowPresentation = TransferRowPresentation()
 ) {
     // The compact row expands in place to expose quick controls. Its header Details
     // button opens the one full Details destination for the exact environment/hash.
@@ -343,7 +345,7 @@ internal fun CombinedTransferRow(
                     measuredWidth = with(density) { it.width.toDp() }
                 }, verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TransferRowArtwork(row.key, row.originalName,
+                    if (!presentation.textOnly) TransferRowArtwork(row.key, row.originalName,
                         modifier = Modifier.testTag("combined-card-artwork"),
                         hidden = source?.availability == EnvironmentAvailability.LOCKED,
                         height = if (expanded) 132.dp else 108.dp,
@@ -382,6 +384,7 @@ internal fun CombinedTransferRow(
             // A time estimate needs a live, complete source; last-known facts never get one.
             Text(combinedCompactRowFacts(row, fresh = source?.canClaimCompleteLiveInventory == true),
                 style = MaterialTheme.typography.bodySmall)
+            CombinedExpertRowFields(row, presentation.fields)
             row.progressPpm?.let { ppm ->
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,

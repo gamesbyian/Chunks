@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Private, device-local user notes. Exact authenticated account scope + verified
@@ -18,6 +20,8 @@ internal class TransferNotesStore(context: Context) {
         // commit. A fresh process instead reads the actual persisted preference.
         private val unverifiedKeys = mutableSetOf<String>()
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+        private val exportEpoch = MutableStateFlow(0L)
+        val exportRevision = exportEpoch.asStateFlow()
     }
 
     enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
@@ -41,6 +45,7 @@ internal class TransferNotesStore(context: Context) {
 
     fun setSharingAllowed(scope: String, allowed: Boolean): Boolean = synchronized(lock) {
         val key = sharingKey(scope)
+        exportEpoch.value++
         unverifiedKeys.add(key)
         val editor = prefs.edit()
         if (allowed) editor.putBoolean(key, true) else editor.remove(key)
@@ -51,11 +56,18 @@ internal class TransferNotesStore(context: Context) {
 
     /** The bytes contain exactly the user's reviewed saved text, with no transfer or account metadata added. */
     fun reviewedShareBytes(scope: String, hash: String, reviewed: String): ByteArray? = synchronized(lock) {
-        if (reviewed.isEmpty() || !sharingAllowed(scope) || !Charsets.UTF_8.newEncoder().canEncode(reviewed))
-            return@synchronized null
+        if (matchesReviewedExport(scope, hash, reviewed)) reviewed.toByteArray(Charsets.UTF_8) else null
+    }
+
+    /** Store proof is gathered off the UI thread. A new note or permission write revokes it before committing. */
+    fun reviewedClipboardRevision(scope: String, hash: String, reviewed: String): Long? = synchronized(lock) {
+        exportEpoch.value.takeIf { matchesReviewedExport(scope, hash, reviewed) }
+    }
+
+    private fun matchesReviewedExport(scope: String, hash: String, reviewed: String): Boolean {
+        if (reviewed.isEmpty() || !sharingAllowed(scope) || !Charsets.UTF_8.newEncoder().canEncode(reviewed)) return false
         val note = read(scope, hash)
-        if (note.writeUnverified || note.text != reviewed) return@synchronized null
-        reviewed.toByteArray(Charsets.UTF_8)
+        return !note.writeUnverified && note.text == reviewed
     }
 
     /** Compare the last reviewed value, commit explicitly, then observe the same key. */
@@ -69,6 +81,7 @@ internal class TransferNotesStore(context: Context) {
                 return@synchronized SaveResult(SaveStatus.VERIFIED, before)
             // Explicit same-value recovery must actually re-commit; no cached no-op
             // may clear an uncertain write. Exceptions after this point retain the fence.
+            exportEpoch.value++
             unverifiedKeys.add(key)
             val editor = prefs.edit()
             if (proposed.isEmpty()) editor.remove(key) else editor.putString(key, proposed)
