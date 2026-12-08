@@ -52,3 +52,13 @@ The optional `--faketime` path uses the `libfaketime.so.1` extracted from [Debia
 ```sh
 python3 transmission_queue_witness.py /path/to/transmission-daemon --faketime /path/to/libfaketime.so.1
 ```
+
+## qBittorrent native queue
+
+The [official qBittorrent image](https://hub.docker.com/r/qbittorrentofficial/qbittorrent-nox) resolved to `qbittorrentofficial/qbittorrent-nox@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf` and reported v5.3.1. The fixed image runs with Docker networking disabled, a fresh config, and an ephemeral downloads directory. The probe uses the temporary WebUI credential in memory. It observes HTTP 403 without a session, then HTTP 204 and the exact `QBT_SID_8080` cookie after sign-in.
+
+```sh
+python3 qbittorrent_queue_witness.py
+```
+
+The fixture verifies queueing enabled, independently identifies three stopped incomplete torrents, and checks their full native order after exact-hash top and bottom operations. An initial immediate read returned the old order after acknowledgement. Bounded readback then observed both resulting orders. The absent-hash call left the complete roster unchanged. Relative order, identities, stopped state, directory, progress and an unrelated file survived the operations. This proves the pinned daemon's stopped download queue. A Chunks writer, live-job ordering, and other releases still need separate qualification.
