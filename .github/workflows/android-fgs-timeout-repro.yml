@@ -1,8 +1,8 @@
 name: Android lifecycle repro (opt-in)
 
-# Isolated: shortens Android's dataSync FGS limit on a disposable API35
-# emulator (official test controls) to check onTimeout handling. Path-scoped
-# to the service timeout code only; not part of the ordinary native suite.
+# Run the Local lifecycle journeys on disposable API35 emulators. The
+# sudden-death witness and the shortened dataSync limit each need a fresh
+# system process and service budget.
 on:
   pull_request:
     branches: [main]
@@ -19,6 +19,9 @@ on:
       - "tools/fgs_timeout_repro.sh"
       - "tools/test_fgs_timeout_repro.sh"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalEngineProcessDeathInstrumentedTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/SafProviderReusedUriInstrumentedTest.kt"
+      - "app/src/debug/AndroidManifest.xml"
+      - "tools/installed_reused_uri_fixture.sh"
       - "tools/process_death_repro.sh"
       - "tools/test_process_death_repro.sh"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalEngineRebootInstrumentedTest.kt"
@@ -67,24 +70,54 @@ jobs:
       - name: Compile app and instrumented tests
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable Android emulator KVM
+        id: enable-kvm
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Shortened dataSync limit pauses honestly
+      - name: Verify actual process death and a stopped restart
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          avd-name: chunks-process-death-api35
           emulator-boot-timeout: 600
           disable-animations: true
-          # Timeout first installs both APKs. The hold's clean app reset precedes provider intake.
-          script: bash tools/fgs_timeout_repro.sh && bash tools/installed_local_space_hold.sh && bash tools/process_death_repro.sh && bash tools/reboot_repro.sh && bash tools/local_intake_journey.sh
+          # Establish the actual process-absence boundary before other fixture
+          # journeys can leave the app's content providers in use.
+          script: >-
+            adb install app/build/outputs/apk/debug/app-debug.apk &&
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk &&
+            bash tools/process_death_repro.sh &&
+            bash tools/installed_reused_uri_fixture.sh
+      - name: Verify timeout, volume hold, reboot and Local intake
+        if: ${{ !cancelled() && steps.enable-kvm.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          avd-name: chunks-remaining-lifecycle-api35
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: >-
+            bash tools/fgs_timeout_repro.sh &&
+            bash tools/installed_local_space_hold.sh &&
+            bash tools/reboot_repro.sh &&
+            bash tools/local_intake_journey.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: chunks-local-space-hold-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-installed-space-hold/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-reused-uri-fixture-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-reused-uri-fixture/
           if-no-files-found: warn
           retention-days: 14

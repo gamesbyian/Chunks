@@ -17,10 +17,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.InfoHash
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.bitfield
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.torrent_flags_t
 
 @RunWith(AndroidJUnit4::class)
@@ -90,6 +98,62 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
             }
             assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        }
+    }
+
+    @Test fun livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            val incorrect = ByteArray(fixture.bytes.size) { (fixture.bytes[it].toInt() xor 0xff).toByte() }
+            fixture.payload.writeBytes(incorrect)
+            val unrelated = File(fixture.place, "unrelated.bin").apply { writeText("preserve") }
+            val native = SessionManager(false)
+            val settings = SettingsPack().listenInterfaces("127.0.0.1:0").apply {
+                setEnableDht(false)
+                setEnableLsd(false)
+                setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
+                setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
+            }
+            val sessionParams = SessionParams(settings).apply { setPosixDiskIO() }
+            val snapshot = try {
+                native.start(sessionParams)
+                val plan = AddTorrentParams().apply {
+                    setTorrentInfo(TorrentInfo(fixture.metainfo))
+                    setSavePath(fixture.place.absolutePath)
+                    setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.DUPLICATE_IS_ERROR))
+                }
+                val error = error_code()
+                val raw = native.swig().add_torrent(plan.swig(), error)
+                assertEquals(0, error.value())
+                assertTrue(raw.is_valid)
+                val handle = TorrentHandle(raw)
+                assertTrue(handle.flags.and_(TorrentFlags.PAUSED).non_zero())
+                assertEquals(fixture.place.absolutePath, handle.savePath())
+                assertEquals(fixture.identity, LocalResumeIdentity.verifyV2Definition(
+                    fixture.metainfo, requireNotNull(handle.torrentFile()))?.identity)
+                val resume = Vectors.byte_vector2bytes(libtorrent.write_resume_data_buf_ex(
+                    raw.get_resume_data(TorrentHandle.SAVE_INFO_DICT)))
+                fixture.store().use { store ->
+                    assertTrue(store.registerVerifiedV2(fixture.key, resume, fixture.metainfo, fixture.place))
+                }
+                resume
+            } finally {
+                native.stop()
+            }
+            fixture.store().use { store ->
+                assertArrayEquals(snapshot, store.current(fixture.key))
+                assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+                assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+            }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(requireNotNull(engine.status(fixture.key)).stopped)
+                val recheck = engine.recheckStopped(fixture.key)
+                assertEquals(LocalCommandOutcome.VERIFIED, recheck.outcome)
+                assertEquals(0, recheck.status?.progressPpm)
+            }
+            assertArrayEquals(incorrect, fixture.payload.readBytes())
+            assertEquals("preserve", unrelated.readText())
         }
     }
 
