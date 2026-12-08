@@ -3,14 +3,17 @@ package io.github.gamesbyian.chunks
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipboardManager
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +32,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.time.Instant
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -82,10 +86,12 @@ class LocalCompletionRulesInstrumentedTest {
                     rule.waitUntil(30_000) { download.status(started.infoHash)?.let { LocalCompletionWatches.canWatch(it) } == true }
                     val key = LocalCompletionWatches.key(started)
                     val port = EngineLocalDetailsPort(download)
+                    val showHistory = mutableStateOf(false)
                     rule.setContent {
                         ChunksTheme {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                LocalDetailsOperations(started.infoHash, current = true, stale = false, engine = { port })
+                                if (showHistory.value) LocalCompletionAutomationOptions(openTransfers = null)
+                                else LocalDetailsOperations(started.infoHash, current = true, stale = false, engine = { port })
                             }
                         }
                     }
@@ -168,6 +174,24 @@ class LocalCompletionRulesInstrumentedTest {
                         it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
                     })
                     assertEquals(listOf(result), LocalCompletionNotices.readHistory(context))
+                    rule.runOnIdle { showHistory.value = true }
+                    tap("Review rule history copy")
+                    val expected = "${Instant.ofEpochMilli(result.recordedAt)} · ${result.outcome.description}"
+                    await(expected)
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    LazyComposeActions.activateOnce(rule, hasText("Copy rule history") and hasClickAction(),
+                        scrollToTarget = false)
+                    rule.waitUntil(10_000) {
+                        clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
+                    }
+                    assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                    assertTrue(result.key !in expected && key.hash !in expected && name !in expected && fileName !in expected)
+                    LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction(), scrollToTarget = false)
+                    tap("Clear rule history")
+                    await("No recent rule activity.")
+                    awaitGone("Review rule history copy")
+                    assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
+                    assertArrayEquals(bytes, File(target, fileName).readBytes())
                 }
             }
         } finally {
