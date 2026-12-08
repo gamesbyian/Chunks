@@ -20,9 +20,13 @@ import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -150,4 +154,91 @@ class InstalledLocalSocks5RouteTest {
             root.deleteRecursively()
         }
     }
+    @Test fun httpTrackerAnnouncesUseTheSameRelayAndRefuseDirectFallback() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("chunksInstalledProxyRoute") == "authorized" &&
+            Build.HARDWARE in setOf("ranchu", "goldfish"))
+        val context = instrumentation.targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "installed-proxy-tracker").toFile()
+        val name = "synthetic-tracker-routing.bin"
+        val bytes = ByteArray(32_768) { (it % 223).toByte() }
+        val source = File(root, name).apply { writeBytes(bytes) }
+        val tracker = InstalledHttpTracker()
+        val relay = InstalledSocks5Relay("127.0.0.5", "127.0.0.6", tracker.port, "fixture", "disposable-secret")
+        val proxy = LocalPeerProxy("127.0.0.5", relay.port, "fixture", "disposable-secret")
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
+            trackerTiers = listOf(listOf("http://127.0.0.2:${tracker.port}/announce")), private = true,
+            pieceLength = 16_384))
+        fun announceFrom(address: String, selected: LocalPeerProxy? = null, verify: (LocalTorrentEngine) -> Unit) {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "$address:0",
+                minReconnectSeconds = 1, peerProxy = selected)).use { engine ->
+                engine.start()
+                assertTrue(engine.addStopped(torrent.torrent, root) is LocalAddResult.AddedStopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(torrent.infoHashV1).outcome)
+                verify(engine)
+            }
+        }
+        try {
+            announceFrom("127.0.0.1", proxy) {
+                rule.waitUntil(30_000) { tracker.senders.isNotEmpty() }
+                assertEquals(setOf("127.0.0.6"), tracker.senders.toSet())
+                assertTrue(relay.connects.contains("127.0.0.2:${tracker.port}"))
+            }
+            relay.close()
+            val previous = tracker.senders.size
+            announceFrom("127.0.0.4", proxy) { engine ->
+                rule.waitUntil(30_000) {
+                    (engine.status(torrent.infoHashV1)?.trackers?.failing ?: 0) > 0
+                }
+                assertEquals(previous, tracker.senders.size)
+            }
+            announceFrom("127.0.0.3") {
+                rule.waitUntil(30_000) { tracker.senders.size > previous }
+                assertTrue(tracker.senders.drop(previous).all { it != "127.0.0.6" })
+            }
+            assertArrayEquals(bytes, source.readBytes())
+        } finally {
+            relay.close()
+            tracker.close()
+            root.deleteRecursively()
+        }
+    }
+
+}
+
+/** Replies to the disposable announce route only, and retains only the sender's loopback address. */
+private class InstalledHttpTracker : AutoCloseable {
+    private val listener = ServerSocket().apply { bind(InetSocketAddress("127.0.0.2", 0)) }
+    val port get() = listener.localPort
+    val senders = CopyOnWriteArrayList<String>()
+
+    init {
+        thread(isDaemon = true) {
+            while (!listener.isClosed) {
+                val connection = try { listener.accept() } catch (_: java.io.IOException) { break }
+                connection.use { peer ->
+                    runCatching {
+                        peer.soTimeout = 3000
+                        val input = peer.getInputStream()
+                        val first = ByteArrayOutputStream()
+                        while (first.size() < 4096) {
+                            val byte = input.read()
+                            if (byte < 0 || byte == 10) break
+                            first.write(byte)
+                        }
+                        if (first.toString(Charsets.US_ASCII.name()).startsWith("GET /announce?")) {
+                            senders += peer.inetAddress.hostAddress.orEmpty()
+                            val body = "d8:intervali120e5:peers0:e"
+                            val response = "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n" +
+                                "Content-Length: ${body.length}\r\n\r\n$body"
+                            peer.getOutputStream().write(response.toByteArray(Charsets.US_ASCII))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun close() = listener.close()
 }

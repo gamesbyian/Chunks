@@ -52,7 +52,10 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 [[ "$scope" == smoke ]]
-cases=('InstalledLocalSocks5RouteTest#reviewedProxyCarriesVerifiedPeersAndAStoppedRelayNeverFallsBackDirect')
+cases=(
+    'InstalledLocalSocks5RouteTest#reviewedProxyCarriesVerifiedPeersAndAStoppedRelayNeverFallsBackDirect'
+    'InstalledLocalSocks5RouteTest#httpTrackerAnnouncesUseTheSameRelayAndRefuseDirectFallback'
+)
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.

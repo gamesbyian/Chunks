@@ -1,4 +1,4 @@
-name: Installed Local SOCKS5 route and fallback refusal
+name: Installed Local SOCKS5 peer and tracker routing
 
 on:
   pull_request:
