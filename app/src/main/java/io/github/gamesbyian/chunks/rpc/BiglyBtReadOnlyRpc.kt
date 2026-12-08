@@ -30,7 +30,9 @@ internal class BiglyBtReadOnlyRpc(
         val selectedBytes: Long?,
         val selectedCompletedBytes: Long?,
         val downloadBytesPerSecond: Long?,
-        val uploadBytesPerSecond: Long?
+        val uploadBytesPerSecond: Long?,
+        /** Present only when the projected native list has one contiguous rank per job. */
+        val queuePosition: Int? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -95,10 +97,12 @@ internal class BiglyBtReadOnlyRpc(
                 selectedBytes = selected,
                 selectedCompletedBytes = if (selected != null && remaining != null) selected - remaining else null,
                 downloadBytesPerSecond = row.nonnegative("rateDownload"),
-                uploadBytesPerSecond = row.nonnegative("rateUpload")
+                uploadBytesPerSecond = row.nonnegative("rateUpload"),
+                queuePosition = row.exactFileInteger("queuePosition")?.takeIf { it in 1..rows.length().toLong() }?.toInt()
             )
         }
-        Snapshot(ENGINE_VERSION, WEBUI_VERSION, jobs)
+        val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
+        Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
     }
 
     private suspend fun exchange(
@@ -132,6 +136,6 @@ internal class BiglyBtReadOnlyRpc(
         val REPORTED_HASH = Regex("[A-Fa-f0-9]{40}")
         val SESSION_FIELDS = listOf("biglybt-version", "version", "rpc-version", "az-rpc-version")
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",
-            "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload")
+            "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload", "queuePosition")
     }
 }
