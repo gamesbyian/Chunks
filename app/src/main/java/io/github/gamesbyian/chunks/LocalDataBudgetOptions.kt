@@ -139,8 +139,8 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
                 FilterChip(selected = !settings.meteredOnly, onClick = { save { it.copy(meteredOnly = false) } },
                     label = { Text("All networks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.all"))
             }
-            if (settings.meteredOnly) Text("Android decides which networks are metered. If it cannot tell, the data is " +
-                "counted. Transfers are paused only while you are on a metered network.",
+            if (settings.meteredOnly) Text("Chunks uses Android's network classification at each payload reading. " +
+                "Readings with unknown metering count toward the limit. Transfers are paused only on a confirmed metered network.",
                 style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay - 1).coerceAtLeast(1)) } },
