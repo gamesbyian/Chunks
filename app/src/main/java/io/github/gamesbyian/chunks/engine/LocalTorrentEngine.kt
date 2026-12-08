@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Entry
@@ -3492,16 +3493,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val claimed = try { org.libtorrent4j.PieceIndexBitfield(params.swig().get_have_pieces()) }
                 catch (_: Exception) { null }
             val restored = try {
-                val info = params.torrentInfo
-                if (info == null || !info.isValid || !confirmRestoredIdentity(store, key, bytes, params, info)) null
+                val expected = params.torrentInfo?.takeIf { it.isValid }?.let { info ->
+                    confirmedRestoredIdentity(store, key, bytes, params, info)
+                }
+                if (expected == null) null
                 else {
+                    // A native lookup can alias different full v2 digests at
+                    // the same 20-byte prefix. Do not adopt an existing handle.
                     params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
+                        .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
                         .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
                     val addError = error_code()
                     val handle = session.swig().add_torrent(params.swig(), addError)
                     if (addError.value() != 0 || !handle.is_valid) null
-                    else TorrentHandle(handle)
+                    else {
+                        val candidate = TorrentHandle(handle)
+                        val actual = candidate.torrentFile()?.takeIf { it.isValid }?.let(LocalResumeIdentity::read)
+                        candidate.takeIf { actual == expected }
+                    }
                 }
             } catch (_: Exception) { null }
             if (restored == null) { problems += store.savedSourceName(key); continue }
@@ -3523,28 +3533,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         restoreProblems = problems
     }
 
-    private fun confirmRestoredIdentity(
+    private fun confirmedRestoredIdentity(
         store: LocalResumeStore, key: String, bytes: ByteArray, params: AddTorrentParams, info: TorrentInfo
-    ): Boolean {
+    ): TorrentIdentity? {
         val observed = LocalResumeIdentity.read(info)
-        if (observed.legacyLocator() != key) return false
+        if (observed.legacyLocator() != key) return null
         val bound = store.boundIdentity(key)
-        if (bound != null && bound != observed) return false
-        if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return true
+        if (bound != null && bound != observed) return null
+        if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return observed
         if (observed.v2 != null) {
             val retained = store.retainedMetainfo(key)
-            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info) != null
+            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info)?.identity
         }
-        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return true
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return observed
         // Keep legacy resume bytes that cannot be independently rebound. A valid
         // native export may carry the exact info and layer bytes needed at the next cold restore.
-        return if (observed.v2 == null) {
-            val verified = LocalResumeIdentity.verifyLegacyV1Definition(metainfo, observed) ?: return true
+        val boundNow = if (observed.v2 == null) {
+            val verified = LocalResumeIdentity.verifyLegacyV1Definition(metainfo, observed) ?: return observed
             store.bindVerifiedIdentity(key, bytes, verified)
         } else {
-            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return true
+            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return observed
             store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
         }
+        return observed.takeIf { boundNow }
     }
 
     /** Diagnostic: Starts that found saved pieces missing on disk and re-hashed first. */

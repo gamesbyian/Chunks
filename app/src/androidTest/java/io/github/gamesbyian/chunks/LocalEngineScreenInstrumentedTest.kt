@@ -629,11 +629,11 @@ class LocalEngineScreenInstrumentedTest {
             rule.onNodeWithText("Save speed limits").assertIsEnabled()
             capture("local-engine-speed-limits-real-compose")
             rule.onNodeWithText("Save speed limits").performClick()
-            // Native settings now require confirmed readback before durable save.
-            // Never accept the older optimistic "Saved"/"Applied" strings.
+            // The normal profile is saved only after any running engine confirms the effective limits.
+            // A configured activity window can retain its own effective rates.
             rule.waitUntil(10_000) {
                 rule.onAllNodesWithText(
-                    "Speed limits verified (if the engine is running) and saved on this device."
+                    "Normal limits saved. The calendar can use different limits during its window."
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(512 * 1024, prefs.getInt("download-limit", -1))
