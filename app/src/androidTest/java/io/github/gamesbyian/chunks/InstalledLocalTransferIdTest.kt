@@ -3,9 +3,11 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -49,7 +51,22 @@ class InstalledLocalTransferIdTest {
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
-            LazyComposeActions.activateOnce(rule, hasContentDescription("Details for ${source.name} on", substring = true))
+            assertEquals(listOf(localId), engine.completeIdentityInventory())
+            val exactLocalRow = hasContentDescription("Details for ", substring = true) and
+                hasContentDescription(" on On this device", substring = true)
+            val showAll = hasText("Show all transfers") and hasClickAction()
+            var revealedAll = false
+            rule.waitUntil(45_000) {
+                if (!revealedAll && rule.onAllNodes(showAll).fetchSemanticsNodes().size == 1) {
+                    LazyComposeActions.activateOnce(rule, showAll)
+                    revealedAll = true
+                }
+                runCatching {
+                    rule.onNode(hasScrollToIndexAction()).performScrollToNode(exactLocalRow)
+                    rule.onAllNodes(exactLocalRow).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, exactLocalRow)
             press("Show technical details")
             await("Local transfer ID: $localId")
             rule.onNode(hasText("Exact infohash: $localId")).assertDoesNotExist()
