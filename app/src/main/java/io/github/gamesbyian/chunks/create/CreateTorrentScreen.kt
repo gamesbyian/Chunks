@@ -88,6 +88,7 @@ internal fun CreateTorrentScreen(
     var scanRevision by remember { mutableStateOf(0) }
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
+    var alignFiles by remember(source) { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Long?>(null) }
     var result by remember { mutableStateOf<TorrentMetainfoBuilder.Result?>(null) }
     var builtWith by remember { mutableStateOf<TorrentMetainfoBuilder.Request?>(null) }
@@ -180,6 +181,19 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
+            if (picked.entries.size > 1) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
+                        alignFiles = it
+                        result = null
+                        seedReview = null
+                    }), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = alignFiles, enabled = !busy, onCheckedChange = null)
+                    Text("Align each file to a piece boundary", modifier = Modifier.padding(start = 8.dp))
+                }
+                Text("Uses virtual padding in the v1 torrent for clients that support BEP 47.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             val hashed = progress
             if (hashed != null) {
                 Text("Building: ${Units.bytes(hashed)} of ${Units.bytes(picked.totalBytes)} checked",
@@ -192,7 +206,8 @@ internal fun CreateTorrentScreen(
             } else if (result == null) ActionTile("Create torrent", ChunksColors.Green, {
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
-                val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private)
+                val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
+                    alignFiles = alignFiles)
                 scope.launch {
                     try {
                         result = withContext(Dispatchers.IO) {
@@ -212,6 +227,8 @@ internal fun CreateTorrentScreen(
         result?.let { done ->
             Text("Torrent created", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} · info hash ${done.infoHashV1}",
+                style = MaterialTheme.typography.bodySmall)
+            if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                 style = MaterialTheme.typography.bodySmall)
             val seeded = seeding
             if (seeded != null) ChunksBanner("Seeding a copy on this device",

@@ -68,6 +68,18 @@ class CreateTorrentScreenTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/create-result.png")
     }
 
+    @Test fun multiFileAlignmentIsAnExplicitCreationChoice() {
+        val picked = source("Aligned review")
+        screen(picked)
+        rule.onNodeWithText("Align each file to a piece boundary").performScrollTo().performClick()
+        createAndWait()
+        val expected = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(
+            picked.name, picked.entries, alignFiles = true
+        ))
+        rule.onNodeWithText("${expected.paddingBytes} virtual padding bytes").assertExists()
+        rule.onNodeWithText("Info hash ${expected.infoHashV1}").assertExists()
+    }
+
     @Test fun createReviewKeepsItsSourceWhenCompositionIsRecreated() {
         val owner = androidx.compose.runtime.mutableStateOf<CreateTorrentSource?>(source("Retained season"))
         val generation = androidx.compose.runtime.mutableIntStateOf(0)
