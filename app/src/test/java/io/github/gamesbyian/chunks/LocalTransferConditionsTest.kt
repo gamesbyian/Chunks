@@ -32,6 +32,9 @@ class LocalTransferConditionsTest {
             sends++
             LocalCommandOutcome.UNCERTAIN
         }
+        assertEquals(LocalConditionPauses.Receipt(0, 0), owner.observe(listOf(active), { false }, { active }) {
+            LocalCommandOutcome.REFUSED
+        })
         assertEquals(LocalConditionPauses.Receipt(0, 1), owner.observe(listOf(active), { false }, { active }, pause))
         owner.observe(listOf(active), { false }, { active }, pause)
         owner.observe(listOf(held), { false }, { held }, pause)

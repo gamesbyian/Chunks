@@ -297,16 +297,11 @@ class LocalEngineService : Service() {
                 mayRun = { if (stopping) null else localConditionsPermitActivity(this) },
                 fresh = liveEngine::status,
                 pause = { current ->
-                    val result = runCatching {
-                        liveEngine.pause(current.infoHash, readbackTimeoutMs = 500L)
-                    }.getOrNull()
-                    when {
-                        result == null -> LocalCommandOutcome.UNCERTAIN
-                        result.outcome == LocalCommandOutcome.VERIFIED &&
-                            result.status?.nativeReviewToken != current.nativeReviewToken ->
-                            LocalCommandOutcome.UNCERTAIN
-                        else -> result.outcome
-                    }
+                    runCatching {
+                        liveEngine.pauseIfMatching(current, readbackTimeoutMs = 500L) { latest ->
+                            latest.canPauseForConditions() && !stopping && localConditionsPermitActivity(this) == false
+                        }.outcome
+                    }.getOrDefault(LocalCommandOutcome.UNCERTAIN)
                 }
             )
             if (outcome.confirmed > 0 || outcome.uncertain > 0) postConditionsNotice(outcome)

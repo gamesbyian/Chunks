@@ -1879,15 +1879,37 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     fun pause(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
         command(infoHash, wantStopped = true, readbackTimeoutMs) {
-            // User Stop overrides any earlier Add-and-start consent while
-            // magnet metadata is in flight, and any pending recheck auto-stop.
-            val key = normal(infoHash)
-            startWhenMetadataArrives.remove(key)
-            stopAfterMagnetCheck.remove(key, it)
-            it.unsetFlags(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY)
-            it.pause()
+            pauseNative(normal(infoHash), it)
             true
         }
+
+    /** Check eligibility and the reviewed generation while the native command fence is held. */
+    internal fun pauseIfMatching(
+        reviewed: LocalTransferStatus,
+        readbackTimeoutMs: Long = 5_000,
+        mayPause: (LocalTransferStatus) -> Boolean
+    ): LocalCommandResult {
+        val key = normal(reviewed.infoHash)
+        val token = reviewed.nativeReviewToken
+        var dispatched = false
+        val result = command(key, wantStopped = true, readbackTimeoutMs) { handle ->
+            val current = snapshot(key, handle) ?: return@command false
+            if (token.isBlank() || current.nativeReviewToken != token || !mayPause(current)) return@command false
+            dispatched = true
+            pauseNative(key, handle)
+            true
+        }
+        return if (dispatched && result.status?.nativeReviewToken != token)
+            LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
+    }
+
+    private fun pauseNative(key: String, handle: TorrentHandle) {
+        // Stop supersedes pending Add-and-start consent and recheck auto-stop.
+        startWhenMetadataArrives.remove(key)
+        stopAfterMagnetCheck.remove(key, handle)
+        handle.unsetFlags(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY)
+        handle.pause()
+    }
 
     private class StartHeld(val reason: String) : RuntimeException()
 
