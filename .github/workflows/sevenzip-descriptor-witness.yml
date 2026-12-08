@@ -97,11 +97,9 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: |
-            bash -e -o pipefail -c '
-              python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android | tee -a sevenzip-receipt.txt
-              bash experiments/7z-descriptor-probe/qualify-android.sh "$RUNNER_TEMP/sevenzip-commons.dex" "$(command -v 7z)" | tee -a sevenzip-receipt.txt
-            '
+          script: >-
+            bash -o pipefail -c 'python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android 2>&1 | tee -a sevenzip-receipt.txt &&
+            bash experiments/7z-descriptor-probe/qualify-android.sh "$RUNNER_TEMP/sevenzip-commons.dex" "$(command -v 7z)" | tee -a sevenzip-receipt.txt'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
