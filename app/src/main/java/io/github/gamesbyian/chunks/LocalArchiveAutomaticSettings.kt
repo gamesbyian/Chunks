@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import java.security.MessageDigest
 
-/** Persistent Local-only timing preferences. The caller still needs an exact output approval. */
+/** Saved timing preferences and one-process consent for an exact native Local registration. */
 internal class LocalArchiveAutomaticSettings(context: Context) {
     private val store = context.applicationContext.getSharedPreferences("local-archive-automatic",
         Context.MODE_PRIVATE)
@@ -18,11 +18,11 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     )
 
     /** Admission for one exact Local transfer under the current timing settings. */
-    fun automaticApproval(infoHash: String, savePath: String): Approval? {
+    fun automaticApproval(infoHash: String, savePath: String, nativeToken: String): Approval? {
         val key = approvalKey(infoHash, savePath) ?: return null
         return synchronized(writes) {
             val values = read()
-            if (!values.enabled || !approvedLocked(key)) return@synchronized null
+            if (!values.enabled || registrations[key] != nativeToken) return@synchronized null
             val generation = activeApprovals[key] ?: Any().also { activeApprovals = activeApprovals + (key to it) }
             Approval(values, key, generation)
         }
@@ -48,34 +48,29 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         saved
     }
 
-    /** The current transfer and its exact save path, with no raw path stored in the rule. */
-    fun approved(infoHash: String, savePath: String): Boolean {
+    /** No consent from a retired native registration transfers to the next registration. */
+    fun approved(infoHash: String, savePath: String, nativeToken: String): Boolean {
         val key = approvalKey(infoHash, savePath) ?: return false
-        return synchronized(writes) { approvedLocked(key) }
+        return synchronized(writes) { registrations[key] == nativeToken }
     }
 
-    private fun approvedLocked(key: String): Boolean =
-        !approvalsUnconfirmed && try { key in approvals() } catch (_: RuntimeException) { false }
-
-    fun setApproved(infoHash: String, savePath: String, approved: Boolean): Boolean {
+    fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean): Boolean {
         val key = approvalKey(infoHash, savePath) ?: return false
+        if (nativeToken.isBlank() || nativeToken.length > 256) return false
         return synchronized(writes) {
-            val saved = try {
-                val before = confirmedApprovals ?: approvals().toSet().also { confirmedApprovals = it }
-                if (approved && key !in before && before.size >= 64) return@synchronized false
-                val next = if (approved) before + key else before - key
-                activeApprovals = activeApprovals - key
-                store.edit().putStringSet(APPROVED, next).commit().also {
-                    if (it) confirmedApprovals = next
+            if (approved) {
+                if (key !in registrations && registrations.size >= 64) return@synchronized false
+                if (registrations[key] != nativeToken) {
+                    activeApprovals = activeApprovals - key
+                    registrations[key] = nativeToken
                 }
-            } catch (_: RuntimeException) { false }
-            approvalsUnconfirmed = !saved
-            if (!saved) activeApprovals = emptyMap()
-            saved
+            } else if (registrations[key] == nativeToken) {
+                activeApprovals = activeApprovals - key
+                registrations.remove(key)
+            }
+            true
         }
     }
-
-    private fun approvals(): Set<String> = store.getStringSet(APPROVED, emptySet()).orEmpty()
 
     private fun approvalKey(infoHash: String, savePath: String): String? {
         if (!infoHash.matches(INFO_HASH) || !savePath.startsWith('/') ||
@@ -88,12 +83,11 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private companion object {
         const val ENABLED = "automatic-enabled"
         const val EARLY = "early-verified-archive-sets"
-        const val APPROVED = "approved-transfer-and-save-location"
         val INFO_HASH = Regex("[0-9a-f]{40}")
         val writes = Any()
         var timingUnconfirmed = false
-        var approvalsUnconfirmed = false
-        var confirmedApprovals: Set<String>? = null
+        // The legacy disk key identifies only the hash and path. It grants no authority here.
+        val registrations = mutableMapOf<String, String>()
         @Volatile var activeApprovals: Map<String, Any> = emptyMap()
     }
 }

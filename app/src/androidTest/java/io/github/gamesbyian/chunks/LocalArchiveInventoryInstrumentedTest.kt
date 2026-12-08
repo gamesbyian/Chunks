@@ -58,6 +58,43 @@ class LocalArchiveInventoryInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval() {
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-consent").toFile()
+        val bytes = ByteArray(16_385) { (it % 231).toByte() }
+        val input = File(directory, "local-archive-approval.bin").apply { writeBytes(bytes) }
+        val metainfo = TorrentBuilder().path(input).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val settings = LocalArchiveAutomaticSettings(context)
+        val prior = settings.read()
+        val journal = OwnedMediaStorePublicationJournal.journalRoot(context)
+        val before = journal.toFile().list().orEmpty().toSet()
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                val first = (engine.addStoppedChecked(metainfo, directory) as LocalAddResult.AddedStopped).status
+                assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(true, true)))
+                assertTrue(settings.setApproved(first.infoHash, first.savePath, first.nativeReviewToken, true))
+                val approval = requireNotNull(settings.automaticApproval(first.infoHash, first.savePath, first.nativeReviewToken))
+                assertTrue(settings.stillApproved(approval))
+                assertTrue(engine.removeKeepingDataIfMatching(first.infoHash, first.name, first.savePath, first.nativeReviewToken))
+                val replacement = (engine.addStoppedChecked(metainfo, directory) as LocalAddResult.AddedStopped).status
+                assertEquals(first.infoHash, replacement.infoHash)
+                assertEquals(first.savePath, replacement.savePath)
+                assertNotEquals(first.nativeReviewToken, replacement.nativeReviewToken)
+                assertNull(settings.automaticApproval(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken))
+                assertEquals(before, journal.toFile().list().orEmpty().toSet())
+                assertTrue(settings.setApproved(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken, true))
+                assertFalse(settings.stillApproved(approval))
+                assertNotNull(settings.automaticApproval(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken))
+                assertTrue(settings.setApproved(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken, false))
+                assertArrayEquals(bytes, input.readBytes())
+            }
+        } finally {
+            settings.save(prior)
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
@@ -309,10 +346,10 @@ class LocalArchiveInventoryInstrumentedTest {
                 if (observed == null) Thread.sleep(100)
             }
             val exact = requireNotNull(observed)
-            assertTrue(settings.setApproved(exact.infoHash, exact.savePath, true))
+            assertTrue(settings.setApproved(exact.infoHash, exact.savePath, exact.nativeReviewToken, true))
             assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = true)))
             if (!interruptPublication) {
-                val approval = requireNotNull(settings.automaticApproval(exact.infoHash, exact.savePath))
+                val approval = requireNotNull(settings.automaticApproval(exact.infoHash, exact.savePath, exact.nativeReviewToken))
                 val review = requireNotNull(LocalArchiveInventory.review(engine, exact.infoHash))
                 val worker = LocalRarAndroidWorker(context) { !settings.stillApproved(approval) }
                 var toggledAfterDecode = false
@@ -338,7 +375,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 val worker = LocalRarAndroidWorker(context) { false }
                 val interrupted = LocalRarDownloadsExtraction.extractAutomatically(context, engine, review,
                     review.candidates.single(), context.cacheDir, worker) {
-                    settings.approved(review.infoHash, review.savePath) && recordedPublication()?.phase != phase
+                    settings.approved(review.infoHash, review.savePath, review.nativeToken) && recordedPublication()?.phase != phase
                 }
                 val record = requireNotNull(recordedPublication())
                 operationId = record.operationId
@@ -404,7 +441,7 @@ class LocalArchiveInventoryInstrumentedTest {
             try {
                 if (!keepForRecovery) {
                     assertTrue(settings.save(initial))
-                    assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                    assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, false))
                     output?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
                 }
                 val exact = requireNotNull(engine.status(added.infoHash))
@@ -434,7 +471,10 @@ class LocalArchiveInventoryInstrumentedTest {
         var primary: Throwable? = null
         try {
             assertNotEquals(receipt.getProperty("nativeToken"), added.nativeReviewToken)
-            assertTrue(settings.approved(added.infoHash, added.savePath))
+            assertFalse(settings.approved(added.infoHash, added.savePath, added.nativeReviewToken))
+            assertNull(settings.automaticApproval(added.infoHash, added.savePath, added.nativeReviewToken))
+            assertEquals(before, journalRoot.toFile().list().orEmpty().toSet())
+            assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, true))
             assertTrue(engine.beginStoppedVerification(added.infoHash))
             val deadline = System.nanoTime() + 30_000_000_000L
             var review: LocalArchiveInventory.Review? = null
@@ -453,7 +493,7 @@ class LocalArchiveInventoryInstrumentedTest {
             val result = LocalRarDownloadsExtraction.extractAutomatically(context, engine, current,
                 current.candidates.single(), context.cacheDir,
                 LocalRarDownloadsExtraction.Worker { _, _, _, _ -> throw AssertionError("Cold receipt replayed decode") }
-            ) { settings.approved(current.infoHash, current.savePath) }
+            ) { settings.approved(current.infoHash, current.savePath, current.nativeToken) }
             if (interrupted) {
                 assertEquals(LocalRarDownloadsExtraction.Outcome.NeedsAttention(key), result)
                 assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING,
@@ -472,7 +512,7 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             try {
                 if (!interrupted) assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
-                assertTrue(settings.setApproved(added.infoHash, added.savePath, false))
+                assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, false))
                 assertEquals(1, context.contentResolver.delete(output, null, null))
                 val exact = requireNotNull(engine.status(added.infoHash))
                 assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
@@ -524,13 +564,14 @@ class LocalArchiveInventoryInstrumentedTest {
             master.assertIsOff()
             early.assertIsOff().assertIsNotEnabled()
             assertEquals(LocalArchiveAutomaticSettings.Values(false, true), LocalArchiveAutomaticSettings(context).read())
-            assertFalse(settings.approved(review.infoHash, review.savePath))
-            assertTrue(settings.setApproved(review.infoHash, review.savePath, true))
-            assertTrue(LocalArchiveAutomaticSettings(context).approved(review.infoHash, review.savePath))
-            assertFalse(settings.approved(review.infoHash, review.savePath + "/other"))
-            assertFalse(settings.approved("remote:" + review.infoHash, review.savePath))
+            assertFalse(settings.approved(review.infoHash, review.savePath, review.nativeToken))
+            assertTrue(settings.setApproved(review.infoHash, review.savePath, review.nativeToken, true))
+            assertTrue(LocalArchiveAutomaticSettings(context).approved(review.infoHash, review.savePath, review.nativeToken))
+            assertFalse(settings.approved(review.infoHash, review.savePath + "/other", review.nativeToken))
+            assertFalse(settings.approved(review.infoHash, review.savePath, review.nativeToken + ":other"))
+            assertFalse(settings.approved("remote:" + review.infoHash, review.savePath, review.nativeToken))
         } finally {
-            assertTrue(settings.setApproved(review.infoHash, review.savePath, false))
+            assertTrue(settings.setApproved(review.infoHash, review.savePath, review.nativeToken, false))
             assertTrue(settings.save(initial))
         }
     }
