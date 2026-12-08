@@ -91,11 +91,16 @@ for name in "${cases[@]}"; do
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
     case_name="$pkg.$name"
+    fixture_args=()
+    case "$name" in
+        InstalledLocalLowStorageReportTest#*) fixture_args=(-e chunksLowStorageReport authorized) ;;
+        InstalledLocalMeteredBaselineTest#*) fixture_args=(-e chunksMeteredBaseline authorized) ;;
+    esac
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e class "$case_name" "${fixture_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \

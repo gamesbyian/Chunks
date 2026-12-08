@@ -4,6 +4,8 @@ name: Chunks R8 minified smoke
 # qaMinified build (release rules plus proguard-qa-rules.pro). Release
 # shrinking stays off until this passes; see app/proguard-rules.pro.
 on:
+  push:
+    branches: [qualification/assembled-storage-task-account-copy]
   pull_request:
     branches: [main]
     paths:

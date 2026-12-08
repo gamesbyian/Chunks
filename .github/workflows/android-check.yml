@@ -1,6 +1,8 @@
 name: Chunks Android foundation
 
 on:
+  push:
+    branches: [qualification/assembled-storage-task-account-copy]
   pull_request:
     branches: [main]
     paths:

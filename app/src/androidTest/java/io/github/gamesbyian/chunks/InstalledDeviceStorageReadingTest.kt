@@ -24,6 +24,7 @@ class InstalledDeviceStorageReadingTest {
 
     @Test fun localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope() {
         val activity = rule.activity
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val context = activity.applicationContext
         val folder = requireNotNull(LocalDownloadPlaces.measuredRoot(context))
         val fixture = Files.createTempDirectory(folder.toPath(), "storage-report-fixture").toFile()
@@ -47,7 +48,14 @@ class InstalledDeviceStorageReadingTest {
                 return rule.onNode(reportNode).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
             }
             fun verifyCopy(expected: String) {
-                rule.waitUntil(12_000) { activity.hasWindowFocus() }
+                rule.waitUntil(15_000) {
+                    if (!activity.hasWindowFocus() && listOf(
+                            "Pixel Launcher isn't responding", "Messages isn't responding"
+                        ).any { device.findObject(By.text(it)) != null }) {
+                        device.findObject(By.text("Wait"))?.click()
+                    }
+                    activity.hasWindowFocus()
+                }
                 press("Copy exact storage readings")
                 rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)

@@ -18,6 +18,7 @@ class InstalledDownloadSignInOriginTest {
 
     @Test fun savedSiteCopyContainsOnlyTheExactCanonicalOrigin() {
         val activity = rule.activity
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val store = DownloadSignInStore(activity)
         val origin = "https://private-download.example:8443"
         val syntheticValue = "Bearer synthetic-identity-only"
@@ -32,7 +33,14 @@ class InstalledDownloadSignInOriginTest {
             fill("name", "Authorization")
             fill("value", syntheticValue)
             LazyComposeActions.activateOnce(rule, hasTestTag("$DOWNLOAD_SIGNIN_TAG.save"))
-            rule.waitUntil(12_000) { store.hasUniqueOrigin(origin) && activity.hasWindowFocus() }
+            rule.waitUntil(15_000) {
+                if (!activity.hasWindowFocus() && listOf(
+                        "Pixel Launcher isn't responding", "Messages isn't responding"
+                    ).any { device.findObject(By.text(it)) != null }) {
+                    device.findObject(By.text("Wait"))?.click()
+                }
+                store.hasUniqueOrigin(origin) && activity.hasWindowFocus()
+            }
             LazyComposeActions.activateOnce(rule, action)
             val clipboard = activity.getSystemService(ClipboardManager::class.java)
             rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == origin }
