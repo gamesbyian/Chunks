@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Local metered payload baseline
 
 on:
   pull_request:
