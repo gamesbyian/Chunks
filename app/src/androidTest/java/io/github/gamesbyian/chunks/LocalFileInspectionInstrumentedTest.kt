@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.debug.HeldChecksumDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -297,6 +298,13 @@ class LocalFileInspectionInstrumentedTest {
                 "Manifest rows 1–3 of 3", "Release/first.bin — Matches supplied checksum",
                 "Release/second file.bin — Differs from supplied checksum", "second file.bin — No exact eligible file")
                 .joinToString("\n")
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            var recoveredFocus = false
+            compose.waitUntil(15_000) {
+                val focused = compose.activity.hasWindowFocus()
+                if (!focused && !recoveredFocus) recoveredFocus = dismissExactUnrelatedSystemAnr(device)
+                focused
+            }
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             LazyComposeActions.activateOnce(compose, copy)
             compose.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
