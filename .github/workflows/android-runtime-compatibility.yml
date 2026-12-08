@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Local unresolved cold backing qualification
 
 on:
   pull_request:

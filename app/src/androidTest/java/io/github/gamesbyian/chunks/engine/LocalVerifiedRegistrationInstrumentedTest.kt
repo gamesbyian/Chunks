@@ -207,6 +207,12 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertNull(engine.completeIdentityInventory())
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
+            val competing = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
+                .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            val result = engine.addStoppedChecked(competing, fixture.place)
+            assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+            assertTrue("A different identity cannot admit the unresolved durable backing: " +
+                result.javaClass.simpleName, result is LocalAddResult.Refused)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }
