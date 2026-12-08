@@ -716,11 +716,11 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
         }
         if (!moveOnly && operations.client.reportsPeerDirections)
-            RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client)
+            RemotePeerDirectionsCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         if (!moveOnly && operations.client.supportsPeerBans)
             RemoteDetailsPeers(hash, clientLabel, current = current, client = operations.client)
         if (!moveOnly && operations.client.reportsTrackerStatus)
-            RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client)
+            RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = operations.client, copyOwner = copyOwner)
         // F03.24: find this transfer's files in a folder this device can read; read-only, proven by piece hashes.
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
@@ -732,7 +732,7 @@ internal fun ProtocolClientOperationsPanel(
             val client = operations.client
             MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
                 reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
-                explainFailure = RemoteProtocolConnect::explain)
+                explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
         } else if (!moveOnly && transferName != null) {
             // Clients that export no definition still share the exact identity as a trackerless magnet.
             TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
