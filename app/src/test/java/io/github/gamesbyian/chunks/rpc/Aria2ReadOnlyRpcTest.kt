@@ -33,7 +33,8 @@ class Aria2ReadOnlyRpcTest {
         private val torrent: JSONObject,
         private val other: JSONObject,
         private val authorizeAnonymous: Boolean = false,
-        private val afterCount: String = "2"
+        private val afterCount: String = "2",
+        private val otherFirst: Boolean = false
     ) {
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
@@ -64,7 +65,7 @@ class Aria2ReadOnlyRpcTest {
                         assertEquals(0, params.getInt(1))
                         assertEquals(513, params.getInt(2))
                         assertFalse(params.getJSONArray(3).toString().contains("files"))
-                        JSONArray(listOf(torrent, other))
+                        JSONArray(if (otherFirst) listOf(other, torrent) else listOf(torrent, other))
                     }
                     else -> error("The reader issued a write")
                 }
@@ -85,8 +86,18 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(32768L, torrent.totalBytes ?: -1L)
         assertFalse(torrent.toString().contains("Fixture"))
         assertEquals(1, snapshot.nonTorrentCount)
+        assertEquals(2, snapshot.waitingCount)
+        assertEquals(1, torrent.waitingPosition)
         assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getGlobalStat",
             "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped", "aria2.getGlobalStat"), fixture.methods)
+    }
+
+    @Test fun waitingPositionIncludesOtherDownloadsInNativeOrder(): Unit = runBlocking {
+        val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false), otherFirst = true)
+        val snapshot = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect()
+        assertEquals(2, snapshot.waitingCount)
+        assertEquals(2, snapshot.torrents.single().waitingPosition)
+        assertEquals(1, snapshot.nonTorrentCount)
     }
 
     @Test fun rejectsAnOpenEndpointMixedIdentityAndChangingCounts(): Unit = runBlocking {

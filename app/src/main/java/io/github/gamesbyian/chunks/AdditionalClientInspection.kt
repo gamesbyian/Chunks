@@ -46,7 +46,8 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
 }
 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0) {
-    class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?)
+    class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
+        val waitingPosition: String? = null)
 }
 
 private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
@@ -60,7 +61,10 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
             InspectableRemoteClient.ARIA2 -> {
                 val result = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password).inspect()
                 ClientInventoryReview("aria2 ${result.version}",
-                    result.torrents.map { ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes) },
+                    result.torrents.map {
+                        ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes,
+                            it.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" })
+                    },
                     result.nonTorrentCount)
             }
         }
@@ -199,6 +203,8 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
             Text(review.version, style = MaterialTheme.typography.titleMedium)
             Text("${review.rows.size} BitTorrent jobs")
             if (review.otherJobs > 0) Text("${review.otherJobs} other download jobs")
+            if (review.rows.any { it.waitingPosition != null })
+                Text("Positions are from the full waiting list, including other download types.")
         }
     }
     review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
@@ -207,6 +213,7 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
                 Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
                 Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
+                row.waitingPosition?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
         OutlinedButton(onClick = { clipboard.copy(row.reportedHash) }, modifier = Modifier.heightIn(min = 48.dp)) {
