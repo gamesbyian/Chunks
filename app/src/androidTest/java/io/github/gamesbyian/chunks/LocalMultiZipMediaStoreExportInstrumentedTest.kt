@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -177,15 +178,15 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
 
     @Test fun checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal() {
         val base = freshBase()
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val android10 = Build.VERSION.SDK_INT == Build.VERSION_CODES.Q
         val fixtures = linkedMapOf(
-            "$base.mp4" to (byteArrayOf(0, 0, 0, 16) + "ftypisom".toByteArray() +
-                byteArrayOf(0, 0, 0, 0) to "video/mp4"),
-            "$base.mkv" to (byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte()) to
-                "video/x-matroska"),
+            "$base.mp4" to (assets.open("tracks.mp4").use { it.readBytes() } to "video/mp4"),
+            "$base.mkv" to (assets.open("tracks.mkv").use { it.readBytes() } to "video/x-matroska"),
             "$base.srt" to ("1\n00:00:00,000 --> 00:00:01,000\nExact subtitle\n".toByteArray() to
-                "application/x-subrip"),
+                if (android10) "text/plain" else "application/x-subrip"),
             "$base.vtt" to ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nExact subtitle\n".toByteArray() to
-                "text/vtt")
+                if (android10) "application/octet-stream" else "text/vtt")
         )
         // The ZIP writer verifies member bytes and their provider receipts.
         // Decoder acceptance is a separate capability.
@@ -214,7 +215,7 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
                         assertEquals(mime, cursor.getString(0))
                         assertEquals(0, cursor.getInt(1))
                     }
-                    assertTrue(row.publishedName.endsWith(row.originalName.substringAfterLast('.', "")))
+                    assertTrue(row.publishedName.endsWith("." + row.originalName.substringAfterLast('.')))
                 }
                 assertEquals(earlierAlerts, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
                 assertArrayEquals(original, bytes(source))

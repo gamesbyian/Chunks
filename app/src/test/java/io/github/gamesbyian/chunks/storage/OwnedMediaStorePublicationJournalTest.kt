@@ -37,6 +37,10 @@ class OwnedMediaStorePublicationJournalTest {
             listOf(media.replace("owned-recovery-", "nested/owned-recovery-"))))
         assertNull(OwnedMediaStoreDocumentPublication.flatMemberMime("archive.mp4"))
         assertEquals("video/mp4", OwnedMediaStoreDocumentPublication.zipMemberMime("archive.mp4"))
+        val legacySubtitle = intent.replace(".txt\ttext/plain", ".srt\ttext/plain")
+        assertEquals("text/plain", OwnedMediaStorePublicationJournal.parse(id, listOf(legacySubtitle))?.mime)
+        assertNull(OwnedMediaStorePublicationJournal.parse(id,
+            listOf(legacySubtitle.replace("text/plain", "video/mp4"))))
     }
     @Test fun zeroByteIntentRequiresTheExactEmptyDigest() {
         val zero = intent.replace("\t4\t", "\t0\t")
