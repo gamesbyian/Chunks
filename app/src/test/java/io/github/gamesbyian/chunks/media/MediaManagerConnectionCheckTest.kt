@@ -13,14 +13,14 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class SonarrConnectionCheckTest {
+class MediaManagerConnectionCheckTest {
     private val address = "https://tv.example:8443/sonarr"
     private val fixtureValue = "0".repeat(32)
 
     @Test fun authenticatesTheSameBaseThenReturnsOnlyVersionAndHealthCounts() = runBlocking {
         val paths = mutableListOf<String>()
         val authenticated = mutableListOf<Boolean>()
-        val client = SonarrConnectionCheck(ServiceHttp { uri, headers ->
+        val client = MediaManagerConnectionCheck(MediaManagerKind.SONARR, ServiceHttp { uri, headers ->
             assertEquals(URI(address).rawAuthority, uri.rawAuthority)
             assertEquals("https", uri.scheme)
             assertEquals("application/json", headers["Accept"])
@@ -34,7 +34,7 @@ class SonarrConnectionCheckTest {
             }
         })
         val outcome = client.read(address, fixtureValue)
-        assertEquals(SonarrCheckResult.Checked("4.0.20.3014", 0, 2, 1), outcome)
+        assertEquals(MediaManagerCheckResult.Checked("4.0.20.3014", 0, 2, 1), outcome)
         assertEquals(listOf("/sonarr/api/v3/system/status", "/sonarr/api/v3/system/status", "/sonarr/api/v3/health"), paths)
         assertEquals(listOf(false, true, true), authenticated)
         assertFalse(outcome.toString().contains("private"))
@@ -42,17 +42,17 @@ class SonarrConnectionCheckTest {
 
     @Test fun invalidAddressesAndUnprotectedOrRedirectingRoutesNeverReceiveTheKey() = runBlocking {
         var requests = 0
-        val denied = SonarrConnectionCheck(ServiceHttp { _, _ ->
+        val denied = MediaManagerConnectionCheck(MediaManagerKind.SONARR, ServiceHttp { _, _ ->
             requests++
             error("Address validation should precede any request")
         })
-        assertEquals(SonarrCheckResult.Refused.ADDRESS, denied.read("http://tv.example", fixtureValue))
-        assertEquals(SonarrCheckResult.Refused.ADDRESS, denied.read("$address?key=old", fixtureValue))
-        assertEquals(SonarrCheckResult.Refused.KEY, denied.read(address, "bad value"))
+        assertEquals(MediaManagerCheckResult.Refused.ADDRESS, denied.read("http://tv.example", fixtureValue))
+        assertEquals(MediaManagerCheckResult.Refused.ADDRESS, denied.read("$address?key=old", fixtureValue))
+        assertEquals(MediaManagerCheckResult.Refused.KEY, denied.read(address, "bad value"))
         assertEquals(0, requests)
 
-        for ((code, expected) in mapOf(200 to SonarrCheckResult.Refused.ANONYMOUS, 302 to SonarrCheckResult.Refused.REDIRECT)) {
-            val client = SonarrConnectionCheck(ServiceHttp { _, headers ->
+        for ((code, expected) in mapOf(200 to MediaManagerCheckResult.Refused.ANONYMOUS, 302 to MediaManagerCheckResult.Refused.REDIRECT)) {
+            val client = MediaManagerConnectionCheck(MediaManagerKind.SONARR, ServiceHttp { _, headers ->
                 requests++
                 assertTrue("X-Api-Key" !in headers)
                 code to byteArrayOf()
@@ -64,17 +64,45 @@ class SonarrConnectionCheckTest {
 
     @Test fun failedAuthenticationOrWrongServiceStopsBeforeHealth() = runBlocking {
         val replies = listOf(
-            response(403, "{}") to SonarrCheckResult.Refused.AUTHORIZATION,
-            response(200, """{"appName":"Radarr","version":"4.0.20.3014"}""") to SonarrCheckResult.Refused.RECEIPT
+            response(403, "{}") to MediaManagerCheckResult.Refused.AUTHORIZATION,
+            response(200, """{"appName":"Radarr","version":"4.0.20.3014"}""") to MediaManagerCheckResult.Refused.RECEIPT
         )
         replies.forEach { (signed, expected) ->
             var requests = 0
-            val client = SonarrConnectionCheck(ServiceHttp { uri, _ ->
+            val client = MediaManagerConnectionCheck(MediaManagerKind.SONARR, ServiceHttp { uri, _ ->
                 assertTrue(uri.path.endsWith("/system/status"))
                 if (requests++ == 0) response(401, "") else signed
             })
             assertEquals(expected, client.read(address, fixtureValue))
             assertEquals(2, requests)
+        }
+    }
+
+    @Test fun radarrRequiresItsOwnProductAndVersionBeforeReadingTheSameBaseHealth() = runBlocking {
+        val path = "/radarr/api/v3"
+        for ((name, version) in listOf("Radarr" to "7.0.3.10918", "Sonarr" to "4.0.20.3014", "Radarr" to "6.0.1.10000")) {
+            val requests = mutableListOf<String>()
+            val client = MediaManagerConnectionCheck(MediaManagerKind.RADARR, ServiceHttp { uri, headers ->
+                assertEquals("movies.example", uri.host)
+                requests += uri.path
+                when (requests.size) {
+                    1 -> response(401, "")
+                    2 -> response(200, """{"appName":"$name","version":"$version"}""")
+                    else -> {
+                        assertEquals(fixtureValue, headers["X-Api-Key"])
+                        response(200, """[{"type":"notice"}]""")
+                    }
+                }
+            })
+            val result = client.read("https://movies.example/radarr", fixtureValue)
+            val expectedRequests = listOf("$path/system/status", "$path/system/status")
+            if (name == "Radarr" && version.startsWith("7.")) {
+                assertEquals(MediaManagerCheckResult.Checked(version, 1, 0, 0), result)
+                assertEquals(expectedRequests + "$path/health", requests)
+            } else {
+                assertEquals(MediaManagerCheckResult.Refused.RECEIPT, result)
+                assertEquals(expectedRequests, requests)
+            }
         }
     }
 

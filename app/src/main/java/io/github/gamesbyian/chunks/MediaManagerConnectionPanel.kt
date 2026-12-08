@@ -28,30 +28,36 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.gamesbyian.chunks.media.SonarrCheckResult
-import io.github.gamesbyian.chunks.media.SonarrConnectionCheck
+import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
+import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
+import io.github.gamesbyian.chunks.media.MediaManagerKind
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SonarrConnectionPanel() {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("Check a Sonarr connection")
+internal fun MediaManagerConnectionPanel() {
+    var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MediaManagerKind.entries.forEach { kind ->
+            OutlinedButton(onClick = { manager = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Check a ${kind.title} connection")
+            }
+        }
     }
-    if (open) SonarrCheckDialog { open = false }
+    manager?.let { MediaManagerCheckDialog(it) { manager = null } }
 }
 
 @Composable
-private fun SonarrCheckDialog(close: () -> Unit) {
+private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val adapter = remember { SonarrConnectionCheck() }
+    val adapter = remember(kind) { MediaManagerConnectionCheck(kind) }
+    val name = kind.title
     var address by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
-    var result by remember { mutableStateOf<SonarrCheckResult?>(null) }
+    var result by remember { mutableStateOf<MediaManagerCheckResult?>(null) }
 
     fun dismiss() {
         job?.cancel()
@@ -67,35 +73,35 @@ private fun SonarrCheckDialog(close: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("Check Sonarr connection") },
+        title = { Text("Check $name connection") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Read Sonarr v4’s version and health over public HTTPS using a temporary API key.")
+                Text("Read $name v${kind.major}’s version and health over public HTTPS using a temporary API key.")
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
-                    label = { Text("Sonarr HTTPS address") }, singleLine = true, enabled = job == null,
+                    label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 OutlinedTextField(key, { if (it.length <= 128) { key = it; result = null } },
-                    label = { Text("Sonarr API key") }, singleLine = true, enabled = job == null,
+                    label = { Text("$name API key") }, singleLine = true, enabled = job == null,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 val checked = result
                 if (checked != null) {
                     val report = when (checked) {
-                        is SonarrCheckResult.Checked -> listOf(
-                            "Sonarr ${checked.version}", "Authenticated version and health check",
+                        is MediaManagerCheckResult.Checked -> listOf(
+                            "$name ${checked.version}", "Authenticated version and health check",
                             "Notices · ${checked.notices}", "Warnings · ${checked.warnings}", "Errors · ${checked.errors}"
                         ).joinToString("\n")
-                        is SonarrCheckResult.Refused -> checked.message
+                        is MediaManagerCheckResult.Refused -> checked.message(kind)
                     }
                     val clipboard = rememberInformationClipboard(checked, sensitive = true) { result === checked && job == null }
                     SelectableInformation(clipboard) {
                         Text(report, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Copy Sonarr check")
+                        Text("Copy $name check")
                     }
                 }
-                if (job != null) Text("Reading Sonarr…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (job != null) Text("Reading $name…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         },
         dismissButton = {
