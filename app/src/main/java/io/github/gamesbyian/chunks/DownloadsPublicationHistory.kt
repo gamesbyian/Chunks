@@ -177,7 +177,9 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         } else {
                             SelectableDetailText(checkedOwner, receipt) {
-                                Text(receipt, style = MaterialTheme.typography.bodySmall,
+                                Text(receipt.substringBeforeLast('\n'), style = MaterialTheme.typography.bodySmall)
+                                Text(DownloadsPublicationHistory.statusText(status.verdict),
+                                    style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                             }
                             CopyDetailValue(checkedOwner, "Copy checked export receipt", receipt)
