@@ -45,6 +45,12 @@ Prior-art basis (research, not an external implementation dependency): [Android 
 
 **Phase 3 (composition):** allow all Options subpages to declare ordered setting IDs and specialist entries. Preserve the current eight categories and search aliases. The original `.torrent` file policy already has its global home at **Options → Downloads & storage → Add & files**; `OriginalTorrentHandlingChoice` edits it there and `OriginalTorrentHandlingSummary` renders a read-only summary in Universal Add. Preserve this ownership during registry adoption, including stored-value migration, the Archive default and separate destructive confirmation. Do not restore duplicate Add radios or let an Add draft silently override global policy.
 
+## Local speed limits
+
+| Placement | Scope and ownership | Resolution |
+| --- | --- | --- |
+| **Speed limits** in Options → Seeding & limits and Options search | Device-local `SPEED_LIMITS` shortcut and existing normal rate preferences in `LocalEngineHolder`. The calendar editor stores its profile and reviewed override together in `local-speed-calendar.json`. | An enabled calendar sets the effective limits during its resolved window. The reviewed normal-limits override expires with that window, and manual edits set the normal profile. The editor reports the current native readback separately from values saved for the next startup. |
+
 ## Required evidence before claiming complete
 
 - Registry uniqueness, stable IDs, control type/scope, missing references, canonical homes, duplicate placements and intentional cross-page reuse.

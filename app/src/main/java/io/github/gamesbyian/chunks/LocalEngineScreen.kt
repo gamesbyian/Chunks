@@ -1021,7 +1021,7 @@ internal fun LocalEngineScreen(
                                 LocalAddArtworkPreflight.PreferenceNotSaved -> LocalAddResult.Refused(
                                     "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata.")
                                 is LocalAddArtworkPreflight.Ready -> {
-                                    val engine = LocalEngineHolder.get(context)
+                                    val engine = LocalEngineHolder.get(context, requireSpeedReadback = autoStart)
                                     // Only after Place AND exclusion are ready can
                                     // the frozen ticket cross the native write fence.
                                     boundary.enter()
@@ -1242,7 +1242,7 @@ internal fun LocalEngineScreen(
                                 }
                                 is LocalAddArtworkPreflight.Ready -> {
                                     localTorrentAddWitness("place-and-artwork-ready")
-                                    val engine = LocalEngineHolder.get(context)
+                                    val engine = LocalEngineHolder.get(context, requireSpeedReadback = autoStart)
                                     // The shared ticket freezes the exact reviewed
                                     // bytes: never execute with the mutable screen
                                     // holder after authorization and a suspend gap.
@@ -2360,8 +2360,9 @@ internal fun LocalEngineScreen(
                 val targets = transfers.filter { it.infoHash in ids }
                     .map { LocalBatchLifecycle.Target(it.infoHash, it.stopped) }
                 performLocalMutation {
-                    val (report, unconfirmedStops) = withContext(Dispatchers.IO) {
+                    val results = withContext(Dispatchers.IO) {
                         val engine = LocalEngineHolder.get(context)
+                        if (start && !LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
                         val confirmedStops = ArrayList<String>()
                         val result = try {
                             LocalBatchLifecycle.run(targets, start) { hash, wanted ->
@@ -2381,6 +2382,11 @@ internal fun LocalEngineScreen(
                         }
                         result to unconfirmed
                     }
+                    if (results == null) {
+                        noteProblem("The Local speed limits could not be verified. Review Speed limits before starting.")
+                        return@performLocalMutation
+                    }
+                    val (report, unconfirmedStops) = results
                     message = if (report == null) "This selection cannot be changed as a batch. Nothing changed."
                     else LocalBatchLifecycle.describe(report) +
                         io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget.warning(unconfirmedStops)
@@ -2578,9 +2584,10 @@ internal fun LocalEngineScreen(
                     }
                     performLocalMutation {
                         try {
-                            val (outcome, stoppedCheckpoint) = withContext(Dispatchers.IO) {
+                            val result = withContext(Dispatchers.IO) {
                                 val engine = LocalEngineHolder.get(context)
                                 if (transfer.stopped) {
+                                    if (!LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
                                     engine.resume(transfer.infoHash) to null
                                 } else {
                                     val stopped = engine.pause(transfer.infoHash)
@@ -2589,6 +2596,11 @@ internal fun LocalEngineScreen(
                                     stopped to saved
                                 }
                             }
+                            if (result == null) {
+                                noteProblem("The Local speed limits could not be verified. Review Speed limits before starting.")
+                                return@performLocalMutation
+                            }
+                            val (outcome, stoppedCheckpoint) = result
                             var serviceProblem: String? = null
                             if (transfer.stopped && outcome.outcome in setOf(
                                     LocalCommandOutcome.VERIFIED, LocalCommandOutcome.UNCERTAIN)) {

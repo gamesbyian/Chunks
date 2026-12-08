@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.TransferRowField
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
@@ -54,6 +56,20 @@ class CombinedViewModelTest {
         assertEquals(true, legacy.groupByEnvironment)
         assertEquals(UnifiedTransferQuery(), CombinedViewPreferences.decode("*;SIZE;ASCENDING;0;UNKNOWN"))
         assertEquals(UnifiedTransferQuery(), CombinedViewPreferences.decode("*;SIZE;ASCENDING;0;"))
+    }
+
+    @Test fun expertPresentationRoundTripsWithExactScopeAndRetainsLegacyDefaults() {
+        val base = CombinedViewPreferences.decode("local;SIZE;ASCENDING;1;STOPPED")
+        assertEquals(TransferRowPresentation(), base.rowPresentation)
+        val expert = base.copy(rowPresentation = TransferRowPresentation(
+            textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES, TransferRowField.CONNECTED_PEERS)
+        ))
+        assertEquals(expert, CombinedViewPreferences.decode(CombinedViewPreferences.encode(expert)))
+        val newer = CombinedViewPreferences.decode("local;SIZE;ASCENDING;1;STOPPED;0;SIZE_BYTES,NEW_FIELD")
+        assertEquals(base.scope, newer.scope)
+        assertEquals(base.filter, newer.filter)
+        assertEquals(setOf(TransferRowField.SIZE_BYTES), newer.rowPresentation.fields)
+        assertEquals(expert.rowPresentation, CombinedViewPreferences.showAll(expert).rowPresentation)
     }
 
     @Test fun latePersistedViewNeverOverridesInteractiveSearchOrScope() {
