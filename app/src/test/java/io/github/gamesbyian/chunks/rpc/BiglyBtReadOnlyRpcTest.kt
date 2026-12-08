@@ -1,0 +1,240 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BiglyBtReadOnlyRpcTest {
+    @Test fun exactEngineIdentityAndPartialRowsKeepReportedValuesSeparate() = runBlocking {
+        val calls = mutableListOf<String>()
+        val first = row("A".repeat(40), 10)
+        val partial = row("E".repeat(40), 11, partial = true)
+        val snapshot = adapter(calls, inventory = """{"torrents":[$first,$partial]}""").inspect()
+        assertEquals("4.2.0.0", snapshot.engineVersion)
+        assertEquals("1.3.3", snapshot.webUiVersion)
+        val (full, pending) = snapshot.jobs
+        assertEquals("A".repeat(40), full.reportedHash)
+        assertEquals("Café  Sample", full.name)
+        assertEquals("/fixture/Exact Place", full.reportedDirectory)
+        assertEquals(1024L, full.totalBytes)
+        assertEquals(512L, full.selectedBytes)
+        assertEquals(256L, full.selectedCompletedBytes)
+        assertFalse(pending.metadataKnown)
+        assertNull(pending.reportedDirectory)
+        assertNull(pending.totalBytes)
+        assertNull(pending.selectedCompletedBytes)
+        assertEquals(0L, pending.downloadBytesPerSecond)
+        assertEquals(listOf("session-get", "session-get", "session-get", "torrent-get"), calls)
+    }
+
+    @Test fun refusesTransmissionLookalikesAndMixedOrAmbiguousInventory() = runBlocking {
+        val versionCalls = mutableListOf<String>()
+        assertRefused {
+            adapter(versionCalls, version = VERSION.replace("biglybt-version", "az-version")).inspect()
+        }
+        assertTrue(versionCalls.all { it == "session-get" })
+
+        val a = row("a".repeat(40), 1)
+        val bad = listOf(
+            """{"torrents":[$a,${row("A".repeat(40), 3)}]}""",
+            """{"torrents":[$a,${row("B".repeat(40), 1)}]}""",
+            """{"torrents":[${a.replace("\"id\":1", "\"id\":99,\"id\":1")}]}""",
+            """{"torrents":[${a.replace("\"leftUntilDone\":256", "\"leftUntilDone\":1025")}]}"""
+        )
+        bad.forEach { invalid -> assertRefused { adapter(mutableListOf(), inventory = invalid).inspect() } }
+    }
+
+    @Test fun onlyACompleteNativeRosterCanSupplyQueuePositions() = runBlocking {
+        val first = row("A".repeat(40), 10).replace("\"id\":10", "\"id\":10,\"queuePosition\":2")
+        val pending = row("E".repeat(40), 11, partial = true).replace("\"id\":11", "\"id\":11,\"queuePosition\":1")
+        val good = adapter(mutableListOf(), inventory = """{"torrents":[$first,$pending]}""").inspect()
+        assertEquals(listOf(2, 1), good.jobs.map { it.queuePosition })
+        val ambiguous = pending.replace("\"queuePosition\":1", "\"queuePosition\":2")
+        val checked = adapter(mutableListOf(), inventory = """{"torrents":[$first,$ambiguous]}""").inspect()
+        assertEquals(good.jobs.map { it.reportedHash }, checked.jobs.map { it.reportedHash })
+        assertTrue(checked.jobs.all { it.queuePosition == null })
+    }
+
+    @Test fun fileReviewConfirmsTheExactRowAndIndependentlyReadsBackTheMapping() = runBlocking {
+        val calls = mutableListOf<String>()
+        val hash = "A".repeat(40)
+        val source = row(hash, 10)
+        val initial = fileRoster(source)
+        val latest = initial.replace("\"bytesCompleted\":32", "\"bytesCompleted\":64")
+        val client = adapter(calls, inventory = """{"torrents":[$source]}""",
+            files = { tag -> if (tag == 3) initial else latest })
+        val chosen = client.inspect().jobs.single()
+        val files = client.inspectFiles(chosen)
+        assertEquals(listOf(
+            BiglyBtReadOnlyRpc.FileFact("Folder/Café.bin", 512, 64, true),
+            BiglyBtReadOnlyRpc.FileFact("Folder/skipped.bin", 512, 0, false)
+        ), files)
+        assertEquals(3, calls.count { it == "torrent-get" })
+    }
+
+    @Test fun fileReviewRefusesReplacedRowsAndChangedOrContradictoryFileFacts() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val valid = fileRoster(source)
+        val changed = listOf(
+            valid.replace("\"id\":10", "\"id\":11"),
+            valid.replace("Café.bin", "Different.bin"),
+            valid.replace("\"bytesCompleted\":32,\"wanted", "\"bytesCompleted\":256,\"wanted"),
+            valid.replace("\"length\":512", "\"length\":511")
+        )
+        for (invalid in changed) {
+            val client = adapter(mutableListOf(), inventory = """{"torrents":[$source]}""",
+                files = { tag -> if (tag == 3) valid else invalid })
+            assertRefused { client.inspectFiles(client.inspect().jobs.single()) }
+        }
+    }
+
+    @Test fun pieceReviewReadsTheExactJobAndKeepsMissingPresenceDistinctFromZero() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val calls = mutableListOf<String>()
+        val inventory = """{"torrents":[$source]}"""
+        val client = adapter(calls, inventory = inventory,
+            selected = { tag -> pieceRoster(source, if (tag == 5) "AA==" else "BQ==") })
+        val exact = client.inspectPieces(client.inspect().jobs.single())
+        assertEquals(ReportedPieceLayout(4, 256, 2, 4, listOf(1, 3)), exact)
+        assertEquals(3, calls.count { it == "torrent-get" })
+        val stopped = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "") })
+        assertEquals(ReportedPieceLayout(4, 256, null, 0, emptyList()),
+            stopped.inspectPieces(stopped.inspect().jobs.single()))
+        val empty = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "AA==") })
+        assertEquals(0, empty.inspectPieces(empty.inspect().jobs.single()).present)
+    }
+
+    @Test fun pieceReviewRefusesInvalidPaddingLayoutAndChangedIdentity() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val inventory = """{"torrents":[$source]}"""
+        val valid = pieceRoster(source, "BQ==")
+        val invalid = listOf(pieceRoster(source, "gA=="), pieceRoster(source, "BQ"),
+            pieceRoster(source, "BQ==", count = 3), pieceRoster(source, "AQ==", count = 2, size = 512),
+            pieceRoster(source.replace("\"id\":10", "\"id\":11"), "BQ=="))
+        for (readback in invalid) {
+            val client = adapter(mutableListOf(), inventory = inventory,
+                selected = { tag -> if (tag == 5) valid else readback })
+            assertRefused { client.inspectPieces(client.inspect().jobs.single()) }
+        }
+    }
+
+    @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
+        for (status in listOf(200, 302)) {
+            var requests = 0
+            val client = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+                requests++
+                assertNull(request.authorization)
+                assertNull(request.csrfSession)
+                TransmissionReadOnlyRpc.Response(status, mapOf("Location" to listOf("https://other.invalid/")), "")
+            })
+            assertRefused { client.inspect() }
+            assertEquals(1, requests)
+        }
+    }
+
+    @Test fun actualPinnedWebUiReturnsExactAndMetadataPendingRoster() = runBlocking {
+        val endpoint = System.getenv("CHUNKS_BIGLY_DISPOSABLE_ENDPOINT").orEmpty()
+        assumeTrue(endpoint.startsWith("http://127.0.0.1:"))
+        val valid = RemoteCredentials(endpoint, "chunks-fixture",
+            requireNotNull(System.getenv("CHUNKS_BIGLY_DISPOSABLE_PASSWORD")))
+        assertRefused {
+            BiglyBtReadOnlyRpc(valid.copy(password = "wrong-disposable-credential")).inspect()
+        }
+        val snapshot = BiglyBtReadOnlyRpc(valid).inspect()
+        assertEquals(listOf("1.3.3", "4.2.0.0"), listOf(snapshot.webUiVersion, snapshot.engineVersion))
+        assertEquals(3, snapshot.jobs.size)
+        assertEquals(setOf(25600L, 25856L), snapshot.jobs.filter { it.metadataKnown }.map { it.totalBytes }.toSet())
+        val pending = snapshot.jobs.single { !it.metadataKnown }
+        assertEquals("E".repeat(40), pending.reportedHash)
+        assertEquals(listOf(1, 2, 3), snapshot.jobs.mapNotNull { it.queuePosition }.sorted())
+        assertNull(pending.totalBytes)
+        assertNull(pending.reportedDirectory)
+        val next = BiglyBtReadOnlyRpc(valid).inspect()
+        assertEquals(snapshot.jobs.toSet(), next.jobs.toSet())
+        println("CHUNKS_BIGLY_INVENTORY: authenticated exact and metadata-pending jobs; partial directory withheld")
+    }
+
+    private suspend fun assertRefused(action: suspend () -> Unit) {
+        try {
+            action()
+            fail("Expected an authenticated inventory refusal")
+        } catch (_: IOException) { }
+    }
+
+    private fun adapter(
+        calls: MutableList<String>,
+        version: String = VERSION,
+        inventory: String = """{"torrents":[]}""",
+        files: ((Int) -> String)? = null,
+        selected: ((Int) -> String)? = null
+    ): BiglyBtReadOnlyRpc = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+        assertEquals(credentials.endpoint, request.endpoint.toString())
+        assertTrue(request.searchBounded)
+        val json = JSONObject(request.body.toString(Charsets.UTF_8))
+        val method = json.getString("method")
+        calls += method
+        assertTrue(method in setOf("session-get", "torrent-get"))
+        val tag = json.getInt("tag")
+        when {
+            request.authorization == null -> reply(401, fields = mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")))
+            request.csrfSession == null -> reply(409, fields = mapOf("X-Transmission-Session-Id" to listOf("fixture-session")))
+            else -> {
+                assertTrue(requireNotNull(request.authorization).startsWith("Basic "))
+                assertEquals("fixture-session", request.csrfSession)
+                val result = when {
+                    method == "session-get" -> version
+                    tag in 3..6 -> {
+                        val ids = json.getJSONObject("arguments").getJSONArray("ids")
+                        assertEquals(1, ids.length())
+                        assertEquals(10, ids.getInt(0))
+                        requireNotNull(if (tag <= 4) files else selected)(tag)
+                    }
+                    else -> inventory
+                }
+                reply(200, """{"tag":$tag,"result":"success","arguments":$result}""")
+            }
+        }
+    })
+
+    private fun pieceRoster(row: String, bits: String, count: Int = 4, size: Int = 256): String {
+        val selected = JSONObject(row).put("pieces", bits).put("pieceCount", count).put("pieceSize", size)
+        return """{"torrents":[$selected]}"""
+    }
+
+    private fun fileRoster(row: String): String {
+        val withFiles = JSONObject(row).apply {
+            put("files", org.json.JSONArray("""[
+                {"name":"Folder/Café.bin","length":512,"bytesCompleted":32},
+                {"name":"Folder/skipped.bin","length":512,"bytesCompleted":0}]"""))
+            put("fileStats", org.json.JSONArray("""[
+                {"bytesCompleted":32,"wanted":true},{"bytesCompleted":0,"wanted":false}]"""))
+        }
+        return """{"torrents":[$withFiles]}"""
+    }
+
+    private fun row(hash: String, id: Int, partial: Boolean = false) = if (partial)
+        """{"hashString":"$hash","id":$id,"name":"Metadata pending","downloadDir":"/fixture/private/internal",
+            "status":3,"metadataPercentComplete":0.0,"totalSize":-1,"sizeWhenDone":-1,"leftUntilDone":-1,"rateDownload":0}"""
+    else """{"hashString":"$hash","id":$id,"name":"Café  Sample","downloadDir":"/fixture/Exact Place",
+            "status":0,"metadataPercentComplete":1.0,"totalSize":1024,"sizeWhenDone":512,"leftUntilDone":256}"""
+
+    private fun reply(status: Int, body: String = "", fields: Map<String, List<String>> = emptyMap()) =
+        TransmissionReadOnlyRpc.Response(status, fields, body)
+
+    private companion object {
+        const val VERSION = """{"biglybt-version":"4.2.0.0","version":"1.3.3","rpc-version":17,"az-rpc-version":8}"""
+        val credentials = RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "disposable")
+    }
+}
