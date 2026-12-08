@@ -173,7 +173,7 @@ jobs:
           printf '::add-mask::%s\n' "$password"
           printf '::add-mask::%s\n' "$(printf %s "$password" | base64 -w 0)"
           docker run --detach --rm --init --network host --user "$(id -u):$(id -g)" \
-            --volume "$fixture:$fixture" --env CHUNKS_TEST_TRANSMISSION_PASSWORD="$password" \
+            --volume "$fixture:$fixture" --env RUNNER_TEMP="$RUNNER_TEMP" --env CHUNKS_TEST_TRANSMISSION_PASSWORD="$password" \
             chunks-transmission-piece-fixture:4.0.5 bash -c \
             'exec python3 "$1/source/piece_map_fixture.py" "$1" > "$1/result.log" 2>&1' fixture "$fixture" \
             > "$fixture/container"
