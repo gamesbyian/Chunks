@@ -90,6 +90,8 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
         # Run only with the two pinned manager fixtures in the paired Android scope.
         ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
         ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
+        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
+        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
         ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
         # Enlarged system text is configured by the dedicated paired saved-views scope.
         ("InstalledPinnedTransferViewsTest", "mainTransfersPinsAndReopensTheExactViewAtLargeText"),
