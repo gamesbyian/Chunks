@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.text.DateFormat
+import java.time.Instant
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -49,7 +50,7 @@ internal object LocalWatchdogPolicy {
     /** Running this long after a retry counts as recovered, and the attempts start again. */
     const val STABLE_MS = 60 * 60_000L
 
-    enum class Ended { GAVE_UP, UNCERTAIN, REFUSED }
+    enum class Ended { GAVE_UP, UNCERTAIN, REFUSED, REVIEW_REQUIRED }
 
     data class Watch(
         /** Seen running without an error since watching began (or since the last stop that was not a failure). */
@@ -62,9 +63,16 @@ internal object LocalWatchdogPolicy {
         /** Written before a Start is sent; a pending mark is never sent again. */
         val pending: Boolean = false,
         val ended: Ended? = null,
-        val unmeteredOnly: Boolean = false
+        val unmeteredOnly: Boolean = false,
+        val notifyWhenEnded: Boolean = false,
+        /** The live native registration the person chose. A hash can be added again. */
+        val nativeRegistration: String? = null
     ) {
-        val waiting get() = ended == null && !pending && failingSince != null && attempts < MAX_ATTEMPTS
+        val waiting get() = ended == null && !pending && failingSince != null
+
+        fun forRegistration(observed: String?): Watch =
+            if (!observed.isNullOrBlank() && observed == nativeRegistration) this
+            else copy(armed = false, failingSince = null, ended = Ended.REVIEW_REQUIRED)
     }
 
     data class Plan(val next: Map<String, Watch>, val start: List<String>)
@@ -77,9 +85,10 @@ internal object LocalWatchdogPolicy {
         val byHash = observed.associateBy { it.infoHash }
         val next = LinkedHashMap<String, Watch>()
         val start = ArrayList<String>()
-        watches.forEach { (hash, w) ->
+        watches.forEach { (hash, saved) ->
             // The transfer was removed: its watch goes with it.
             val t = byHash[hash] ?: return@forEach
+            val w = if (saved.ended == null) saved.forRegistration(t.nativeReviewToken) else saved
             next[hash] = when {
                 w.ended != null -> w
                 // A Start whose result was never recorded (the process ended): confirmed only by what is seen now.
@@ -91,10 +100,10 @@ internal object LocalWatchdogPolicy {
                         attempts = if (recovered) 0 else w.attempts, lastAttemptAt = if (recovered) null else w.lastAttemptAt)
                 }
                 failed(t) && w.armed -> when {
-                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped)
                     // Stopped after the failure: a Pause by the person or a rule, which the watchdog respects.
-                    t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
+                    w.failingSince != null && t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
                     w.attempts >= MAX_ATTEMPTS -> w.copy(ended = Ended.GAVE_UP)
+                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped)
                     !online -> w
                     now - maxOf(w.failingSince, w.lastAttemptAt ?: 0L) >= COOLDOWN_MS -> { start += hash; w }
                     else -> w
@@ -127,7 +136,9 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
                 lastAttemptAt = o.optLong("last", -1).takeIf { it >= 0 }, pending = o.optBoolean("pending"),
                 ended = o.optString("ended").takeIf { it.isNotEmpty() }?.let { runCatching { LocalWatchdogPolicy.Ended.valueOf(it) }
                     .getOrDefault(LocalWatchdogPolicy.Ended.UNCERTAIN) },
-                unmeteredOnly = o.has("unmetered_only") && o.opt("unmetered_only") != false)
+                unmeteredOnly = o.has("unmetered_only") && o.opt("unmetered_only") != false,
+                notifyWhenEnded = o.opt("notify_when_ended") == true,
+                nativeRegistration = (o.opt("native_registration") as? String)?.takeIf { it.length in 1..128 })
         }.toMap()
     } catch (_: Exception) {
         // An unreadable journal must never cause a Start: nothing is watched.
@@ -139,7 +150,8 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
         watches.forEach { (hash, w) ->
             json.put(hash, JSONObject().put("armed", w.armed).put("attempts", w.attempts).put("failing", w.failingSince ?: -1)
                 .put("failed_stopped", w.failedStopped).put("last", w.lastAttemptAt ?: -1).put("pending", w.pending)
-                .put("ended", w.ended?.name ?: "").put("unmetered_only", w.unmeteredOnly))
+                .put("ended", w.ended?.name ?: "").put("unmetered_only", w.unmeteredOnly)
+                .put("notify_when_ended", w.notifyWhenEnded).put("native_registration", w.nativeRegistration))
         }
         return prefs.edit().putString(K_WATCHES, json.toString()).commit()
     }
@@ -158,7 +170,9 @@ internal object LocalWatchdog {
     }
 
     /** [waiting]: watched transfers with a retry still due, which keep the engine service running. */
-    data class TickResult(val started: Int, val waiting: Int)
+    data class TickResult(val started: Int, val waiting: Int, val endedWithNotice: Int = 0)
+
+    private enum class DispatchResult { NOT_STARTED, STARTED, ENDED_WITH_NOTICE }
 
     private fun activeNetwork(context: Context): NetworkCapabilities? = try {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -182,33 +196,43 @@ internal object LocalWatchdog {
         store: LocalWatchdogJournal, port: Port, observed: List<LocalTransferStatus>, now: Long,
         online: Boolean, unmetered: () -> Boolean = { false }
     ): TickResult {
-        val plan = synchronized(journalLock) {
+        val (plan, endedBeforeDispatch) = synchronized(journalLock) {
             val watches = store.read()
             if (watches.isEmpty()) return TickResult(0, 0)
             val plan = LocalWatchdogPolicy.plan(watches, observed, now, online)
             if (plan.next != watches && !store.write(plan.next)) return TickResult(0, 0)
-            plan
+            plan to plan.next.count { (hash, next) ->
+                next.notifyWhenEnded && next.ended != null && next.ended != LocalWatchdogPolicy.Ended.REVIEW_REQUIRED &&
+                    watches[hash]?.ended == null
+            }
         }
-        val started = plan.start.count { hash ->
-            val reviewed = plan.next[hash] ?: return@count false
+        var started = 0
+        var endedWithNotice = endedBeforeDispatch
+        for (hash in plan.start) {
+            val reviewed = plan.next[hash] ?: continue
             val target = observed.singleOrNull { it.infoHash == hash && it.nativeReviewToken.isNotBlank() }
-                ?: return@count false
-            dispatch(store, port, target, reviewed, now, unmetered)
+                ?: continue
+            when (dispatch(store, port, target, reviewed, now, unmetered)) {
+                DispatchResult.STARTED -> started++
+                DispatchResult.ENDED_WITH_NOTICE -> endedWithNotice++
+                DispatchResult.NOT_STARTED -> Unit
+            }
         }
         val waiting = synchronized(journalLock) { store.read().values.count { it.waiting } }
-        return TickResult(started, waiting)
+        return TickResult(started, waiting, endedWithNotice)
     }
 
     private fun dispatch(
         store: LocalWatchdogJournal, port: Port, target: LocalTransferStatus,
         reviewed: LocalWatchdogPolicy.Watch, now: Long, unmetered: () -> Boolean
-    ): Boolean = synchronized(journalLock) {
+    ): DispatchResult = synchronized(journalLock) {
         val hash = target.infoHash
         val current = store.read()
-        if (current[hash] != reviewed) return false
-        if (reviewed.unmeteredOnly && !unmetered()) return false
+        if (current[hash] != reviewed || target.nativeReviewToken != reviewed.nativeRegistration)
+            return DispatchResult.NOT_STARTED
+        if (reviewed.unmeteredOnly && !unmetered()) return DispatchResult.NOT_STARTED
         val pending = reviewed.copy(pending = true, attempts = reviewed.attempts + 1, lastAttemptAt = now)
-        if (!store.write(current + (hash to pending))) return false
+        if (!store.write(current + (hash to pending))) return DispatchResult.NOT_STARTED
         val networkPermits = { !reviewed.unmeteredOnly || unmetered() }
         val outcome = try {
             if (networkPermits()) port.start(target, networkPermits) else null
@@ -216,7 +240,7 @@ internal object LocalWatchdog {
         val latest = store.read()
         if (outcome == null) {
             if (latest[hash] == pending) store.write(latest + (hash to reviewed))
-            return false
+            return DispatchResult.NOT_STARTED
         }
         if (latest[hash] == pending) {
             val completed = when (outcome) {
@@ -225,29 +249,42 @@ internal object LocalWatchdog {
                 LocalCommandOutcome.NOT_FOUND -> null
                 LocalCommandOutcome.UNCERTAIN -> pending.copy(pending = false, ended = LocalWatchdogPolicy.Ended.UNCERTAIN)
             }
-            store.write(if (completed == null) latest - hash else latest + (hash to completed))
+            val saved = store.write(if (completed == null) latest - hash else latest + (hash to completed))
+            if (saved && completed?.ended != null && completed.notifyWhenEnded) return DispatchResult.ENDED_WITH_NOTICE
         }
-        outcome == LocalCommandOutcome.VERIFIED
+        if (outcome == LocalCommandOutcome.VERIFIED) DispatchResult.STARTED else DispatchResult.NOT_STARTED
     }
 
-    fun watch(store: LocalWatchdogJournal, infoHash: String): Boolean = synchronized(journalLock) {
+    fun watch(store: LocalWatchdogJournal, infoHash: String, registration: String): Boolean = synchronized(journalLock) {
+        if (registration.isBlank() || registration.length > 128) return false
         val current = store.read()
         val existing = current[infoHash]
-        if (existing != null && existing.ended == null) return true
+        if (existing != null && existing.ended == null && existing.nativeRegistration == registration) return true
         if (existing == null && current.size >= LocalWatchdogStore.MAX) return false
         // Starting again after an ended watch gives a fresh count.
-        store.write(current + (infoHash to LocalWatchdogPolicy.Watch(unmeteredOnly = existing?.unmeteredOnly == true)))
+        store.write(current + (infoHash to LocalWatchdogPolicy.Watch(
+            unmeteredOnly = existing?.unmeteredOnly == true, notifyWhenEnded = existing?.notifyWhenEnded == true,
+            nativeRegistration = registration)))
     }
 
-    fun setUnmeteredOnly(store: LocalWatchdogJournal, infoHash: String, checked: Boolean): Boolean =
+    fun setUnmeteredOnly(store: LocalWatchdogJournal, infoHash: String, registration: String, checked: Boolean): Boolean =
         synchronized(journalLock) {
             val current = store.read()
-            val watch = current[infoHash]?.takeIf { it.ended == null } ?: return false
+            val watch = current[infoHash]?.takeIf { it.ended == null && it.nativeRegistration == registration } ?: return false
             store.write(current + (infoHash to watch.copy(unmeteredOnly = checked)))
         }
 
-    fun unwatch(store: LocalWatchdogJournal, infoHash: String): Boolean = synchronized(journalLock) {
-        store.write(store.read() - infoHash)
+    fun setNotifyWhenEnded(store: LocalWatchdogJournal, infoHash: String, registration: String, checked: Boolean): Boolean =
+        synchronized(journalLock) {
+            val current = store.read()
+            val watch = current[infoHash]?.takeIf { it.ended == null && it.nativeRegistration == registration } ?: return false
+            store.write(current + (infoHash to watch.copy(notifyWhenEnded = checked)))
+        }
+
+    fun unwatch(store: LocalWatchdogJournal, infoHash: String, registration: String): Boolean = synchronized(journalLock) {
+        val current = store.read()
+        if (current[infoHash]?.nativeRegistration != registration) return false
+        store.write(current - infoHash)
     }
 
     fun describe(w: LocalWatchdogPolicy.Watch): String {
@@ -256,6 +293,9 @@ internal object LocalWatchdog {
             LocalWatchdogPolicy.Ended.GAVE_UP -> "Stopped watching after ${LocalWatchdogPolicy.MAX_ATTEMPTS} retries did not keep it running.$last"
             LocalWatchdogPolicy.Ended.UNCERTAIN -> "Stopped watching: Chunks could not confirm its last retry, so it will not send another.$last"
             LocalWatchdogPolicy.Ended.REFUSED -> "Stopped watching: the last retry was refused by a safety check. Open the transfer to see why.$last"
+            LocalWatchdogPolicy.Ended.REVIEW_REQUIRED ->
+                (if (w.pending) "The previous retry could not be confirmed. " else "") +
+                    "Review the current native transfer before watching it again.$last"
             null -> when {
                 w.pending -> "A retry was sent and is being confirmed."
                 w.failingSince != null -> "It stopped with an error. Retry ${w.attempts + 1} of ${LocalWatchdogPolicy.MAX_ATTEMPTS} " +
@@ -269,40 +309,56 @@ internal object LocalWatchdog {
 
 internal interface LocalWatchdogPort {
     fun watch(infoHash: String): LocalWatchdogPolicy.Watch?
-    fun setWatched(infoHash: String, watched: Boolean): Boolean
-    fun setUnmeteredOnly(infoHash: String, checked: Boolean): Boolean
+    fun currentRegistration(infoHash: String): String?
+    fun setWatched(infoHash: String, registration: String, watched: Boolean): Boolean
+    fun setUnmeteredOnly(infoHash: String, registration: String, checked: Boolean): Boolean
+    fun setNotifyWhenEnded(infoHash: String, registration: String, checked: Boolean): Boolean
 }
 
 internal class StoreLocalWatchdogPort(private val context: Context) : LocalWatchdogPort {
     private val store get() = LocalWatchdogStore(context)
     override fun watch(infoHash: String) = store.read()[infoHash]
-    override fun setWatched(infoHash: String, watched: Boolean) =
-        if (watched) LocalWatchdog.watch(store, infoHash) else LocalWatchdog.unwatch(store, infoHash)
-    override fun setUnmeteredOnly(infoHash: String, checked: Boolean) =
-        LocalWatchdog.setUnmeteredOnly(store, infoHash, checked)
+    override fun currentRegistration(infoHash: String) = LocalEngineHolder.current()?.status(infoHash)
+        ?.nativeReviewToken?.takeIf { it.isNotBlank() }
+    override fun setWatched(infoHash: String, registration: String, watched: Boolean): Boolean {
+        if (currentRegistration(infoHash) != registration) return false
+        return if (watched) LocalWatchdog.watch(store, infoHash, registration)
+            else LocalWatchdog.unwatch(store, infoHash, registration)
+    }
+    override fun setUnmeteredOnly(infoHash: String, registration: String, checked: Boolean) =
+        currentRegistration(infoHash) == registration && LocalWatchdog.setUnmeteredOnly(store, infoHash, registration, checked)
+    override fun setNotifyWhenEnded(infoHash: String, registration: String, checked: Boolean) =
+        currentRegistration(infoHash) == registration && LocalWatchdog.setNotifyWhenEnded(store, infoHash, registration, checked)
 }
 
 /** Local Details: turn the watchdog on or off for this exact transfer, and see what it is doing. */
 @Composable
 internal fun LocalDetailsWatchdog(
     infoHash: String,
-    portFactory: (Context) -> LocalWatchdogPort = ::StoreLocalWatchdogPort
+    portFactory: (Context) -> LocalWatchdogPort = ::StoreLocalWatchdogPort,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
     val scope = rememberCoroutineScope()
     var loaded by remember(infoHash) { mutableStateOf(false) }
     var watch by remember(infoHash) { mutableStateOf<LocalWatchdogPolicy.Watch?>(null) }
+    var registration by remember(infoHash) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var copying by remember(infoHash) { mutableStateOf(false) }
     var message by remember(infoHash) { mutableStateOf<String?>(null) }
-    suspend fun read() = withContext(Dispatchers.IO) {
-        try { port.watch(infoHash) }
-        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (_: Exception) { null }
+    suspend fun read() {
+        val (observed, saved) = withContext(Dispatchers.IO) {
+            try { port.currentRegistration(infoHash) to port.watch(infoHash) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null to null }
+        }
+        registration = observed
+        watch = saved?.forRegistration(observed)
     }
     LaunchedEffect(infoHash) {
         // The service changes the watch as it observes; reread while Details is open.
-        while (true) { watch = read(); loaded = true; delay(5_000) }
+        while (true) { read(); loaded = true; delay(5_000) }
     }
     fun change(success: String, save: () -> Boolean) {
         busy = true
@@ -310,7 +366,7 @@ internal fun LocalDetailsWatchdog(
         scope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) { save() }
-                watch = read()
+                read()
                 message = if (saved) success else "The change could not be saved."
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
@@ -328,28 +384,68 @@ internal fun LocalDetailsWatchdog(
             "service runs. Never used after you or a rule paused it, a safety check refused it, or a retry was not " +
             "confirmed.", style = MaterialTheme.typography.bodySmall)
         val w = watch
+        val target = registration
         if (loaded) {
-            if (w != null) Text(LocalWatchdog.describe(w), style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$WATCHDOG_TAG.state"))
+            if (w != null) {
+                val state = LocalWatchdog.describe(w)
+                val display: @Composable () -> Unit = {
+                    Text(state, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$WATCHDOG_TAG.state"))
+                }
+                if (copyOwner == null || target.isNullOrBlank() || w.nativeRegistration != target) display() else {
+                    val current = { !busy && watch == w && registration == target && copyOwner.current() }
+                    val clipboard = rememberInformationClipboard(copyOwner.generation to w, sensitive = true, authorized = current)
+                    SelectableInformation(clipboard, display)
+                    OutlinedButton(onClick = {
+                        if (!copying && current()) {
+                            copying = true
+                            scope.launch {
+                                try {
+                                    read()
+                                    if (current()) clipboard.copy(watchdogReceipt(w, state))
+                                } finally {
+                                    copying = false
+                                }
+                            }
+                        }
+                    }, enabled = !busy && !copying, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Copy reviewed retry status")
+                    }
+                }
+            }
             val again = w?.ended != null
-            if (w != null && !again) {
+            if (w != null && !again && target != null) {
                 FilterChip(
                     selected = w.unmeteredOnly,
                     enabled = !busy,
                     onClick = {
                         val checked = !w.unmeteredOnly
                         change(if (checked) "Retries wait for an unmetered connection."
-                            else "Retries can use any online connection.") { port.setUnmeteredOnly(infoHash, checked) }
+                            else "Retries can use any online connection.") { port.setUnmeteredOnly(infoHash, target, checked) }
                     },
                     label = { Text("Retry only on unmetered networks") },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
+                FilterChip(
+                    selected = w.notifyWhenEnded,
+                    enabled = !busy,
+                    onClick = {
+                        val checked = !w.notifyWhenEnded
+                        change(if (checked) "Watch end notice enabled." else "Watch end notice disabled.") {
+                            port.setNotifyWhenEnded(infoHash, target, checked)
+                        }
+                    },
+                    label = { Text("Notify when retries end after a failure") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                if (w.notifyWhenEnded) Text("Requires Android notifications and the This device transfer privacy lock off. " +
+                    "The notice leaves out transfer details.", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = {
+                if (target == null) return@OutlinedButton
                 val on = w == null || again
                 change(if (on) "Chunks watches this transfer for errors."
-                    else "Chunks no longer watches this transfer.") { port.setWatched(infoHash, on) }
-            }, enabled = !busy,
+                    else "Chunks no longer watches this transfer.") { port.setWatched(infoHash, target, on) }
+            }, enabled = !busy && target != null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(WATCHDOG_TAG)) {
                 Text(when {
                     w == null -> "Watch this transfer for errors"
@@ -362,5 +458,19 @@ internal fun LocalDetailsWatchdog(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$WATCHDOG_TAG.message")) }
     }
 }
+
+internal fun watchdogReceipt(watch: LocalWatchdogPolicy.Watch, displayedState: String): String = buildList {
+    add(displayedState)
+    add("Retries used · ${watch.attempts} of ${LocalWatchdogPolicy.MAX_ATTEMPTS}")
+    add("Network requirement · " + if (watch.unmeteredOnly) "Unmetered connection" else "Online connection")
+    add("End notice preference · " + if (watch.notifyWhenEnded) "On" else "Off")
+    watch.lastAttemptAt?.let { add("Last retry · ${Instant.ofEpochMilli(it)}") }
+    if (watch.waiting) {
+        val start = maxOf(requireNotNull(watch.failingSince), watch.lastAttemptAt ?: 0L)
+        runCatching { Math.addExact(start, LocalWatchdogPolicy.COOLDOWN_MS) }.getOrNull()?.let {
+            add("Earliest retry assessment · ${Instant.ofEpochMilli(it)}")
+        }
+    }
+}.joinToString("\n")
 
 internal const val WATCHDOG_TAG = "chunks.details.local.watchdog"
