@@ -101,13 +101,15 @@ internal object LazyComposeActions {
         target: SemanticsMatcher,
         timeoutMillis: Long = 30_000,
         /** True when only the unmerged button node is present (seen on API 35 viewport transitions). */
-        useUnmergedTree: Boolean = false
+        useUnmergedTree: Boolean = false,
+        /** False when the test already observed the action in the current window. */
+        scrollToTarget: Boolean = true
     ) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         var detached: Throwable? = null
         var lastCount = 0
         while (true) {
-            scrollIntoView(rule, target, useUnmergedTree)
+            if (scrollToTarget) scrollIntoView(rule, target, useUnmergedTree)
             val nodes = rule.onAllNodes(target, useUnmergedTree).fetchSemanticsNodes()
             lastCount = nodes.size
             val node = nodes.singleOrNull()

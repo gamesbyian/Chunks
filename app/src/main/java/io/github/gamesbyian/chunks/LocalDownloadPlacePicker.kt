@@ -69,7 +69,16 @@ internal fun LocalDownloadPlacePicker(
                             style = MaterialTheme.typography.bodySmall)
                     null -> Unit
                 }
-                Text(selected.detail, style = MaterialTheme.typography.bodySmall)
+                val clipboard = rememberInformationClipboard(selected, sensitive = true) { enabled }
+                if (enabled) {
+                    SelectableInformation(clipboard) {
+                        Text(selected.detail, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { clipboard.copy(selected.title) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy location name") }
+                } else {
+                    Text(selected.detail, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         if (currentAdd) {

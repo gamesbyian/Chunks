@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +45,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalFileInspectionPanel(
     infoHash: String,
-    engineProvider: () -> LocalDetailsPort?
+    engineProvider: () -> LocalDetailsPort?,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -252,15 +252,15 @@ internal fun LocalFileInspectionPanel(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel inspection") }
         }
         when (val result = outcome) {
-            is LocalFileInspection.Outcome.Refused ->
+            is LocalFileInspection.Outcome.Refused -> SelectableDetailText(copyOwner, result.reason) {
                 Text(result.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
             is LocalFileInspection.Outcome.Observed -> {
                 Text("Two matching reads of " + result.file.path + " (" + result.file.sizeBytes + " bytes).",
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                SelectionContainer { Text("SHA-256: " + result.sha256) }
                 val checksums = mapOf(LocalChecksumComparison.Algorithm.SHA256 to result.sha256) + result.legacy
-                result.legacy.forEach { (algorithm, digest) ->
-                    SelectionContainer { Text(algorithm.label + ": " + digest) }
+                checksums.forEach { (algorithm, digest) ->
+                    SelectableDetailText(copyOwner, algorithm to digest) { Text(algorithm.label + ": " + digest) }
                 }
                 if (checksums.size > 1) {
                     checksums.keys.forEach { algorithm ->
@@ -273,6 +273,7 @@ internal fun LocalFileInspectionPanel(
                 }
                 val algorithm = comparisonAlgorithm.takeIf { it in checksums }
                     ?: LocalChecksumComparison.Algorithm.SHA256
+                CopyDetailValue(copyOwner, "Copy ${algorithm.label} checksum", requireNotNull(checksums[algorithm]))
                 OutlinedTextField(value = supplied, onValueChange = { supplied = it.take(LocalChecksumComparison.MAX_INPUT + 1) },
                     label = { Text("Compare supplied " + algorithm.label) },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -288,7 +289,10 @@ internal fun LocalFileInspectionPanel(
                 result.textPreview?.let { preview ->
                     Text(if (result.previewTruncated) "UTF-8 text preview (first 64 KiB; truncated)"
                         else "UTF-8 text preview", style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer { Text(preview, style = MaterialTheme.typography.bodySmall) }
+                    SelectableDetailText(copyOwner, preview) {
+                        Text(preview, style = MaterialTheme.typography.bodySmall)
+                    }
+                    CopyDetailValue(copyOwner, "Copy text preview", preview)
                 }
             }
             null -> Unit
