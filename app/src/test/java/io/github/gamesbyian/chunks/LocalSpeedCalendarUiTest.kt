@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h1300dp")
+@Config(sdk = [35], qualifiers = "en-rUS-w412dp-h1300dp")
 class LocalSpeedCalendarUiTest {
     @get:Rule val rule = createComposeRule()
 
