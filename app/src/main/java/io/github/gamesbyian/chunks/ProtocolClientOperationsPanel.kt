@@ -732,7 +732,7 @@ internal fun ProtocolClientOperationsPanel(
             val client = operations.client
             MetainfoReviewSection(hash, read = { client.metainfo(hash) }, enabled = current,
                 reviewTag = ChunksSemantics.PROTOCOL_METAINFO_REVIEW, shareTag = ChunksSemantics.PROTOCOL_METAINFO_SHARE,
-                explainFailure = RemoteProtocolConnect::explain)
+                explainFailure = RemoteProtocolConnect::explain, copyOwner = copyOwner)
         } else if (!moveOnly && transferName != null) {
             // Clients that export no definition still share the exact identity as a trackerless magnet.
             TransferMagnetShareSection(hash, transferName, isPrivate = null, enabled = current,
