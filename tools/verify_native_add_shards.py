@@ -127,6 +127,12 @@ REQUIRED_NATIVE_WITNESS_IDS = frozenset(
 )
 
 
+class NativeShardRejection(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def verify(root, count, sha, screenshot_manifest=None):
     if not 1 < count <= 4:
         raise ValueError("invalid shard count")
@@ -190,14 +196,18 @@ def verify(root, count, sha, screenshot_manifest=None):
             "top_slow_classes": data.get("timing", {}).get("slowest_classes", [])[:3],
         })
     if len(known_test_ids) != totals['executed'] + totals['skipped']:
-        raise ValueError('missing test-case identities')
-    if (totals['tests'] < BASELINE_JUNIT_TESTS or
-            totals['executed'] < BASELINE_EXECUTED_TESTS or
-            totals['skipped'] - https_local_skipped -
-            installed_media_opt_in_skipped - dedicated_workflow_opt_in_skipped > MAX_BASELINE_SKIPPED):
-        raise ValueError('below accepted complete JUnit coverage or excessive skips')
+        raise NativeShardRejection("test_identity_coverage", "missing test-case identities")
+    unexpected_skips = (totals['skipped'] - https_local_skipped -
+                        installed_media_opt_in_skipped - dedicated_workflow_opt_in_skipped)
+    print("CHUNKS_NATIVE_SHARDS_COUNTS: unexpected_skips=" + str(unexpected_skips) +
+          " skip_limit=" + str(MAX_BASELINE_SKIPPED) +
+          " missing_required=" + str(len(REQUIRED_NATIVE_WITNESS_IDS - passed_required_ids)))
+    if totals['tests'] < BASELINE_JUNIT_TESTS or totals['executed'] < BASELINE_EXECUTED_TESTS:
+        raise NativeShardRejection("test_count", "below accepted complete JUnit coverage")
+    if unexpected_skips > MAX_BASELINE_SKIPPED:
+        raise NativeShardRejection("skip_budget", "excessive skips")
     if passed_required_ids != REQUIRED_NATIVE_WITNESS_IDS:
-        raise ValueError('missing or skipped required native witness')
+        raise NativeShardRejection("required_witness", "missing or skipped required native witness")
     screenshots = {}
     for name in manifest:
         candidates = []
@@ -207,13 +217,13 @@ def verify(root, count, sha, screenshot_manifest=None):
                 raw = path.read_bytes()
                 if (raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR"
                         or len(raw) < 24):
-                    raise ValueError(f"invalid PNG: {name}")
+                    raise NativeShardRejection("screenshot_format", f"invalid PNG: {name}")
                 w, h = struct.unpack(">II", raw[16:24])
                 if w < 300 or h < 500:
-                    raise ValueError(f"invalid screenshot dimensions: {name}")
+                    raise NativeShardRejection("screenshot_size", f"invalid screenshot dimensions: {name}")
                 candidates.append(index)
         if not candidates:
-            raise ValueError(f"required native screenshot missing across all shards: {name}")
+            raise NativeShardRejection("screenshot_missing", f"required native screenshot missing across all shards: {name}")
         screenshots[name] = candidates
     return {"result": "passed", "source_sha": sha, "shards": summaries,
             "junit": totals, "required_native_witnesses_passed": len(passed_required_ids),
@@ -229,6 +239,9 @@ def main():
     args = parser.parse_args()
     try:
         result = verify(Path(args.artifacts), args.shards, args.sha)
+    except NativeShardRejection as exc:
+        print(f"CHUNKS_NATIVE_SHARDS: result=failed reason={exc.reason}")
+        raise SystemExit(1)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         # Manifest filenames are public; never print JUnit or screenshot contents.
         print(f"CHUNKS_NATIVE_SHARDS: result=failed class={type(exc).__name__}")
