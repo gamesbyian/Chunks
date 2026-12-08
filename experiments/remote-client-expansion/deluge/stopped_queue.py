@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import secrets
 import subprocess
 import tempfile
@@ -113,7 +114,9 @@ def qualify(root, stack):
     methods = rpc.call("daemon.get_method_list") if status[1] == "Connected" else rpc.call("web.connect", HOST)
     assert isinstance(methods, list) and "core.queue_top" in methods and "core.queue_bottom" in methods
 
-    fields = ["name", "state", "queue", "download_location", "total_done", "time_added"]
+    assert status[2] == "2.2.0"
+    assert {"core.get_magnet_uri", "core.queue_up", "core.queue_down"} <= set(methods)
+    fields = ["name", "state", "queue", "download_location", "total_done", "time_added", "total_size"]
     def roster():
         return rpc.call("core.get_torrents_status", {}, fields)
     assert roster() == {}
@@ -134,6 +137,8 @@ def qualify(root, stack):
     assert positions == [0, 1, 2], ("Noncontiguous stopped queue", positions)
     assert all(row["download_location"] == str(destination) and row["total_done"] == 0 for row in before.values())
     assert sorted(before, key=lambda item: before[item]["queue"]) == expected
+    assert all(row["total_size"] == 16384 and isinstance(row["time_added"], int) and row["time_added"] > 0
+               for row in before.values())
     target = expected[-1]
     stable = lambda rows: {key: {name: value for name, value in row.items() if name != "queue"}
                            for key, row in rows.items()}
@@ -141,6 +146,11 @@ def qualify(root, stack):
     front = wait(roster, lambda rows: [rows[key]["queue"] for key in expected] == [1, 2, 0])
     assert stable(front) == stable(before)
     rpc.call("core.queue_bottom", [target])
+    assert wait(roster, lambda rows: [rows[key]["queue"] for key in expected] == [0, 1, 2]) == before
+    rpc.call("core.queue_up", [target])
+    earlier = wait(roster, lambda rows: [rows[key]["queue"] for key in expected] == [0, 2, 1])
+    assert stable(earlier) == stable(before)
+    rpc.call("core.queue_down", [target])
     assert wait(roster, lambda rows: [rows[key]["queue"] for key in expected] == [0, 1, 2]) == before
     assert list(destination.iterdir()) == [destination / "unrelated.marker"]
     assert (destination / "unrelated.marker").read_bytes() == b"Deluge bystander fixture"
@@ -155,7 +165,36 @@ def qualify(root, stack):
     assert v2 == v2_digest[:40], "The v2 native identifier did not match the expected truncated digest"
     row = rpc.call("core.get_torrent_status", v2, ["queue", "state", "info_hash", "info_hash_v1", "info_hash_v2"])
     assert row["state"] == "Paused" and set(row) == {"queue", "state"}
-    print("CHUNKS_DELUGE_QUEUE: authenticated stopped queue, exact front/back readback, all bystanders unchanged; v2 returns only a truncated native ID")
+    Rpc().call("core.get_magnet_uri", v2, error=True)
+
+    def topics(native_id):
+        reported = urlsplit(rpc.call("core.get_magnet_uri", native_id))
+        assert reported.scheme == "magnet" and not reported.netloc
+        return set(parse_qs(reported.query).get("xt", []))
+
+    for digest in expected:
+        assert topics(digest) == {"urn:btih:" + digest}
+    assert topics(v2) == {"urn:btmh:1220" + v2_digest}
+
+    hybrid_info = dict(v2_info, name="hybrid-synthetic.bin", length=len(block),
+        pieces=hashlib.sha1(block).digest(), **{"file tree": {"hybrid-synthetic.bin": {"": {
+            "length": len(block), "pieces root": hashlib.sha256(block).digest()
+        }}}})
+    hybrid_bytes = bencode(hybrid_info)
+    hybrid_v1 = hashlib.sha1(hybrid_bytes).hexdigest()
+    hybrid_v2 = hashlib.sha256(hybrid_bytes).hexdigest()
+    encoded = bencode({"announce": "http://127.0.0.1:1/hybrid", "info": hybrid_info})
+    hybrid = rpc.call("core.add_torrent_file", "hybrid.torrent", base64.b64encode(encoded).decode(),
+                      {"add_paused": True, "download_location": str(destination)})
+    assert hybrid in {hybrid_v1, hybrid_v2[:40]}, ("unexpected-nonmatching-native-locator", type(hybrid).__name__)
+    hybrid_locator = "full-v1" if hybrid == hybrid_v1 else "truncated-v2"
+    assert topics(hybrid) == {"urn:btih:" + hybrid_v1, "urn:btmh:1220" + hybrid_v2}
+    after = roster()
+    assert len(after) == 5
+    assert all(after[key] == record for key, record in before.items())
+    assert all(record["state"] == "Paused" for record in after.values())
+    assert (destination / "unrelated.marker").read_bytes() == b"Deluge bystander fixture"
+    print("CHUNKS_DELUGE_QUEUE: authenticated stopped queue, native moves, all bystanders and authorized full v1/v2/hybrid topics verified; hybrid_locator=" + hybrid_locator)
 
 
 with tempfile.TemporaryDirectory(prefix="chunks-deluge-") as path, ExitStack() as stack:
