@@ -49,12 +49,14 @@ internal class Aria2ReadOnlyRpc(
         val completedBytes: Long,
         val uploadedBytes: Long,
         val downloadBytesPerSecond: Long,
-        val uploadBytesPerSecond: Long
+        val uploadBytesPerSecond: Long,
+        /** One-based in the full native waiting list, including paused non-BitTorrent jobs. */
+        val waitingPosition: Int? = null
     ) {
         override fun toString() = "aria2 torrent (redacted)"
     }
 
-    data class Snapshot(val version: String, val torrents: List<Torrent>, val nonTorrentCount: Int) {
+    data class Snapshot(val version: String, val torrents: List<Torrent>, val nonTorrentCount: Int, val waitingCount: Int) {
         override fun toString() = "aria2 snapshot (redacted)"
     }
 
@@ -87,10 +89,12 @@ internal class Aria2ReadOnlyRpc(
         val rows = active + waiting + stopped
         if (counts() != before || Counts(active.size, waiting.size, stopped.size) != before ||
             rows.map(Job::gid).toSet().size != rows.size) throw IOException("The aria2 inventory changed during the read")
-        val torrents = rows.mapNotNull(Job::torrent)
+        val torrents = active.mapNotNull(Job::torrent) + waiting.mapIndexedNotNull { index, job ->
+            job.torrent?.copy(waitingPosition = index + 1)
+        } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
-        Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED })
+        Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
     }
 
     private suspend fun counts(): Counts {

@@ -56,6 +56,17 @@ class BiglyBtReadOnlyRpcTest {
         bad.forEach { invalid -> assertRefused { adapter(mutableListOf(), inventory = invalid).inspect() } }
     }
 
+    @Test fun onlyACompleteNativeRosterCanSupplyQueuePositions() = runBlocking {
+        val first = row("A".repeat(40), 10).replace("\"id\":10", "\"id\":10,\"queuePosition\":2")
+        val pending = row("E".repeat(40), 11, partial = true).replace("\"id\":11", "\"id\":11,\"queuePosition\":1")
+        val good = adapter(mutableListOf(), inventory = """{"torrents":[$first,$pending]}""").inspect()
+        assertEquals(listOf(2, 1), good.jobs.map { it.queuePosition })
+        val ambiguous = pending.replace("\"queuePosition\":1", "\"queuePosition\":2")
+        val checked = adapter(mutableListOf(), inventory = """{"torrents":[$first,$ambiguous]}""").inspect()
+        assertEquals(good.jobs.map { it.reportedHash }, checked.jobs.map { it.reportedHash })
+        assertTrue(checked.jobs.all { it.queuePosition == null })
+    }
+
     @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
         for (status in listOf(200, 302)) {
             var requests = 0
@@ -84,6 +95,7 @@ class BiglyBtReadOnlyRpcTest {
         assertEquals(setOf(25600L, 25856L), snapshot.jobs.filter { it.metadataKnown }.map { it.totalBytes }.toSet())
         val pending = snapshot.jobs.single { !it.metadataKnown }
         assertEquals("E".repeat(40), pending.reportedHash)
+        assertEquals(listOf(1, 2, 3), snapshot.jobs.mapNotNull { it.queuePosition }.sorted())
         assertNull(pending.totalBytes)
         assertNull(pending.reportedDirectory)
         val next = BiglyBtReadOnlyRpc(valid).inspect()

@@ -31,12 +31,12 @@ class LocalSpeedCalendarTest {
     @Test fun springGapMovesByItsLengthAndFallOverlapSpansBothOccurrences() {
         val spring = calendar(DayOfWeek.SUNDAY, "02:15", "02:45", "America/New_York")
         assertNull(spring.windowAt(Instant.parse("2026-03-08T07:14:59Z")))
-        assertEquals(LocalSpeedWindow(Instant.parse("2026-03-08T07:15:00Z"), Instant.parse("2026-03-08T07:45:00Z")),
+        assertEquals(LocalCalendarWindow(Instant.parse("2026-03-08T07:15:00Z"), Instant.parse("2026-03-08T07:45:00Z")),
             spring.windowAt(Instant.parse("2026-03-08T07:30:00Z")))
         val collapsed = spring.copy(end = LocalTime.parse("03:00"))
         assertNull(collapsed.windowAt(Instant.parse("2026-03-08T07:16:00Z")))
         val fall = calendar(DayOfWeek.SUNDAY, "01:15", "01:45", "America/New_York")
-        val both = LocalSpeedWindow(Instant.parse("2026-11-01T05:15:00Z"), Instant.parse("2026-11-01T06:45:00Z"))
+        val both = LocalCalendarWindow(Instant.parse("2026-11-01T05:15:00Z"), Instant.parse("2026-11-01T06:45:00Z"))
         assertEquals(both, fall.windowAt(Instant.parse("2026-11-01T05:30:00Z")))
         assertEquals(both, fall.windowAt(Instant.parse("2026-11-01T06:30:00Z")))
     }

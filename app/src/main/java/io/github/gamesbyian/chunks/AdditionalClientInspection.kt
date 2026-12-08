@@ -45,8 +45,10 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
     ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled")
 }
 
-internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0) {
-    class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?)
+internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
+    val positionContext: String? = null) {
+    class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
+        val position: String? = null)
 }
 
 private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
@@ -55,13 +57,19 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
             InspectableRemoteClient.BIGLYBT -> {
                 val result = BiglyBtReadOnlyRpc(credentials).inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
-                    result.jobs.map { ClientInventoryReview.Row(it.name, "Reported WebUI hash", it.reportedHash, it.totalBytes) })
+                    result.jobs.map {
+                        ClientInventoryReview.Row(it.name, "Reported WebUI hash", it.reportedHash, it.totalBytes,
+                            it.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" })
+                    }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.ARIA2 -> {
                 val result = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password).inspect()
                 ClientInventoryReview("aria2 ${result.version}",
-                    result.torrents.map { ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes) },
-                    result.nonTorrentCount)
+                    result.torrents.map {
+                        ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes,
+                            it.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" })
+                    },
+                    result.nonTorrentCount, "Positions are from the full waiting list, including other download types.")
             }
         }
     }
@@ -199,6 +207,7 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
             Text(review.version, style = MaterialTheme.typography.titleMedium)
             Text("${review.rows.size} BitTorrent jobs")
             if (review.otherJobs > 0) Text("${review.otherJobs} other download jobs")
+            if (review.rows.any { it.position != null }) review.positionContext?.let { Text(it) }
         }
     }
     review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
@@ -207,6 +216,7 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
                 Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
                 Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
+                row.position?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
         OutlinedButton(onClick = { clipboard.copy(row.reportedHash) }, modifier = Modifier.heightIn(min = 48.dp)) {
