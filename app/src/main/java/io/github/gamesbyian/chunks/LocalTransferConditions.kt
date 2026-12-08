@@ -9,18 +9,24 @@ import android.os.BatteryManager
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 
 internal data class LocalTransferConditions(
     val requireWifi: Boolean = false,
     val requireUnmetered: Boolean = false,
     val requireCharging: Boolean = false,
-    val minimumBatteryPercent: Int? = null
+    val minimumBatteryPercent: Int? = null,
+    val activityWindow: LocalActivityWindow? = null
 ) {
     init { require(minimumBatteryPercent == null || minimumBatteryPercent in 1..100) }
 
-    val enabled get() = requireWifi || requireUnmetered || requireCharging || minimumBatteryPercent != null
+    val enabled get() = requireWifi || requireUnmetered || requireCharging || minimumBatteryPercent != null ||
+        activityWindow != null
 
-    fun unmet(observed: DeviceTransferConditions): List<String> = buildList {
+    fun unmet(observed: DeviceTransferConditions, now: Instant = Instant.now()): List<String> = buildList {
         if (requireWifi && observed.wifi != true) add("Wi-Fi")
         if (requireUnmetered && observed.unmetered != true) add("an unmetered connection")
         if (requireCharging && observed.charging != true) add("charging")
@@ -28,7 +34,22 @@ internal data class LocalTransferConditions(
             (observed.batteryPercent == null || observed.batteryPercent < minimumBatteryPercent)) {
             add("battery at $minimumBatteryPercent% or higher")
         }
+        if (activityWindow != null && !activityWindow.allows(now)) add("the Local activity window")
     }
+}
+
+internal data class LocalActivityWindow(
+    val zone: ZoneId,
+    val days: Set<DayOfWeek>,
+    val start: LocalTime,
+    val end: LocalTime
+) {
+    init {
+        require(days.isNotEmpty() && start != end && start.second == 0 && end.second == 0 &&
+            start.nano == 0 && end.nano == 0)
+    }
+
+    fun allows(now: Instant): Boolean = activeLocalCalendarWindow(now, zone, days, start, end) != null
 }
 
 internal data class DeviceTransferConditions(
@@ -73,11 +94,20 @@ internal class LocalTransferConditionStore(context: Context) {
 
     fun read(): LocalTransferConditions {
         val saved = prefs.all
+        val window = if (windowKeys.any(saved::containsKey)) {
+            val days = saved.getValue("windowDays") as Int
+            require(days in 1..127)
+            LocalActivityWindow(ZoneId.of(saved.getValue("windowZone") as String),
+                DayOfWeek.entries.filter { days and (1 shl it.ordinal) != 0 }.toSet(),
+                LocalTime.parse(saved.getValue("windowStart") as String),
+                LocalTime.parse(saved.getValue("windowEnd") as String))
+        } else null
         return LocalTransferConditions(
             requireWifi = (saved["wifi"] ?: false) as Boolean,
             requireUnmetered = (saved["unmetered"] ?: false) as Boolean,
             requireCharging = (saved["charging"] ?: false) as Boolean,
-            minimumBatteryPercent = saved["minimumBattery"] as Int?
+            minimumBatteryPercent = saved["minimumBattery"] as Int?,
+            activityWindow = window
         )
     }
 
@@ -89,10 +119,20 @@ internal class LocalTransferConditionStore(context: Context) {
             .putBoolean("charging", proposed.requireCharging)
         if (proposed.minimumBatteryPercent == null) edit.remove("minimumBattery")
         else edit.putInt("minimumBattery", proposed.minimumBatteryPercent)
+        val window = proposed.activityWindow
+        if (window == null) windowKeys.forEach { edit.remove(it) } else {
+            edit.putInt("windowDays", window.days.sumOf { 1 shl it.ordinal })
+                .putString("windowZone", window.zone.id)
+                .putString("windowStart", window.start.toString())
+                .putString("windowEnd", window.end.toString())
+        }
         edit.commit() && read() == proposed
     }
 
-    private companion object { val lock = Any() }
+    private companion object {
+        val lock = Any()
+        val windowKeys = setOf("windowDays", "windowZone", "windowStart", "windowEnd")
+    }
 }
 
 /** One Pause attempt per exact native job while a condition is unmet. This owner never starts a job. */

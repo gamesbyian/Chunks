@@ -34,6 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
+import java.time.LocalTime
+import java.time.ZoneId
 
 @Composable
 internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
@@ -66,7 +69,7 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
         Text("Transfer conditions", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
         SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
-        Text("While Chunks monitors transfers, a network or power change can pause activity on this device. " +
+        Text("While Chunks monitors transfers, it can pause activity when network, power, or time requirements are unmet. " +
             "Use Start to resume a paused transfer.", style = MaterialTheme.typography.bodySmall)
 
         if (savedConditions == null) {
@@ -76,22 +79,46 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             var unmetered by remember(savedConditions) { mutableStateOf(savedConditions.requireUnmetered) }
             var charging by remember(savedConditions) { mutableStateOf(savedConditions.requireCharging) }
             var battery by remember(savedConditions) { mutableStateOf(savedConditions.minimumBatteryPercent?.toString().orEmpty()) }
+            val configuredWindow = savedConditions.activityWindow
+            var windowOn by remember(configuredWindow) { mutableStateOf(configuredWindow != null) }
+            var days by remember(configuredWindow) { mutableStateOf(configuredWindow?.days ?: DayOfWeek.entries.toSet()) }
+            var zone by remember(configuredWindow) { mutableStateOf(configuredWindow?.zone?.id ?: ZoneId.systemDefault().id) }
+            var start by remember(configuredWindow) { mutableStateOf(configuredWindow?.start?.toString() ?: "18:00") }
+            var end by remember(configuredWindow) { mutableStateOf(configuredWindow?.end?.toString() ?: "23:00") }
+            val window = remember(windowOn, zone, days, start, end) {
+                if (windowOn) runCatching {
+                    LocalActivityWindow(ZoneId.of(zone.trim()), days, LocalTime.parse(start), LocalTime.parse(end))
+                }.getOrNull() else null
+            }
             val minimum = battery.toIntOrNull()?.takeIf { it in 1..100 }
-            val draftValid = battery.isBlank() || minimum != null
-            val draft = LocalTransferConditions(wifi, unmetered, charging, minimum)
+            val batteryValid = battery.isBlank() || minimum != null
+            val draftValid = batteryValid && (!windowOn || window != null)
+            val draft = LocalTransferConditions(wifi, unmetered, charging, minimum, window)
+            val editable = proposed == null && !saving
             if (!savedConditions.enabled) Text("Automatic pause is off.")
             else observed?.let {
                 val unmet = savedConditions.unmet(it)
                 Text(if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + ".",
                     style = MaterialTheme.typography.bodyMedium)
             }
-            ConditionChoice("Require Wi-Fi", wifi, proposed == null && !saving) { wifi = it }
-            ConditionChoice("Require an unmetered connection", unmetered, proposed == null && !saving) { unmetered = it }
-            ConditionChoice("Require charging", charging, proposed == null && !saving) { charging = it }
+            ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
+            ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
+            ConditionChoice("Require charging", charging, editable) { charging = it }
             OutlinedTextField(value = battery, onValueChange = { battery = it.take(3) },
                 label = { Text("Minimum battery percent") }, supportingText = { Text("Leave blank for any battery level.") },
-                isError = !draftValid, enabled = proposed == null && !saving, singleLine = true,
+                isError = !batteryValid, enabled = editable, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            ConditionChoice("Limit activity to a weekly window", windowOn, editable) { windowOn = it }
+            if (windowOn) {
+                CalendarField("Activity time zone", zone, editable) { zone = it }
+                CalendarWeekdays(days, editable) { days = it }
+                CalendarField("Activity starts (HH:mm)", start, editable) { start = it }
+                CalendarField("Activity ends (HH:mm)", end, editable) { end = it }
+                Text("An overnight window belongs to the day it starts. Use Start when requirements are met.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (window == null) Text("Enter a time zone, distinct start and end times, and at least one day.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             val review = proposed
             if (review == null) {
                 OutlinedButton(onClick = { proposed = draft; message = null },
