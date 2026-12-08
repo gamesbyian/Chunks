@@ -106,6 +106,49 @@ class MediaTrackInspectorTest {
         assertEquals(TrackKind.OTHER, result.tracks.single().kind)
     }
 
+    @Test fun mp4AndQuickTimeReportSubtitleFormatAndExactExtendedLanguage() {
+        val first = inspectMp4TimedText("clcp", "c608", "und", ByteArray(4) + "es-419\u0000".toByteArray())
+        val track = first.subtitles.single()
+        assertEquals("CEA-608", track.codec)
+        assertEquals("es-419", track.language)
+        assertEquals(FactSource.DETECTED, track.languageSource)
+        assertEquals("Subtitles: es-419", MediaTrackInspector.summary(first))
+
+        val absent = inspectMp4TimedText("clcp", "c708", "und").subtitles.single()
+        assertEquals("CEA-708", absent.codec)
+        assertEquals(FactSource.MISSING, absent.languageSource)
+        assertEquals("TTML", inspectMp4TimedText("subt", "stpp", "fra").subtitles.single().codec)
+        assertTrue(inspectMp4TimedText("hint", "c608", "eng").subtitles.isEmpty())
+    }
+
+    @Test fun malformedOrDuplicateMp4ExtendedLanguageKeepsTheIndependentMediaHeader() {
+        fun elng(value: String) = ByteArray(4) + value.toByteArray()
+        val malformed = listOf(elng("en-US"), elng("en\u0000-US\u0000"), elng("und-x-test\u0000"),
+            elng("a".repeat(100) + "\u0000"), byteArrayOf(1, 0, 0, 0) + "fr-CA\u0000".toByteArray())
+        malformed.forEach {
+            assertEquals("fra", inspectMp4TimedText("sbtl", "tx3g", "fra", it).subtitles.single().language)
+        }
+        assertEquals("eng", inspectMp4TimedText("sbtl", "wvtt", "eng",
+            elng("es-419\u0000"), elng("pt-BR\u0000")).subtitles.single().language)
+    }
+
+    private fun inspectMp4TimedText(
+        handler: String, codec: String, language: String, vararg extendedLanguages: ByteArray
+    ): MediaTechnicalInfo {
+        fun box(kind: String, body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(8 + body.size)
+            .putInt(8 + body.size).put(kind.toByteArray(Charsets.US_ASCII)).put(body).array()
+        val packed = (language[0].code - 96 shl 10) or (language[1].code - 96 shl 5) or (language[2].code - 96)
+        val mdhd = box("mdhd", java.nio.ByteBuffer.allocate(24).putShort(20, packed.toShort()).array())
+        val hdlr = box("hdlr", ByteArray(8) + handler.toByteArray(Charsets.US_ASCII))
+        val description = java.nio.ByteBuffer.allocate(24).putInt(0).putInt(1).putInt(16)
+            .put(codec.toByteArray(Charsets.US_ASCII)).array()
+        val minf = box("minf", box("stbl", box("stsd", description)))
+        val extended = extendedLanguages.fold(ByteArray(0)) { result, bytes -> result + box("elng", bytes) }
+        val movie = box("ftyp", "qt  ".toByteArray() + ByteArray(4)) +
+            box("moov", box("trak", box("mdia", mdhd + extended + hdlr + minf)))
+        return requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(movie)))
+    }
+
     @Test fun nonContainersAndHostileInputAreBounded() {
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes("cover.jpg"))))
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(ByteArray(0))))

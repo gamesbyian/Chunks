@@ -54,10 +54,12 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 4
+    const val VERSION = 5
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
+    private const val MAX_EXTENDED_LANGUAGE_BOX_BYTES = 68
+    private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
 
     fun inspect(src: MediaByteSource): MediaTechnicalInfo? = runCatching {
         val bounded = BudgetedMediaByteSource(src, READ_BUDGET)
@@ -380,6 +382,8 @@ object MediaTrackInspector {
     private fun mp4Track(read: (Long, Int) -> ByteArray, be: (ByteArray, Int, Int) -> Long,
                          boxes: (Long, Long, (String, Long, Long) -> Unit) -> Unit, s: Long, e: Long): MediaTrack? {
         var handler: String? = null; var lang: String? = null; var codec: String? = null
+        var languageBoxCount = 0
+        var extendedLanguage: String? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null
         boxes(s, e) { t, ts, te ->
             when (t) {
@@ -391,6 +395,12 @@ object MediaTrackInspector {
                             if (b.size >= o + 2) { val p = be(b, o, 2).toInt()
                                 val code = String(charArrayOf((((p shr 10) and 31) + 0x60).toChar(), (((p shr 5) and 31) + 0x60).toChar(), ((p and 31) + 0x60).toChar()))
                                 lang = code.takeIf { it.all { c -> c in 'a'..'z' } && it != "und" } } } }
+                        "elng" -> {
+                            languageBoxCount++
+                            extendedLanguage = if (languageBoxCount == 1 && me - ms in 7L..MAX_EXTENDED_LANGUAGE_BOX_BYTES.toLong()) {
+                                mp4ExtendedLanguage(read(ms, (me - ms).toInt()))
+                            } else null
+                        }
                         "hdlr" -> read(ms, minOf(12L, me - ms).toInt()).let { b -> if (b.size >= 12) handler = String(b, 8, 4, Charsets.ISO_8859_1) }
                         "minf" -> boxes(ms, me) { n, ns, ne -> if (n == "stbl") boxes(ns, ne) { st, ss, se ->
                             if (st == "stsd") read(ss, minOf(64L, se - ss).toInt()).let { b -> if (b.size >= 16 && be(b, 4, 4) > 0) {
@@ -407,15 +417,34 @@ object MediaTrackInspector {
                 }
             }
         }
-        val kind = when (handler) { "vide" -> TrackKind.VIDEO; "soun" -> TrackKind.AUDIO; "sbtl", "text", "subt" -> TrackKind.SUBTITLE; else -> TrackKind.OTHER }
-        return MediaTrack(kind, codec?.let(::mp4Codec), lang, if (lang == null) FactSource.MISSING else FactSource.DETECTED,
+        val kind = when (handler) {
+            "vide" -> TrackKind.VIDEO
+            "soun" -> TrackKind.AUDIO
+            "sbtl", "text", "subt", "clcp" -> TrackKind.SUBTITLE
+            else -> TrackKind.OTHER
+        }
+        val language = extendedLanguage ?: lang
+        return MediaTrack(kind, codec?.let(::mp4Codec), language,
+            if (language == null) FactSource.MISSING else FactSource.DETECTED,
             width = w?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 }, height = h?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 },
             channels = ch?.takeIf { kind == TrackKind.AUDIO && it in 1..64 }, sampleRate = rate?.takeIf { kind == TrackKind.AUDIO && it in 1..1_000_000 })
     }
 
+    private fun mp4ExtendedLanguage(box: ByteArray): String? {
+        // Version 0 and flags 0, followed by a single NUL-terminated language tag.
+        if (box.size < 7 || (0 until 4).any { box[it] != 0.toByte() } || box.last() != 0.toByte()) return null
+        val tag = String(box, 4, box.size - 5, Charsets.US_ASCII)
+        return tag.takeIf { extendedLanguageTag.matches(it) && !it.substringBefore('-').equals("und", ignoreCase = true) }
+    }
+
     private fun mp4Codec(fourcc: String): String = when (fourcc) {
         "avc1", "avc3" -> "H.264"; "hvc1", "hev1" -> "H.265"; "av01" -> "AV1"; "vp09" -> "VP9"; "mp4a" -> "AAC"; "ac-3" -> "AC-3"
-        "ec-3" -> "E-AC-3"; "Opus" -> "Opus"; "fLaC" -> "FLAC"; "tx3g" -> "Timed text"; "wvtt" -> "WebVTT"; ".mp3" -> "MP3"
+        "ec-3" -> "E-AC-3"; "Opus" -> "Opus"; "fLaC" -> "FLAC"; ".mp3" -> "MP3"
+        "tx3g" -> "Timed text"
+        "wvtt" -> "WebVTT"
+        "stpp" -> "TTML"
+        "c608" -> "CEA-608"
+        "c708" -> "CEA-708"
         else -> fourcc.filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "unknown" }
     }
 
