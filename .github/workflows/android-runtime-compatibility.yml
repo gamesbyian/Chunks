@@ -1,4 +1,4 @@
-name: Installed BiglyBT inventory inspection
+name: Installed BiglyBT and aria2 inventory inspection
 
 on:
   pull_request:
@@ -115,6 +115,12 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Prepare the aria2 Linux fixture package
+        run: |
+          bash tools/apt_install_retry.sh aria2
+          version="$(dpkg-query -W -f='${Version}' aria2)"
+          [[ "$version" =~ ^1\.37\.0[+~.-][a-zA-Z0-9+~.:-]+$ ]]
+          printf 'CHUNKS_ARIA2_PACKAGE: %s\n' "$version"
       - name: Fetch the pinned BiglyBT and XMWebUI packages
         env:
           FIXTURE_PATH: ${{ runner.temp }}/chunks-biglybt-fixture

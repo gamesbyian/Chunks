@@ -66,6 +66,44 @@ class AdditionalClientInspectionInstalledTest {
         assertEquals(before, profiles.list().map { it.id })
     }
 
+    @Test fun connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("chunksAria2Inspection") == "authorized")
+        val expectedHash = requireNotNull(args.getString("chunksAria2ExpectedHash"))
+        require(expectedHash.matches(Regex("[0-9a-f]{40}")))
+        val secret = Base64.decode(requireNotNull(args.getString("chunksAria2TokenB64")), Base64.NO_WRAP)
+            .toString(Charsets.UTF_8)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val profiles = RememberedRemoteProtocolProfiles(context)
+        val before = profiles.list().map { it.id }
+
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Inspect an additional client"))
+        rule.onNodeWithText("Inspect an additional client").performClick()
+        rule.onNodeWithText("aria2").performScrollTo().performClick()
+        rule.onNodeWithText("HTTPS RPC address").performScrollTo().performTextInput("http://127.0.0.1:19092/jsonrpc")
+        rule.onNodeWithText("RPC secret token").performScrollTo().performTextInput("unauthorized-fixture-token")
+        rule.onNodeWithText("Read inventory").performClick()
+        await("Could not confirm this client. Check the HTTPS address, credentials and supported version.")
+        rule.onNodeWithText("Reported BitTorrent info hash $expectedHash").assertDoesNotExist()
+
+        rule.onNodeWithText("RPC secret token").performScrollTo().performTextInput(secret)
+        rule.onNodeWithText("Read inventory").performClick()
+        await("Reported BitTorrent info hash $expectedHash")
+        rule.onNodeWithText("aria2 1.37.0").assertExists()
+        rule.onNodeWithText("1 BitTorrent jobs").assertExists()
+        rule.onNodeWithText("1 other download jobs").assertExists()
+        rule.onNodeWithText("Copy reported hash for chunks-aria2-fixture.bin").performScrollTo().performClick()
+        rule.runOnIdle {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            assertEquals(expectedHash, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
+        rule.onNodeWithText("Close inspection").performClick()
+        rule.onNodeWithText("Reported BitTorrent info hash $expectedHash").assertDoesNotExist()
+        assertEquals(before, profiles.list().map { it.id })
+    }
+
     private fun await(text: String) {
         rule.waitUntil(45_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
