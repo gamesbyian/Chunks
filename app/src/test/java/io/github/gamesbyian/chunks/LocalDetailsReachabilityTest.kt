@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -8,6 +11,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.MetainfoReview
+import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
@@ -132,6 +138,36 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithText("Private: yes.", substring = true).assertExists()
         assertEquals(0, rule.onAllNodesWithText("SECRET99", substring = true).fetchSemanticsNodes().size)
         rule.onNodeWithText("Review .torrent definition again").assertExists()
+    }
+
+    @Test fun definitionClipboardContainsOnlyTheDisplayedReviewAndRefusesAnExpiredOwner() {
+        val torrent = "d8:announce45:https://tracker.example.org/SECRET99/announce4:infod6:lengthi10e4:name4:Film12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
+            .toByteArray(Charsets.ISO_8859_1)
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(torrent).infoHashV1
+        val port = Port(null, torrent)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        var authorized = true
+        rule.setContent { ChunksTheme {
+            LocalDetailsMetainfoReview(exact, engine = { port }, copyOwner = DetailCopyOwner(exact) { authorized })
+        } }
+        rule.onNodeWithText("Copy definition summary").assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy definition summary").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Copy definition summary").performClick()
+        rule.runOnIdle {
+            val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            assertEquals(metainfoReviewLines(MetainfoReview.of(torrent, exact)).joinToString("\n"), copied)
+            assertTrue(copied?.contains("SECRET99") == false)
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            assertEquals(1, port.metainfoReads.get())
+            authorized = false
+            clipboard.setPrimaryClip(ClipData.newPlainText("fixture", "previous clipboard value"))
+        }
+        rule.onNodeWithText("Copy definition summary").performClick()
+        rule.runOnIdle {
+            assertEquals("previous clipboard value", clipboard.primaryClip?.getItemAt(0)?.text)
+            assertEquals(1, port.metainfoReads.get())
+        }
     }
 
     /** F08.13: a share copy is offered only after review, read fresh off the main thread, and holds no tracker. */
