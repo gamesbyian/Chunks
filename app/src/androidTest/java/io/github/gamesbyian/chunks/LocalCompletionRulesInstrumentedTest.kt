@@ -3,13 +3,13 @@ package io.github.gamesbyian.chunks
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -41,29 +41,33 @@ import org.junit.runner.RunWith
 class LocalCompletionRulesInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun aboveThresholdPostsOneAnonymousNoticeForVerifiedLocalPeerBytes() = verifyBatteryPolicy(send = true)
+    @Test fun meteredWifiPostsOneNoticeForVerifiedLocalPeerBytes() = verifyWifiPolicy(send = true)
 
-    @Test fun belowThresholdCompletesWithoutPostingOrReplayingTheNotice() = verifyBatteryPolicy(send = false)
+    @Test fun wifiLossSuppressesTheNoticeAndReconnectionDoesNotReplayIt() = verifyWifiPolicy(send = false)
 
-    private fun verifyBatteryPolicy(send: Boolean) {
+    private fun verifyWifiPolicy(send: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        fun level(percent: Int) {
+        assertTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
+        fun shell(command: String) {
             ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.uiAutomation.executeShellCommand("cmd battery set level $percent")).use { it.readBytes() }
-            rule.waitUntil(15_000) { DeviceTransferConditions.read(context).batteryPercent == percent }
+                instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+        }
+        fun wifi(enabled: Boolean) {
+            shell("cmd wifi set-wifi-enabled " + if (enabled) "enabled" else "disabled")
+            if (enabled) shell("cmd wifi connect-network AndroidWifi open")
+            rule.waitUntil(30_000) { (DeviceTransferConditions.read(context).wifi == true) == enabled }
         }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers",
             NotificationManager.IMPORTANCE_LOW))
         assertTrue(LocalCompletionNotices.allowed(context))
-        rule.waitUntil(15_000) { DeviceTransferConditions.read(context).charging == true }
-        level(42)
         assertTrue(LocalCompletionNotices.clearHistory(context))
         val title = "Chunks download finished"
         assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "completion-peer-fixture").toFile()
         try {
+            wifi(false)
             val bytes = Random(208).nextBytes(512 * 1024)
             val fileName = "private selected fixture.bin"
             val seedRoot = File(root, "seed").apply { check(mkdir()) }
@@ -96,40 +100,29 @@ class LocalCompletionRulesInstrumentedTest {
 
                     val name = "Private evening fixture rule"
                     rule.onNode(hasText("Rule name") and hasSetTextAction()).performScrollTo().performTextReplacement(name)
-                    tap("Only while charging")
-                    val threshold = rule.onNode(hasText("Minimum battery percent") and hasSetTextAction())
-                    threshold.performScrollTo().performTextReplacement("101")
-                    rule.onNodeWithText("Enable completion rule").performScrollTo().assertIsNotEnabled()
-                    rule.onNodeWithText("Check current rule conditions").performScrollTo().assertIsNotEnabled()
-                    threshold.performScrollTo().performTextReplacement("70")
+                    tap("Only on Wi-Fi")
                     tap("Check current rule conditions")
-                    await("Battery at 70% or higher · unmet now · 42%", substring = true)
-                    await("Selected condition group is unmet now", substring = true)
-                    assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+                    rule.waitUntil(15_000) {
+                        rule.onAllNodesWithText("Wi-Fi · unmet now", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+                            rule.onAllNodesWithText("Wi-Fi · Android status unknown", substring = true)
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertTrue(DeviceTransferConditions.read(context).wifi != true)
                     assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
-                    level(80)
+                    wifi(true)
+                    shell("cmd netpolicy set metered-network AndroidWifi true")
+                    rule.waitUntil(20_000) { DeviceTransferConditions.read(context).unmetered == false }
                     tap("Check current rule conditions")
                     await("Selected condition group confirmed now", substring = true)
-                    await("Charging · confirmed now", substring = true)
-                    await("Battery at 70% or higher · confirmed now · 80%", substring = true)
+                    await("Wi-Fi · confirmed now", substring = true)
                     assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
                     assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
-                    tap("No conditions match")
-                    awaitGone("Selected condition group confirmed now")
-                    tap("Check current rule conditions")
-                    await("Selected condition group is unmet now", substring = true)
-                    await("Charging · confirmed now", substring = true)
-                    assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
-                    assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
-                    assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
-                    tap("All conditions")
-                    awaitGone("Selected condition group is unmet now")
                     tap("Enable completion rule")
                     await("Watching this download while its current engine session runs.")
                     assertEquals(name, LocalCompletionNotices.watches.centre.value.single().activeName)
                     assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
 
-                    if (!send) level(42)
+                    if (!send) wifi(false)
                     download.connectPeer(started.infoHash, InetSocketAddress("127.0.0.2", seed.listenPort()))
                     rule.waitUntil(45_000) { download.observeCompletion(key.hash, key.generation)?.verifiedFilesComplete == true }
                     fun observe() = LocalCompletionNotices.observe(context, download.list()) {
@@ -154,7 +147,7 @@ class LocalCompletionRulesInstrumentedTest {
                         assertTrue(manager.activeNotifications.none {
                             it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
                         })
-                        level(80)
+                        wifi(true)
                     }
                     assertArrayEquals(bytes, File(target, fileName).readBytes())
                     assertArrayEquals(bytes, File(seedRoot, fileName).readBytes())
@@ -171,9 +164,14 @@ class LocalCompletionRulesInstrumentedTest {
                 }
             }
         } finally {
-            manager.cancelAll()
-            assertTrue(LocalCompletionNotices.clearHistory(context))
-            root.deleteRecursively()
+            try {
+                wifi(true)
+                shell("cmd netpolicy set metered-network AndroidWifi undefined")
+            } finally {
+                manager.cancelAll()
+                assertTrue(LocalCompletionNotices.clearHistory(context))
+                root.deleteRecursively()
+            }
         }
     }
 
@@ -183,10 +181,6 @@ class LocalCompletionRulesInstrumentedTest {
 
     private fun await(text: String, substring: Boolean = false) {
         rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
-    }
-
-    private fun awaitGone(text: String) = rule.waitUntil(15_000) {
-        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty()
     }
 
     private fun tap(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
