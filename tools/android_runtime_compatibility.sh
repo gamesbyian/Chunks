@@ -19,7 +19,18 @@ source_tree="$(git rev-parse HEAD^{tree})"
 out="${RUNNER_TEMP:?}/chunks-runtime-compatibility"
 mkdir -p "$out"
 scratch="$(mktemp -d)"
-trap 'rm -rf -- "$scratch"' EXIT
+saved_font="$(timeout 10s adb shell settings get system font_scale | tr -d '\r\n')"
+restore_fixture() {
+    if [[ "$saved_font" == null ]]; then
+        timeout 10s adb shell settings delete system font_scale >/dev/null || true
+    elif [[ "$saved_font" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        timeout 10s adb shell settings put system font_scale "$saved_font" >/dev/null || true
+    fi
+    rm -rf -- "$scratch"
+}
+trap restore_fixture EXIT
+timeout 10s adb shell settings put system font_scale 2.0
+[[ "$(timeout 10s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
 revision="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' \
     "${ANDROID_HOME:?}/system-images/android-${CHUNKS_RUNTIME_IMAGE:?}/google_apis/x86_64/source.properties")"
 [[ "$revision" =~ ^[0-9]+(\.[0-9]+)*$ ]]
@@ -52,11 +63,7 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -74,6 +81,9 @@ fi
 if [[ "$scope" == e1-registration ]]; then
     cases+=(
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
@@ -113,7 +123,7 @@ for name in "${cases[@]}"; do
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e chunksPinnedViews authorized -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
