@@ -42,6 +42,14 @@
 # implementations and exercising the same isolated worker JNI entrypoint.
 -keep class io.github.gamesbyian.chunks.ChunksThemeKt { public *** ChunksTheme(...); }
 -keep class io.github.gamesbyian.chunks.EngineLocalDetailsPort { public <init>(...); }
+-keep class io.github.gamesbyian.chunks.DetailCopyOwner { public <init>(...); }
+-keep class io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder {
+    public *** build(...);
+    public static *** INSTANCE;
+}
+-keep class io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder$Entry { public <init>(...); }
+-keep class io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder$Request { public <init>(...); }
+-keep class io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder$Result { public *** getTorrent(); }
 -keep interface io.github.gamesbyian.chunks.LocalDetailsPort { public *; }
 -keep class io.github.gamesbyian.chunks.LocalDetailsOperationsKt { public *** LocalDetailsOperations(...); }
 -keep class io.github.gamesbyian.chunks.LocalDetailsRuns { public *; }
