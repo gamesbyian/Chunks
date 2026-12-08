@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|archive-family) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -73,8 +73,9 @@ cases=(
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
     'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
+    'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
 )
-if [[ "$scope" == archive-family ]]; then
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
     cases+=(
         'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
         'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
@@ -84,6 +85,9 @@ if [[ "$scope" == archive-family ]]; then
         'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
         'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
     )
+fi
+if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
+    cases+=('InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText')
 fi
 if [[ "$scope" == storage ]]; then
     cases+=(

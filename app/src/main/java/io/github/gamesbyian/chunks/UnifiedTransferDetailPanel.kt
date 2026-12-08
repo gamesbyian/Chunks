@@ -121,6 +121,7 @@ internal fun UnifiedTransferDetailPanel(
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner)
             }
+            if (copyOwner != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
             TransferChangeRecordSection(detail, privateOwnerScope)
