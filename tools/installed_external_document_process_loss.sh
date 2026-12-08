@@ -113,11 +113,28 @@ except (OSError, ET.ParseError):
 sys.exit(1)
 PY
 }
+# Dismiss only the exact Pixel Launcher ANR before the original sender issued
+# its VIEW. The sender owns dispatch and can acquire focus without relaunching.
+sender_launcher_dismissed=false
+recover_blocked_sender_focus() {
+  [[ "$sender_launcher_dismissed" == false && "$(cat "$scratch/ui-probe.status")" == 0 ]] || return 0
+  local tap sender_log
+  tap="$(python3 tools/native_atlas_launcher_anr.py "$scratch/window.xml")" || return 0
+  if app_pid >/dev/null 2>&1; then return 0; fi
+  sender_log="$(timeout 5s adb logcat -d -s 'ChunksDocumentSender:I' '*:S' 2>/dev/null)" || return 0
+  if grep -Eq 'CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched$' <<< "$sender_log"; then return 0; fi
+  local x y
+  read -r x y <<< "$tap"
+  sender_launcher_dismissed=true
+  timeout 10s adb shell input tap "$x" "$y" >/dev/null || return 1
+  echo 'CHUNKS_DOCUMENT_TASK: pre-dispatch Pixel Launcher ANR dismissed once'
+}
 await_text() {
   local status
   for attempt in {1..20}; do
     if screen_contains "$@"; then return 0; else status=$?; fi
     if [[ "$status" == 2 ]]; then return 2; fi
+    if [[ "${3:-}" == initial-sender ]]; then recover_blocked_sender_focus || return 1; fi
     sleep 0.7
   done
   return 1
@@ -128,7 +145,7 @@ await_text() {
 # source text to become visible after a bounded, non-mutating user scroll.
 # Do not accept a task, intake log or preview in memory as a substitute.
 await_source_review() {
-  if await_text "$source_name"; then return 0; fi
+  if await_text "$source_name" "" "${1:-}"; then return 0; fi
   for swipe in 1 2 3; do
     timeout 12s adb shell input swipe 540 1750 540 650 380 >/dev/null || return 1
     for attempt in 1 2 3 4; do
@@ -528,7 +545,7 @@ PY_EVENTS
 }
 open_source "--ez fixture_keep_task true" ||
   { fail "foreign provider VIEW not delivered"; exit 1; }
-if ! await_source_review; then
+if ! await_source_review initial-sender; then
   diagnose_missing_source_review
   compare_sender_lifetime
   fail "first document review not visible after bounded user scroll"; exit 1

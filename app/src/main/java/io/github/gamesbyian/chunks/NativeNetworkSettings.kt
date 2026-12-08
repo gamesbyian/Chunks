@@ -41,14 +41,14 @@ internal fun NativeNetworkSettings(
     label: String, kind: String, editor: ClientNetworkEditor, restartNote: String? = null,
     load: suspend () -> NativeNetwork?
 ) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var network by remember { mutableStateOf<NativeNetwork?>(null) }
-    var editing by remember { mutableStateOf<NetworkField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var refresh by remember(editor) { mutableIntStateOf(0) }
+    var loading by remember(editor) { mutableStateOf(true) }
+    var network by remember(editor) { mutableStateOf<NativeNetwork?>(null) }
+    var editing by remember(editor) { mutableStateOf<NetworkField?>(null) }
+    var applying by remember(editor) { mutableStateOf(false) }
+    var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(editor, refresh) {
         loading = true
         network = null
         try {
@@ -70,7 +70,11 @@ internal fun NativeNetworkSettings(
             else -> "Could not confirm network settings for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = network
-        current?.let { networkLines(it).forEach { line -> Text(line) } }
+        current?.let {
+            CopyableClientSettingValues(editor, networkLines(it), "Copy network settings") {
+                network === current && !loading && !applying
+            }
+        }
         if (current != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing

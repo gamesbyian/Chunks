@@ -29,7 +29,7 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
             'await_source_review ||',
         ):
             self.assertIn(required, source)
-        self.assertIn('if ! await_source_review; then', source)
+        self.assertIn('if ! await_source_review initial-sender; then', source)
         self.assertIn('if ! await_text "$notice"; then', source)
         self.assertIn('diagnose_missing_interrupted_notice', source)
         self.assertIn('CHUNKS_DOCUMENT_RESTORE_DIAG:', source)
@@ -99,8 +99,46 @@ class ForeignFirstViewHarnessContract(unittest.TestCase):
         focus = source.index('adb shell am task focus "$exact_task"', witness)
         self.assertLess(start, witness)
         self.assertLess(witness, focus)
-        self.assertIn('if ! await_source_review; then\n  diagnose_missing_source_review\n  compare_sender_lifetime\n  fail ', source)
+        self.assertIn('if ! await_source_review initial-sender; then\n  diagnose_missing_source_review\n  compare_sender_lifetime\n  fail ', source)
         self.assertIn('tee "$out/document-window-diagnostic.txt"', source)
+
+    def test_sender_focus_recovery_requires_the_unrelated_dialog_and_no_dispatch(self):
+        source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()
+        recovery = source.split("sender_launcher_dismissed=false\n", 1)[1].split("await_text() {", 1)[0]
+        xml = """<hierarchy>
+          <node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding" />
+          <node package="android" resource-id="android:id/aerr_close" text="Close app" clickable="true" bounds="[0,0][80,80]" />
+        </hierarchy>"""
+        stub = r"""
+scratch="$1"
+app="$2"
+app_pid() { [[ "$app" == running ]]; }
+timeout() {
+  shift
+  if [[ "$2" == logcat ]]; then cat "$scratch/sender"; else printf '%s\n' "$*" >> "$scratch/calls"; fi
+}
+sender_launcher_dismissed=false
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for label, probe, sender, app, expect in (
+                ("Pixel Launcher", "0", "", "", True),
+                ("Pixel Launcher", "0", "CHUNKS_DOCUMENT_SENDER: foreground-view-dispatched\n", "", False),
+                ("Pixel Launcher", "0", "", "running", False),
+                ("Pixel Launcher", "1", "", "", False),
+                ("Chunks", "0", "", "", False),
+            ):
+                with self.subTest(label=label, probe=probe, sender=bool(sender), app=app):
+                    (root / "window.xml").write_text(xml.replace("Pixel Launcher", label))
+                    (root / "ui-probe.status").write_text(probe)
+                    (root / "sender").write_text(sender)
+                    calls = root / "calls"
+                    calls.write_text("")
+                    subprocess.run(
+                        ["bash", "-eu", "-c", stub + recovery + "\nrecover_blocked_sender_focus\n" * 2,
+                         "mock", temp, app], cwd=ROOT, check=True, capture_output=True, text=True,
+                    )
+                    self.assertEqual("adb shell input tap 40 40\n" if expect else "", calls.read_text())
 
     def first_failure(self, **inputs):
         source = (ROOT / "tools/installed_external_document_process_loss.sh").read_text()

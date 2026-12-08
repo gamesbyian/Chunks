@@ -17,18 +17,24 @@ import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFileLayout
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientHashes
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientPostWritePendingException
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.moveReviewedStoppedQueue
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -58,7 +64,7 @@ internal class LocalTorrentClient(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val deleteReadbackTimeoutMs: Long = 15_000L,
     private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }
-) : TorrentClient {
+) : TorrentClient, ReviewedQueueClient {
     override val kind = TorrentClientKind.LOCAL
     // removeChecked returns normally only after the native exact-file readback reports ABSENT.
     override val verifiesPayloadDeletionOnReturn = true
@@ -83,6 +89,33 @@ internal class LocalTorrentClient(
         if (rows.map { it.infoHash }.toSet() != identities.toSet())
             throw IOException("The local inventory changed during the read")
         rows.map(::torrentOf)
+    }
+
+    override suspend fun queueRoster(): ReviewedQueueRoster = withContext(io) {
+        val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
+        running.reviewedNativeQueue().also {
+            if (engine() !== running) throw IOException(ENGINE_UNAVAILABLE)
+        }
+    }
+
+    override suspend fun moveInStoppedQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome = withContext(io) {
+        val exact = ClientHashes.requireHash(hash)
+        val running = engine() ?: return@withContext ClientOperationOutcome.Refused(exact, ENGINE_UNAVAILABLE)
+        if (!fence.begin()) return@withContext ClientOperationOutcome.Refused(exact, LOCKED)
+        val caller = coroutineContext
+        try {
+            moveReviewedStoppedQueue(exact, reviewed, direction, QUEUE_READBACK_DELAYS_MS) { selected, beforeWrite ->
+                running.moveReviewedNativeQueue(selected, reviewed, direction) {
+                    caller.ensureActive()
+                    if (engine() !== running) throw ClientRefusedException(ENGINE_UNAVAILABLE)
+                    beforeWrite()
+                }
+            }
+        } finally {
+            fence.settle()
+        }
     }
 
     override suspend fun torrent(hash: String): ClientTorrent? = withContext(io) {
@@ -181,7 +214,7 @@ internal class LocalTorrentClient(
                     else runCatching { running.saveResumeDataFor(exact) }
                 LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
                 LocalCommandOutcome.REFUSED -> throw ClientRefusedException(
-                    if (started) "The local engine refused Start; review this transfer's folder first"
+                    result.refusalReason ?: if (started) "The local engine refused Start; review this transfer's folder first"
                     else "The local engine refused Stop")
                 LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local lifecycle change not confirmed")
             }
@@ -327,6 +360,7 @@ internal class LocalTorrentClient(
     internal companion object {
         const val ENGINE_UNAVAILABLE = "The local engine is not running"
         const val LOCKED = "Another change to this device's transfers is in progress; refresh first"
+        private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 100L, 300L, 600L)
 
         val CAPABILITIES = setOf(
             ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET,

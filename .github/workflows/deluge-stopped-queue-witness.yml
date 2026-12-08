@@ -1,0 +1,32 @@
+name: Disposable Deluge stopped queue and identity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/deluge-stopped-queue-witness.yml'
+      - 'experiments/remote-client-expansion/deluge/**'
+      - 'tools/interop/loopback_tracker.py'
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-deluge-stopped-queue-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  stopped-deluge-native-queue:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Qualify the isolated Deluge queue and locator boundary
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash experiments/remote-client-expansion/deluge/run.sh
