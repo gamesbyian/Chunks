@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -9,12 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +25,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.roundToInt
 
 /** Native clipboard and Android floating selection toolbar on a disposable test device. */
 @RunWith(AndroidJUnit4::class)
@@ -64,9 +64,26 @@ class InformationClipboardInstrumentedTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val midpoint = layouts.single().getBoundingBox(text.indexOf("café") + 1).center
-        node.performTouchInput { longClick(midpoint) }
+        val bounds = node.fetchSemanticsNode().boundsInWindow
+        val windowOrigin = rule.runOnIdle {
+            val screen = IntArray(2)
+            val local = IntArray(2)
+            rule.activity.window.decorView.getLocationOnScreen(screen)
+            rule.activity.window.decorView.getLocationInWindow(local)
+            (screen[0] - local[0]) to (screen[1] - local[1])
+        }
+        val x = (bounds.left + midpoint.x).roundToInt() + windowOrigin.first
+        val y = (bounds.top + midpoint.y).roundToInt() + windowOrigin.second
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val copy = device.wait(Until.findObject(By.text("Copy")), 8_000L)
+        // UiDevice steps hold a real press through the platform timeout and use the actual window.
+        val steps = (ViewConfiguration.getLongPressTimeout() + 500) / 5
+        assertTrue(device.swipe(x, y, x, y, steps))
+        val copy = device.wait(Until.findObject(By.text("Copy")), 3_000L)
+            ?: device.findObject(By.desc("Copy"))
+            ?: device.findObject(By.desc("More options"))?.let { overflow ->
+                overflow.click()
+                device.wait(Until.findObject(By.text("Copy")), 3_000L)
+            }
         assertNotNull("Android should expose its selection Copy action", copy)
         copy!!.click()
         rule.runOnIdle { assertClipboard("café") }
