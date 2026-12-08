@@ -35,6 +35,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,6 +69,9 @@ internal interface LocalDetailsPort {
     fun sharedPieces(infoHash: String): Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
     fun checksumReview(infoHash: String): LocalFileInspection.Review? = null
     fun archiveReview(infoHash: String): LocalArchiveInventory.Review? = null
+    fun sevenZipReview(infoHash: String): LocalSevenZipInventory.Review? = null
+    fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
+        SevenZipVolumeReview.Header.UNAVAILABLE
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         RarVolumeStructure.UNCONFIRMED
@@ -115,6 +119,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
     override fun checksumReview(infoHash: String) = LocalFileInspection.review(engine, infoHash)
     override fun archiveReview(infoHash: String) = LocalArchiveInventory.review(engine, infoHash)
+    override fun sevenZipReview(infoHash: String) = LocalSevenZipInventory.review(engine, infoHash)
+    override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
+        LocalSevenZipInventory.inspect(engine, review, candidate)
     override fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate) =
         LocalArchiveInventory.inspectHeaders(engine, review, candidate)
@@ -323,6 +330,7 @@ private fun LocalDetailsFiles(
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         LocalArchiveInventoryPanel(infoHash, engine)
+        LocalSevenZipInventoryPanel(infoHash, engine)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)
         LocalFileInspectionPanel(infoHash, engine, fileCopyOwner)
