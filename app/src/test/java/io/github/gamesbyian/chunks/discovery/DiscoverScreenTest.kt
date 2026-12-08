@@ -90,6 +90,7 @@ class DiscoverScreenTest {
             }
         }
         val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val persisted = FeedSubscriptionStore(context, Keys())
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
@@ -106,9 +107,13 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
         rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
-        rule.onNodeWithTag("chunks.discover.save_feed").performClick()
-        // The store can hold the feed before the screen has recomposed with its row: wait for the row itself.
-        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess }
+        rule.onNodeWithTag("chunks.discover.save_feed").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(15_000) { persisted.list().singleOrNull()?.host == "feeds.example" }
+        // Storage and the lazily rendered row commit separately.
+        rule.waitUntil(15_000) {
+            runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess
+        }
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
