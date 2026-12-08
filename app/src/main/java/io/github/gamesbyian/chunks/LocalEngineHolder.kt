@@ -43,7 +43,8 @@ internal object LocalEngineHolder {
                 diskIoMode = LocalDiskIoMode.POSIX,
                 peerProxy = proxy,
                 listenInterfaces = LocalPeerListenPortStore.interfaces(listenPort),
-                allowListenPortFallback = listenPort == 0
+                allowListenPortFallback = listenPort == 0,
+                startHold = { localConditionStartHold(context.applicationContext) }
             )
         )
         val verified = LocalEngineStartupSettings.open(
