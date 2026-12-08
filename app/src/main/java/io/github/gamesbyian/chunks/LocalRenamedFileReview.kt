@@ -287,11 +287,13 @@ internal object LocalRenamedFileCheck {
 
 @Composable
 internal fun LocalRenamedFileReview(infoHash: String,
+    copyOwner: DetailCopyOwner? = null,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
 ) = key(infoHash) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
+    val currentCopyOwner by rememberUpdatedState(copyOwner)
     var review by remember { mutableStateOf<LocalRenamedFileCheck.Review?>(null) }
     var documents by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pickerOpen by remember { mutableStateOf(false) }
@@ -299,6 +301,8 @@ internal fun LocalRenamedFileReview(infoHash: String,
     var busy by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var receipt by remember(copyOwner?.generation) { mutableStateOf<Pair<Long, String>?>(null) }
+    val fence = LocalMutationFence.revision
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
             override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -319,13 +323,19 @@ internal fun LocalRenamedFileReview(infoHash: String,
                 val chosen = documents + uri
                 review = null
                 documents = emptyList()
+                val sampledAt = fence.snapshot()
                 checking = scope.launch {
                     try {
-                        message = withContext(Dispatchers.IO) {
+                        val checked = withContext(Dispatchers.IO) {
                             val operation = currentCoroutineContext()
-                            val result = LocalRenamedFileCheck.check(context.contentResolver, chosen.first(),
+                            LocalRenamedFileCheck.check(context.contentResolver, chosen.first(),
                                 selected, { currentEngine() }, chosen.drop(1)) { !operation.isActive }
-                            selected.message(result)
+                        }
+                        message = selected.message(checked)
+                        val owner = currentCopyOwner
+                        if (owner != null && owner.generation == copyOwner?.generation && owner.current() &&
+                            fence.isCurrent(sampledAt)) {
+                            receipt = renamedFileReceipt(selected.window, checked)?.let { sampledAt to it }
                         }
                     } finally {
                         checking = null
@@ -356,6 +366,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     fun begin(withSibling: Boolean) {
         busy = true
         message = null
+        receipt = null
         scope.launch {
             val files = withContext(Dispatchers.IO) {
                 LocalRenamedFileCheck.capture(currentEngine(), infoHash, withSibling)
@@ -430,4 +441,35 @@ internal fun LocalRenamedFileReview(infoHash: String,
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+    val display = receipt
+    if (display != null && copyOwner != null && !fence.blockingState.value && fence.isCurrent(display.first)) {
+        val clipboard = rememberInformationClipboard(copyOwner.generation to display, sensitive = true) {
+            receipt === display && !busy && fence.isCurrent(display.first) && copyOwner.current()
+        }
+        SelectableInformation(clipboard) { Text(display.second, style = MaterialTheme.typography.bodySmall) }
+        OutlinedButton(onClick = { clipboard.copy(display.second) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy renamed file check")
+        }
+    }
+}
+
+private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checked: LocalRenamedFileCheck.Result): String? {
+    val outcome = when (checked) {
+        LocalRenamedFileCheck.Result.MATCH -> "Matching torrent pieces"
+        LocalRenamedFileCheck.Result.MISMATCH -> "Torrent pieces differ"
+        else -> return null
+    }
+    fun reviewedPath(value: String) = value.takeIf { text -> text.length <= 4096 && text.none {
+        it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' ||
+            it == '\u061c' || it == '\u200e' || it == '\u200f'
+    } } ?: "Path text unavailable"
+    return buildList {
+        add("Renamed-file check · $outcome")
+        add("Torrent file · ${reviewedPath(window.path)}")
+        add("Expected size · ${window.length} bytes")
+        val first = window.firstPiece + 1
+        val last = window.endPiece
+        add("Piece positions · ${if (first == last) first.toString() else "$first–$last"}")
+        window.siblings.forEach { add("Shared piece bytes supplied for · ${reviewedPath(it.path)}") }
+    }.joinToString("\n")
 }
