@@ -79,6 +79,30 @@ class TransmissionReadOnlyRpcTest {
         assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
     }
 
+    @Test fun queuePositionReadsOnlyTheExactTransferAndRefusesInvalidPosition() = runBlocking {
+        val script = Scripted(
+            legacyTorrents("""{"hashString":"$hashA","queuePosition":0}"""),
+            legacyTorrents("""{"hashString":"$hashA","queuePosition":"2"}"""),
+            legacyTorrents("""{"hashString":"$hashA","queuePosition":-1}"""),
+            legacyTorrents("""{"hashString":"$hashB","queuePosition":0}""")
+        )
+        val client = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        assertEquals(1, client.queuePosition(hashA))
+        assertNull(client.queuePosition(hashA))
+        assertNull(client.queuePosition(hashA))
+        try {
+            client.queuePosition(hashA)
+            fail("A foreign row cannot supply the selected job's queue position")
+        } catch (_: IOException) { }
+        script.seen.forEach {
+            val request = JSONObject(it.body.toString(Charsets.UTF_8))
+            assertEquals("torrent-get", request.getString("method"))
+            val ids = request.getJSONObject("arguments").getJSONArray("ids")
+            assertEquals(1, ids.length())
+            assertEquals(hashA, ids.getString(0))
+        }
+    }
+
     @Test fun nativeSettingsRequireFreshAuthenticationForEachObservation() = runBlocking {
         val caps = response(200, """{"result":"success","arguments":{"units":{"speed-bytes":1000},
           "speed-limit-down":40,"speed-limit-down-enabled":true,"speed-limit-up":20,

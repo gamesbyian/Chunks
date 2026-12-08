@@ -1802,6 +1802,9 @@ internal fun CombinedTransfersScreen(
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
                     (if (query.groupByEnvironment) " · By client" else " · Together"))
             }
+            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
+                update(query.copy(rowPresentation = presentation))
+            }
         }
         if (showingViewOptions && showingSortOptions) item {
             Text("Sort by", style = MaterialTheme.typography.labelLarge)
@@ -2021,7 +2024,8 @@ internal fun CombinedTransfersScreen(
                             val id = rowKeyText(row.key)
                             expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                         }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }),
+                        presentation = query.rowPresentation)
                 }
             }
         } else {
@@ -2040,7 +2044,8 @@ internal fun CombinedTransfersScreen(
                             val id = rowKeyText(row.key)
                             expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                         }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }),
+                        presentation = query.rowPresentation)
             }
         }
         // #2026: retained typed-client receipts whose job is no longer listed

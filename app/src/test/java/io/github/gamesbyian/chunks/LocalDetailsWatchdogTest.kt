@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -26,6 +27,10 @@ class LocalDetailsWatchdogTest {
         override fun setWatched(infoHash: String, watched: Boolean): Boolean {
             current = if (watched) LocalWatchdogPolicy.Watch() else null; return true
         }
+        override fun setUnmeteredOnly(infoHash: String, checked: Boolean): Boolean {
+            current = current?.copy(unmeteredOnly = checked) ?: return false
+            return true
+        }
     }
 
     private fun waitText(text: String) = rule.waitUntil(5_000) {
@@ -41,6 +46,9 @@ class LocalDetailsWatchdogTest {
         waitText("Chunks watches this transfer for errors.")
         waitText("Watching starts the next time this transfer is running.")
         assertEquals(LocalWatchdogPolicy.Watch(), port.current)
+        rule.onNodeWithText("Retry only on unmetered networks").performClick()
+        waitText("Retries wait for an unmetered connection.")
+        assertEquals(true, port.current?.unmeteredOnly)
         rule.onNodeWithTag(WATCHDOG_TAG).performClick()
         waitText("Chunks no longer watches this transfer.")
         assertNull(port.current)
