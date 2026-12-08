@@ -14,9 +14,14 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
+import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -189,6 +194,39 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
         )
         // The ZIP writer verifies member bytes and their provider receipts.
         // Decoder acceptance is a separate capability.
+        val providerResults = fixtures.map { (name, specimen) ->
+            val (content, mime) = specimen
+            val op = UUID.randomUUID().toString().replace("-", "")
+            val sha = MessageDigest.getInstance("SHA-256").digest(content)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            val failure = runCatching {
+                val saved = OwnedMediaStoreDocumentPublication.publishVerified(
+                    context, name, mime, content.inputStream(), content.size.toLong(), sha, exactOperationId = op)
+                assertArrayEquals(content, bytes(saved.uri))
+                assertEquals(1, resolver.delete(saved.uri, null, null))
+            }.exceptionOrNull()
+            if (failure == null) return@map name.substringAfterLast('.') + "=OK"
+            val root = OwnedMediaStorePublicationJournal.journalRoot(context)
+            val lines = ExclusiveFsyncJournal.readCompleteLines(root.resolve("$op.log"))
+            val evidence = OwnedMediaStorePublicationJournal.parse(op, lines)
+            val actual = evidence?.rowUri?.let { raw ->
+                val uri = Uri.parse(raw)
+                val query = if (android.os.Build.VERSION.SDK_INT == 29) MediaStore.setIncludePending(uri) else uri
+                val cols = arrayOf(MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.IS_PENDING)
+                runCatching { resolver.query(query, cols, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) "missing" else {
+                        val type = cursor.getString(0)?.takeIf { it in fixtures.values.map { it.second } ||
+                            it in setOf("application/octet-stream", "text/plain", "application/srt", "text/srt") }
+                        "mime=$type exactName=${cursor.getString(1) == evidence.requestedName} " +
+                            "size=${cursor.getLong(2)} pending=${cursor.getInt(3)}"
+                    }
+                } }.getOrNull()
+            }
+            val mismatch = Regex("MediaStore rejected ([a-z,-]+);").find(failure.message.orEmpty())?.groupValues?.get(1)
+            name.substringAfterLast('.') + "=${failure.javaClass.simpleName} phase=${evidence?.phase} $mismatch $actual"
+        }
+        assertTrue(providerResults.joinToString(" | "), providerResults.all { it.endsWith("=OK") })
         val original = zipWithContents(fixtures.mapValues { it.value.first })
         createOwned("$base-source.zip", original) { source ->
             val earlierAlerts = OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context)
