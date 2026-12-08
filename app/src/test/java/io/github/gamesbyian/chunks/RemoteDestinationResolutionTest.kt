@@ -147,8 +147,7 @@ class RemoteDestinationResolutionTest {
         server.directoryDefault = ""
         server.metadataPending = true
         show(mutableStateOf(null), mutableStateOf(""))
-        reveal(ChunksSemantics.ADD_SUBMIT)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled().performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("Waiting for magnet metadata. rTorrent reports this exact transfer active", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -177,8 +176,7 @@ class RemoteDestinationResolutionTest {
         server.metadataPending = true
         server.startStoppedLoads = true
         show(mutableStateOf(null), mutableStateOf(""), start = false)
-        reveal(ChunksSemantics.ADD_SUBMIT)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("Fetching magnet metadata.", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -207,10 +205,7 @@ class RemoteDestinationResolutionTest {
                 finishInOrderScope = account, session = draft)
         } } }
         try {
-            reveal(ChunksSemantics.ADD_SUBMIT)
-            val submit = rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT)
-            rule.waitUntil(10_000) { runCatching { submit.assertIsEnabled() }.isSuccess }
-            submit.performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
             rule.waitUntil(15_000) { server.methods.contains("d.message") }
             assertTrue(draft.submitting)
             assertTrue(draft.outcome.orEmpty().startsWith("Start after Add was not verified."))

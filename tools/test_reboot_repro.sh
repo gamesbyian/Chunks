@@ -76,7 +76,11 @@ case "${1:-}" in
           case "${MOCK_BAD_KIND:-}" in
             false_ok) printf 'INSTRUMENTATION_RESULT: stream=OK (1 test)\n' ;;
             skip) printf 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: -3\n' ;;
-            fail) printf 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: -1\n' ;;
+            fail)
+              printf '%s\n' 'INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: private-fixture-value' \
+                '  at io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest.fixture(LocalEngineRebootInstrumentedTest.kt:91)' \
+                '  at third.party.Frame.external(Frame.kt:42)' \
+                'INSTRUMENTATION_STATUS_CODE: -2' 'OK (1 test)' 'INSTRUMENTATION_CODE: -1' ;;
             duplicate) printf 'OK (1 test)\nOK (1 test)\n' ;;
             command_failure) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n'; exit 25 ;;
             terminal_missing) printf 'OK (1 test)\n' ;;
@@ -178,6 +182,14 @@ for phase in a b; do
       }
     fi
   done
+done
+for phase in a b; do
+  grep -Fq "CHUNKS_REBOOT_FAILURE: phase=${phase^^} adb_exit=25" "$temp/$phase-command_failure.log"
+  grep -Fq 'CHUNKS_REBOOT_FAILURE_LOCATION: io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest.fixture(LocalEngineRebootInstrumentedTest.kt:91)' \
+    "$temp/$phase-fail.log"
+  if grep -Eq 'private-fixture-value|third\.party' "$temp/$phase-fail.log"; then
+    echo 'Unbounded reboot instrumentation failure text escaped' >&2; exit 1
+  fi
 done
 
 # A successful JUnit code cannot stand in for the exact real peer counter/

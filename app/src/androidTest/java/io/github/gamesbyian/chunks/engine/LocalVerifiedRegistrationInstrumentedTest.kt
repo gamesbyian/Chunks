@@ -200,8 +200,14 @@ class LocalVerifiedRegistrationInstrumentedTest {
 
     @Test fun changedCommittedDefinitionFailsReadbackAndStaysUnpublished() = withFixture(hybrid = true) { fixture ->
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        val unaffectedBytes = "unrelated saved Local torrent".toByteArray()
+        val unaffected = File(fixture.place, "unrelated-saved.bin").apply { writeBytes(unaffectedBytes) }
+        val healthy = TorrentBuilder().path(unaffected).pieceSize(16_384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val healthyHash = TorrentInfo(healthy).infoHash().toHex()
         LocalTorrentEngine(config).use { engine ->
             engine.start()
+            assertTrue(engine.addStoppedChecked(healthy, fixture.place) is LocalAddResult.AddedStopped)
             fixture.database().use { db ->
                 db.execSQL("CREATE TRIGGER alter_definition AFTER INSERT ON resume_metainfo " +
                     "BEGIN UPDATE resume_metainfo SET definition=zeroblob(length(NEW.definition)) WHERE hash=NEW.hash; END")
@@ -215,13 +221,31 @@ class LocalVerifiedRegistrationInstrumentedTest {
         fixture.database().use { it.execSQL("DROP TRIGGER alter_definition") }
         LocalTorrentEngine(config).use { engine ->
             engine.start()
-            assertTrue(engine.list().isEmpty())
+            assertEquals(listOf(healthyHash), engine.list().map { it.infoHash })
+            val savedHealthy = requireNotNull(engine.exactStatus(healthyHash))
+            assertTrue(savedHealthy.stopped)
             assertTrue(engine.restoreProblems.isNotEmpty())
             assertNull(engine.completeIdentityInventory())
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
+
+            val competing = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
+                .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            val competingHash = TorrentInfo(competing).infoHash().toHex()
+            assertTrue(competingHash != fixture.key)
+            val result = engine.addStoppedChecked(competing, fixture.place)
+            assertTrue("A different identity cannot admit the unresolved durable backing: " +
+                result.javaClass.simpleName, result is LocalAddResult.Refused)
+            assertTrue(engine.addStopped(competing, fixture.place) is LocalAddResult.Refused)
+            assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$competingHash", fixture.place,
+                autoStartAfterMetadata = true) is LocalAddResult.Refused)
+            assertNull(engine.exactStatus(competingHash))
+            assertEquals(LocalCommandOutcome.REFUSED, engine.resume(healthyHash).outcome)
+            assertTrue(engine.previewDeleteWithData(savedHealthy) is LocalDeleteDataPreview.Blocked)
+            assertTrue(engine.status(healthyHash)?.stopped == true)
         }
+        assertArrayEquals(unaffectedBytes, unaffected.readBytes())
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }
 

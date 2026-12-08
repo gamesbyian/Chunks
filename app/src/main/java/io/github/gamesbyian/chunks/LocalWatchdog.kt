@@ -152,7 +152,10 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
 }
 
 internal object LocalWatchdog {
-    fun interface Port { fun start(infoHash: String): LocalCommandOutcome }
+    fun interface Port {
+        /** Null means current conditions deferred the attempt before native dispatch. */
+        fun start(reviewed: LocalTransferStatus, networkPermits: () -> Boolean): LocalCommandOutcome?
+    }
 
     /** [waiting]: watched transfers with a retry still due, which keep the engine service running. */
     data class TickResult(val started: Int, val waiting: Int)
@@ -188,27 +191,33 @@ internal object LocalWatchdog {
         }
         val started = plan.start.count { hash ->
             val reviewed = plan.next[hash] ?: return@count false
-            dispatch(store, port, hash, reviewed, now, unmetered)
+            val target = observed.singleOrNull { it.infoHash == hash && it.nativeReviewToken.isNotBlank() }
+                ?: return@count false
+            dispatch(store, port, target, reviewed, now, unmetered)
         }
         val waiting = synchronized(journalLock) { store.read().values.count { it.waiting } }
         return TickResult(started, waiting)
     }
 
     private fun dispatch(
-        store: LocalWatchdogJournal, port: Port, hash: String,
+        store: LocalWatchdogJournal, port: Port, target: LocalTransferStatus,
         reviewed: LocalWatchdogPolicy.Watch, now: Long, unmetered: () -> Boolean
     ): Boolean = synchronized(journalLock) {
+        val hash = target.infoHash
         val current = store.read()
         if (current[hash] != reviewed) return false
         if (reviewed.unmeteredOnly && !unmetered()) return false
         val pending = reviewed.copy(pending = true, attempts = reviewed.attempts + 1, lastAttemptAt = now)
         if (!store.write(current + (hash to pending))) return false
-        if (reviewed.unmeteredOnly && !unmetered()) {
-            store.write(current)
+        val networkPermits = { !reviewed.unmeteredOnly || unmetered() }
+        val outcome = try {
+            if (networkPermits()) port.start(target, networkPermits) else null
+        } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
+        val latest = store.read()
+        if (outcome == null) {
+            if (latest[hash] == pending) store.write(latest + (hash to reviewed))
             return false
         }
-        val outcome = try { port.start(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
-        val latest = store.read()
         if (latest[hash] == pending) {
             val completed = when (outcome) {
                 LocalCommandOutcome.VERIFIED -> pending.copy(pending = false, failingSince = null)
