@@ -84,6 +84,21 @@ class LocalCompletionRulesInstrumentedTest {
                     val name = "Private evening fixture rule"
                     rule.onNode(hasText("Rule name") and hasSetTextAction()).performScrollTo().performTextReplacement(name)
                     tap("Only while charging")
+                    tap("Check current rule conditions")
+                    await("Selected condition group confirmed now", substring = true)
+                    await("Charging · confirmed now", substring = true)
+                    assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+                    assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
+                    tap("No conditions match")
+                    awaitGone("Selected condition group confirmed now")
+                    tap("Check current rule conditions")
+                    await("Selected condition group is unmet now", substring = true)
+                    await("Charging · confirmed now", substring = true)
+                    assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+                    assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
+                    assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
+                    tap("All conditions")
+                    awaitGone("Selected condition group is unmet now")
                     tap("Enable completion rule")
                     await("Watching this download while its current engine session runs.")
                     assertEquals(name, LocalCompletionNotices.watches.centre.value.single().activeName)
@@ -127,8 +142,12 @@ class LocalCompletionRulesInstrumentedTest {
         listenInterfaces = "$address:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1
     )).also { it.start() }
 
-    private fun await(text: String) {
-        rule.waitUntil(15_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun await(text: String, substring: Boolean = false) {
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun awaitGone(text: String) = rule.waitUntil(15_000) {
+        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty()
     }
 
     private fun tap(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
