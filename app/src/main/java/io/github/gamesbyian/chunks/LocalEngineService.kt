@@ -271,9 +271,12 @@ class LocalEngineService : Service() {
             catch (_: Exception) {}
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
-                LocalEngineHolder.current()?.let { engine ->
-                    val held = LocalSpaceGuard.tick(LocalSpaceGuardStore(this), object : LocalSpaceGuard.Port {
-                        override fun pause(infoHash: String) = engine.pause(infoHash, readbackTimeoutMs = 2_000L).outcome
+                liveEngine?.let { engine ->
+                    val store = LocalSpaceGuardStore(this)
+                    val held = LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
+                        engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
+                            !stopping && LocalEngineHolder.current() === engine && LocalSpaceGuard.mayPause(store, latest)
+                        }.outcome
                     }, observed)
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
@@ -283,9 +286,13 @@ class LocalEngineService : Service() {
             catch (_: Exception) {}
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
-                LocalEngineHolder.current()?.let { engine ->
-                    val result = LocalDataBudget.tick(LocalDataBudgetStore(this), object : LocalDataBudget.Port {
-                        override fun pause(infoHash: String) = engine.pause(infoHash, readbackTimeoutMs = 2_000L).outcome
+                liveEngine?.let { engine ->
+                    val store = LocalDataBudgetStore(this)
+                    val result = LocalDataBudget.tick(store, LocalDataBudget.Port { reviewed ->
+                        engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
+                            !stopping && LocalEngineHolder.current() === engine &&
+                                LocalDataBudget.mayPause(store, latest, System.currentTimeMillis(), LocalDataBudget.metered(this))
+                        }.outcome
                     }, observed, System.currentTimeMillis(), LocalDataBudget.metered(this))
                     if (result.newlyHeld > 0) postDataLimitNotice(result)
                 }
@@ -310,10 +317,11 @@ class LocalEngineService : Service() {
         var retriesWaiting = 0
         if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
-                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
-                    if (localConditionsPermitActivity(this) == true)
-                        engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
-                    else LocalCommandOutcome.REFUSED
+                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
+                    engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
+                        !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
+                            localConditionsPermitActivity(this) == true && networkPermits()
+                    }?.outcome
                 }, observed, System.currentTimeMillis(),
                     LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
                     LocalWatchdog.unmetered(this)
