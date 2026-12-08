@@ -20,6 +20,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,12 +105,13 @@ internal fun LocalMediaInspectionPicker(
 ) {
     val options = source.inspectableFiles
     if (options.isEmpty()) return
+    val currentReadAllowed by rememberUpdatedState(readAllowed)
     var choosing by remember(source) { mutableStateOf(false) }
     var selected by remember(source) { mutableStateOf(options.singleOrNull()) }
     var page by remember(source) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (options.size > 1) {
-            OutlinedButton(onClick = { choosing = !choosing }, enabled = readAllowed(),
+            OutlinedButton(onClick = { choosing = !choosing }, enabled = currentReadAllowed(),
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (choosing) "Hide media files" else "Choose file for media details")
             }
@@ -118,7 +120,7 @@ internal fun LocalMediaInspectionPicker(
                 Text("Media files ${page + 1} of $pageCount")
                 options.drop(page * MEDIA_PICKER_PAGE_SIZE).take(MEDIA_PICKER_PAGE_SIZE).forEach { hint ->
                     OutlinedButton(onClick = {
-                        if (readAllowed()) {
+                        if (currentReadAllowed()) {
                             selected = hint
                             choosing = false
                         }
@@ -134,12 +136,12 @@ internal fun LocalMediaInspectionPicker(
             }
         }
         val exact = selected
-        if (exact != null && readAllowed()) key(source, exact, copyOwner?.generation) {
+        if (exact != null && currentReadAllowed()) key(source, exact, copyOwner?.generation) {
             if (options.size > 1) SelectableDetailText(copyOwner, exact) {
                 Text(exact.path, style = MaterialTheme.typography.bodyMedium)
             }
             MediaTechnicalDetails(exact.path.substringAfterLast('/'),
-                open = { source.open(exact) }, copyOwner = copyOwner, readAllowed = readAllowed)
+                open = { source.open(exact) }, copyOwner = copyOwner, readAllowed = currentReadAllowed)
         }
     }
 }
@@ -159,6 +161,7 @@ internal fun MediaTechnicalDetails(
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
     var chaptersExpanded by rememberSaveable(fileName) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val currentReadAllowed by rememberUpdatedState(readAllowed)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media details", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
         val info = state.info
@@ -214,10 +217,11 @@ internal fun MediaTechnicalDetails(
             else -> Text("Reads only this file's container headers, on this device.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         if (!state.running && state.info == null) OutlinedButton(onClick = {
+            if (!currentReadAllowed()) return@OutlinedButton
             state = MediaInspectionState(running = true)
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    if (!readAllowed()) return@withContext null
+                    if (!currentReadAllowed()) return@withContext null
                     val reviewed = try { open() }
                     catch (_: IOException) { null }
                     catch (_: SecurityException) { null }
@@ -225,13 +229,13 @@ internal fun MediaTechnicalDetails(
                     MediaTrackInspector.inspect(object : MediaByteSource {
                         override val size = reviewed.size
                         override fun read(offset: Long, length: Int): ByteArray {
-                            check(readAllowed()) { "Media review expired" }
+                            check(currentReadAllowed()) { "Media review expired" }
                             return reviewed.read(offset, length)
                         }
                     })
                 }
-                state = MediaInspectionState(info = result.takeIf { readAllowed() }, attempted = true)
+                state = MediaInspectionState(info = result.takeIf { currentReadAllowed() }, attempted = true)
             }
-        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
+        }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
     }
 }
