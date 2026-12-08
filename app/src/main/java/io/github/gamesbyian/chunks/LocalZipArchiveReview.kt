@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +29,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.ZipArchiveInventory
@@ -194,7 +199,9 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
             modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_archive, stacked = false)
         Text("Read-only limits: up to 256 MiB ZIP input and 64 MiB expanded output. Larger or unsupported archives are not verified or extracted. The private temporary copy is discarded after each review or extraction.",
             style = MaterialTheme.typography.bodySmall)
-        if (review != null) LocalZipReviewResults(requireNotNull(review))
+        val shown = review
+        val reviewedSource = source
+        if (shown != null) LocalZipReviewResults(shown) { !busy && review === shown && source == reviewedSource }
         val verifiedReview = review
         val verifiedSource = source
         if (verifiedReview != null && verifiedSource != null &&
@@ -205,42 +212,61 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
 }
 
 @Composable
-internal fun LocalZipReviewResults(review: LocalZipReview) {
+internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Boolean = { true }) {
+    val clipboard = rememberInformationClipboard(review, sensitive = true, authorized = isCurrent)
+    var choosingPath by remember(review) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(review.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Copied for inspection: " + Units.bytes(review.stagedBytes))
-            val preflight = review.inventory
-            when {
-                review.failure != null -> Text("Not verified: " + review.failure,
-                    color = MaterialTheme.colorScheme.error)
-                preflight == null -> Text("No ZIP result available.",
-                    color = MaterialTheme.colorScheme.error)
-                preflight.status == ZipPreflightStatus.BLOCKED ->
-                    Text("Unsafe or unsupported ZIP: " + preflight.reasons.joinToString("; "),
-                        color = MaterialTheme.colorScheme.error)
-                review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY -> {
-                    val outcome = requireNotNull(review.verification)
-                    Text("Read-only integrity checks passed for " + outcome.verifiedFiles +
-                        " files (" + Units.bytes(outcome.actualOutputBytes ?: 0L) +
-                        " decompressed).", color = MaterialTheme.colorScheme.primary)
-                }
-                else -> Text("ZIP not verified: " +
-                    (review.verification?.reason ?: "No streamed integrity result"),
-                    color = MaterialTheme.colorScheme.error)
-            }
-            if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
-                Text("Contents preview: " + preflight.fileCount + " files")
-                preflight.names.take(8).forEach { name ->
-                    Text(name.take(160), style = MaterialTheme.typography.bodySmall)
-                }
-                if (preflight.names.size > 8) {
-                    Text("And " + (preflight.names.size - 8) + " more entries…",
+            SelectableInformation(clipboard) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(review.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Copied for inspection: " + Units.bytes(review.stagedBytes))
+                    val preflight = review.inventory
+                    when {
+                        review.failure != null -> Text("Not verified: " + review.failure,
+                            color = MaterialTheme.colorScheme.error)
+                        preflight == null -> Text("No ZIP result available.",
+                            color = MaterialTheme.colorScheme.error)
+                        preflight.status == ZipPreflightStatus.BLOCKED ->
+                            Text("Unsafe or unsupported ZIP: " + preflight.reasons.joinToString("; "),
+                                color = MaterialTheme.colorScheme.error)
+                        review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY -> {
+                            val outcome = requireNotNull(review.verification)
+                            Text("Read-only integrity checks passed for " + outcome.verifiedFiles +
+                                " files (" + Units.bytes(outcome.actualOutputBytes ?: 0L) +
+                                " decompressed).", color = MaterialTheme.colorScheme.primary)
+                        }
+                        else -> Text("ZIP not verified: " +
+                            (review.verification?.reason ?: "No streamed integrity result"),
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
+                        Text("Contents preview: " + preflight.fileCount + " files")
+                        preflight.previewSourceNames.forEach { name ->
+                            Text(name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        val hiddenPaths = preflight.names.size - preflight.previewSourceNames.size
+                        if (hiddenPaths > 0) {
+                            Text("And $hiddenPaths more entries…",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a remote rTorrent client are not accessible through this device-only picker.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a remote rTorrent client are not accessible through this device-only picker.",
-                style = MaterialTheme.typography.bodySmall)
+            val paths = review.inventory?.previewSourceNames.orEmpty()
+            if (paths.isNotEmpty()) Box {
+                OutlinedButton(onClick = { if (isCurrent()) choosingPath = true },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy reviewed member path…") }
+                DropdownMenu(expanded = choosingPath, onDismissRequest = { choosingPath = false }) {
+                    paths.forEachIndexed { index, path ->
+                        DropdownMenuItem(text = { Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            onClick = { choosingPath = false; clipboard.copy(path) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.zip.copy-member.$index"))
+                    }
+                }
+            }
         }
     }
 }
