@@ -4,7 +4,7 @@ set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
-case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+case "$expected_api" in 29|35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
 case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
@@ -52,11 +52,8 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
+    'LocalNestedZipWitnessTest#exactUnicodeNestedSubtitleKeepsItsBytesAndCompatibleDownloadsName'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -125,6 +122,8 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        timeout 10s adb logcat -d -s CHUNKS_NESTED_ZIP:I |
+            grep -Eo 'phase=[A-Z_]+ mime=[a-z/-]+ exactName=(true|false) size=-?[0-9]+ pending=-?[0-9]+' || true
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
