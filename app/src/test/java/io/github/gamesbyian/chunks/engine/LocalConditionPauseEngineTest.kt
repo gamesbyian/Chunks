@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 import io.github.gamesbyian.chunks.LocalConditionPauses
 import io.github.gamesbyian.chunks.LocalTransferConditions
+import io.github.gamesbyian.chunks.canPauseForConditions
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -39,7 +40,9 @@ class LocalConditionPauseEngineTest {
             val sends = mutableListOf<String>()
             fun tick() = owner.observe(engine.list(), { policy.unmet(current).isEmpty() }, engine::status) { exact ->
                 sends += exact.nativeReviewToken
-                val reply = engine.pause(exact.infoHash)
+                val reply = engine.pauseIfMatching(exact) { latest ->
+                    latest.canPauseForConditions() && policy.unmet(current).isNotEmpty()
+                }
                 assertEquals(exact.nativeReviewToken, reply.status?.nativeReviewToken)
                 reply.outcome
             }
@@ -55,6 +58,39 @@ class LocalConditionPauseEngineTest {
             assertArrayEquals(seedingBytes, seedingFile.readBytes())
             assertArrayEquals(stoppedBytes, stoppedFile.readBytes())
             println("CHUNKS_LOCAL_TRANSFER_CONDITIONS: exact_pause=1 recovery_starts=0 unchanged_payload_bytes=131072")
+        }
+    }
+
+    @Test fun staleGenerationAndRecoveredConditionCannotPauseTheReplacement() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("replaced-condition-pause")
+        val bytes = Random(35).nextBytes(64 * 1024)
+        val file = root.resolve("payload.bin").apply { writeBytes(bytes) }
+        val torrent = metainfo(file)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val original = (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status
+            assertTrue(engine.removeKeepingData(original.infoHash))
+            val deadline = System.nanoTime() + 5_000_000_000L
+            var added = engine.addStopped(torrent, root)
+            while (added is LocalAddResult.Refused && System.nanoTime() < deadline) {
+                Thread.sleep(30)
+                added = engine.addStopped(torrent, root)
+            }
+            val replacement = (added as LocalAddResult.AddedStopped).status
+            assertEquals(original.infoHash, replacement.infoHash)
+            assertTrue(original.nativeReviewToken != replacement.nativeReviewToken)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(replacement.infoHash).outcome)
+
+            val stale = engine.pauseIfMatching(original) { error("Do not consult policy for a replacement") }
+            assertEquals(LocalCommandOutcome.REFUSED, stale.outcome)
+            val recovered = engine.pauseIfMatching(replacement) { latest ->
+                assertEquals(replacement.nativeReviewToken, latest.nativeReviewToken)
+                false
+            }
+            assertEquals(LocalCommandOutcome.REFUSED, recovered.outcome)
+            assertEquals(false, engine.status(replacement.infoHash)?.stopped)
+            assertArrayEquals(bytes, file.readBytes())
         }
     }
 

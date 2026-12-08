@@ -161,33 +161,38 @@ internal class LocalConditionPauses {
             false -> Unit
         }
         attempted.retainAll(observed.map { Job(it.infoHash, it.nativeReviewToken) }.toSet())
-        var dispatched = 0
+        var checkedAtFence = 0
         var confirmed = 0
         var uncertain = 0
         for (row in observed) {
             val job = Job(row.infoHash, row.nativeReviewToken)
-            if (job.nativeGeneration.isBlank() || job in attempted || !row.canHold()) continue
+            if (job.nativeGeneration.isBlank() || job in attempted || !row.canPauseForConditions()) continue
             val current = fresh(job.hash) ?: continue
             if (current.nativeReviewToken != job.nativeGeneration || current.infoHash != job.hash ||
-                !current.canHold()) continue
+                !current.canPauseForConditions()) continue
             if (mayRun() != false) break
-            attempted += job
             when (pause(current)) {
-                LocalCommandOutcome.VERIFIED -> confirmed++
-                LocalCommandOutcome.UNCERTAIN -> uncertain++
+                LocalCommandOutcome.VERIFIED -> {
+                    attempted += job
+                    confirmed++
+                }
+                LocalCommandOutcome.UNCERTAIN -> {
+                    attempted += job
+                    uncertain++
+                }
                 LocalCommandOutcome.REFUSED, LocalCommandOutcome.NOT_FOUND -> Unit
             }
-            dispatched++
-            if (dispatched == 4) break
+            checkedAtFence++
+            if (checkedAtFence == 4) break
         }
         return Receipt(confirmed, uncertain)
     }
-
-    private fun LocalTransferStatus.canHold(): Boolean = !stopped && !stopsAfterCheck && state in setOf(
-        LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA,
-        LocalTransferState.SEEDING, LocalTransferState.FINISHED
-    )
 }
+
+internal fun LocalTransferStatus.canPauseForConditions(): Boolean = !stopped && !stopsAfterCheck && state in setOf(
+    LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA,
+    LocalTransferState.SEEDING, LocalTransferState.FINISHED
+)
 
 private fun unmetLocalTransferConditions(context: Context): List<String>? {
     val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
