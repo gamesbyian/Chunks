@@ -12,6 +12,10 @@ SCRIPT = ROOT / "tools" / "release_shrink_smoke.sh"
 PKG = "io.github.gamesbyian.chunks"
 UI = '<hierarchy>' + ''.join(f'<node package="{PKG}" text="{label}"/>'
                             for label in ('Welcome', 'Add', 'Connections')) + '</hierarchy>'
+LAUNCHER_ANR = '''<hierarchy>
+<node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding"/>
+<node package="android" resource-id="android:id/aerr_close" text="Close app" clickable="true" bounds="[10,50][130,150]"/>
+</hierarchy>'''
 SETTINGS_NOISE = ("W SliceDataConverter: Caused by: java.lang.ClassNotFoundException: "
                   "com.android.settings.Foo\n")
 APP_CRASH = ("E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: "
@@ -20,10 +24,13 @@ APP_CRASH = ("E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process
 
 def fake_adb(dir_: Path, pid: str, global_log: str, app_log: str, ui: str = UI,
              installed: bytes = b'candidate', split: bool = False,
-             fail_dump: bool = False, fail_log: bool = False) -> None:
+             fail_dump: bool = False, fail_log: bool = False, recovered_ui: str | None = None,
+             recovered_pid: str | None = None) -> None:
     (dir_ / "global.log").write_text(global_log)
     (dir_ / "app.log").write_text(app_log)
     (dir_ / "ui.xml").write_text(ui)
+    if recovered_ui is not None:
+        (dir_ / "recovered.xml").write_text(recovered_ui)
     (dir_ / "base.apk").write_bytes(installed)
     adb = dir_ / "adb"
     split_line = 'echo package:/data/app/test/split_config.x86_64.apk' if split else ':'
@@ -32,9 +39,13 @@ def fake_adb(dir_: Path, pid: str, global_log: str, app_log: str, ui: str = UI,
         case "$*" in
           "shell pm path"*) echo package:/data/app/test/base.apk; {split_line} ;;
           "pull /data/app/test/base.apk"*) cp "{dir_}/base.apk" "$3" ;;
-          "shell pidof"*) echo "{pid}" ;;
+          "shell pidof"*)
+            if [ -f "{dir_}/taps" ]; then echo "{recovered_pid or pid}"; else echo "{pid}"; fi ;;
           "shell uiautomator dump"*) exit {int(fail_dump)} ;;
           "pull /sdcard/chunks-release-smoke-"*) cp "{dir_}/ui.xml" "$3" ;;
+          "shell input tap 70 100")
+            echo tap >> "{dir_}/taps"
+            if [ -f "{dir_}/recovered.xml" ]; then cp "{dir_}/recovered.xml" "{dir_}/ui.xml"; fi ;;
           "logcat -d --pid="*) cat "{dir_}/app.log" ;;
           "logcat -d") if [ {int(fail_log)} = 1 ]; then exit 1; fi; cat "{dir_}/global.log" ;;
           *) : ;;
@@ -66,6 +77,21 @@ class ReleaseShrinkSmokeTests(unittest.TestCase):
             self.assertEqual(receipt, 'CHUNKS_INSTALLED_APK: matched size_bytes=9 sha256=' +
                              hashlib.sha256(b'candidate').hexdigest())
         return result
+
+    def test_launcher_recovery_requires_a_fresh_tree_and_the_same_app_process(self):
+        initial = dict(pid="4242", global_log="", app_log="", ui=LAUNCHER_ANR)
+        recovered = self.run_smoke(**initial, recovered_ui=UI)
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        self.assertIn("recovery=one_dismissal", recovered.stdout)
+        persistent = self.run_smoke(**initial)
+        self.assertNotEqual(persistent.returncode, 0)
+        self.assertEqual(persistent.stdout.count("recovery=one_dismissal"), 1)
+        replacement = self.run_smoke(**initial, recovered_ui=UI, recovered_pid="4243")
+        self.assertNotEqual(replacement.returncode, 0)
+        self.assertIn("app process changed", replacement.stdout)
+        foreign = self.run_smoke(**{**initial, "ui": LAUNCHER_ANR.replace("Pixel Launcher", "Chunks")}, recovered_ui=UI)
+        self.assertNotEqual(foreign.returncode, 0)
+        self.assertNotIn("recovery=one_dismissal", foreign.stdout)
 
     def test_other_processes_noise_does_not_fail_a_live_rendered_app(self):
         r = self.run_smoke(pid="4242", global_log=SETTINGS_NOISE, app_log="")
