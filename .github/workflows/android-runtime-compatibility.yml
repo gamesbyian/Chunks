@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Local renamed-file checks with sibling documents
 
 on:
   pull_request:

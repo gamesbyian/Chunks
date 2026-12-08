@@ -201,22 +201,32 @@ class LocalRenamedFileReviewInstrumentedTest {
         }
     }
 
-    @Test fun sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes() {
+    @Test fun sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes() =
+        verifySharedPieceDocuments(two = false)
+
+    @Test fun bothEdgesRequireExactIndependentlySelectedSiblingDocuments() = verifySharedPieceDocuments(two = true)
+
+    private fun verifySharedPieceDocuments(two: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val place = Files.createTempDirectory(context.cacheDir.toPath(), "shared-piece-job-").toFile()
         val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
         val chosen = Files.createTempDirectory(base.toPath(), "shared-piece-documents-").toFile()
         val sibling = Random(10).nextBytes(17_777)
-        val renamed = Random(11).nextBytes(14_991)
+        val renamed = Random(11).nextBytes(if (two) 14_500 else 14_991)
+        val afterBytes = Random(12).nextBytes(5_000)
         val definition = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Series",
             listOf(
                 TorrentMetainfoBuilder.Entry(listOf("first.bin"), sibling.size.toLong()) { sibling.inputStream() },
                 TorrentMetainfoBuilder.Entry(listOf("episode.bin"), renamed.size.toLong()) { renamed.inputStream() }
-            ), pieceLength = 16_384))
+            ) + if (two) listOf(TorrentMetainfoBuilder.Entry(listOf("last.bin"),
+                afterBytes.size.toLong()) { afterBytes.inputStream() }) else emptyList(), pieceLength = 16_384))
         val correct = File(chosen, "first.bin").apply { writeBytes(sibling) }
         val moved = File(chosen, "renamed-episode.bin").apply { writeBytes(renamed) }
         val wrongBytes = sibling.copyOf().apply { this[lastIndex] = this[lastIndex].inc() }
         val wrong = File(chosen, "wrong-first.bin").apply { writeBytes(wrongBytes) }
+        val last = File(chosen, "last.bin").apply { writeBytes(afterBytes) }
+        val wrongAfter = afterBytes.copyOf().apply { this[0] = this[0].inc() }
+        val wrongLast = File(chosen, "wrong-last.bin").apply { writeBytes(wrongAfter) }
         val request = AtomicInteger(-1)
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -240,16 +250,23 @@ class LocalRenamedFileReviewInstrumentedTest {
         fun waitFor(text: String) = rule.waitUntil(20_000) {
             rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
-        fun compare(siblingDocument: File) {
+        fun compare(first: File, last: File) {
             rule.onNodeWithText("Check with sibling documents…").performClick()
             waitFor("Which file was renamed?")
             rule.onNodeWithText("Series/episode.bin").performClick()
             pick(moved)
-            waitFor("Choose the sibling document")
+            waitFor(if (two) "Choose sibling document 1 of 2" else "Choose the sibling document")
             rule.onNodeWithText("Series/first.bin").assertExists()
             assertEquals("The second picker needs its own action", -1, request.get())
             rule.onNodeWithText("Choose file…").performClick()
-            pick(siblingDocument)
+            pick(first)
+            if (two) {
+                waitFor("Choose sibling document 2 of 2")
+                rule.onNodeWithText("Series/last.bin").assertExists()
+                assertEquals(-1, request.get())
+                rule.onNodeWithText("Choose file…").performClick()
+                pick(last)
+            }
         }
         fun grants() = context.contentResolver.persistedUriPermissions
             .map { Triple(it.uri, it.isReadPermission, it.isWritePermission) }.toSet()
@@ -264,11 +281,19 @@ class LocalRenamedFileReviewInstrumentedTest {
                         ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
                     }
                 }
-                compare(correct)
-                waitFor("Every torrent piece covering Series/episode.bin matches using both selected documents. " +
+                compare(correct, last)
+                val selection = if (two) "all selected documents" else "both selected documents"
+                waitFor("Every torrent piece covering Series/episode.bin matches using $selection. " +
                     "The transfer still uses its current folder.")
-                compare(wrong)
-                waitFor("The selected documents do not match the torrent pieces for Series/episode.bin.")
+                compare(wrong, last)
+                val mismatch = "The selected documents do not match the torrent pieces for Series/episode.bin."
+                waitFor(mismatch)
+                if (two) {
+                    compare(correct, wrongLast)
+                    waitFor(mismatch)
+                    assertArrayEquals(afterBytes, last.readBytes())
+                    assertArrayEquals(wrongAfter, wrongLast.readBytes())
+                }
                 val after = requireNotNull(engine.status(job.infoHash))
                 assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
                 assertEquals(job.nativeReviewToken, after.nativeReviewToken)
