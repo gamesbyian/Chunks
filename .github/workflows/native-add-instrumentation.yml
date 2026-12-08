@@ -324,7 +324,10 @@ jobs:
           from parse_instrumentation_stream import failure_locations, interrupted_stream_witness
 
           evidence = Path(sys.argv[1])
-          assert evidence.joinpath("source-sha").read_text().strip() == sys.argv[2]
+          # The pass-only source marker is absent in a failed lane. The installed
+          # APK identity was written before running the journey and binds the source.
+          identity = evidence.joinpath("installed-identity.txt").read_text().splitlines()[0]
+          assert identity.startswith(f"CHUNKS_PROTOCOL_SOURCE: commit={sys.argv[2]} tree=")
           raw = evidence.joinpath("process-death-phase2.txt").read_text(encoding="utf-8", errors="replace")
           print("CHUNKS_ARCHIVED_RTORRENT: " + interrupted_stream_witness(raw))
           stage = "INSTRUMENTATION_STATUS: chunks_stage=process-death-no-replay-no-start-original-unchanged"
