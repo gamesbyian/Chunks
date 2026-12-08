@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.net.URI
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
@@ -35,23 +36,41 @@ class TransmissionQueueOrderInteropTest {
             client.add(ClientAddRequest(source, directory = null, startNow = false))
             source.infoHash
         }
-        val reviewed = client.queueRoster()
+        var reviewed = client.queueRoster()
+        // A stopped Add may briefly report native hash checking before settling.
+        repeat(20) {
+            if (!reviewed.allStopped) {
+                delay(100)
+                reviewed = client.queueRoster()
+            }
+        }
+        assertEquals(3, reviewed.size)
         assertTrue(reviewed.allStopped)
         val selected = hashes.last()
         assertEquals(3, reviewed.position(selected))
         var written = 0
         val boundary = ClientOperationWriteBoundary { written++ }
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, reviewed, TransmissionQueueEdge.FRONT)
+            client.moveInStoppedQueue(selected, reviewed, QueueOrderMove.FRONT)
         } is ClientOperationOutcome.Verified)
         val front = client.queueRoster()
         assertEquals(listOf(2, 3, 1), hashes.map(front::position))
         assertTrue(front.allStopped)
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, front, TransmissionQueueEdge.BACK)
+            client.moveInStoppedQueue(selected, front, QueueOrderMove.BACK)
         } is ClientOperationOutcome.Verified)
         assertEquals(reviewed, client.queueRoster())
-        assertEquals(2, written)
-        println("CHUNKS_TRANSMISSION_QUEUE: two reviewed moves with matching full readback and stopped bystanders")
+        assertTrue(withContext(boundary) {
+            client.moveInStoppedQueue(selected, reviewed, QueueOrderMove.EARLIER)
+        } is ClientOperationOutcome.Verified)
+        val earlier = client.queueRoster()
+        assertEquals(listOf(1, 3, 2), hashes.map(earlier::position))
+        assertTrue(earlier.allStopped)
+        assertTrue(withContext(boundary) {
+            client.moveInStoppedQueue(selected, earlier, QueueOrderMove.LATER)
+        } is ClientOperationOutcome.Verified)
+        assertEquals(reviewed, client.queueRoster())
+        assertEquals(4, written)
+        println("CHUNKS_TRANSMISSION_QUEUE: four exact reviewed moves, complete stopped roster and bystanders verified")
     }
 }

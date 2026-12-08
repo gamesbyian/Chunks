@@ -133,6 +133,8 @@ on:
       - 'tests/test_apt_install_retry.py'
       - 'tools/install_android35_image_retry.sh'
       - 'tests/test_ci_android35_image_retry.py'
+      - 'tools/retry_gradle_maven_central_429.sh'
+      - 'tests/test_gradle_maven_central_retry.py'
       - 'docs/TEST-ARCHITECTURE.md'
       - 'tests/test_docs_check.py'
       - 'tools/verify_release_apk_identity.py'
@@ -296,6 +298,8 @@ on:
       - 'tests/test_apt_install_retry.py'
       - 'tools/install_android35_image_retry.sh'
       - 'tests/test_ci_android35_image_retry.py'
+      - 'tools/retry_gradle_maven_central_429.sh'
+      - 'tests/test_gradle_maven_central_retry.py'
       - 'docs/TEST-ARCHITECTURE.md'
       - 'tests/test_docs_check.py'
       - 'tools/verify_release_apk_identity.py'
@@ -455,6 +459,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_apt_install_retry.py
           bash -n tools/install_android35_image_retry.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_android35_image_retry.py
+          bash -n tools/retry_gradle_maven_central_429.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_maven_central_retry.py
       - name: Respect owner-authorized torrent fixture policy without live tracker access
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_owner_torrent_fixture_policy.py
