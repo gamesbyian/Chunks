@@ -1,29 +1,41 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
@@ -78,7 +90,35 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
 
-    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR }
+    @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
+
+    @Test fun editableComposeFieldKeepsNativeCopyAndEditing() {
+        val text = "Before café after"
+        rule.setContent {
+            ChunksTheme {
+                var value by remember { mutableStateOf(TextFieldValue(text)) }
+                Column(Modifier.padding(48.dp)) {
+                    BasicTextField(value, { value = it }, Modifier.testTag("editable-fixture"))
+                }
+            }
+        }
+        val device = awaitClipboardFocus()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
+        }
+        val node = rule.onNodeWithTag("editable-fixture")
+        longPressWord(node, text.indexOf("café") + 1)
+        val copy = findNativeCopy(device)
+        assertNotNull("The editable field should expose the Android Copy action", copy)
+        copy!!.click()
+        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
+        node.assertTextEquals(text, includeEditableText = true)
+        node.performTextReplacement("Replaced résumé")
+        node.assertTextEquals("Replaced résumé", includeEditableText = true)
+    }
+
+    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
 
     private fun copyProse(expected: String, via: CopyAction) {
         val text = "Before $expected after"
@@ -94,9 +134,30 @@ class InformationClipboardInstrumentedTest {
         }
         val device = awaitClipboardFocus()
         val node = rule.onNodeWithTag("selectable-fixture")
+        longPressWord(node, text.indexOf(expected) + 1)
+        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
+            useUnmergedTree = true)
+        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .firstOrNull { it.label == "Copy selected text" }
+        assertNotNull("The installed long press must select the displayed word", action)
+        if (via == CopyAction.VISIBLE) {
+            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
+        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
+            val copy = findNativeCopy(device)
+            assertNotNull("Android should expose its selection Copy action", copy)
+            copy!!.click()
+        } else if (via == CopyAction.KEYBOARD) {
+            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        } else {
+            rule.runOnIdle { assertTrue(action!!.action()) }
+        }
+        awaitClipboard(expected)
+    }
+
+    private fun longPressWord(node: SemanticsNodeInteraction, characterIndex: Int) {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
+        val midpoint = layouts.single().getBoundingBox(characterIndex).center
         // The installed Compose test dispatcher drives long-press time. Keep the pointer
         // down across the timeout before delivering the release and opening the toolbar.
         rule.mainClock.autoAdvance = false
@@ -107,27 +168,16 @@ class InformationClipboardInstrumentedTest {
         } finally {
             rule.mainClock.autoAdvance = true
         }
-        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
-            useUnmergedTree = true)
-        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            .firstOrNull { it.label == "Copy selected text" }
-        assertNotNull("The installed long press must select the displayed word", action)
-        if (via == CopyAction.VISIBLE) {
-            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
-        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
-            val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
-            val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                ?: device.findObject(By.desc(copyLabel))
-                ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
-                    overflow.click()
-                    device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                }
-            assertNotNull("Android should expose its selection Copy action", copy)
-            copy!!.click()
-        } else {
-            rule.runOnIdle { assertTrue(action!!.action()) }
-        }
-        awaitClipboard(expected)
+    }
+
+    private fun findNativeCopy(device: UiDevice): UiObject2? {
+        val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
+        return device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            ?: device.findObject(By.desc(copyLabel))
+            ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+                overflow.click()
+                device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            }
     }
 
     private fun awaitClipboardFocus(): UiDevice {
