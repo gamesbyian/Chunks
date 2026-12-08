@@ -1,0 +1,223 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+
+internal enum class InspectableRemoteClient(val title: String, val versionHint: String) {
+    BIGLYBT("BiglyBT", "BiglyBT 4.2.0.0 with XMWebUI 1.3.3"),
+    ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled")
+}
+
+internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0) {
+    class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?)
+}
+
+private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
+    withTimeout(45_000L) {
+        when (kind) {
+            InspectableRemoteClient.BIGLYBT -> {
+                val result = BiglyBtReadOnlyRpc(credentials).inspect()
+                ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
+                    result.jobs.map { ClientInventoryReview.Row(it.name, "Reported WebUI hash", it.reportedHash, it.totalBytes) })
+            }
+            InspectableRemoteClient.ARIA2 -> {
+                val result = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password).inspect()
+                ClientInventoryReview("aria2 ${result.version}",
+                    result.torrents.map { ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes) },
+                    result.nonTorrentCount)
+            }
+        }
+    }
+
+/** A one-shot Connections tool. It does not participate in saved-profile connection state. */
+@Composable
+internal fun AdditionalClientInspection(
+    load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview = ::inspectAdditionalClient
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Inspect an additional client")
+    }
+    if (open) AdditionalClientInspectionDialog(load) { open = false }
+}
+
+@Composable
+private fun AdditionalClientInspectionDialog(
+    load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview,
+    close: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var client by remember { mutableStateOf(InspectableRemoteClient.BIGLYBT) }
+    var endpoint by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var result by remember { mutableStateOf<ClientInventoryReview?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var page by remember { mutableStateOf(0) }
+    val busy = job != null
+
+    fun clearReview() {
+        result = null
+        error = null
+        page = 0
+    }
+
+    fun dismiss() {
+        job?.cancel()
+        secret = ""
+        clearReview()
+        close()
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text("Read-only client inspection") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Inspect this endpoint for the current session using temporary credentials.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InspectableRemoteClient.entries.forEach { choice ->
+                        FilterChip(selected = choice == client, onClick = {
+                            if (choice != client) {
+                                client = choice
+                                endpoint = ""
+                                username = ""
+                                secret = ""
+                                clearReview()
+                            }
+                        }, enabled = !busy, label = { Text(choice.title) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                Text(client.versionHint, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(endpoint, { if (it.length <= 2048) { endpoint = it; clearReview() } },
+                    label = { Text("HTTPS RPC address") }, enabled = !busy, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                if (client == InspectableRemoteClient.BIGLYBT) OutlinedTextField(
+                    username, { if (it.length <= 256) { username = it; clearReview() } },
+                    label = { Text("WebUI username") }, enabled = !busy, singleLine = true
+                )
+                OutlinedTextField(secret, { if (it.length <= 512) { secret = it; clearReview() } },
+                    label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
+                    enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                if (busy) Text("Reading authenticated inventory…", modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                })
+                error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                result?.let { current ->
+                    val reviewedPage = page
+                    val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
+                        result === current && page == reviewedPage
+                    }
+                    ClientInspectionResults(current, clipboard, reviewedPage) { next -> page = next }
+                }
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (busy) "Cancel inspection" else "Close inspection")
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = {
+                if (job != null) return@OutlinedButton
+                val selected = client
+                val credentials = RemoteCredentials(endpoint.trim(), username, secret)
+                secret = ""
+                clearReview()
+                val read = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        result = load(selected, credentials)
+                    } catch (_: TimeoutCancellationException) {
+                        error = "The client did not answer before the inspection timed out."
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        error = "Could not confirm this client. Check the HTTPS address, credentials and supported version."
+                    } finally {
+                        job = null
+                    }
+                }
+                job = read
+                read.start()
+            }, enabled = !busy && endpoint.isNotBlank() && secret.isNotEmpty() &&
+                (client != InspectableRemoteClient.BIGLYBT || username.isNotBlank()),
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Read inventory") }
+        }
+    )
+}
+
+@Composable
+private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: InformationClipboard, page: Int, onPage: (Int) -> Unit) {
+    val pageSize = 12
+    SelectableInformation(clipboard) {
+        Column {
+            Text(review.version, style = MaterialTheme.typography.titleMedium)
+            Text("${review.rows.size} BitTorrent jobs")
+            if (review.otherJobs > 0) Text("${review.otherJobs} other download jobs")
+        }
+    }
+    review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
+        SelectableInformation(clipboard) {
+            Column {
+                Text(row.name, style = MaterialTheme.typography.titleSmall)
+                Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
+                Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedButton(onClick = { clipboard.copy(row.reportedHash) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy reported hash for ${row.name}")
+        }
+    }
+    if (review.rows.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Previous results")
+        }
+        OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < review.rows.size,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next results") }
+    }
+}

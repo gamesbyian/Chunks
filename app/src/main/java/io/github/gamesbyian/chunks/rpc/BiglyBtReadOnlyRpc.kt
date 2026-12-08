@@ -13,7 +13,9 @@ internal class BiglyBtReadOnlyRpc(
 ) {
     private val endpoint = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
 
-    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>)
+    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>) {
+        override fun toString() = "BiglyBT snapshot (redacted)"
+    }
 
     data class Job(
         /** Exact displayed WebUI value. XMWebUI does not identify this as a complete v1 or v2 identity. */
@@ -29,7 +31,9 @@ internal class BiglyBtReadOnlyRpc(
         val selectedCompletedBytes: Long?,
         val downloadBytesPerSecond: Long?,
         val uploadBytesPerSecond: Long?
-    )
+    ) {
+        override fun toString() = "BiglyBT job (redacted)"
+    }
 
     suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
         if (credentials.password.isEmpty()) throw IOException("BiglyBT needs an authenticated WebUI account")
