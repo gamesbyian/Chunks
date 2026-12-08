@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed Local low-storage report clipboard
 
 on:
+  push:
+    branches: [qualification/installed-local-low-storage-report]
   pull_request:
     branches: [main]
     paths:
@@ -50,6 +52,8 @@ jobs:
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+      - name: Prefetch and verify Robolectric Android 15 runtime SDK
+        run: timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
       - name: Build one source-bound app and test APK pair
         id: freeze
         env:
@@ -58,7 +62,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gradle --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
             :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
-            :app:assembleDebug :app:assembleDebugAndroidTest
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*LocalSpaceGuardOptionsTest'
           apks="$RUNNER_TEMP/shared-debug-apks"
           mkdir -p "$apks"
           cp app/build/outputs/apk/debug/app-debug.apk "$apks/app.apk"
@@ -82,6 +86,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - api: '29'
+            image: '29'
           - api: '35'
             image: '35'
           - api: '37'
