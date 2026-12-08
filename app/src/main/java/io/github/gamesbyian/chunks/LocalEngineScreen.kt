@@ -2902,7 +2902,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
                     LocalOptionsShortcut.DISCOVER -> onDiscover != null
                     LocalOptionsShortcut.WATCHED_FOLDER -> onReviewFolderTorrent != null
-                    LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
+                    LocalOptionsShortcut.PRIVACY, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> privacyControlsHosted
                     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize != null
@@ -2964,6 +2964,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.downloadReceiptsRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
@@ -3444,6 +3448,9 @@ internal fun LocalEngineScreen(
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
+        if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
+            DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
+        }
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             LocalWatchedFolderPanel(
                 onReviewFolderTorrent,
@@ -3708,6 +3715,7 @@ private class LocalScrollTargets {
     val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
+    val downloadReceiptsRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
 }
 
