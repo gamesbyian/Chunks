@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
+import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -236,9 +239,17 @@ class LocalNestedZipWitnessTest {
                 rule.onNodeWithText("Save nested file to Downloads").assertIsNotEnabled()
                 LazyComposeActions.replaceText(rule, editor, "$stem.vtt")
                 action("Save nested file to Downloads")
-                rule.waitUntil(35_000) {
-                    rule.onAllNodesWithText("Saved and verified: $stem-", substring = true)
-                        .fetchSemanticsNodes().isNotEmpty()
+                try {
+                    rule.waitUntil(35_000) {
+                        rule.onAllNodesWithText("Saved and verified: $stem-", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                } catch (failure: AssertionError) {
+                    logSubtitleSaveState(stem)
+                    throw failure
+                } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                    logSubtitleSaveState(stem)
+                    throw failure
                 }
                 val stored = rule.onAllNodesWithText("Saved and verified: $stem-", substring = true).fetchSemanticsNodes()
                     .single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
@@ -270,6 +281,30 @@ class LocalNestedZipWitnessTest {
                 published?.let { resolver.delete(it, null, null) }
             }
         }
+    }
+
+    private fun logSubtitleSaveState(stem: String) {
+        val records = OwnedMediaStorePublicationJournal.journalRoot(context).toFile().listFiles().orEmpty()
+        val operation = records.asSequence().filter { it.name.matches(Regex("[0-9a-f]{32}\\.log")) }
+            .mapNotNull { file ->
+                OwnedMediaStorePublicationJournal.parse(file.nameWithoutExtension,
+                    ExclusiveFsyncJournal.readCompleteLines(file.toPath()))
+            }.firstOrNull { it.requestedName.startsWith("$stem-") }
+        val actual = operation?.rowUri?.let { raw ->
+            val uri = Uri.parse(raw)
+            val columns = arrayOf(MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.IS_PENDING)
+            context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) null else {
+                    val mime = cursor.getString(0)
+                        .takeIf { it in setOf("text/vtt", "text/plain", "application/octet-stream") } ?: "other"
+                    "mime=$mime exactName=${cursor.getString(1) == operation.requestedName} " +
+                        "size=${cursor.getLong(2)} pending=${cursor.getInt(3)}"
+                }
+            }
+        }
+        Log.i("CHUNKS_NESTED_ZIP", "phase=${operation?.phase?.name ?: "NONE"} " +
+            (actual ?: "mime=none exactName=false size=-1 pending=-1"))
     }
 
 }
