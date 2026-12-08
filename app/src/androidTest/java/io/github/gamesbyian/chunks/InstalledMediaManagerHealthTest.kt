@@ -92,13 +92,7 @@ class InstalledMediaManagerHealthTest {
                 Errors · 0
             """.trimIndent()
             await(report)
-            var recovered = false
-            rule.waitUntil(15_000) {
-                var focused = false
-                rule.activityRule.scenario.onActivity { focused = it.hasWindowFocus() }
-                if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
-                focused
-            }
+            rule.awaitClipboardDialogFocus(rule.activity, device)
             press("Copy $manager check")
             val clipboard = app.getSystemService(ClipboardManager::class.java)
             rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == report }
