@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed exact aria2 piece inspection
 
 on:
+  push:
+    branches: [qualification/installed-aria2-piece-inspection]
   pull_request:
     branches: [main]
     paths:
@@ -58,7 +60,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gradle --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
             :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
-            :app:assembleDebug :app:assembleDebugAndroidTest
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*Aria2ReadOnlyRpcTest' --tests '*BiglyBtReadOnlyRpcTest'
           apks="$RUNNER_TEMP/shared-debug-apks"
           mkdir -p "$apks"
           cp app/build/outputs/apk/debug/app-debug.apk "$apks/app.apk"
@@ -104,17 +106,10 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Start disposable remote clients for the paired runtime test
-        if: env.CHUNKS_RUNTIME_SCOPE == 'remote'
+      - name: Provision the pinned aria2 fixture
         run: |
-          bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
-          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
-          sudo pkill -x transmission-da 2>/dev/null || true
-          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
-          if [ -f /etc/apparmor.d/transmission ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
-          fi
-          SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+          bash tools/apt_install_retry.sh aria2
+          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-4'
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
