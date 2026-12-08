@@ -69,6 +69,16 @@ internal object LocalDataBudgetText {
             ". Resets ${date(next, zone)}."
     }
 
+    fun approachingLimit(state: LocalDataBudgetStore.State, now: Long, zone: ZoneId): Boolean {
+        val settings = state.settings
+        val sample = state.usage ?: return false
+        val observedAt = sample.lastObservedMillis ?: return false
+        val limit = settings.limitBytes
+        val currentPeriod = LocalDataBudgetPolicy.periodStart(now, settings.resetDay, zone)
+        return settings.enabled && sample.periodStartMillis == currentPeriod && observedAt in currentPeriod..now &&
+            sample.usedBytes >= limit - limit / 5 && sample.usedBytes < limit
+    }
+
     fun status(state: LocalDataBudgetStore.State): String? {
         val held = state.held
         if (held == 0) return null
@@ -90,6 +100,7 @@ internal object LocalDataBudgetText {
             add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
             add("Counting began · ${Instant.ofEpochMilli(usage.countingSinceMillis)}")
             add("Last reading · ${Instant.ofEpochMilli(sampled)}")
+            if (approachingLimit(state, sampled, zone)) add("Recorded usage was at least 80% of the data limit.")
             if (LocalDataBudgetPolicy.periodStart(sampled, settings.resetDay, zone) == usage.periodStartMillis) {
                 val reset = Instant.ofEpochMilli(LocalDataBudgetPolicy.nextReset(usage.periodStartMillis, zone))
                 add("Next reset · ${reset.atZone(zone).toOffsetDateTime()} (${zone.id})")
@@ -108,6 +119,7 @@ internal fun LocalDataBudgetOptions(
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalDataBudgetStore?>(null) }
     var state by remember { mutableStateOf<LocalDataBudgetStore.State?>(null) }
+    var reportClock by remember { mutableStateOf(System.currentTimeMillis()) }
     var notice by remember { mutableStateOf<String?>(null) }
     var review by remember { mutableStateOf<Pair<LocalDataBudgetStore.State, ZoneId>?>(null) }
     var copying by remember { mutableStateOf(false) }
@@ -118,7 +130,13 @@ internal fun LocalDataBudgetOptions(
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
         // The service counts on its own lane; reread while this panel is shown.
-        while (true) { lock.withLock { state = withContext(Dispatchers.IO) { s.read() } }; delay(5_000) }
+        while (true) {
+            lock.withLock {
+                state = withContext(Dispatchers.IO) { s.read() }
+                reportClock = System.currentTimeMillis()
+            }
+            delay(5_000)
+        }
     }
     fun save(change: (LocalDataBudgetPolicy.Settings) -> LocalDataBudgetPolicy.Settings) {
         val s = store ?: return
@@ -180,6 +198,10 @@ internal fun LocalDataBudgetOptions(
         }
         current?.let { LocalDataBudgetText.usage(it) }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$TAG.usage"))
+        }
+        if (current != null && LocalDataBudgetText.approachingLimit(current, reportClock, ZoneId.systemDefault())) {
+            Text("Recorded usage for this period is at least 80% of the data limit.",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         current?.let(LocalDataBudgetText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,

@@ -58,6 +58,27 @@ class LocalDataBudgetOptionsTest {
         assertNull(LocalDataBudgetText.exactUsage(state.copy(settings = state.settings.copy(enabled = false)), zone))
     }
 
+    @Test fun earlyWarningUsesOnlySamplesFromTheCurrentAccountingPeriod() {
+        val zone = ZoneId.of("America/New_York")
+        val now = Instant.parse("2026-12-08T12:35:00Z").toEpochMilli()
+        val start = LocalDataBudgetPolicy.periodStart(now, 1, zone)
+        val limit = LocalDataBudgetPolicy.GIB
+        val threshold = limit - limit / 5
+        val usage = LocalDataBudgetPolicy.Usage(start, threshold, emptyMap(), now - 1, start)
+        val settings = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = limit)
+        fun shows(sample: LocalDataBudgetPolicy.Usage? = usage, saved: LocalDataBudgetPolicy.Settings = settings) =
+            LocalDataBudgetText.approachingLimit(LocalDataBudgetStore.State(saved, sample, emptyMap()), now, zone)
+        assertTrue(shows())
+        assertFalse(shows(usage.copy(usedBytes = threshold - 1)))
+        assertFalse(shows(usage.copy(usedBytes = limit)))
+        assertFalse(shows(usage.copy(periodStartMillis = start - 1)))
+        assertFalse(shows(usage.copy(lastObservedMillis = null)))
+        assertFalse(shows(usage.copy(lastObservedMillis = now + 1)))
+        assertFalse(shows(saved = settings.copy(enabled = false)))
+        assertFalse(shows(saved = settings.copy(resetDay = 5)))
+        assertFalse(shows(null))
+    }
+
     @Test fun offByDefaultEnablingStartsAFreshCountAndUnreadableMeansOff() {
         val store = LocalDataBudgetStore(context)
         assertFalse("no limit without consent", store.read().settings.enabled)
