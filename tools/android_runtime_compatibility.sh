@@ -93,15 +93,17 @@ for name in "${cases[@]}"; do
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
     printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
+    if [[ "$name" == InstalledLocalReviewedQueueTest\#* ]]; then
+        timeout 10s adb logcat -d -s 'ChunksLocalQueueFixture:I' |
+            sed -nE 's/^.*(CHUNKS_LOCAL_QUEUE_UI stage=details exact_title=(true|false) empty_notice=(true|false) native_present=(true|false))$/\1/p;
+                s/^.*(CHUNKS_LOCAL_QUEUE_UI stage=confirmation confirmed=(true|false) refused=(true|false) uncertain=(true|false) native_reordered=(true|false))$/\1/p;
+                s/^.*(CHUNKS_LOCAL_QUEUE_UI stage=review move=(FRONT|BACK|EARLIER|LATER) inventory_blocked=(true|false) visible_stale=(true|false))$/\1/p;
+                s/^.*(CHUNKS_LOCAL_QUEUE_UI stage=settled move=(FRONT|BACK|EARLIER|LATER))$/\1/p' |
+            tail -6
+    fi
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
-        if [[ "$name" == InstalledLocalReviewedQueueTest\#* ]]; then
-            timeout 10s adb logcat -d -s 'ChunksLocalQueueFixture:I' |
-                sed -nE 's/^.*(CHUNKS_LOCAL_QUEUE_UI stage=details exact_title=(true|false) empty_notice=(true|false) native_present=(true|false))$/\1/p;
-                    s/^.*(CHUNKS_LOCAL_QUEUE_UI stage=confirmation confirmed=(true|false) refused=(true|false) uncertain=(true|false) native_reordered=(true|false))$/\1/p' |
-                tail -3
-        fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then

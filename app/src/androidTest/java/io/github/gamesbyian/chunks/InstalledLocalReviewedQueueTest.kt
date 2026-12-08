@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -67,7 +68,13 @@ class InstalledLocalReviewedQueueTest {
             assertEquals(listOf(1, 2, 3), added.map(original::position))
             val selected = added.last()
             val action = { label: String ->
-                LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+                val target = hasText(label) and hasClickAction()
+                rule.waitUntil(30_000) {
+                    // Completion of the native move and its visible receipt can precede the next accepted Local poll.
+                    rule.mainClock.advanceTimeBy(1_200)
+                    rule.onAllNodes(target and isEnabled()).fetchSemanticsNodes().size == 1
+                }
+                LazyComposeActions.activateOnce(rule, target)
             }
             val launch = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -106,7 +113,16 @@ class InstalledLocalReviewedQueueTest {
                 )) {
                     val before = engine.reviewedNativeQueue()
                     val expected = requireNotNull(before.move(selected, move))
-                    action("Review queue order")
+                    try {
+                        action("Review queue order")
+                    } catch (failure: Throwable) {
+                        val blocked = LocalMutationFence.revision.blocksMutations()
+                        val stale = rule.onAllNodesWithText("The transfer list is out of date", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                        Log.i("ChunksLocalQueueFixture", "CHUNKS_LOCAL_QUEUE_UI stage=review move=${move.name} " +
+                            "inventory_blocked=$blocked visible_stale=$stale")
+                        throw failure
+                    }
                     action(label)
                     assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
                     action("Confirm queue move")
@@ -117,6 +133,7 @@ class InstalledLocalReviewedQueueTest {
                             val visible = rule.onAllNodesWithText(confirmation).fetchSemanticsNodes().isNotEmpty()
                             visible && engine.reviewedNativeQueue() == expected
                         }
+                        Log.i("ChunksLocalQueueFixture", "CHUNKS_LOCAL_QUEUE_UI stage=settled move=${move.name}")
                     } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
                         val confirmed = rule.onAllNodesWithText(confirmation).fetchSemanticsNodes().isNotEmpty()
                         val refused = rule.onAllNodesWithText("Change queue order: not changed.", substring = true)
