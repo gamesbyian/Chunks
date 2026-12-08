@@ -21,7 +21,11 @@ case "${1:-}" in
     ;;
   logcat)
     if [[ "${2:-}" == -b ]]; then
-      printf 'I/am_proc_start( 700): [0,4321,10000,io.github.gamesbyian.chunks,service,private-component]\n'
+      case "${MOCK_PROVIDER_RESTART:-0}" in
+        1) printf 'I/am_proc_start( 700): [0,4321,10000,io.github.gamesbyian.chunks,content provider,{io.github.gamesbyian.chunks/.debug.FixtureDocumentsProvider}]\n' ;;
+        2) printf 'I/am_proc_start( 700): [0,4321,10000,io.github.gamesbyian.chunks,content provider,private-component]\n' ;;
+        *) printf 'I/am_proc_start( 700): [0,4321,10000,io.github.gamesbyian.chunks,service,private-component]\n' ;;
+      esac
     fi
     if [[ "${2:-}" == -c && "${MOCK_LOG_CLEAR_FAILURE:-0}" == 1 ]]; then exit 22; fi
     if [[ "${2:-}" == -d ]]; then
@@ -129,6 +133,20 @@ grep -Fxq 'CHUNKS_DEATH: replacement_hosting=service' "$tmp/replacement.log"
 if grep -Fq 'private-component' "$tmp/replacement.log"; then
   echo 'Raw replacement process details were emitted' >&2; exit 1
 fi
+for mode in 1 2; do
+  rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
+  if env -u ADB_SERIAL -u ANDROID_SERIAL MOCK_PROCESS_PROBE=replacement "MOCK_PROVIDER_RESTART=$mode" \
+    bash "$root/process_death_repro.sh" > "$tmp/provider-$mode.log" 2>&1; then
+    echo 'A provider-started replacement was accepted' >&2; exit 1
+  fi
+  [[ -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
+  grep -Fxq 'CHUNKS_DEATH: replacement_hosting=content provider' "$tmp/provider-$mode.log"
+  if grep -Eq 'FixtureDocumentsProvider|private-component' "$tmp/provider-$mode.log"; then
+    echo 'Raw provider identifiers were emitted' >&2; exit 1
+  fi
+done
+grep -Fxq 'CHUNKS_DEATH: replacement_provider=debug-fixture-documents' "$tmp/provider-1.log"
+grep -Fxq 'CHUNKS_DEATH: replacement_provider=other' "$tmp/provider-2.log"
 rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
 if env -u ADB_SERIAL -u ANDROID_SERIAL MOCK_LOG_CLEAR_FAILURE=1 bash "$root/process_death_repro.sh" > "$tmp/log-clear.log" 2>&1; then
   echo 'A stale arming log could supply evidence' >&2; exit 1
