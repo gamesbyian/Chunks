@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -45,8 +46,15 @@ class QBittorrentQueueOrderInteropTest {
             source.infoHash
         }
 
-        val reviewed = client.queueRoster()
-        assertTrue("Every registered transfer is stopped", reviewed.allStopped)
+        var reviewed = client.queueRoster()
+        // Newly added jobs can still be checking for existing files. This phase is read-only.
+        repeat(20) {
+            if (reviewed.size != hashes.size || !reviewed.allStopped) {
+                delay(100)
+                reviewed = client.queueRoster()
+            }
+        }
+        assertTrue("Every registered transfer has settled to stopped", reviewed.allStopped)
         assertEquals(listOf(1, 2, 3), hashes.map(reviewed::position))
         val selected = hashes.last()
         var writes = 0
