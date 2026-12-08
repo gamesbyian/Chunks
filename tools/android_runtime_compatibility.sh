@@ -53,6 +53,7 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
     'LocalTransferConditionsInstrumentedTest#reviewedPowerConditionsFollowAndroidBatteryTransitions'
+    'LocalTransferConditionsInstrumentedTest#reviewedWifiConditionFollowsTheObservedAndroidDefaultRoute'
 )
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
@@ -88,7 +89,7 @@ for name in "${cases[@]}"; do
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e chunksDisposableBattery true -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e chunksDisposableBattery true -e chunksDisposableNetwork true -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
