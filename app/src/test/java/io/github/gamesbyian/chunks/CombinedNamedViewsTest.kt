@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -104,7 +105,7 @@ class CombinedNamedViewsTest {
                         query = query.copy(rowPresentation = it)
                         observed = query
                     }
-                    CombinedNamedViewControls(query) {
+                    CombinedNamedViewControls(query, scopeAvailable = { true }) {
                         query = it
                         observed = it
                     }
@@ -125,6 +126,7 @@ class CombinedNamedViewsTest {
         rule.onNodeWithText("Saved views").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Compact scope").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Use Compact scope").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Reopen Compact scope").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Compact rows").performScrollTo().assertIsSelected()
         rule.runOnIdle {
             assertEquals(dense, observed)
@@ -151,7 +153,7 @@ class CombinedNamedViewsTest {
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    CombinedNamedViewControls(exact, onUse = { applied = it })
+                    CombinedNamedViewControls(exact, scopeAvailable = { true }, onUse = { applied = it })
                 }
             }
         }
@@ -162,6 +164,79 @@ class CombinedNamedViewsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Use My stopped jobs").fetchSemanticsNodes().isNotEmpty() }
         assertNull(applied)
         rule.onNodeWithText("Use My stopped jobs").performScrollTo().performClick()
-        assertEquals(exact.copy(search = ""), applied)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Reopen My stopped jobs").fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle { assertEquals(exact.copy(search = ""), applied) }
+    }
+
+    @Test fun recentsUseImmutableIdentityAndClearIndependentlyOfSavedViewsAndPins() {
+        val store = CombinedViewPreferences(context)
+        val prefs = context.getSharedPreferences("chunks-combined-view-v1", Context.MODE_PRIVATE)
+        val legacyQuery = CombinedViewPreferences.encode(exact)
+        assertTrue(prefs.edit().putString("named-views-v1",
+            """[{"name":"Original","view":"$legacyQuery"}]""").commit())
+        val original = store.namedViews()!!.single()
+        assertTrue(store.recordNamedUse(original))
+        assertTrue(store.setNamedPinned(original, true))
+        val pinned = store.namedCatalog()!!.recent.single()
+        assertEquals(original.id, pinned.id)
+        assertEquals(exact.copy(search = ""), pinned.query)
+        assertTrue(pinned.pinned)
+
+        repeat(6) { assertTrue(store.saveNamed("View $it", UnifiedTransferQuery())) }
+        store.namedViews()!!.drop(1).forEach { assertTrue(store.recordNamedUse(it)) }
+        val reopened = CombinedViewPreferences(context)
+        assertEquals(listOf("View 5", "View 4", "View 3", "View 2", "View 1"),
+            reopened.namedCatalog()!!.recent.map { it.name })
+        assertTrue(store.recordNamedUse(pinned))
+        assertTrue(store.removeNamed(pinned))
+        assertTrue(store.saveNamed("Original", exact))
+        val successor = reopened.namedViews()!!.last()
+        assertNotEquals(original.id, successor.id)
+        assertFalse(store.recordNamedUse(pinned))
+        assertFalse(store.setNamedPinned(pinned, true))
+        assertFalse(reopened.namedCatalog()!!.recent.any { it.name == "Original" })
+
+        assertTrue(store.setNamedPinned(successor, true))
+        val before = reopened.namedViews()
+        assertTrue(store.clearNamedRecents())
+        assertTrue(reopened.namedCatalog()!!.recent.isEmpty())
+        assertEquals(before, reopened.namedCatalog()!!.views)
+    }
+
+    @Test fun lockingExactScopeHidesPinnedAndRecentNamesAndClearingRetainsSavedView() {
+        val store = CombinedViewPreferences(context)
+        assertTrue(store.saveNamed("Exact client jobs", exact))
+        assertTrue(store.saveNamed("All jobs", UnifiedTransferQuery()))
+        val owned = store.namedViews()!!.first()
+        assertTrue(store.setNamedPinned(owned, true))
+        var unlocked by mutableStateOf(true)
+        var applied: UnifiedTransferQuery? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CombinedNamedViewControls(exact,
+                        scopeAvailable = { it is EnvironmentViewScope.All || unlocked },
+                        onUse = { applied = it })
+                }
+            }
+        }
+        rule.onNodeWithText("Saved views").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Use pinned Exact client jobs").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Use pinned Exact client jobs").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Reopen Exact client jobs").fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle {
+            assertEquals(exact.copy(search = ""), applied)
+            unlocked = false
+        }
+        rule.onAllNodesWithText("Exact client jobs", substring = true).assertCountEquals(0)
+        rule.onNodeWithText("Saved view unavailable").assertExists()
+        rule.onNodeWithText("Use All jobs").assertExists()
+        rule.onNodeWithText("Clear recent views").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Recent views cleared.").fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle { unlocked = true }
+        rule.onNodeWithText("Use pinned Exact client jobs").assertExists()
+        rule.onAllNodesWithText("Reopen Exact client jobs").assertCountEquals(0)
+        assertEquals(listOf(owned.id, store.namedViews()!!.last().id), store.namedViews()!!.map { it.id })
+        assertTrue(store.namedViews()!!.first().pinned)
     }
 }

@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Remembers the combined Transfers view (scope, filter, sort, direction, grouping)
@@ -30,7 +31,14 @@ internal class CombinedViewPreferences(context: Context) {
     fun save(query: UnifiedTransferQuery): Boolean =
         preferences.edit().putString("view", encode(query)).commit()
 
-    data class Named(val name: String, val query: UnifiedTransferQuery)
+    data class Named(val id: UUID, val name: String, val query: UnifiedTransferQuery, val pinned: Boolean)
+
+    data class NamedCatalog(val views: List<Named>, val recent: List<Named>)
+
+    fun namedCatalog(): NamedCatalog? = synchronized(namedLock) {
+        val views = namedViews() ?: return null
+        NamedCatalog(views, readRecent().mapNotNull { id -> views.firstOrNull { it.id == id } })
+    }
 
     /** Null distinguishes an unreadable catalog from a fresh empty one. */
     fun namedViews(): List<Named>? = try {
@@ -47,31 +55,93 @@ internal class CombinedViewPreferences(context: Context) {
         if (current.size >= MAX_NAMED_VIEWS || current.any { it.name.equals(name, ignoreCase = true) }) return false
         val encoded = encode(query)
         val reviewed = decodeExact(encoded) ?: return false
-        writeNamed(current + Named(name, reviewed))
+        writeNamed(current + Named(UUID.randomUUID(), name, reviewed, pinned = false))
     }
 
     fun removeNamed(expected: Named): Boolean = synchronized(namedLock) {
         val current = namedViews() ?: return false
         if (expected !in current) return false
-        writeNamed(current - expected)
+        writeNamed(current - expected, readRecent() - expected.id)
     }
 
-    private fun writeNamed(views: List<Named>): Boolean {
+    fun setNamedPinned(expected: Named, pinned: Boolean): Boolean = synchronized(namedLock) {
+        val current = namedViews() ?: return false
+        val index = current.indexOf(expected)
+        if (index < 0) return false
+        if (expected.pinned == pinned) return true
+        val replacement = current.toMutableList()
+        replacement[index] = expected.copy(pinned = pinned)
+        writeNamed(replacement)
+    }
+
+    /** An exact saved view can be reopened; the same name reused after removal is a new view. */
+    fun recordNamedUse(expected: Named): Boolean = synchronized(namedLock) {
+        val current = namedViews() ?: return false
+        if (expected !in current) return false
+        val validIds = current.mapTo(mutableSetOf(), Named::id)
+        val earlier = readRecent().filter { it != expected.id && it in validIds }
+        preferences.edit().putString(RECENT_NAMED, encodeRecent((listOf(expected.id) + earlier)
+            .take(MAX_RECENT_NAMED))).commit()
+    }
+
+    fun clearNamedRecents(): Boolean = synchronized(namedLock) {
+        preferences.edit().remove(RECENT_NAMED).commit()
+    }
+
+    private fun readRecent(): List<UUID> {
+        return try {
+            val raw = preferences.getString(RECENT_NAMED, null)
+            if (raw == null || raw.length > MAX_RECENT_CHARS) return emptyList()
+            val array = JSONArray(raw)
+            if (array.length() > MAX_RECENT_NAMED) return emptyList()
+            val ids = (0 until array.length()).map { index ->
+                decodeId(array.opt(index)) ?: return emptyList()
+            }
+            if (ids.size == ids.toSet().size) ids else emptyList()
+        } catch (_: ClassCastException) {
+            emptyList()
+        } catch (_: org.json.JSONException) {
+            emptyList()
+        }
+    }
+
+    private fun writeNamed(views: List<Named>, knownRecents: List<UUID>? = null): Boolean {
         val array = JSONArray()
-        views.forEach { array.put(JSONObject().put("name", it.name).put("view", encode(it.query))) }
+        views.forEach {
+            array.put(JSONObject().put("id", it.id.toString()).put("name", it.name)
+                .put("view", encode(it.query)).put("pinned", it.pinned))
+        }
         val encoded = array.toString()
-        return encoded.length <= MAX_NAMED_CHARS && preferences.edit().putString(NAMED_VIEWS, encoded).commit()
+        if (encoded.length > MAX_NAMED_CHARS) return false
+        val change = preferences.edit().putString(NAMED_VIEWS, encoded)
+        if (knownRecents != null) change.putString(RECENT_NAMED, encodeRecent(knownRecents))
+        return change.commit()
     }
 
     companion object {
         const val MAX_NAMED_VIEWS = 12
         const val MAX_NAME_LENGTH = 48
+        const val MAX_RECENT_NAMED = 5
+        private const val RECENT_NAMED = "recent-named-views-v1"
+        private const val MAX_RECENT_CHARS = 256
         private const val NAMED_VIEWS = "named-views-v1"
         private const val MAX_NAMED_CHARS = 192_000
         private val namedLock = Any()
 
         fun validName(name: String): Boolean =
             name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name.none(Char::isISOControl)
+
+        private fun encodeRecent(ids: List<UUID>): String =
+            JSONArray(ids.map(UUID::toString)).toString()
+
+        private fun decodeId(value: Any?): UUID? {
+            val text = value as? String ?: return null
+            return try {
+                UUID.fromString(text).takeIf { it.toString() == text }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
 
         private fun decodeNamed(raw: String): List<Named>? {
             if (raw.length > MAX_NAMED_CHARS) return null
@@ -82,9 +152,14 @@ internal class CombinedViewPreferences(context: Context) {
                 for (index in 0 until rows.length()) {
                     val row = rows.optJSONObject(index) ?: return null
                     val name = row.opt("name") as? String ?: return null
-                    val query = decodeExact(row.opt("view") as? String) ?: return null
+                    val encodedQuery = row.opt("view") as? String ?: return null
+                    val query = decodeExact(encodedQuery) ?: return null
                     if (!validName(name) || views.any { it.name.equals(name, ignoreCase = true) }) return null
-                    views += Named(name, query)
+                    val id = if (row.has("id")) decodeId(row.opt("id")) ?: return null
+                    else UUID.nameUUIDFromBytes(("legacy:$name\u0000$encodedQuery").toByteArray(Charsets.UTF_8))
+                    val pinned = if (row.has("pinned")) row.opt("pinned") as? Boolean ?: return null else false
+                    if (views.any { it.id == id }) return null
+                    views += Named(id, name, query, pinned)
                 }
                 views
             } catch (_: org.json.JSONException) {

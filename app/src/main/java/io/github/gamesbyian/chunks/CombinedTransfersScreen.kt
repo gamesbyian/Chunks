@@ -654,7 +654,7 @@ internal fun CombinedTransfersScreen(
     val privacyRevision = TransferPrivacyRuntime.lifecycleRevision
     // An unlock or lock in a typed client's gate row changes what its rows may show; reading
     // this revision makes the whole screen redraw at once, not on the next tick.
-    @Suppress("UNUSED_VARIABLE") val privacyVisibilityRevision = TransferPrivacyRuntime.visibilityRevision
+    val privacyVisibilityRevision = TransferPrivacyRuntime.visibilityRevision
     val policyRevision = TransferPrivacyPolicyStore.revision
     val localPrivacyScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
     val serverPrivacyScope = remember(server?.aliasScope) {
@@ -1001,6 +1001,18 @@ internal fun CombinedTransfersScreen(
                 put(id, scope)
             }
         }
+    }
+    val availableViewEnvironments = rawSources.asSequence().filter {
+        it.environment in aliasScopes && (it.environment == EnvironmentSnapshots.LOCAL ||
+            it.availability == EnvironmentAvailability.LIVE || it.availability == EnvironmentAvailability.STALE)
+    }.map { it.environment }.toSet()
+    fun namedViewAvailable(scope: EnvironmentViewScope): Boolean = when (scope) {
+        EnvironmentViewScope.All -> true
+        is EnvironmentViewScope.Only -> scope.ids.isEmpty() ||
+            (privacyVisibilityRevision == TransferPrivacyRuntime.visibilityRevision &&
+                privacyEvidence?.current(requestedPrivacyScopes,
+                    TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) == true &&
+                availableViewEnvironments.containsAll(scope.ids))
     }
     val sources = rememberCombinedObservedInventory(
         context, rawSources, aliasScopes, batchIdentity,
@@ -1865,7 +1877,7 @@ internal fun CombinedTransfersScreen(
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
             }
-            CombinedNamedViewControls(query, onUse = { saved -> update(saved) })
+            CombinedNamedViewControls(query, scopeAvailable = ::namedViewAvailable, onUse = ::update)
             PortableTransferDisplayControls(query, onApply = ::update)
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
