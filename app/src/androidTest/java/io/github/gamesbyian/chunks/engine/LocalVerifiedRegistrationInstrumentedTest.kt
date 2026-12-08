@@ -144,14 +144,14 @@ class LocalVerifiedRegistrationInstrumentedTest {
         val canary = File(fixture.place, "unrelated.bin").apply { writeText("preserve this file") }
         val competing = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
-        fixture.store().close()
-        fixture.database().use { db ->
-            db.execSQL("CREATE TRIGGER refuse_definition BEFORE INSERT ON resume_metainfo " +
-                "BEGIN SELECT RAISE(ABORT, 'controlled definition refusal'); END")
-        }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
         LocalTorrentEngine(config).use { engine ->
             engine.start()
+            // Install the fault after the engine has validated the normal schema.
+            fixture.database().use { db ->
+                db.execSQL("CREATE TRIGGER refuse_definition BEFORE INSERT ON resume_metainfo " +
+                    "BEGIN SELECT RAISE(ABORT, 'controlled definition refusal'); END")
+            }
             assertThrows(IOException::class.java) {
                 engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
             }
@@ -167,11 +167,11 @@ class LocalVerifiedRegistrationInstrumentedTest {
             val overlap = engine.addStoppedChecked(competing, fixture.place) as LocalAddResult.Refused
             assertTrue(overlap.reason.contains("unconfirmed Local registration"))
         }
+        fixture.database().use { it.execSQL("DROP TRIGGER refuse_definition") }
         fixture.store().use { store ->
             assertNull(store.current(fixture.key))
             assertNull(store.retainedMetainfo(fixture.key))
         }
-        fixture.database().use { it.execSQL("DROP TRIGGER refuse_definition") }
         LocalTorrentEngine(config).use { engine ->
             engine.start()
             assertNull(engine.exactStatus(fixture.key))
@@ -183,20 +183,20 @@ class LocalVerifiedRegistrationInstrumentedTest {
     }
 
     @Test fun changedCommittedDefinitionFailsReadbackAndStaysUnpublished() = withFixture(hybrid = true) { fixture ->
-        fixture.store().close()
-        fixture.database().use { db ->
-            db.execSQL("CREATE TRIGGER alter_definition AFTER INSERT ON resume_metainfo " +
-                "BEGIN UPDATE resume_metainfo SET definition=zeroblob(length(NEW.definition)) WHERE hash=NEW.hash; END")
-        }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
         LocalTorrentEngine(config).use { engine ->
             engine.start()
+            fixture.database().use { db ->
+                db.execSQL("CREATE TRIGGER alter_definition AFTER INSERT ON resume_metainfo " +
+                    "BEGIN UPDATE resume_metainfo SET definition=zeroblob(length(NEW.definition)) WHERE hash=NEW.hash; END")
+            }
             assertThrows(IOException::class.java) {
                 engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
             }
             assertNull(engine.status(fixture.key))
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
         }
+        fixture.database().use { it.execSQL("DROP TRIGGER alter_definition") }
         LocalTorrentEngine(config).use { engine ->
             engine.start()
             assertTrue(engine.list().isEmpty())
