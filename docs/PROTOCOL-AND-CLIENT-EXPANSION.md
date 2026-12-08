@@ -38,6 +38,8 @@ Expose an opt-in, default-off policy in Options and a contextual review in Detai
 
 Acceptance: controlled two incomplete swarms with complementary verified ranges and no complete seeder; exact destination completion and real seeding after native verification. Different piece sizes, reordered files, partial boundaries, v1/v2/hybrid, equal-size wrong bytes, stale source or target, concurrent writers, interruption, restart, insufficient space, private scope, cancellation, unchanged source and unrelated jobs. Demonstrate benefit against a no-merge baseline; verify actual bytes independently. Remote merging only where real backend APIs and authorized byte access support it; RPC alone is insufficient.
 
+A complete hybrid destination piece must match the SHA-1 digest of its declared v1 extent and the BEP 52 Merkle root of its file bytes. The v1 digest includes the declared zero padding. A matching v2 root with a conflicting v1 digest gives no payload-reuse authority.
+
 An offline write requires the same verified effective roster used by Local recovery and Remove, exclusive target backing across Places and jobs, and a stopped native handle under the existing mutation fence. Stage bounded complete destination pieces with source descriptors pinned to the reviewed files. Revalidate the two exact jobs, backing identities, target reservations and free space before any commit. Recheck through libtorrent and confirm completed destination bytes independently. Keep both writer exclusion and staged recovery state across uncertainty. Prove the native cache and disk-writer handoff separately before permitting an active target. [Local recovery](TRANSFER-FILE-RECOVERY.md) · [Cross-seed and payload copy](CROSS-SEED-AND-PAYLOAD-COPY.md)
 
 ## E3. Additional remote clients
