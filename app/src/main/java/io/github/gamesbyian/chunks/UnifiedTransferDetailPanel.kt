@@ -119,7 +119,7 @@ internal fun UnifiedTransferDetailPanel(
             else if (privateOwnerScope != null) {
                 DetailsCollections(privateOwnerScope, transfer.key.infoHash, transfer.displayName,
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
-                        transfer.key.environment == EnvironmentSnapshots.LOCAL))
+                        transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner)
             }
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
