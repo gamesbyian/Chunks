@@ -48,7 +48,8 @@ internal data class LocalZipReview(
     val stagedBytes: Long,
     val inventory: ZipPreflightResult? = null,
     val verification: ZipPayloadVerification? = null,
-    val failure: String? = null
+    val failure: String? = null,
+    val nestedFingerprint: String? = null
 )
 
 /**
@@ -101,7 +102,12 @@ internal object LocalZipDocumentInspector {
             if (inventory.status == ZipPreflightStatus.BLOCKED)
                 return@use LocalZipReview(safeLabel, owned.copiedBytes, inventory = inventory)
             val verified = ZipPayloadVerifier.verify(stagedFile)
-            LocalZipReview(safeLabel, owned.copiedBytes, inventory, verified)
+            val fingerprint = owned.sha256?.takeIf {
+                verified.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
+                    owned.copiedBytes <= LocalNestedZipReview.MAX_ROOT_BYTES &&
+                    inventory.names.any(LocalNestedZipReview::candidateName)
+            }
+            LocalZipReview(safeLabel, owned.copiedBytes, inventory, verified, nestedFingerprint = fingerprint)
         }
     }
 
@@ -109,6 +115,8 @@ internal object LocalZipDocumentInspector {
         val file: File?, val copiedBytes: Long, val failure: String?,
         private val retained: AnonymousZipReviewStage? = null
     ) : java.io.Closeable {
+        val sha256: String? get() = retained?.sha256
+
         /** Never delete a pathname. Release the owned anonymous descriptor. */
         override fun close() { retained?.close() }
     }
@@ -199,6 +207,7 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
         val verifiedSource = source
         if (verifiedReview != null && verifiedSource != null &&
             verifiedReview.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY) {
+            verifiedReview.nestedFingerprint?.let { LocalNestedZipReviewPanel(verifiedSource, it) }
             LocalZipExtractionPanel(verifiedSource, verifiedReview)
         }
     }
