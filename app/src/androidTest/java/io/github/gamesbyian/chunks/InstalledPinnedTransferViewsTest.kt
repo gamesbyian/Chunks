@@ -66,10 +66,22 @@ class InstalledPinnedTransferViewsTest {
             }
         }
         fun openViews() {
-            val collapsed = hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT) and
-                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
+            val filter = hasTestTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
+            rule.waitUntil(20_000) {
+                rule.mainClock.advanceTimeBy(1_200)
+                if (rule.onAllNodes(filter).fetchSemanticsNodes().isEmpty())
+                    runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(filter) }
+                rule.onAllNodes(filter).fetchSemanticsNodes().size == 1
+            }
+            val collapsed = filter and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
             if (rule.onAllNodes(collapsed).fetchSemanticsNodes().isNotEmpty())
                 LazyComposeActions.activateOnce(rule, collapsed)
+            val views = hasText("Saved views") or hasText("Hide saved views")
+            rule.waitUntil(20_000) {
+                if (rule.onAllNodes(views).fetchSemanticsNodes().isEmpty())
+                    runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(views) }
+                rule.onAllNodes(views).fetchSemanticsNodes().size == 1
+            }
             if (!contains("Hide saved views")) action("Saved views")
         }
 
