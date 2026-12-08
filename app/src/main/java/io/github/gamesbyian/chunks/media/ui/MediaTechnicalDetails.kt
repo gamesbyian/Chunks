@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.DetailCopyOwner
+import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -63,7 +65,10 @@ private fun trackLine(t: MediaTrack): String {
  * the user taps Inspect; reading is bounded and header-only; closing the screen cancels it.
  */
 @Composable
-fun MediaTechnicalDetails(fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier) {
+internal fun MediaTechnicalDetails(
+    fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
+    copyOwner: DetailCopyOwner? = null
+) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -76,8 +81,11 @@ fun MediaTechnicalDetails(fileName: String, open: () -> MediaByteSource?, modifi
                 Text("Reading file headers…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             info != null -> {
-                Text(listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ") +
-                    "\n" + MediaTrackInspector.summary(info), style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+                SelectableDetailText(copyOwner, fileName to info) {
+                    Text(listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ") +
+                        "\n" + MediaTrackInspector.summary(info), style = MaterialTheme.typography.bodyMedium,
+                        color = ChunksColors.Text)
+                }
                 if (info.partial) Text("Partial: only the readable headers were inspected.", style = MaterialTheme.typography.bodySmall,
                     color = ChunksColors.TextSecondary)
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -87,7 +95,10 @@ fun MediaTechnicalDetails(fileName: String, open: () -> MediaByteSource?, modifi
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     info.tracks.forEachIndexed { i, t ->
                         val kind = when (t.kind) { TrackKind.VIDEO -> "Video"; TrackKind.AUDIO -> "Audio"; TrackKind.SUBTITLE -> "Subtitles"; TrackKind.OTHER -> "Other" }
-                        Text("${i + 1}. $kind — ${trackLine(t)}", style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
+                        SelectableDetailText(copyOwner, i to t) {
+                            Text("${i + 1}. $kind — ${trackLine(t)}", style = MaterialTheme.typography.bodySmall,
+                                color = ChunksColors.Text)
+                        }
                     }
                     Text("How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded.",
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)

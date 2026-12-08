@@ -500,6 +500,10 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
                     Text(profile.address, style = MaterialTheme.typography.bodySmall)
+                    if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
+                        managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
+                            savedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
+                    }
                     if (!managingConnected) Text("Disconnected · connect to use remote folder browsing and remote client tools.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = {
@@ -619,6 +623,10 @@ internal fun ConnectionScreen(
                 key = { "manage-readonly-profile-" + it.id }) { profile ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
+                    if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
+                        managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
+                            readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
+                    }
                     Text("Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },

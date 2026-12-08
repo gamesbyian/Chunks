@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.text.DateFormat
@@ -152,11 +154,27 @@ private fun ScopedSelectedFileSearch(
                     Text("${label.clientLabel}: ${label.transferName}: ${coverageLabel(source.coverage)}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                current.page(page).forEach { match ->
-                    FileSearchMatchRow(match) {
-                        if (latestView.value() && latestTargets.value.any {
+                key(current, page) {
+                    var selecting by remember { mutableStateOf(false) }
+                    val matches = current.page(page)
+                    if (matches.isNotEmpty()) {
+                        BackHandler(enabled = selecting) { selecting = false }
+                        OutlinedButton(
+                            onClick = { selecting = !selecting },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics {
+                                stateDescription = if (selecting) "Selecting file result text" else "File results"
+                            }
+                        ) { Text(if (selecting) "Done selecting text" else "Select text") }
+                    }
+                    matches.forEach { match ->
+                        val stillCurrent = {
+                            result === current && latestView.value() && latestTargets.value.any {
                                 it.key == match.key && it.authorized()
-                            }) onOpen(match.key)
+                            }
+                        }
+                        FileSearchMatchRow(match, selecting, stillCurrent, { selecting }) {
+                            if (!selecting && stillCurrent()) onOpen(match.key)
+                        }
                     }
                 }
                 if (current.pageCount > 1) {
@@ -187,14 +205,43 @@ private fun coverageLabel(coverage: SelectedFileSearch.Coverage): String = when 
 }
 
 @Composable
-private fun FileSearchMatchRow(match: SelectedFileSearch.Match, onOpen: () -> Unit) {
+private fun FileSearchMatchRow(
+    match: SelectedFileSearch.Match,
+    selecting: Boolean,
+    authorized: () -> Boolean,
+    selectionActive: () -> Boolean,
+    onOpen: () -> Unit
+) {
+    val clipboard = rememberInformationClipboard(match, sensitive = true, authorized = authorized)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(match.path, style = MaterialTheme.typography.bodyMedium)
-        Text("${match.clientLabel} · ${match.transferName}", style = MaterialTheme.typography.bodySmall)
-        Text("File index ${match.index} · ${match.sizeBytes} bytes · completed: " +
-            (match.completedBytes?.let { "$it bytes" } ?: "unknown"), style = MaterialTheme.typography.bodySmall)
-        Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
-            style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open transfer details") }
+        if (selecting) {
+            val selectionClipboard = rememberInformationClipboard(match, sensitive = true) {
+                selectionActive() && authorized()
+            }
+            SelectableInformation(selectionClipboard) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { FileSearchMatchFacts(match) }
+            }
+        } else {
+            FileSearchMatchFacts(match)
+        }
+        OutlinedButton(
+            onClick = { clipboard.copy(match.path) },
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) { Text("Copy full file path") }
+        if (!selecting) {
+            OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Open transfer details")
+            }
+        }
     }
+}
+
+@Composable
+private fun FileSearchMatchFacts(match: SelectedFileSearch.Match) {
+    Text(match.path, style = MaterialTheme.typography.bodyMedium)
+    Text("${match.clientLabel} · ${match.transferName}", style = MaterialTheme.typography.bodySmall)
+    Text("File index ${match.index} · ${match.sizeBytes} bytes · completed: " +
+        (match.completedBytes?.let { "$it bytes" } ?: "unknown"), style = MaterialTheme.typography.bodySmall)
+    Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
+        style = MaterialTheme.typography.bodySmall)
 }
