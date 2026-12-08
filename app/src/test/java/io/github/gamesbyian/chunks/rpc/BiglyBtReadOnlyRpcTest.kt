@@ -100,6 +100,36 @@ class BiglyBtReadOnlyRpcTest {
         }
     }
 
+    @Test fun pieceReviewReadsTheExactJobAndKeepsMissingPresenceDistinctFromZero() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val calls = mutableListOf<String>()
+        val inventory = """{"torrents":[$source]}"""
+        val client = adapter(calls, inventory = inventory,
+            selected = { tag -> pieceRoster(source, if (tag == 5) "AA==" else "BQ==") })
+        val exact = client.inspectPieces(client.inspect().jobs.single())
+        assertEquals(BiglyBtReadOnlyRpc.PieceReport(4, 256, 2, 4, listOf(1, 3)), exact)
+        assertEquals(3, calls.count { it == "torrent-get" })
+        val stopped = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "") })
+        assertEquals(BiglyBtReadOnlyRpc.PieceReport(4, 256, null, 0, emptyList()),
+            stopped.inspectPieces(stopped.inspect().jobs.single()))
+        val empty = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "AA==") })
+        assertEquals(0, empty.inspectPieces(empty.inspect().jobs.single()).present)
+    }
+
+    @Test fun pieceReviewRefusesInvalidPaddingLayoutAndChangedIdentity() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val inventory = """{"torrents":[$source]}"""
+        val valid = pieceRoster(source, "BQ==")
+        val invalid = listOf(pieceRoster(source, "gA=="), pieceRoster(source, "BQ"),
+            pieceRoster(source, "BQ==", count = 3), pieceRoster(source, "AQ==", count = 2, size = 512),
+            pieceRoster(source.replace("\"id\":10", "\"id\":11"), "BQ=="))
+        for (readback in invalid) {
+            val client = adapter(mutableListOf(), inventory = inventory,
+                selected = { tag -> if (tag == 5) valid else readback })
+            assertRefused { client.inspectPieces(client.inspect().jobs.single()) }
+        }
+    }
+
     @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
         for (status in listOf(200, 302)) {
             var requests = 0
@@ -147,7 +177,8 @@ class BiglyBtReadOnlyRpcTest {
         calls: MutableList<String>,
         version: String = VERSION,
         inventory: String = """{"torrents":[]}""",
-        files: ((Int) -> String)? = null
+        files: ((Int) -> String)? = null,
+        selected: ((Int) -> String)? = null
     ): BiglyBtReadOnlyRpc = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
         assertEquals(credentials.endpoint, request.endpoint.toString())
         assertTrue(request.searchBounded)
@@ -164,11 +195,11 @@ class BiglyBtReadOnlyRpcTest {
                 assertEquals("fixture-session", request.csrfSession)
                 val result = when {
                     method == "session-get" -> version
-                    tag in 3..4 -> {
+                    tag in 3..6 -> {
                         val ids = json.getJSONObject("arguments").getJSONArray("ids")
                         assertEquals(1, ids.length())
                         assertEquals(10, ids.getInt(0))
-                        requireNotNull(files)(tag)
+                        requireNotNull(if (tag <= 4) files else selected)(tag)
                     }
                     else -> inventory
                 }
@@ -176,6 +207,11 @@ class BiglyBtReadOnlyRpcTest {
             }
         }
     })
+
+    private fun pieceRoster(row: String, bits: String, count: Int = 4, size: Int = 256): String {
+        val selected = JSONObject(row).put("pieces", bits).put("pieceCount", count).put("pieceSize", size)
+        return """{"torrents":[$selected]}"""
+    }
 
     private fun fileRoster(row: String): String {
         val withFiles = JSONObject(row).apply {

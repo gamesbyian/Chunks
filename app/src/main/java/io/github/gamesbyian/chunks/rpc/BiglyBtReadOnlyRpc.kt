@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -40,6 +41,14 @@ internal class BiglyBtReadOnlyRpc(
     data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean) {
         override fun toString() = "BiglyBT file (redacted)"
     }
+
+    data class PieceReport(
+        val total: Int,
+        val nominalPieceBytes: Long,
+        val present: Int?,
+        val shownPositions: Int,
+        val presentPositions: List<Int>
+    )
 
     private class Session(val authorization: String, val csrf: String)
 
@@ -127,20 +136,48 @@ internal class BiglyBtReadOnlyRpc(
         latest
     }
 
+    /** XMWebUI supplies the active disk manager's have bits. An empty value means unavailable. */
+    suspend fun inspectPieces(reviewed: Job): PieceReport = withContext(Dispatchers.IO) {
+        if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
+            throw IOException("BiglyBT piece metadata is unavailable")
+        val session = authenticate()
+        val first = pieceFacts(session, reviewed, PIECES_TAG)
+        val latest = pieceFacts(session, reviewed, PIECES_READBACK_TAG)
+        if (first.total != latest.total || first.nominalPieceBytes != latest.nominalPieceBytes)
+            throw IOException("The BiglyBT piece layout changed during inspection")
+        latest
+    }
+
+    private suspend fun pieceFacts(session: Session, reviewed: Job, tag: Long): PieceReport {
+        val row = selectedRow(session, reviewed, tag, PIECES_FIELDS)
+        val count = row.exactFileInteger("pieceCount")?.takeIf { it in 1..MAX_PIECES }?.toInt()
+            ?: throw IOException("BiglyBT piece count is unavailable or exceeds the inspection limit")
+        val size = row.exactFileInteger("pieceSize")?.takeIf { it > 0 }
+            ?: throw IOException("BiglyBT piece length is unavailable")
+        val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT payload length is unavailable")
+        if (totalBytes <= 0 || (totalBytes - 1) / size + 1 != count.toLong())
+            throw IOException("The BiglyBT piece layout is inconsistent")
+        val encoded = row.opt("pieces") as? String ?: throw IOException("BiglyBT returned no piece field")
+        if (encoded.isEmpty()) return PieceReport(count, size, null, 0, emptyList())
+        val length = (count + 7) / 8
+        if (encoded.length != ((length + 2) / 3) * 4) throw IOException("Invalid BiglyBT piece field length")
+        val bits = try { Base64.getDecoder().decode(encoded) }
+        catch (invalid: IllegalArgumentException) { throw IOException("Invalid BiglyBT piece field", invalid) }
+        if (bits.size != length || Base64.getEncoder().encodeToString(bits) != encoded ||
+            (count % 8 != 0 && (bits.last().toInt() and 255) ushr (count % 8) != 0))
+            throw IOException("Invalid BiglyBT piece field padding")
+        // XMWebUI 1.3.3 packs piece zero in the least significant bit.
+        val shown = minOf(count, 64)
+        val presentPositions = (0 until shown).mapNotNull { index ->
+            (index + 1).takeIf { (bits[index / 8].toInt() and (1 shl (index % 8))) != 0 }
+        }
+        val present = bits.sumOf { Integer.bitCount(it.toInt() and 255) }
+        return PieceReport(count, size, present, shown, presentPositions)
+    }
+
     private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long): List<FileFact> {
-        val reply = arguments(exchange(accessor("torrent-get", FILES_FIELDS, tag, reviewed.nativeId),
-            session.authorization, session.csrf), tag)
-        val jobs = reply.optJSONArray("torrents") ?: throw IOException("BiglyBT returned no file roster")
-        val row = jobs.optJSONObject(0)
+        val row = selectedRow(session, reviewed, tag, FILES_FIELDS)
         val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT file length is unavailable")
-        if (jobs.length() != 1 || row == null ||
-            row.exactFileInteger("id") != reviewed.nativeId ||
-            row.opt("hashString") != reviewed.reportedHash ||
-            row.opt("name") != reviewed.name ||
-            row.opt("downloadDir") != reviewed.reportedDirectory ||
-            exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0 ||
-            row.exactFileInteger("totalSize") != totalBytes)
-            throw IOException("The selected BiglyBT file owner could not be confirmed")
 
         val files = row.optJSONArray("files") ?: throw IOException("BiglyBT returned no files")
         val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
@@ -166,6 +203,22 @@ internal class BiglyBtReadOnlyRpc(
         }
         if (unaccounted != 0L) throw IOException("BiglyBT file sizes did not account for the torrent")
         return facts
+    }
+
+    private suspend fun selectedRow(session: Session, reviewed: Job, tag: Long, fields: List<String>): JSONObject {
+        val reply = arguments(exchange(accessor("torrent-get", fields, tag, reviewed.nativeId),
+            session.authorization, session.csrf), tag)
+        val jobs = reply.optJSONArray("torrents") ?: throw IOException("BiglyBT returned no selected job")
+        val row = jobs.optJSONObject(0)
+        if (jobs.length() != 1 || row == null ||
+            row.exactFileInteger("id") != reviewed.nativeId ||
+            row.opt("hashString") != reviewed.reportedHash ||
+            row.opt("name") != reviewed.name ||
+            row.opt("downloadDir") != reviewed.reportedDirectory ||
+            exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0 ||
+            row.exactFileInteger("totalSize") != reviewed.totalBytes)
+            throw IOException("The selected BiglyBT job could not be confirmed")
+        return row
     }
 
     private suspend fun exchange(
@@ -199,13 +252,17 @@ internal class BiglyBtReadOnlyRpc(
         const val INVENTORY_TAG = 2L
         const val FILES_TAG = 3L
         const val FILES_READBACK_TAG = 4L
+        const val PIECES_TAG = 5L
+        const val PIECES_READBACK_TAG = 6L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
+        const val MAX_PIECES = 65_536L
         val REPORTED_HASH = Regex("[A-Fa-f0-9]{40}")
         val SESSION_FIELDS = listOf("biglybt-version", "version", "rpc-version", "az-rpc-version")
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",
             "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload", "queuePosition")
-        val FILES_FIELDS = listOf("id", "hashString", "name", "downloadDir", "metadataPercentComplete",
-            "totalSize", "files", "fileStats")
+        val SELECTED_FIELDS = listOf("id", "hashString", "name", "downloadDir", "metadataPercentComplete", "totalSize")
+        val FILES_FIELDS = SELECTED_FIELDS + listOf("files", "fileStats")
+        val PIECES_FIELDS = SELECTED_FIELDS + listOf("pieceCount", "pieceSize", "pieces")
     }
 }

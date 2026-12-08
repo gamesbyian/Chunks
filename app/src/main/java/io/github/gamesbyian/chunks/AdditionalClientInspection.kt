@@ -50,12 +50,16 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
     val positionContext: String? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
-        val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null)
+        val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
+        val readPieces: (suspend () -> BiglyBtReadOnlyRpc.PieceReport)? = null)
 
     class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
 }
 
-private class InspectedFiles(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>)
+private sealed interface InspectedJobReport {
+    class Files(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>) : InspectedJobReport
+    class Pieces(val row: ClientInventoryReview.Row, val pieces: BiglyBtReadOnlyRpc.PieceReport) : InspectedJobReport
+}
 
 private class ClientInspectionFailure(val message: String, error: Throwable? = null) {
     val transport = error?.let { TransportFailure.stageOf(it) }?.takeUnless { it == TransportFailure.Stage.UNKNOWN }?.explanation
@@ -79,7 +83,9 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
                             } else null
                         ClientInventoryReview.Row(job.name, "Reported WebUI hash", job.reportedHash, job.totalBytes,
                             job.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" },
-                            readFiles)
+                            readFiles, readPieces = if (readFiles != null && (job.totalBytes ?: 0) > 0) {
+                                { rpc.inspectPieces(job) }
+                            } else null)
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.ARIA2 -> {
@@ -131,12 +137,12 @@ private fun AdditionalClientInspectionDialog(
     var result by remember { mutableStateOf<ClientInventoryReview?>(null) }
     var error by remember { mutableStateOf<ClientInspectionFailure?>(null) }
     var page by remember { mutableStateOf(0) }
-    var files by remember { mutableStateOf<InspectedFiles?>(null) }
+    var jobReport by remember { mutableStateOf<InspectedJobReport?>(null) }
     val busy = job != null
 
     fun clearReview() {
         result = null
-        files = null
+        jobReport = null
         error = null
         page = 0
     }
@@ -148,21 +154,20 @@ private fun AdditionalClientInspectionDialog(
         close()
     }
 
-    fun inspectFiles(review: ClientInventoryReview, row: ClientInventoryReview.Row) {
-        val readFiles = row.readFiles ?: return
+    fun inspectJob(review: ClientInventoryReview, read: suspend () -> InspectedJobReport, failed: String) {
         if (job != null || result !== review) return
-        files = null
+        jobReport = null
         error = null
         val request = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val found = withTimeout(40_000L) { readFiles() }
-                if (result === review) files = InspectedFiles(row, found)
+                val found = withTimeout(40_000L) { read() }
+                if (result === review) jobReport = found
             } catch (_: TimeoutCancellationException) {
-                error = ClientInspectionFailure("The client did not answer before the file inspection timed out.")
+                error = ClientInspectionFailure("The client did not answer before the selected job inspection timed out.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
-                error = ClientInspectionFailure("Could not confirm the selected file list. Read the current inventory again.", failure)
+                error = ClientInspectionFailure(failed, failure)
             } finally {
                 job = null
             }
@@ -207,7 +212,7 @@ private fun AdditionalClientInspectionDialog(
                     label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
                     enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading selected files…",
+                if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading the selected job…",
                     modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                 })
@@ -229,18 +234,29 @@ private fun AdditionalClientInspectionDialog(
                     }
                 }
                 result?.let { current ->
-                    val openFiles = files
-                    if (openFiles != null) {
-                        InspectedFileResults(openFiles, authorized = { result === current && files === openFiles }) {
-                            files = null
+                    val open = jobReport
+                    val authorized = { result === current && jobReport === open && job == null }
+                    when (open) {
+                        is InspectedJobReport.Files -> InspectedFileResults(open, authorized) { jobReport = null }
+                        is InspectedJobReport.Pieces -> InspectedPieceResults(open, authorized) { jobReport = null }
+                        null -> {
+                            val reviewedPage = page
+                            val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
+                                authorized() && page == reviewedPage
+                            }
+                            ClientInspectionResults(current, clipboard, reviewedPage, onPage = { page = it },
+                                readFiles = if (busy) null else { row ->
+                                    row.readFiles?.let { read ->
+                                        inspectJob(current, { InspectedJobReport.Files(row, read()) },
+                                            "Could not confirm the selected file list. Read the current inventory again.")
+                                    }
+                                }, readPieces = if (busy) null else { row ->
+                                    row.readPieces?.let { read ->
+                                        inspectJob(current, { InspectedJobReport.Pieces(row, read()) },
+                                            "Could not confirm the selected piece layout. Read the current inventory again.")
+                                    }
+                                })
                         }
-                    } else {
-                        val reviewedPage = page
-                        val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
-                            result === current && page == reviewedPage && files == null && job == null
-                        }
-                        ClientInspectionResults(current, clipboard, reviewedPage, onPage = { page = it },
-                            readFiles = if (busy) null else { row -> inspectFiles(current, row) })
                     }
                 }
             }
@@ -286,7 +302,8 @@ private fun ClientInspectionResults(
     clipboard: InformationClipboard,
     page: Int,
     onPage: (Int) -> Unit,
-    readFiles: ((ClientInventoryReview.Row) -> Unit)?
+    readFiles: ((ClientInventoryReview.Row) -> Unit)?,
+    readPieces: ((ClientInventoryReview.Row) -> Unit)?
 ) {
     val pageSize = 12
     SelectableInformation(clipboard) {
@@ -314,6 +331,11 @@ private fun ClientInspectionResults(
                 Text("Read files for ${row.name}")
             }
         }
+        if (row.readPieces != null && readPieces != null) {
+            OutlinedButton(onClick = { readPieces(row) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Check pieces for ${row.name}")
+            }
+        }
     }
     if (review.rows.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -325,7 +347,7 @@ private fun ClientInspectionResults(
 }
 
 @Composable
-private fun InspectedFileResults(review: InspectedFiles, authorized: () -> Boolean, close: () -> Unit) {
+private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: () -> Boolean, close: () -> Unit) {
     var page by remember(review) { mutableStateOf(0) }
     val pageSize = 4
     val start = page * pageSize
@@ -349,6 +371,29 @@ private fun InspectedFileResults(review: InspectedFiles, authorized: () -> Boole
         }
         OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
+    }
+    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
+}
+
+@Composable
+private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean, close: () -> Unit) {
+    val pieces = review.pieces
+    val report = buildList {
+        add("BiglyBT pieces for ${review.row.name}")
+        add("Total pieces · ${pieces.total}")
+        add("Nominal piece size · ${pieces.nominalPieceBytes} bytes")
+        val present = pieces.present
+        if (present == null) add("XMWebUI supplied no piece presence data for this job")
+        else {
+            add("Reported present · $present of ${pieces.total}")
+            val positions = pieces.presentPositions.joinToString(", ").ifEmpty { "none" }
+            add("Reported present within the first ${pieces.shownPositions} positions · $positions")
+        }
+    }.joinToString("\n")
+    val clipboard = rememberInformationClipboard(review, sensitive = true, authorized = authorized)
+    SelectableInformation(clipboard) { Text(report) }
+    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Copy displayed piece report")
     }
     OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
