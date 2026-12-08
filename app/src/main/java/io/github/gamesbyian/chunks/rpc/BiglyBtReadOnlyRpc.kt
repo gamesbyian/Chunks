@@ -42,14 +42,6 @@ internal class BiglyBtReadOnlyRpc(
         override fun toString() = "BiglyBT file (redacted)"
     }
 
-    data class PieceReport(
-        val total: Int,
-        val nominalPieceBytes: Long,
-        val present: Int?,
-        val shownPositions: Int,
-        val presentPositions: List<Int>
-    )
-
     private class Session(val authorization: String, val csrf: String)
 
     private suspend fun authenticate(): Session {
@@ -137,7 +129,7 @@ internal class BiglyBtReadOnlyRpc(
     }
 
     /** XMWebUI supplies the active disk manager's have bits. An empty value means unavailable. */
-    suspend fun inspectPieces(reviewed: Job): PieceReport = withContext(Dispatchers.IO) {
+    suspend fun inspectPieces(reviewed: Job): ReportedPieceLayout = withContext(Dispatchers.IO) {
         if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
             throw IOException("BiglyBT piece metadata is unavailable")
         val session = authenticate()
@@ -148,7 +140,7 @@ internal class BiglyBtReadOnlyRpc(
         latest
     }
 
-    private suspend fun pieceFacts(session: Session, reviewed: Job, tag: Long): PieceReport {
+    private suspend fun pieceFacts(session: Session, reviewed: Job, tag: Long): ReportedPieceLayout {
         val row = selectedRow(session, reviewed, tag, PIECES_FIELDS)
         val count = row.exactFileInteger("pieceCount")?.takeIf { it in 1..MAX_PIECES }?.toInt()
             ?: throw IOException("BiglyBT piece count is unavailable or exceeds the inspection limit")
@@ -158,7 +150,7 @@ internal class BiglyBtReadOnlyRpc(
         if (totalBytes <= 0 || (totalBytes - 1) / size + 1 != count.toLong())
             throw IOException("The BiglyBT piece layout is inconsistent")
         val encoded = row.opt("pieces") as? String ?: throw IOException("BiglyBT returned no piece field")
-        if (encoded.isEmpty()) return PieceReport(count, size, null, 0, emptyList())
+        if (encoded.isEmpty()) return ReportedPieceLayout(count, size, null, 0, emptyList())
         val length = (count + 7) / 8
         if (encoded.length != ((length + 2) / 3) * 4) throw IOException("Invalid BiglyBT piece field length")
         val bits = try { Base64.getDecoder().decode(encoded) }
@@ -172,7 +164,7 @@ internal class BiglyBtReadOnlyRpc(
             (index + 1).takeIf { (bits[index / 8].toInt() and (1 shl (index % 8))) != 0 }
         }
         val present = bits.sumOf { Integer.bitCount(it.toInt() and 255) }
-        return PieceReport(count, size, present, shown, presentPositions)
+        return ReportedPieceLayout(count, size, present, shown, presentPositions)
     }
 
     private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long): List<FileFact> {

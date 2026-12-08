@@ -107,10 +107,10 @@ class BiglyBtReadOnlyRpcTest {
         val client = adapter(calls, inventory = inventory,
             selected = { tag -> pieceRoster(source, if (tag == 5) "AA==" else "BQ==") })
         val exact = client.inspectPieces(client.inspect().jobs.single())
-        assertEquals(BiglyBtReadOnlyRpc.PieceReport(4, 256, 2, 4, listOf(1, 3)), exact)
+        assertEquals(ReportedPieceLayout(4, 256, 2, 4, listOf(1, 3)), exact)
         assertEquals(3, calls.count { it == "torrent-get" })
         val stopped = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "") })
-        assertEquals(BiglyBtReadOnlyRpc.PieceReport(4, 256, null, 0, emptyList()),
+        assertEquals(ReportedPieceLayout(4, 256, null, 0, emptyList()),
             stopped.inspectPieces(stopped.inspect().jobs.single()))
         val empty = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "AA==") })
         assertEquals(0, empty.inspectPieces(empty.inspect().jobs.single()).present)

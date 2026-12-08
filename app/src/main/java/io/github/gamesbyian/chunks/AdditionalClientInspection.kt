@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -51,14 +52,15 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
     val positionContext: String? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
-        val readPieces: (suspend () -> BiglyBtReadOnlyRpc.PieceReport)? = null)
+        val readPieces: (suspend () -> ReportedPieceLayout)? = null)
 
     class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
 }
 
 private sealed interface InspectedJobReport {
     class Files(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>) : InspectedJobReport
-    class Pieces(val row: ClientInventoryReview.Row, val pieces: BiglyBtReadOnlyRpc.PieceReport) : InspectedJobReport
+    class Pieces(val row: ClientInventoryReview.Row, val pieces: ReportedPieceLayout,
+                 val client: InspectableRemoteClient) : InspectedJobReport
 }
 
 private class ClientInspectionFailure(val message: String, error: Throwable? = null) {
@@ -103,7 +105,9 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
                             } else null
                         ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash", torrent.infoHash, torrent.totalBytes,
                             torrent.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" },
-                            readFiles)
+                            readFiles, readPieces = if (rpc.canInspectPieces(torrent)) {
+                                { rpc.inspectPieces(torrent) }
+                            } else null)
                     },
                     result.nonTorrentCount, "Positions are from the full waiting list, including other download types.")
             }
@@ -252,7 +256,8 @@ private fun AdditionalClientInspectionDialog(
                                     }
                                 }, readPieces = if (busy) null else { row ->
                                     row.readPieces?.let { read ->
-                                        inspectJob(current, { InspectedJobReport.Pieces(row, read()) },
+                                        val selectedClient = client
+                                        inspectJob(current, { InspectedJobReport.Pieces(row, read(), selectedClient) },
                                             "Could not confirm the selected piece layout. Read the current inventory again.")
                                     }
                                 })
@@ -379,12 +384,14 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
 private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean, close: () -> Unit) {
     val pieces = review.pieces
     val report = buildList {
-        add("BiglyBT pieces for ${review.row.name}")
+        add("${review.client.title} pieces for ${review.row.name}")
         add("Total pieces · ${pieces.total}")
         add("Nominal piece size · ${pieces.nominalPieceBytes} bytes")
         val present = pieces.present
-        if (present == null) add("XMWebUI supplied no piece presence data for this job")
-        else {
+        if (present == null) {
+            val reporter = if (review.client == InspectableRemoteClient.BIGLYBT) "XMWebUI" else review.client.title
+            add("$reporter supplied no piece presence data for this job")
+        } else {
             add("Reported present · $present of ${pieces.total}")
             val positions = pieces.presentPositions.joinToString(", ").ifEmpty { "none" }
             add("Reported present within the first ${pieces.shownPositions} positions · $positions")

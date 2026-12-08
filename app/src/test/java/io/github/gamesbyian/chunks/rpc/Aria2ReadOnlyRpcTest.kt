@@ -37,7 +37,8 @@ class Aria2ReadOnlyRpcTest {
         private val otherFirst: Boolean = false,
         private val waitingReadback: List<JSONObject>? = null,
         private val statusReadback: JSONObject? = null,
-        private val fileReply: JSONArray? = null
+        private val fileReply: JSONArray? = null,
+        private val expectedStatusFields: Set<String> = setOf("files")
     ) {
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
@@ -75,7 +76,8 @@ class Aria2ReadOnlyRpcTest {
                     }
                     "aria2.tellStatus" -> {
                         assertEquals(torrent.getString("gid"), params.getString(1))
-                        assertTrue(params.getJSONArray(2).toString().contains("\"files\""))
+                        val fields = params.getJSONArray(2)
+                        assertTrue((0 until fields.length()).map(fields::getString).toSet().containsAll(expectedStatusFields))
                         if (statusReads++ == 0) torrent else statusReadback ?: torrent
                     }
                     "aria2.getFiles" -> {
@@ -134,6 +136,39 @@ class Aria2ReadOnlyRpcTest {
         assertFalse(report.toString().contains("Cafe"))
         assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.getFiles",
             "aria2.tellStatus"), fixture.methods.takeLast(5))
+    }
+
+    @Test fun exactPieceReadbackUsesNativeMsbOrderingAndDistinguishesUnavailableBits(): Unit = runBlocking {
+        val initial = job(gid, "paused", true).put("numPieces", "9").put("pieceLength", "16384")
+        val known = JSONObject(initial.toString()).put("bitfield", "a080")
+        val empty = JSONObject(initial.toString()).put("bitfield", "0000")
+        val other = job("b123000000000001", "paused", false)
+        for ((readback, expected) in listOf(
+            known to ReportedPieceLayout(9, 16384, 3, 9, listOf(1, 3, 9)),
+            empty to ReportedPieceLayout(9, 16384, 0, 9, emptyList()),
+            initial to ReportedPieceLayout(9, 16384, null, 0, emptyList())
+        )) {
+            val fixture = Fixture(initial, other, statusReadback = readback,
+                expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
+            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            assertEquals(expected, reader.inspectPieces(reader.inspect().torrents.single()))
+            assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.tellStatus"),
+                fixture.methods.takeLast(4))
+        }
+    }
+
+    @Test fun exactPieceReadbackRefusesChangedIdentityOrInvalidHexPadding(): Unit = runBlocking {
+        val exact = job(gid, "paused", true).put("numPieces", "9").put("pieceLength", "16384").put("bitfield", "a080")
+        val other = job("b123000000000001", "paused", false)
+        val changes = mapOf("gid" to "b123000000000001", "infoHash" to "e".repeat(40),
+            "bitfield" to "a081", "pieceLength" to "32768", "numPieces" to "12")
+        for ((field, value) in changes) {
+            val changed = JSONObject(exact.toString()).put(field, value)
+            val fixture = Fixture(exact, other, statusReadback = changed, expectedStatusFields = setOf("bitfield"))
+            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            val selected = reader.inspect().torrents.single()
+            assertTrue(runCatching { reader.inspectPieces(selected) }.exceptionOrNull() is IOException)
+        }
     }
 
     @Test fun selectedFileReportsRejectIdentityChangesAndAmbiguousFacts(): Unit = runBlocking {
