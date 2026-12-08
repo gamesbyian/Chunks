@@ -6,11 +6,13 @@ scratch="${2:?}"
 pkg=io.github.gamesbyian.chunks
 fixture_endpoint="${CHUNKS_BIGLY_DISPOSABLE_ENDPOINT:?}"
 expected_hash="${CHUNKS_BIGLY_EXPECTED_HASH:?}"
+positions="${CHUNKS_BIGLY_EXPECTED_POSITIONS:?}"
 password="${CHUNKS_BIGLY_DISPOSABLE_PASSWORD:?}"
 [[ "$fixture_endpoint" =~ ^http://127\.0\.0\.1:([1-9][0-9]{3,4})/transmission/rpc$ ]]
 fixture_port="${BASH_REMATCH[1]}"
 (( fixture_port <= 65535 ))
 [[ "$expected_hash" =~ ^[0-9A-F]{40}$ && "$password" =~ ^[a-f0-9]{36}$ ]]
+[[ "$positions" =~ ^[0-9A-F]{40}:[1-3](,[0-9A-F]{40}:[1-3]){2}$ ]]
 password_b64="$(printf %s "$password" | base64 -w 0)"
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     printf '::add-mask::%s\n' "$password_b64"
@@ -24,7 +26,7 @@ echo "CHUNKS_RUNTIME_CASE: $case_name"
 status=0
 timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
     -e chunksBiglyBtInspection authorized -e chunksBiglyBtTokenB64 "$password_b64" \
-    -e chunksBiglyBtExpectedHash "$expected_hash" -e class "$case_name" \
+    -e chunksBiglyBtExpectedHash "$expected_hash" -e chunksBiglyBtExpectedPositions "$positions" -e class "$case_name" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
 receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \

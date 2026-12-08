@@ -98,26 +98,28 @@ def seed_inventory(container, secret, payload_directory):
     call("torrent-add", filename=f"magnet:?xt=urn:btih:{pending}&dn=Pending", paused=True,
          **{"download-dir": "/fixture/payloads"})
     def snapshot():
-        rows = call("torrent-get", fields=["id", "hashString", "metadataPercentComplete", "status"])["torrents"]
+        rows = call("torrent-get", fields=["id", "hashString", "metadataPercentComplete", "status", "queuePosition"])["torrents"]
         result = {}
         for row in rows:
             digest = row["hashString"].lower()
             # An offline unresolved magnet moves between XMWebUI's metadata states on its own.
             # Its native ID and percentage must stay exact. Both complete rows must stay stopped.
-            result[digest] = (row["id"], row["metadataPercentComplete"], None if digest == pending else row["status"])
+            result[digest] = (row["id"], row["metadataPercentComplete"], None if digest == pending else row["status"],
+                              row["queuePosition"])
         return result
 
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         before = snapshot()
         by_hash = {digest: fields[1] for digest, fields in before.items()}
-        if by_hash == ({item: 1.0 for item in hashes} | {pending: 0.0}) and all(before[h][2] == 0 for h in hashes):
+        if (by_hash == ({item: 1.0 for item in hashes} | {pending: 0.0}) and all(before[h][2] == 0 for h in hashes)
+                and sorted(fields[3] for fields in before.values()) == [1, 2, 3]):
             return hashes[0], markers, before, snapshot
         time.sleep(0.15)
     raise AssertionError("Incomplete or wrong fixture roster")
 
 
-def serve(container, secret, expected_hash, command):
+def serve(container, secret, expected_hash, before, command):
     class Relay(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -155,9 +157,11 @@ def serve(container, secret, expected_hash, command):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            positions = ",".join(f"{digest.upper()}:{entry[3]}" for digest, entry in sorted(before.items()))
             env = os.environ | {"CHUNKS_BIGLY_DISPOSABLE_ENDPOINT": f"http://127.0.0.1:{server.server_port}{ROUTE}",
                                 "CHUNKS_BIGLY_DISPOSABLE_PASSWORD": secret,
-                                "CHUNKS_BIGLY_EXPECTED_HASH": expected_hash.upper()}
+                                "CHUNKS_BIGLY_EXPECTED_HASH": expected_hash.upper(),
+                                "CHUNKS_BIGLY_EXPECTED_POSITIONS": positions}
             subprocess.run(command, env=env, check=True, timeout=700)
         finally:
             server.shutdown()
@@ -188,10 +192,10 @@ def main(engine, plugin, command):
                            "/fixture/HeadlessBigly.java").stdout.decode().strip()
         try:
             expected_hash, markers, before, snapshot = seed_inventory(container, secret, root / "payloads")
-            serve(container, secret, expected_hash, command)
+            serve(container, secret, expected_hash, before, command)
             assert snapshot() == before
             assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
-            print("CHUNKS_BIGLY_FIXTURE: both exact stopped rows, unresolved metadata and original payload bytes preserved", flush=True)
+            print("CHUNKS_BIGLY_FIXTURE: stopped rows, unresolved metadata, native queue positions and original bytes preserved", flush=True)
         finally:
             docker("stop", "--time", "3", container, check=False)
 

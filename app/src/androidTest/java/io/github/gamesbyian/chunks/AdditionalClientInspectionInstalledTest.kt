@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.util.Base64
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -32,6 +34,12 @@ class AdditionalClientInspectionInstalledTest {
         assumeTrue(args.getString("chunksBiglyBtInspection") == "authorized")
         val expectedHash = requireNotNull(args.getString("chunksBiglyBtExpectedHash"))
         require(expectedHash.matches(Regex("[0-9A-F]{40}")))
+        val positions = requireNotNull(args.getString("chunksBiglyBtExpectedPositions")).split(',').associate { entry ->
+            val (hash, position) = entry.split(':')
+            require(hash.matches(Regex("[0-9A-F]{40}")))
+            hash to position.toInt()
+        }
+        require(positions.values.sorted() == listOf(1, 2, 3) && expectedHash in positions && "E".repeat(40) in positions)
         val secret = Base64.decode(requireNotNull(args.getString("chunksBiglyBtTokenB64")), Base64.NO_WRAP)
             .toString(Charsets.UTF_8)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -55,6 +63,12 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("BiglyBT 4.2.0.0 · XMWebUI 1.3.3").assertExists()
         rule.onNodeWithText("3 BitTorrent jobs").assertExists()
         rule.onNodeWithText("Reported WebUI hash " + "E".repeat(40)).assertExists()
+        rule.onNodeWithText("Positions are from the full native list, including jobs awaiting metadata.").assertExists()
+        positions.forEach { (hash, position) ->
+            val row = hasAnyDescendant(hasText("Reported WebUI hash $hash")) and
+                !hasAnyDescendant(hasText("3 BitTorrent jobs"))
+            rule.onNode(hasText("Native queue position $position of 3") and hasAnyAncestor(row)).assertExists()
+        }
         rule.onNodeWithText("Copy reported hash for Witness-0.bin").performScrollTo().performClick()
         rule.runOnIdle {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
