@@ -29,10 +29,32 @@ adb install -r -t "$dir/chunks-test.apk"
 adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
 
+isolated_failed=0
+# Require a real native substring gesture and the visible copy action on a clean
+# installed window. The separate paired runtime witness checks Android's floating
+# toolbar on both supported modern images.
+clipboard_case='io.github.gamesbyian.chunks.InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
+clipboard_toolbar='io.github.gamesbyian.chunks.InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
+if (( index == 0 )); then
+  clipboard_raw="$RUNNER_TEMP/chunks-native-clipboard.txt"
+  clipboard_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-native-clipboard.xml"
+  clipboard_adb_status=0
+  timeout --kill-after=10s 120s adb shell am instrument -w -r -e class "$clipboard_case" \
+    io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$clipboard_raw" 2>&1 ||
+    clipboard_adb_status=$?
+  clipboard_receipt_status=0
+  python3 tools/parse_instrumentation_stream.py --raw "$clipboard_raw" --junit "$clipboard_junit" \
+    --require-case "$clipboard_case" || clipboard_receipt_status=$?
+  if (( clipboard_adb_status != 0 || clipboard_receipt_status != 0 )); then
+    isolated_failed=1
+    echo "CHUNKS_PREBUILT_INSTRUMENT: clipboard shard=$index adb_exit=$clipboard_adb_status receipt_exit=$clipboard_receipt_status"
+  fi
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+fi
+
 # Preserve the established clean emulator starting conditions for the controlled
 # HTTPS journey. Run the system picker after that journey on shard 0, but before
 # the broad suites on both shards.
-isolated_failed=0
 if (( index == 0 )); then
   if ! bash tools/installed_second_add_media_consent.sh; then
     isolated_failed=1
@@ -97,7 +119,7 @@ fi
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case" \
+  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case,$clipboard_toolbar" \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?

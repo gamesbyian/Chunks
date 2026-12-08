@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
+import android.widget.TextView;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -62,6 +63,9 @@ public final class ExternalSourceSenderActivity extends Activity {
             // onCreate can leave input with the launcher even after the
             // destination Activity has resumed and drawn a window.
             handoffWhenFocused = handoff;
+            TextView senderContent = new TextView(this);
+            senderContent.setText("Opening a test torrent");
+            setContentView(senderContent);
         } else {
             dispatch(handoff);
         }
