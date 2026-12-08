@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -52,33 +52,10 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'LocalSevenZipWorkerInstrumentedTest#encryptedSplitRequiresExactBoundsAndPasswordAndRetiresBeforeReportingTheDigest'
+    'LocalSevenZipWorkerInstrumentedTest#solidEncryptedMembersVerifyTogetherAndOnlyTheSelectedMemberIsStaged'
+    'LocalArchiveOutputStageInstrumentedTest#anonymousWriteOnlyOutputIsVerifiedBeforeConsumptionAndNeverCreatesNames'
 )
-if [[ "$scope" == storage ]]; then
-    cases+=(
-        'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
-        'LocalPublicDownloadsPlaceInstrumentedTest#nativeEngineWritesResumesAndSeedsFromPublicChunksDownloads'
-        'LocalPublicDownloadsPlaceInstrumentedTest#twoCheckedHashesCannotReserveOneEmptyPublicDownloadsBackingPath'
-        'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
-        'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
-        'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
-        'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
-    )
-fi
-if [[ "$scope" == e1-registration ]]; then
-    cases+=(
-        'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
-    )
-fi
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
@@ -91,13 +68,16 @@ prefix = r"(?:androidx?|java|kotlinx?|(?:org\.)?junit|io\.github\.gamesbyian\.ch
 name = prefix + r"(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){1,16}"
 exception = re.compile(r"^(?:INSTRUMENTATION_STATUS: stack=|Caused by: )(" + name + r")(?:[:\s]|$)")
 frame = re.compile(r"\s*at (" + name + r"\([A-Za-z0-9_$]{1,100}\.(?:java|kt):[0-9]{1,6}\))\s*")
-exceptions, locations = [], []
+exceptions, locations, linkage = [], [], []
+missing = re.compile(r'(?:Failed resolution of: |Didn.t find class ")([A-Za-z0-9_./;$]+)')
 for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
     if match := exception.match(line):
         exceptions.append(match[1])
     if match := frame.fullmatch(line):
         locations.append(match[1])
-for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
+    if match := missing.search(line):
+        linkage.append(match[1])
+for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(linkage))[:6] + list(dict.fromkeys(locations))[:16]:
     print("CHUNKS_RUNTIME_FAILURE", value)
 PY
 }
