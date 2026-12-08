@@ -29,8 +29,9 @@ internal class LocalPlaceShortcutStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("local-place-shortcuts-v1", Context.MODE_PRIVATE)
 
     fun read(): LocalPlaceShortcuts = synchronized(lock) {
-        val pinned = prefs.getString(PINNED, null)?.takeIf(FINGERPRINT::matches)
-        val packed = prefs.getString(RECENT, null)
+        val values = prefs.all
+        val pinned = (values[PINNED] as? String)?.takeIf(FINGERPRINT::matches)
+        val packed = values[RECENT] as? String
         val recent = if (packed != null && packed.length <= MAX_RECENT * 68 + 2) {
             val array = runCatching { JSONArray(packed) }.getOrNull()
             if (array != null && array.length() <= MAX_RECENT) {
