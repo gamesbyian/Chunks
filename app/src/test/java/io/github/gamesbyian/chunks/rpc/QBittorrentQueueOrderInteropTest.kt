@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -26,9 +27,8 @@ class QBittorrentQueueOrderInteropTest {
         assumeTrue(container.isNotBlank())
         require(Regex("[a-f0-9]{64}").matches(container))
         val password = requireNotNull(System.getenv("CHUNKS_QBIT_DISPOSABLE_PASSWORD"))
-        val client = QBittorrentClient(
-            RemoteCredentials("$ORIGIN/", "admin", password), ContainerWire(container)
-        )
+        val wire = ContainerWire(container)
+        val client = QBittorrentClient(RemoteCredentials("$ORIGIN/", "admin", password), wire)
         val settings = requireNotNull(client.nativeQueue())
         if (settings.queueing != true) client.setNativeQueue(settings, QueueField.QUEUEING, QueueTarget.Switch(true))
         assertEquals("The disposable queue must start empty", 0, client.queueRoster().size)
@@ -60,7 +60,10 @@ class QBittorrentQueueOrderInteropTest {
         var writes = 0
         val boundary = ClientOperationWriteBoundary { writes++ }
         val forward = withContext(boundary) { client.moveInStoppedQueue(selected, reviewed, QueueOrderEdge.FRONT) }
-        assertTrue("Front move reported ${forward.javaClass.simpleName}", forward is ClientOperationOutcome.Verified)
+        assertTrue(
+            "Front move reported ${forward.javaClass.simpleName}; observed ${wire.recentQueueReads.joinToString(" ; ")}",
+            forward is ClientOperationOutcome.Verified
+        )
         val front = client.queueRoster()
         assertEquals(listOf(2, 3, 1), hashes.map(front::position))
         assertTrue(front.allStopped)
@@ -72,6 +75,8 @@ class QBittorrentQueueOrderInteropTest {
     }
 
     private class ContainerWire(private val container: String) : QBittorrentReadOnlyRpc.Wire {
+        val recentQueueReads = ArrayDeque<String>()
+
         override suspend fun exchange(request: QBittorrentReadOnlyRpc.Request): QBittorrentReadOnlyRpc.Response =
             withContext(Dispatchers.IO) {
                 require(request.origin == ORIGIN && request.url.host == "127.0.0.1" &&
@@ -112,7 +117,24 @@ class QBittorrentQueueOrderInteropTest {
                     val body = reply.copyOfRange(headerEnd + 4, reply.size)
                     if (request.maxResponseBytes?.let { body.size > it } == true)
                         throw IOException("Disposable qBittorrent response exceeds the requested bound")
-                    QBittorrentReadOnlyRpc.Response(status, body.toString(Charsets.UTF_8), headers, body)
+                    val text = body.toString(Charsets.UTF_8)
+                    if (status == 200 && request.url.path.endsWith("/torrents/info")) {
+                        val rows = JSONArray(text)
+                        val facts = List(rows.length()) { index ->
+                            val row = rows.getJSONObject(index)
+                            val hash = row.getString("hash").take(6)
+                            val position = row.getInt("priority")
+                            val state = row.getString("state")
+                            val samePlace = row.getString("save_path").trimEnd('/') == "/downloads"
+                            val nativeTime = row.getLong("added_on")
+                            val completed = row.getLong("completed")
+                            val staging = row.getString("download_path").isNotEmpty()
+                            "$hash:$position:$state:$samePlace:$nativeTime:$completed:$staging"
+                        }
+                        recentQueueReads.addLast(facts.joinToString(","))
+                        if (recentQueueReads.size > 8) recentQueueReads.removeFirst()
+                    }
+                    QBittorrentReadOnlyRpc.Response(status, text, headers, body)
                 } finally {
                     process.destroyForcibly()
                 }
