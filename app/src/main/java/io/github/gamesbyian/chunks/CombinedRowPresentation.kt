@@ -70,7 +70,7 @@ internal fun CombinedRowPresentationControls(
     }
 }
 
-private fun TransferRowDensity.label() = when (this) {
+internal fun TransferRowDensity.label() = when (this) {
     TransferRowDensity.COMPACT -> "Compact rows"
     TransferRowDensity.STANDARD -> "Standard rows"
     TransferRowDensity.ROOMY -> "Roomy rows"
@@ -90,7 +90,7 @@ internal fun CombinedExpertRowFields(row: UnifiedTransferObservation, fields: Se
     Text(values.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
 }
 
-private fun TransferRowField.label() = when (this) {
+internal fun TransferRowField.label() = when (this) {
     TransferRowField.SIZE_BYTES -> "Exact size"
     TransferRowField.CONNECTED_PEERS -> "Connected peers"
     TransferRowField.ADDED_DATE -> "Added date"

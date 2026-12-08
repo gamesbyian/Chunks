@@ -1866,6 +1866,7 @@ internal fun CombinedTransfersScreen(
                 update(query.copy(rowPresentation = presentation))
             }
             CombinedNamedViewControls(query, onUse = { saved -> update(saved) })
+            PortableTransferDisplayControls(query, onApply = ::update)
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
                     batchControls.selecting = false
