@@ -5,25 +5,27 @@ import java.io.IOException
 /** A bounded grouping of the client's native piece statuses, in exact piece order. */
 internal data class ReportedPieceMap(val pieceCount: Int, val ranges: List<Range>) {
     data class Range(
-        val start: Int, val size: Int, val notDownloaded: Int, val inProgress: Int, val downloaded: Int
+        val start: Int, val size: Int, val notDownloaded: Int, val inProgress: Int, val downloaded: Int,
+        val availableNotDownloaded: Int = 0
     )
 
     companion object {
         const val MAX_PIECES = 65_536
         private const val MAX_RANGES = 64
 
-        fun group(pieceCount: Int, read: (Int) -> Int): ReportedPieceMap {
+        fun group(pieceCount: Int, reportsAvailability: Boolean = false, read: (Int) -> Int): ReportedPieceMap {
             if (pieceCount !in 1..MAX_PIECES) throw IOException("Native piece count exceeds the review bounds")
             val width = (pieceCount + MAX_RANGES - 1) / MAX_RANGES
             val ranges = (0 until pieceCount step width).map { start ->
                 val end = minOf(start + width, pieceCount)
-                val counts = IntArray(3)
+                val counts = IntArray(4)
                 for (index in start until end) {
                     val state = read(index)
-                    if (state !in 0..2) throw IOException("The client returned an unknown piece state")
+                    if (state !in 0..2 && !(reportsAvailability && state == 3))
+                        throw IOException("The client returned an unknown piece state")
                     counts[state]++
                 }
-                Range(start, end - start, counts[0], counts[1], counts[2])
+                Range(start, end - start, counts[0] + counts[3], counts[1], counts[2], counts[3])
             }
             return ReportedPieceMap(pieceCount, ranges)
         }

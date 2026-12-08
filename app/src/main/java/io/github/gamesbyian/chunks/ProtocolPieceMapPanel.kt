@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.DelugeClient
+import io.github.gamesbyian.chunks.rpc.DelugePieceStates
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
@@ -43,6 +45,7 @@ internal fun ProtocolPieceMapPanel(
     val source = when {
         client is QBittorrentClient && sessionVersion == QBittorrentClient.PIECE_MAP_VERSION -> PieceSource.QBITTORRENT
         client is TransmissionClient && sessionVersion == TransmissionPieceStates.VERSION -> PieceSource.TRANSMISSION
+        client is DelugeClient && sessionVersion == DelugePieceStates.VERSION -> PieceSource.DELUGE
         else -> return
     }
     key(client, sessionVersion, exactHash, generation) {
@@ -50,6 +53,7 @@ internal fun ProtocolPieceMapPanel(
             when (client) {
                 is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
                 is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
+                is DelugeClient -> client.readPieceMap(exactHash, sessionVersion)
                 else -> null
             }
         }
@@ -63,10 +67,15 @@ internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ow
     }
 }
 
-private enum class PieceSource(val title: String, val includesRequests: Boolean, val unavailable: String) {
+private enum class PieceSource(
+    val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
+) {
     QBITTORRENT("qBittorrent", true, "Current piece states are unavailable for this exact v1 transfer."),
     TRANSMISSION("Transmission", false,
         "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data."),
+    DELUGE("Deluge", true,
+        "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
+        includesAvailability = true),
     RTORRENT("rTorrent", false,
         "Piece states are unavailable. rTorrent 0.9.8 needs a stopped v1 transfer with a completed data check.")
 }
@@ -112,13 +121,18 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             val from = page * 8
             val shown = map.ranges.drop(from).take(8)
             val title = "${source.title} reported ${map.ranges.sumOf { it.downloaded }} of ${map.pieceCount} " +
-                if (includesRequests) "pieces downloaded." else "verified pieces."
+                if (includesRequests && !source.includesAvailability) "pieces downloaded." else "verified pieces."
             val lines = shown.map { range ->
                 val name = if (range.size == 1) "Piece ${range.start + 1}"
                     else "Pieces ${range.start + 1}–${range.start + range.size}"
-                if (includesRequests) "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · " +
-                    "${range.notDownloaded} not downloaded"
-                else "$name · ${range.downloaded} reported verified · ${range.notDownloaded} absent"
+                when {
+                    source.includesAvailability -> "$name · ${range.downloaded} verified · ${range.inProgress} downloading · " +
+                        "${range.availableNotDownloaded} known available · " +
+                        "${range.notDownloaded - range.availableNotDownloaded} missing with no known source"
+                    includesRequests -> "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · " +
+                        "${range.notDownloaded} not downloaded"
+                    else -> "$name · ${range.downloaded} reported verified · ${range.notDownloaded} absent"
+                }
             }
             val selectedPage = page
             val clipboard = rememberInformationClipboard(map to selectedPage, sensitive = true) {
@@ -133,9 +147,13 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             val empty = MaterialTheme.colorScheme.outlineVariant
             val downloading = MaterialTheme.colorScheme.tertiary
             val downloaded = MaterialTheme.colorScheme.primary
-            Text(if (includesRequests)
-                "Ranges are in torrent order. Bars show downloaded, requested or downloading, and not downloaded pieces."
-                else "Ranges are in torrent order. ${source.title} reports present and absent pieces from its stopped job. Peer availability is unknown.",
+            val available = MaterialTheme.colorScheme.secondary
+            Text(when {
+                source.includesAvailability -> "Ranges are in torrent order. Deluge reports checked pieces, downloads in progress, " +
+                    "pieces available from known peers and missing pieces. Peer availability can change."
+                includesRequests -> "Ranges are in torrent order. Bars show downloaded, requested or downloading, and not downloaded pieces."
+                else -> "Ranges are in torrent order. ${source.title} reports present and absent pieces from its stopped job. Peer availability is unknown."
+            },
                 style = MaterialTheme.typography.bodySmall)
             Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                 val width = size.width / 8
@@ -144,9 +162,13 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
                     val space = width * 0.9f
                     val done = space * range.downloaded / range.size
                     val active = space * range.inProgress / range.size
+                    val waiting = space * range.availableNotDownloaded / range.size
                     drawRect(empty, Offset(offset, 0f), Size(space, size.height))
                     drawRect(downloaded, Offset(offset, 0f), Size(done, size.height))
                     drawRect(downloading, Offset(offset + done, 0f), Size(active, size.height))
+                    if (range.availableNotDownloaded > 0) {
+                        drawRect(available, Offset(offset + done + active, 0f), Size(waiting, size.height))
+                    }
                 }
             }
             OutlinedButton(onClick = { clipboard.copy((listOf(title) + lines).joinToString("\n")) },
