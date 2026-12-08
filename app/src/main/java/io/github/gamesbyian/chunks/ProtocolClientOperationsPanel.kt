@@ -343,8 +343,9 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
-    val caps = session?.capabilities.orEmpty()
-    val enabled = current && !busy && !latched && session != null
+    val activeSession = session
+    val caps = activeSession?.capabilities.orEmpty()
+    val enabled = current && !busy && !latched && activeSession != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
         Text(if (moveOnly) "Copy or move from $clientLabel" else "Controls on $clientLabel",
@@ -375,11 +376,11 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && session != null) {
+        if (!moveOnly && current && activeSession != null) {
             if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
             val queueClient = operations.client as? ReviewedQueueClient
             val queueSupported = transmission != null ||
-                (operations.client is QBittorrentClient && session.version == QBittorrentClient.REVIEWED_QUEUE_VERSION)
+                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION)
             if (queueClient != null && queueSupported) {
                 ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
                     run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
