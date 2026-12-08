@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
 import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
+import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +51,35 @@ private fun formatDuration(ms: Long): String {
 
 private fun formatChapterTime(ms: Long): String =
     formatDuration(ms) + if (ms % 1000 == 0L) "" else ".%03d".format(java.util.Locale.ROOT, ms % 1000)
+
+private fun colourLine(colour: VideoColourFacts): String = listOfNotNull(
+    colour.transfer?.let {
+        when (it) {
+            1 -> "BT.709 transfer"
+            16 -> "PQ transfer (SMPTE ST 2084)"
+            18 -> "HLG transfer (ARIB STD-B67)"
+            else -> "Transfer code $it"
+        }
+    },
+    colour.primaries?.let {
+        when (it) {
+            1 -> "BT.709 primaries"
+            9 -> "BT.2020 primaries"
+            else -> "Primaries code $it"
+        }
+    },
+    colour.matrix?.let {
+        when (it) {
+            0 -> "RGB identity matrix"
+            1 -> "BT.709 matrix"
+            9 -> "BT.2020 non-constant matrix"
+            10 -> "BT.2020 constant matrix"
+            else -> "Matrix code $it"
+        }
+    },
+    colour.range?.let { when (it) { 1 -> "Limited range"; 2 -> "Full range"; else -> "Matrix-defined range" } },
+    colour.bitsPerChannel?.let { "$it bits per channel" }
+).joinToString(" · ")
 
 private fun trackLine(t: MediaTrack): String {
     val lang = when (t.languageSource) {
@@ -100,7 +130,9 @@ internal fun MediaTechnicalDetails(
                     info.tracks.forEachIndexed { i, t ->
                         val kind = when (t.kind) { TrackKind.VIDEO -> "Video"; TrackKind.AUDIO -> "Audio"; TrackKind.SUBTITLE -> "Subtitles"; TrackKind.OTHER -> "Other" }
                         SelectableDetailText(copyOwner, i to t) {
-                            Text("${i + 1}. $kind — ${trackLine(t)}", style = MaterialTheme.typography.bodySmall,
+                            val colour = t.colour?.let(::colourLine)?.takeIf(String::isNotEmpty)
+                            Text("${i + 1}. $kind — ${trackLine(t)}" + (colour?.let { "\n$it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ChunksColors.Text)
                         }
                     }

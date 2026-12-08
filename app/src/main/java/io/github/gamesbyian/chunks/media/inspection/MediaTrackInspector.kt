@@ -17,7 +17,17 @@ data class MediaTrack(
     val height: Int? = null,
     val channels: Int? = null,
     val sampleRate: Int? = null,
-    val isDefault: Boolean? = null
+    val isDefault: Boolean? = null,
+    val colour: VideoColourFacts? = null
+)
+
+/** Values recorded in the container's colour header, without inferring display capability. */
+data class VideoColourFacts(
+    val matrix: Int?,
+    val bitsPerChannel: Int?,
+    val range: Int?,
+    val transfer: Int?,
+    val primaries: Int?
 )
 
 data class MediaChapter(val startMs: Long, val endMs: Long?, val title: String?)
@@ -43,7 +53,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 2
+    const val VERSION = 3
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -217,6 +227,8 @@ object MediaTrackInspector {
     private fun mkvTrack(e: Ebml, s: Long, end: Long): MediaTrack? {
         var type = 0L; var codec: String? = null; var lang: String? = null; var ietf: String? = null; var name: String? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null; var def: Boolean? = null
+        var colour: VideoColourFacts? = null
+        var colourSeen = false
         e.children(s, end) { id, ds, de ->
             val n = de - ds
             when (id) {
@@ -226,7 +238,18 @@ object MediaTrackInspector {
                 0x22B59DL -> ietf = e.str(ds, n)
                 0x536EL -> name = e.str(ds, n)
                 0x88L -> def = e.uint(ds, n) != 0L
-                0xE0L -> e.children(ds, de) { vid, vs, ve -> when (vid) { 0xB0L -> w = e.uint(vs, ve - vs).toInt(); 0xBAL -> h = e.uint(vs, ve - vs).toInt() }; true }
+                0xE0L -> e.children(ds, de) { vid, vs, ve ->
+                    when (vid) {
+                        0xB0L -> w = e.uint(vs, ve - vs).toInt()
+                        0xBAL -> h = e.uint(vs, ve - vs).toInt()
+                        0x55B0L -> {
+                            colour = if (colourSeen) null else mkvColour(e, vs, ve)
+                            if (colourSeen) e.partial = true
+                            colourSeen = true
+                        }
+                    }
+                    true
+                }
                 0xE1L -> e.children(ds, de) { aid, ast, ae -> when (aid) {
                     0x9FL -> ch = e.uint(ast, ae - ast).toInt(); 0xB5L -> rate = e.float(ast, ae - ast)?.toInt() }; true }
             }
@@ -237,7 +260,35 @@ object MediaTrackInspector {
         val language = (ietf ?: lang)?.takeIf { it.isNotBlank() && it != "und" }
         val src = when { ietf != null || lang != null -> if (language == null) FactSource.MISSING else FactSource.DETECTED; else -> FactSource.CONTAINER_DEFAULT }
         return MediaTrack(kind, codec?.let(::mkvCodec), if (src == FactSource.CONTAINER_DEFAULT) "eng" else language, src, name?.take(80),
-            w?.takeIf { it in 1..20_000 }, h?.takeIf { it in 1..20_000 }, ch?.takeIf { it in 1..64 }, rate?.takeIf { it in 1..1_000_000 }, def)
+            w?.takeIf { it in 1..20_000 }, h?.takeIf { it in 1..20_000 }, ch?.takeIf { it in 1..64 }, rate?.takeIf { it in 1..1_000_000 }, def,
+            colour.takeIf { kind == TrackKind.VIDEO })
+    }
+
+    private fun mkvColour(e: Ebml, start: Long, end: Long): VideoColourFacts? {
+        val facts = mutableMapOf<Long, Int>()
+        e.children(start, end) { id, first, last ->
+            val bounds = when (id) {
+                0x55B1L, 0x55BAL, 0x55BBL -> 0..255
+                0x55B2L -> 0..64
+                0x55B9L -> 0..3
+                else -> return@children true
+            }
+            val size = last - first
+            val value = if (size in 1..8) e.uint(first, size) else -1L
+            if (value !in bounds.first.toLong()..bounds.last.toLong() || facts.put(id, value.toInt()) != null) {
+                e.partial = true
+                return@children false
+            }
+            true
+        }
+        if (e.partial || facts.isEmpty()) return null
+        return VideoColourFacts(
+            matrix = facts[0x55B1L]?.takeUnless { it == 2 },
+            bitsPerChannel = facts[0x55B2L]?.takeUnless { it == 0 },
+            range = facts[0x55B9L]?.takeUnless { it == 0 },
+            transfer = facts[0x55BAL]?.takeUnless { it == 2 },
+            primaries = facts[0x55BBL]?.takeUnless { it == 2 }
+        )
     }
 
     private fun mkvCodec(id: String): String = when {
