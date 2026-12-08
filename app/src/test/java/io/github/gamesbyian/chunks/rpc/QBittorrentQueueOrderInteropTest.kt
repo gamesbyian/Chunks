@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -74,12 +76,23 @@ class QBittorrentQueueOrderInteropTest {
                     arguments += listOf("--header", "Content-Type: ${request.contentType}", "--data-binary", "@-")
                 }
                 val process = ProcessBuilder(arguments + request.url.toASCIIString())
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                    .redirectError(File("/dev/null")).start()
                 try {
                     process.outputStream.use { input -> request.body?.let { input.write(it) } }
                     val limit = (request.maxResponseBytes ?: QBittorrentReadOnlyRpc.MAX_BODY) + 8192
-                    val reply = process.inputStream.use { it.readNBytes(limit + 1) }
-                    if (reply.size > limit || !process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0)
+                    val reply = process.inputStream.use { input ->
+                        val buffer = ByteArray(8192)
+                        val output = ByteArrayOutputStream()
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read > limit - output.size())
+                                throw IOException("Disposable qBittorrent response exceeds the fixture bound")
+                            output.write(buffer, 0, read)
+                        }
+                        output.toByteArray()
+                    }
+                    if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0)
                         throw IOException("Disposable qBittorrent response unavailable")
                     val bytes = reply.toString(Charsets.ISO_8859_1)
                     val headerEnd = bytes.indexOf("\r\n\r\n").takeIf { it in 1..8192 }

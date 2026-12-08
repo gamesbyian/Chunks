@@ -69,13 +69,16 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           tests = Path("app/build/test-results/testDebugUnitTest")
-          result, = tests.glob("*QBittorrentQueueOrderInteropTest.xml")
+          results = list(tests.glob("*QBittorrentQueueOrderInteropTest.xml"))
+          status = int(os.environ["CHUNKS_QBIT_TEST_STATUS"])
+          if status:
+              if len(results) == 1:
+                  failure = ET.parse(results[0]).getroot().find("./testcase/failure")
+                  if failure is not None:
+                      print(failure.get("message", "Test failed"))
+              sys.exit(status)
+          result, = results
           root = ET.parse(result).getroot()
-          if os.environ["CHUNKS_QBIT_TEST_STATUS"] != "0":
-              failure = root.find("./testcase/failure")
-              if failure is not None:
-                  print(failure.get("message", "Test failed"))
-              sys.exit(int(os.environ["CHUNKS_QBIT_TEST_STATUS"]))
           assert all(root.get(key) == str(expected) for key, expected in
                      [("tests", 1), ("skipped", 0), ("failures", 0), ("errors", 0)])
           assert "CHUNKS_QBIT_QUEUE: two reviewed moves" in root.findtext("system-out", "")
