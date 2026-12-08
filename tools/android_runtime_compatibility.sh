@@ -28,12 +28,31 @@ printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s ru
     | tee "$out/installed-identity.txt"
 
 install_and_verify() {
-    local package="$1" apk="$2" reply path identity
-    reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || return 1
+    local package="$1" apk="$2" reply path identity attempt response installed=false
+    for attempt in 1 2 3; do
+        printf 'CHUNKS_RUNTIME_INSTALL package=%s attempt=%s phase=wait-for-package-manager\n' "$package" "$attempt"
+        response="$(timeout 15s adb shell cmd package path android 2>/dev/null | tr -d '\r')" || response=
+        if [[ "$response" != package:* ]]; then
+            sleep 3
+            continue
+        fi
+        printf 'CHUNKS_RUNTIME_INSTALL package=%s attempt=%s phase=install\n' "$package" "$attempt"
+        if reply="$(timeout --kill-after=5s 120s adb install -r --no-streaming "$apk" 2>&1)"; then
+            installed=true
+            break
+        fi
+        if grep -qiE 'INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
+            printf 'CHUNKS_RUNTIME_INSTALL package=%s phase=package-rejected\n' "$package" >&2
+            return 1
+        fi
+        sleep 3
+    done
+    [[ "$installed" == true ]] || return 1
     [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
     if grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
         return 1
     fi
+    printf 'CHUNKS_RUNTIME_INSTALL package=%s phase=verify\n' "$package"
     path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')" || return 1
     [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || return 1
     identity="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
