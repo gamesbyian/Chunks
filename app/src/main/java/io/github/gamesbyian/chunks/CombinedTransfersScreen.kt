@@ -1337,8 +1337,11 @@ internal fun CombinedTransfersScreen(
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
                     val queueOnDevice = details.observation?.started == false &&
                         focusedKey.infoHash.matches(V1_TRANSFER_HASH)
-                    if ((localMoveReadable && current && (queueOnDevice || outbound.isNotEmpty())) ||
-                        (moveReceipt != null && localMoveSession)) {
+                    // A queue command temporarily invalidates inventory. Keep its exact-session
+                    // receipt host mounted until the fresh observation arrives, including after a
+                    // successful command releases the retained journal entry.
+                    if ((localMoveSession && (queueOnDevice || moveReceipt != null)) ||
+                        (localMoveReadable && current && outbound.isNotEmpty())) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
