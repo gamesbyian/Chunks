@@ -46,12 +46,20 @@ class InstalledCheckedDownloadsCopyTest {
         fun await(text: String) = rule.waitUntil(20_000) {
             rule.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1
         }
-        fun clip() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        fun clip(scenario: ActivityScenario<MainActivity>): String? {
+            var observed: String? = null
+            scenario.onActivity { if (it.hasWindowFocus()) observed = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+            return observed
+        }
 
         try {
             val launch = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+                click("Downloads & storage")
+                click("Review Downloads export receipts")
+                rule.onNode(hasText("Copy checked export receipt")).assertDoesNotExist()
                 var recovered = false
                 rule.waitUntil(15_000) {
                     var focused = false
@@ -60,17 +68,14 @@ class InstalledCheckedDownloadsCopyTest {
                     focused
                 }
                 scenario.onActivity { clipboard.setPrimaryClip(InformationClipboard.plainTextClip(originalClipboard, true)) }
-                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
-                click("Downloads & storage")
-                click("Review Downloads export receipts")
-                rule.onNode(hasText("Copy checked export receipt")).assertDoesNotExist()
+                rule.waitUntil(6_000) { clip(scenario) == originalClipboard }
                 click("Check export ${saved.publishedName}")
                 await(verified)
                 await(planned)
-                assertEquals(originalClipboard, clip())
+                rule.waitUntil(6_000) { clip(scenario) == originalClipboard }
                 click("Copy checked export receipt")
                 val accepted = planned + "\nCurrent check: " + verified
-                rule.waitUntil(10_000) { clip() == accepted }
+                rule.waitUntil(10_000) { clip(scenario) == accepted }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 assertArrayEquals(data, resolver.openInputStream(saved.uri)?.use { it.readBytes() })
 
@@ -78,14 +83,14 @@ class InstalledCheckedDownloadsCopyTest {
                 requireNotNull(resolver.openOutputStream(saved.uri, "wt")).use { it.write(altered) }
                 click("Check export ${saved.publishedName}")
                 await(changed)
-                assertEquals(accepted, clip())
+                rule.waitUntil(6_000) { clip(scenario) == accepted }
                 click("Copy checked export receipt")
                 val refused = planned + "\nCurrent check: " + changed
-                rule.waitUntil(10_000) { clip() == refused }
+                rule.waitUntil(10_000) { clip(scenario) == refused }
                 assertArrayEquals(altered, resolver.openInputStream(saved.uri)?.use { it.readBytes() })
                 click("Hide Downloads export receipts")
                 rule.onNode(hasText("Copy checked export receipt")).assertDoesNotExist()
-                assertEquals(refused, clip())
+                rule.waitUntil(6_000) { clip(scenario) == refused }
                 assertNull(LocalEngineHolder.current())
             }
         } finally {
