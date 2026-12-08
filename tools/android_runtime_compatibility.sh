@@ -53,6 +53,7 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
     'LocalSevenZipWorkerInstrumentedTest#encryptedSplitRequiresExactBoundsAndPasswordAndRetiresBeforeReportingTheDigest'
+    'LocalSevenZipWorkerInstrumentedTest#solidEncryptedMembersVerifyTogetherButCannotPublishAnImplicitMember'
     'LocalArchiveOutputStageInstrumentedTest#anonymousWriteOnlyOutputIsVerifiedBeforeConsumptionAndNeverCreatesNames'
 )
 record_platform_failure() {
