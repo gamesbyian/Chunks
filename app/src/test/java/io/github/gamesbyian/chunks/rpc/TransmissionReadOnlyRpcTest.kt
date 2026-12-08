@@ -79,6 +79,32 @@ class TransmissionReadOnlyRpcTest {
         assertTrue(script.seen.all { it.endpoint.toString() == endpoint })
     }
 
+    @Test fun nativeNetworkReadsPeerPortAndRestartPolicyWithoutClaimingReachability() = runBlocking {
+        val common = """"peer-port":51413,"encryption":"preferred","dht-enabled":false,
+            "pex-enabled":true,"lpd-enabled":false,"port-forwarding-enabled":false,
+            "peer-limit-global":150,"peer-limit-per-torrent":50"""
+        fun settings(extra: String) = response(200,
+            """{"result":"success","arguments":{$common$extra}}""")
+        val script = Scripted(settings(""","peer-port-random-on-start":true"""),
+            settings(""","peer-port-random-on-start":false"""),
+            settings(""","peer-port-random-on-start":"false""""), settings(""))
+        val client = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        assertEquals(51413L, requireNotNull(client.nativeNetwork()).let {
+            assertEquals(true, it.randomPortOnRestart)
+            it.listenPort
+        })
+        assertEquals(false, requireNotNull(client.nativeNetwork()).randomPortOnRestart)
+        repeat(2) { assertNull(requireNotNull(client.nativeNetwork()).randomPortOnRestart) }
+        script.seen.forEach {
+            assertEquals(endpoint, it.endpoint.toString())
+            val request = JSONObject(it.body.decodeToString())
+            assertEquals("session-get", request.getString("method"))
+            val fields = request.getJSONObject("arguments").getJSONArray("fields")
+            assertTrue((0 until fields.length()).map(fields::getString).containsAll(
+                listOf("peer-port", "peer-port-random-on-start")))
+        }
+    }
+
     @Test fun queuePositionReadsOnlyTheExactTransferAndRefusesInvalidPosition() = runBlocking {
         val script = Scripted(
             legacyTorrents("""{"hashString":"$hashA","queuePosition":0}"""),

@@ -159,7 +159,8 @@ internal class TransmissionClient(
 
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
     override suspend fun nativeNetwork(): NativeNetwork? {
-        val fields = JSONArray(listOf("peer-port", "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",
+        val fields = JSONArray(listOf("peer-port", "peer-port-random-on-start",
+            "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",
             "port-forwarding-enabled", "peer-limit-global", "peer-limit-per-torrent"))
         val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
         fun flag(key: String) = args.opt(key) as? Boolean
@@ -176,7 +177,7 @@ internal class TransmissionClient(
             flag("dht-enabled") ?: return null, flag("pex-enabled") ?: return null,
             flag("lpd-enabled") ?: return null, flag("port-forwarding-enabled") ?: return null,
             peers("peer-limit-global") ?: return null, peers("peer-limit-per-torrent") ?: return null,
-            unlimitedPeersExpressible = false)
+            unlimitedPeersExpressible = false, randomPortOnRestart = flag("peer-port-random-on-start"))
     }
 
     /** One `session-set` of exactly one network key. */
