@@ -122,7 +122,7 @@ jobs:
           fi
       - name: Build app and instrumentation APKs
         if: ${{ !inputs.same_run_apks && (github.event_name != 'workflow_dispatch' || !inputs.apk_run_id) }}
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Prepare emulator
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
