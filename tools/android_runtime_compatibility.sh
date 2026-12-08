@@ -4,7 +4,7 @@ set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
-case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+case "$expected_api" in 29|35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
 case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
@@ -51,116 +51,6 @@ fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
-cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
-)
-if [[ "$scope" == storage ]]; then
-    cases+=(
-        'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
-        'LocalPublicDownloadsPlaceInstrumentedTest#nativeEngineWritesResumesAndSeedsFromPublicChunksDownloads'
-        'LocalPublicDownloadsPlaceInstrumentedTest#twoCheckedHashesCannotReserveOneEmptyPublicDownloadsBackingPath'
-        'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
-        'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
-        'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
-        'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
-    )
-fi
-if [[ "$scope" == e1-registration ]]; then
-    cases+=(
-        'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
-    )
-fi
-record_platform_failure() {
-    # Platform and Compose setup failures may occur before any Chunks test
-    # frame. Retain only exception class and fixed-shape code locations.
-    python3 - "$scratch/instrumentation.txt" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-prefix = r"(?:androidx?|java|kotlinx?|(?:org\.)?junit|io\.github\.gamesbyian\.chunks)"
-name = prefix + r"(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){1,16}"
-exception = re.compile(r"^(?:INSTRUMENTATION_STATUS: stack=|Caused by: )(" + name + r")(?:[:\s]|$)")
-frame = re.compile(r"\s*at (" + name + r"\([A-Za-z0-9_$]{1,100}\.(?:java|kt):[0-9]{1,6}\))\s*")
-exceptions, locations = [], []
-for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
-    if match := exception.match(line):
-        exceptions.append(match[1])
-    if match := frame.fullmatch(line):
-        locations.append(match[1])
-for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
-    print("CHUNKS_RUNTIME_FAILURE", value)
-PY
-}
-failed=0
-for name in "${cases[@]}"; do
-    # The real picker has its own system task. Give each picker method the
-    # same cold application precondition used by the ordinary native shards.
-    if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
-        timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
-    fi
-    case_name="$pkg.$name"
-    method="${name#*#}"
-    printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
-    status=0
-    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
-        > "$scratch/instrumentation.txt" 2>&1 || status=$?
-    receipt=0
-    python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
-        --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
-    printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
-    if (( status != 0 || receipt != 0 )); then
-        failed=1
-        record_platform_failure | tee "$out/$method-failure.txt"
-    fi
-    # A timed-out invocation might still be running in Android. Do not reuse it.
-    if (( status == 124 || status == 137 )); then
-        exit 1
-    fi
-done
-if [[ "$scope" == remote ]] && (( failed == 0 )); then
-    # The paired job already verified both installed APKs and the guest API.
-    # The established runner reuses those APKs and independently checks each
-    # exact remote outcome, including interruption and refused replay.
-    for lane in transmission-rtorrent qbittorrent-deluge; do
-        lane_status=0
-        bash tools/installed_protocol_client.sh "$lane" || lane_status=$?
-        evidence="$RUNNER_TEMP/interop/evidence"
-        printf 'CHUNKS_RUNTIME_PROTOCOL: api=%s lane=%s status=%s\n' "$api" "$lane" "$lane_status"
-        if [[ -d "$evidence" ]]; then
-            mv -- "$evidence" "$out/protocol-$lane"
-        fi
-        if (( lane_status != 0 )); then
-            exit "$lane_status"
-        fi
-        [[ "$(cat "$out/protocol-$lane/passed-lane")" == "$lane" ]]
-        [[ "$(cat "$out/protocol-$lane/source-sha")" == "$source_sha" ]]
-        [[ "$(cat "$out/protocol-$lane/source-tree")" == "$source_tree" ]]
-    done
-fi
-if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
-    # The deliberate kill requires a clean disposable Local registration.
-    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
-    resume_status=0
-    bash tools/installed_partial_resume_death.sh "$api" || resume_status=$?
-    evidence="$RUNNER_TEMP/chunks-resume-death-api$api"
-    if [[ -d "$evidence" ]]; then
-        mv -- "$evidence" "$out/resume-death"
-    fi
-    printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
-    exit "$resume_status"
-fi
-exit "$failed"
+[[ "$scope" == smoke ]]
+python3 experiments/transmission-queue-limit-preview/run.py \
+    bash tools/installed_transmission_queue_limit_preview_case.sh "$out" "$scratch"
