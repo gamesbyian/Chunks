@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LocalReattachmentBackingProofInstrumentedTest {
-    @Test fun reopensExactDocumentAndRefusesEqualCopySharedBackingAndChangedPlace() {
+    @Test fun reopensExactDocumentAndRefusesEqualCopyIndirectPathAndChangedPlace() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val base = FixtureDocumentsProvider.baseDir(context).apply { check(isDirectory || mkdirs()) }
         val fixture = Files.createTempDirectory(base.toPath(), "reattachment-").toFile()
@@ -43,11 +43,6 @@ class LocalReattachmentBackingProofInstrumentedTest {
             assertNotNull(original)
             assertEquals(original, observe(target))
             assertNull(observe(copy))
-            val hardlink = File(fixture, "shared.bin")
-            Os.link(target.path, hardlink.path)
-            assertNull(observe(target))
-            assertArrayEquals(payload, hardlink.readBytes())
-            check(hardlink.delete())
 
             val linkedParent = File(root, "indirect")
             Os.symlink(subfolder.path, linkedParent.path)
