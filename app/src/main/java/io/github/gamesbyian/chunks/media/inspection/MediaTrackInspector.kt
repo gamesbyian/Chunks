@@ -20,13 +20,16 @@ data class MediaTrack(
     val isDefault: Boolean? = null
 )
 
+data class MediaChapter(val startMs: Long, val endMs: Long?, val title: String?)
+
 data class MediaTechnicalInfo(
     val container: String,
     val durationMs: Long?,
     val tracks: List<MediaTrack>,
     /** True when parsing stopped early (budget, truncation, malformed data): facts may be incomplete. */
     val partial: Boolean,
-    val parserVersion: Int = MediaTrackInspector.VERSION
+    val parserVersion: Int = MediaTrackInspector.VERSION,
+    val chapters: List<MediaChapter> = emptyList()
 ) {
     val video get() = tracks.filter { it.kind == TrackKind.VIDEO }
     val audio get() = tracks.filter { it.kind == TrackKind.AUDIO }
@@ -40,9 +43,10 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 1
+    const val VERSION = 2
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
+    private const val MAX_CHAPTERS = 64
 
     fun inspect(src: MediaByteSource): MediaTechnicalInfo? = runCatching {
         val bounded = BudgetedMediaByteSource(src, READ_BUDGET)
@@ -122,6 +126,8 @@ object MediaTrackInspector {
         val e = Ebml(src)
         var doc = "matroska"; var scale = 1_000_000L; var duration: Double? = null
         val tracks = mutableListOf<MediaTrack>()
+        var chapters = emptyList<MediaChapter>()
+        var chapterTableSeen = false
         try {
             e.children(0, src.size) { id, s, end ->
                 when (id) {
@@ -132,6 +138,12 @@ object MediaTrackInspector {
                                 if (iid == 0x2AD7B1L) scale = e.uint(ist, ie - ist)
                                 if (iid == 0x4489L) duration = e.float(ist, ie - ist); true }
                             0x1654AE6BL -> e.children(ss, se) { tid, ts, te -> if (tid == 0xAEL) mkvTrack(e, ts, te)?.let { tracks.add(it) }; true }
+                            0x1043A770L -> {
+                                val table = if (chapterTableSeen) null else mkvChapters(e, ss, se)
+                                chapters = table.orEmpty()
+                                if (table == null) e.partial = true
+                                chapterTableSeen = true
+                            }
                         }
                         // Stop at the first Cluster: track headers precede media data in normal files.
                         sid != 0x1F43B675L || tracks.isEmpty()
@@ -141,7 +153,65 @@ object MediaTrackInspector {
             }
         } catch (ex: IllegalStateException) { e.partial = true }
         val ms = duration?.takeIf { it.isFinite() && it > 0 }?.let { (it * scale / 1_000_000.0).toLong() }
-        return MediaTechnicalInfo(if (doc == "webm") "WebM" else "Matroska", ms, tracks, e.partial)
+        return MediaTechnicalInfo(if (doc == "webm") "WebM" else "Matroska", ms, tracks, e.partial,
+            chapters = chapters)
+    }
+
+    /** One ordinary edition, with no nested timeline or external segment references. */
+    private fun mkvChapters(e: Ebml, start: Long, end: Long): List<MediaChapter>? {
+        var editionCount = 0
+        var valid = true
+        val chapters = mutableListOf<MediaChapter>()
+        e.children(start, end) table@{ type, editionStart, editionEnd ->
+            if (type != 0x45B9L) return@table true
+            if (++editionCount > 1) return@table false
+            e.children(editionStart, editionEnd) edition@{ id, s, bounds ->
+                when (id) {
+                    // Ordered chapters can refer to another timeline.
+                    0x45DDL -> if (bounds - s !in 1..8 || e.uint(s, bounds - s) != 0L) valid = false
+                    0xB6L -> {
+                        val chapter = if (chapters.size >= MAX_CHAPTERS) null else mkvChapter(e, s, bounds)
+                        if (chapter == null) valid = false else chapters += chapter
+                    }
+                }
+                return@edition valid
+            }
+            valid
+        }
+        return chapters.takeIf { valid && editionCount == 1 && !e.partial }
+    }
+
+    private fun mkvChapter(e: Ebml, start: Long, end: Long): MediaChapter? {
+        var startNs: Long? = null
+        var endNs: Long? = null
+        var title: String? = null
+        var valid = true
+        e.children(start, end) chapter@{ id, s, bounds ->
+            val length = bounds - s
+            when (id) {
+                0x91L, 0x92L -> {
+                    val value = if (length in 1..8) e.uint(s, length).takeIf { it >= 0 } else null
+                    if (value == null) valid = false
+                    else if (id == 0x91L) {
+                        if (startNs != null) valid = false else startNs = value
+                    } else if (endNs != null) valid = false else endNs = value
+                }
+                0xB6L, 0x6E67L, 0x6EBCL -> valid = false
+                0x80L -> if (title == null) e.children(s, bounds) { field, first, last ->
+                    if (field == 0x85L && title == null) {
+                        title = e.str(first, last - first)
+                            .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+                            .trim().take(80).takeIf(String::isNotEmpty)
+                    }
+                    title == null
+                }
+            }
+            return@chapter valid
+        }
+        val observedStart = startNs ?: return null
+        val observedEnd = endNs
+        if (!valid || (observedEnd != null && observedEnd < observedStart)) return null
+        return MediaChapter(observedStart / 1_000_000, observedEnd?.div(1_000_000), title)
     }
 
     private fun mkvTrack(e: Ebml, s: Long, end: Long): MediaTrack? {

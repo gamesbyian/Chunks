@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import org.junit.Assert.assertEquals
@@ -25,6 +26,15 @@ class MediaTrackInspectorTest {
         assertEquals(listOf(2, 6), i.audio.map { it.channels }); assertEquals("Japanese 5.1", i.audio[1].name)
         assertEquals(listOf("eng", "spa"), i.subtitles.map { it.language }); assertEquals("SRT", i.subtitles[0].codec)
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
+    }
+
+    @Test fun reportsRealMatroskaChapterBoundariesAndUnicodeTitles() {
+        // ffprobe reports 0–200 ms and 200–450 ms for this ffmpeg remux of the synthetic track fixture.
+        val info = inspect("chapters.mkv")
+        assertEquals(listOf(MediaChapter(0, 200, "Ouverture café"), MediaChapter(200, 450, "Second movement")),
+            info.chapters)
+        assertEquals(2, info.subtitles.size)
+        assertTrue(inspect("tracks.mkv").chapters.isEmpty())
     }
 
     @Test fun mp4TracksWithIsoLanguage() {
@@ -61,7 +71,7 @@ class MediaTrackInspectorTest {
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes("cover.jpg"))))
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(ByteArray(0))))
         val rnd = Random(1302)
-        for (n in listOf("tracks.mkv", "tracks.mp4")) {
+        for (n in listOf("tracks.mkv", "tracks.mp4", "chapters.mkv")) {
             val good = bytes(n)
             for (cut in listOf(4, 8, 40, good.size / 4, good.size / 2)) MediaTrackInspector.inspect(ByteArrayMediaByteSource(good.copyOf(cut)))
             repeat(400) {
