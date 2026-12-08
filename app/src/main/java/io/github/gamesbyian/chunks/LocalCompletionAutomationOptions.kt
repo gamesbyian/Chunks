@@ -58,7 +58,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (active.isEmpty()) Text("No active completion rules.")
     active.forEach { rule ->
-        Text("Completion rule ${rule.id}. ${rule.outcome.description}")
+        Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
         OutlinedButton(
             onClick = {
                 if (LocalCompletionNotices.activityVisible(context)) {

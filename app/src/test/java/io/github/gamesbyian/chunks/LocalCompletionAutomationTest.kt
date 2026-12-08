@@ -4,9 +4,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -35,7 +42,7 @@ class LocalCompletionAutomationTest {
         val selection = AtomicReference(listOf(0))
         try {
             compose.setContent {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     LocalCompletionNoticePanel(status, current = true) {
                         LocalCompletionObservation(status, selection.get(), verifiedFilesComplete = false)
                     }
@@ -47,15 +54,20 @@ class LocalCompletionAutomationTest {
             assertEquals(0, manager.activeNotifications.size)
 
             selection.set(listOf(1))
-            compose.onNodeWithText("Enable completion rule").performClick()
+            compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("The selected files changed. Review the download again.")
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
 
             compose.onNodeWithText("Notify when selected files finish").performClick()
             awaitText("Preview only. No notice was scheduled.")
-            compose.onNodeWithText("Enable completion rule").performClick()
+            compose.onNode(hasText("Rule name") and hasSetTextAction())
+                .performScrollTo().performTextReplacement("Evening completion")
+            compose.onNodeWithText("Only while charging").performScrollTo().performClick()
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
+            assertEquals("Evening completion", LocalCompletionNotices.watches.centre.value.single().activeName)
             assertEquals(0, manager.activeNotifications.size)
         } finally {
             LocalCompletionNotices.watches.cancel(key)
@@ -90,6 +102,38 @@ class LocalCompletionAutomationTest {
         assertEquals(LocalCompletionWatches.Outcome.TARGET_LOST, watches.centre.value.first().outcome)
         watches.clearHistory()
         assertTrue(watches.centre.value.isEmpty())
+    }
+
+    @Test fun chargingIsCheckedAfterVerificationAndAClosedRuleNeverReplays() {
+        val watches = LocalCompletionWatches()
+        val selected = listOf(0)
+        val guarded = row("guarded")
+        val ordinary = row("ordinary")
+        val ready = listOf(guarded, ordinary).map { it.copy(
+            state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32) }
+        val condition = LocalCompletionWatches.Rule("Private active name", requireCharging = true)
+        assertTrue(watches.watch(guarded, selected, condition))
+        assertTrue(watches.watch(ordinary, selected))
+        fun exactRead(key: LocalCompletionWatches.Key, verified: Boolean) =
+            LocalCompletionObservation(ready.single { it.nativeReviewToken == key.generation }, selected, verified)
+        watches.observe(ready, { exactRead(it, false) }, isCharging = { error("Incomplete bytes cannot test charging") }) {
+            error("Incomplete bytes cannot notify")
+        }
+        var sent = 0
+        watches.observe(ready, { exactRead(it, true) }, isCharging = { false }) { sent += it; true }
+        assertEquals(1, sent)
+        assertEquals(LocalCompletionWatches.Outcome.CONDITION_UNMET, watches.outcomes.value[LocalCompletionWatches.key(guarded)])
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(ordinary)])
+        assertTrue(watches.centre.value.all { it.activeName == null })
+        watches.observe(ready, { error("Settled rules never reread completion") }, isCharging = { true }) {
+            error("Charging later never replays a settled notification")
+        }
+        val newRule = row("charging")
+        val verifiedNew = newRule.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
+        assertTrue(watches.watch(newRule, selected, condition))
+        watches.observe(listOf(verifiedNew), { LocalCompletionObservation(verifiedNew, selected, true) },
+            isCharging = { true }) { sent += it; true }
+        assertEquals(2, sent)
     }
 
     private fun awaitText(text: String) {
