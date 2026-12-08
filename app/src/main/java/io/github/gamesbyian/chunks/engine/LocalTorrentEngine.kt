@@ -330,6 +330,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Guarded by the engine monitor. The native session owns these paused
     // registrations, but commands and ordinary checkpoints only see handles.
     private val pendingVerifiedAdds = HashMap<String, CheckedFirstStart>()
+    private val unresolvedVerifiedRestores = HashSet<String>()
     // One implicit stopped-payload check per native Add. The async check may
     // finish before the next UI/worker observation, so native PAUSED/CHECKING
     // flags alone cannot distinguish a new request from a duplicate.
@@ -3119,7 +3120,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun exactStatus(infoHash: String): LocalTransferStatus? {
         if (!started) throw java.io.IOException("The local engine is not running")
         val key = normal(infoHash)
-        if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+        if (key in pendingVerifiedAdds || key in unresolvedVerifiedRestores)
+            throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         val handle = synchronized(handles) { handles[key] } ?: return null
         val row = snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
         val info = handle.torrentFile()
@@ -3134,12 +3136,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /**
      * Snapshot-restore *absence* gate. Unlike list(), a failed or unobservable
-     * native handle or an unresolved saved registration cannot be silently
-     * dropped and mistaken for a missing torrent.
+     * native handle or an unresolved verified registration cannot be silently
+     * dropped and mistaken for a missing torrent. Legacy cold admissions keep
+     * their existing per-record refusal and independent diagnostic.
      */
     @Synchronized
     fun completeIdentityInventory(): List<String>? {
-        if (!started || pendingVerifiedAdds.isNotEmpty() || restoreProblems.isNotEmpty()) return null
+        if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
         val current = synchronized(handles) { handles.toList() }
         val observed = ArrayList<String>(current.size)
         for ((key, handle) in current) {
@@ -3543,6 +3546,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedStartProblems.clear()
         session.stop()
         pendingVerifiedAdds.clear()
+        unresolvedVerifiedRestores.clear()
         resumeEvents?.close()
         resumeEvents = null
         retiredThisSession.clear()
@@ -3557,6 +3561,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Restore verified current snapshots, including migrated pre-upgrade state. */
     private fun restore(store: LocalResumeStore) {
         val problems = ArrayList<String>(store.problems())
+        if (store is LocalResumeDatabase) unresolvedVerifiedRestores.addAll(store.savedV2Keys())
         for ((key, bytes) in store.restorable()) {
             val params = try {
                 val error = error_code()
@@ -3606,6 +3611,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (restored == null) { problems += store.savedSourceName(key); continue }
             nativeReviewTokens[key] = mintReviewToken()
             handles[key] = restored
+            unresolvedVerifiedRestores.remove(key)
             restoredNativeJobs.add(key)
             // Reserve before subsequent fresh checked Adds register native
             // handles. A failed reservation leaves this restored job stopped

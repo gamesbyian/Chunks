@@ -205,6 +205,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertTrue(engine.list().isEmpty())
             assertTrue(engine.restoreProblems.isNotEmpty())
             assertNull(engine.completeIdentityInventory())
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())

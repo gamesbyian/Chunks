@@ -274,6 +274,11 @@ internal class LocalResumeDatabase private constructor(
         healthy(); return states[key]?.identity
     }
 
+    @Synchronized fun savedV2Keys(): Set<String> {
+        healthy()
+        return states.values.filter { it.phase == "SAVED" && it.identity?.v2 != null }.mapTo(HashSet()) { it.key }
+    }
+
     /** Save a new stopped v2 registration and its original definition together. */
     @Synchronized fun registerVerifiedV2(
         key: String, snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File
