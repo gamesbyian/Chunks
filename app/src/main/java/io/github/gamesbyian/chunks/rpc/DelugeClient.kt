@@ -65,9 +65,9 @@ internal class DelugeClient(
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome = routed {
-        moveReviewedStoppedQueue(hash, reviewed, direction, DELUGE_QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
-            core.moveQueue(exact, direction, beforeWrite)
-        }
+        moveReviewedStoppedQueue(hash, reviewed, direction, DELUGE_QUEUE_READBACK_DELAYS_MS,
+            observeReadback = { expected -> core.queueRoster(this, reviewed to expected) }
+        ) { exact, beforeWrite -> core.moveQueue(exact, direction, beforeWrite) }
     }
 
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
@@ -637,7 +637,9 @@ internal class DelugeClientCore(
         }
     }
 
-    suspend fun queueRoster(owner: DelugeClient): ReviewedQueueRoster {
+    suspend fun queueRoster(
+        owner: DelugeClient, authorizedTransition: Pair<ReviewedQueueRoster, ReviewedQueueRoster>? = null
+    ): ReviewedQueueRoster {
         requireDedicatedQueueHost()
         suspend fun readRows(): JSONObject {
             val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added"))
@@ -653,10 +655,14 @@ internal class DelugeClientCore(
             if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
                 throw IOException("Deluge queue needs fully identified version-1 transfers")
         }
-        if (ReviewedQueueRoster.deluge(owner, readRows()) != roster)
+        val current = ReviewedQueueRoster.deluge(owner, readRows())
+        // Deluge can apply an acknowledged native move while the authorized
+        // identity checks are running. Both observations must be exact, and
+        // only the one already authorized transition can settle the receipt.
+        if (current != roster && authorizedTransition != (roster to current))
             throw IOException("Deluge queue changed during identity review")
         requireDedicatedQueueHost()
-        return roster
+        return current
     }
 
     suspend fun moveQueue(hash: String, direction: QueueOrderMove, beforeWrite: () -> Unit) {
