@@ -87,10 +87,11 @@ class LocalDetailsReachabilityTest {
         rule.waitForIdle()
         assertEquals("the network is not read until the person asks", 0, networkReads.get())
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REACHABILITY).performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("This device's traffic goes through a VPN (over Wi-Fi).").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Android reports an active VPN (also reports Wi-Fi).").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1, networkReads.get())
         assertNotEquals("the network read runs off the main thread", main, networkThread)
-        rule.onNodeWithText("only if the VPN forwards a port", substring = true).assertExists()
+        rule.onNodeWithText("Local peer and tracker routing through the VPN is unverified.").assertExists()
+        rule.onNodeWithText("depend on its port-forwarding rules", substring = true).assertExists()
         rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
     }
 

@@ -42,9 +42,10 @@ fun localNetworkLines(network: LocalNetworkIdentity?, listenPort: Int?): List<St
     if (network == null) { add("Android did not report an active network for this device, so the network type is unknown."); return@buildList }
     val under = network.underlying
     if (network.viaVpn) {
-        add("This device's traffic goes through a VPN" + (under?.let { " (over ${it.label})" } ?: "") + ".")
-        add("Peers on the internet reach this device only if the VPN forwards a port to it. " +
-            "The listening port shown here is this device's own, not one the VPN has opened.")
+        add("Android reports an active VPN" + (under?.let { " (also reports ${it.label})" } ?: "") + ".")
+        add("Local peer and tracker routing through the VPN is unverified.")
+        add("Incoming internet connections through the VPN depend on its port-forwarding rules. " +
+            "The listening port shown here belongs to the Local engine.")
     } else when (under) {
         LocalNetworkIdentity.Transport.CELLULAR -> {
             add("This device is on mobile data" + (if (network.metered == true) ", which Android marks as metered." else "."))

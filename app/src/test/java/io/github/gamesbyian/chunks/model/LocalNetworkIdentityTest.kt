@@ -38,8 +38,9 @@ class LocalNetworkIdentityTest {
         assertEquals(Transport.WIFI, network.underlying)
         assertEquals(false, network.metered)
         val lines = localNetworkLines(network, 51413)
-        assertEquals("This device's traffic goes through a VPN (over Wi-Fi).", lines[0])
-        assertTrue(lines[1].contains("only if the VPN forwards a port"))
+        assertEquals("Android reports an active VPN (also reports Wi-Fi).", lines[0])
+        assertEquals("Local peer and tracker routing through the VPN is unverified.", lines[1])
+        assertTrue(lines[2].contains("depend on its port-forwarding rules"))
         assertFalse("a VPN is never worded as router forwarding", lines.any { it.contains("router") })
     }
 
