@@ -12,6 +12,8 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -89,6 +91,17 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
 
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test fun legacyComposeToolbarCopiesAnExactNativeSubstring() {
+        val original = ComposeFoundationFlags.isNewContextMenuEnabled
+        try {
+            ComposeFoundationFlags.isNewContextMenuEnabled = false
+            copyProse("café", CopyAction.PLATFORM_TOOLBAR, simulatedTouch = true)
+        } finally {
+            ComposeFoundationFlags.isNewContextMenuEnabled = original
+        }
+    }
+
     @Test fun stockAndroidEditTextToolbarCopiesAnExactSubstring() {
         val phrase = "Before café after"
         lateinit var edit: EditText
@@ -131,7 +144,7 @@ class InformationClipboardInstrumentedTest {
 
     private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
 
-    private fun copyProse(expected: String, via: CopyAction) {
+    private fun copyProse(expected: String, via: CopyAction, simulatedTouch: Boolean = false) {
         val text = "Before $expected after"
         rule.setContent {
             ChunksTheme {
@@ -148,7 +161,7 @@ class InformationClipboardInstrumentedTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
-        if (via == CopyAction.PLATFORM_TOOLBAR) {
+        if (via == CopyAction.PLATFORM_TOOLBAR && !simulatedTouch) {
             // Match the stock widget control with a real platform gesture and wall clock.
             val position = node.fetchSemanticsNode().positionInWindow + midpoint
             val (dx, dy) = rule.runOnIdle {

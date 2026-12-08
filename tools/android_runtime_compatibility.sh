@@ -74,6 +74,7 @@ if [[ "$scope" == smoke ]]; then
         'InformationClipboardInstrumentedTest#keyboardCopiesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#stockAndroidEditTextToolbarCopiesAnExactSubstring'
+        'InformationClipboardInstrumentedTest#legacyComposeToolbarCopiesAnExactNativeSubstring'
     )
 fi
 if [[ "$scope" == storage ]]; then
