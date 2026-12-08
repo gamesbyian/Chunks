@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build-runtime-apks:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       artifact-name: ${{ steps.freeze.outputs.artifact-name }}
@@ -76,7 +76,7 @@ jobs:
 
   runtime-comparison:
     needs: build-runtime-apks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -108,7 +108,9 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/apt_install_retry.sh aria2
-          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-1build3'
+          version="$(dpkg-query -W -f='${Version}' aria2)"
+          printf "ARIA2_FIXTURE_PACKAGE=%s\n" "$version"
+          test "$version" = "1.37.0+debian-1build3"
           fixture="$RUNNER_TEMP/chunks-aria2-inspection"
           mkdir -m 700 "$fixture"
           python3 experiments/remote-client-expansion/aria2_installed_inspection_fixture.py "$fixture" > "$fixture/daemon.log" 2>&1 &
@@ -116,7 +118,10 @@ jobs:
           printf '%s\n' "$pid" > "$fixture/pid"
           for attempt in {1..40}; do
             if test -s "$fixture/ready-port"; then break; fi
-            kill -0 "$pid"
+            if ! kill -0 "$pid"; then
+              grep -E "^CHUNKS_ARIA2_FIXTURE_FAILURE: [A-Za-z_]+$" "$fixture/daemon.log" || true
+              exit 1
+            fi
             sleep 0.3
           done
           test -s "$fixture/ready-port"

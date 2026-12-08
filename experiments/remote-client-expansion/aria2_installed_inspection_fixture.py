@@ -52,4 +52,8 @@ def run(root):
 if __name__ == "__main__":
     arguments = argparse.ArgumentParser()
     arguments.add_argument("root", type=Path)
-    run(arguments.parse_args().root)
+    try:
+        run(arguments.parse_args().root)
+    except Exception as failure:
+        print("CHUNKS_ARIA2_FIXTURE_FAILURE:", type(failure).__name__, flush=True)
+        raise
