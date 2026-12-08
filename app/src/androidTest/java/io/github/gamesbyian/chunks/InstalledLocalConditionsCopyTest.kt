@@ -61,8 +61,7 @@ class InstalledLocalConditionsCopyTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
-                LazyComposeActions.replaceText(rule, hasSetTextAction() and hasText("Search options"), "transfer conditions",
-                    useUnmergedTree = true)
+                LazyComposeActions.replaceText(rule, hasSetTextAction() and hasText("Search options"), "transfer conditions")
                 action("Local transfer pause rules · in Downloads & storage")
                 waitFor("Saved schedule ${boundary(originalTime)}")
                 val device = UiDevice.getInstance(instrumentation)
@@ -91,8 +90,8 @@ class InstalledLocalConditionsCopyTest {
                     }
                 }
                 copyAndCheck()
-                LazyComposeActions.replaceText(rule, hasSetTextAction() and hasText("Activity starts (HH:mm)"), draftTime.toString(),
-                    useUnmergedTree = true)
+                LazyComposeActions.replaceText(rule, hasSetTextAction() and hasText("Activity starts (HH:mm)"),
+                    draftTime.toString())
                 action("Review transfer conditions")
                 waitFor("If applied, the schedule ${boundary(draftTime)}")
                 copyAndCheck()
