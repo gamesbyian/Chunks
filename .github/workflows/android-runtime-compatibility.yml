@@ -131,12 +131,12 @@ jobs:
           test "$(docker network inspect -f '{{.Internal}}' "$network")" = true
           container="$(docker run --detach --rm --network "$network" --user "$(id -u):$(id -g)" \
             --tmpfs /config:rw,mode=1777 --mount "type=bind,src=$fixture/payload,dst=/downloads" \
-            -e QBT_LEGAL_NOTICE=confirm "$image")"
+            -e QBT_LEGAL_NOTICE=confirm -e QBT_WEBUI_PORT=19091 "$image")"
           [[ "$container" =~ ^[0-9a-f]{64}$ ]]
           printf '%s\n' "$container" > "$fixture/container"
           server="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
           [[ "$server" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          socat TCP-LISTEN:19091,bind=127.0.0.1,reuseaddr,fork "TCP:$server:8080,connect-timeout=3" > "$fixture/relay.log" 2>&1 &
+          socat TCP-LISTEN:19091,bind=127.0.0.1,reuseaddr,fork "TCP:$server:19091,connect-timeout=3" > "$fixture/relay.log" 2>&1 &
           printf '%s\n' "$!" > "$fixture/relay-pid"
           for attempt in {1..25}; do
             status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' \
