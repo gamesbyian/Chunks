@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.LocalDownloadPlaces
@@ -135,7 +137,7 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
         }
     }
 
-    @Test fun ownedPlatformDownloadDescriptorMatchesTheApprovedNativePlace() {
+    @Test fun ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity() {
         val name = "chunks-owned-place-proof-" + System.nanoTime() + ".bin"
         val uri = createUniqueOwnedDownload(name)
         try {
@@ -148,12 +150,26 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
             val choice = LocalDownloadPlaces.choices(context).single { it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS }
             assertTrue("Public Downloads must verify as a native Place", choice.verified)
             val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(choice.place.root))
-            assertArrayEquals(payload, File(place.root, name).readBytes())
+            val file = File(place.root, name)
+            assertArrayEquals(payload, file.readBytes())
             fun observe() = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
-                LocalReattachmentBackingProof.observe(place, name, payload.size.toLong(), it.fileDescriptor)
+                val document = Os.fstat(it.fileDescriptor)
+                val native = Os.lstat(file.path)
+                val sameDevice = document.st_dev == native.st_dev
+                val sameInode = document.st_ino == native.st_ino
+                val exclusive = document.st_nlink == 1L && native.st_nlink == 1L
+                val timestampsMatch = document.st_mtime == native.st_mtime && document.st_ctime == native.st_ctime
+                assertTrue(OsConstants.S_ISREG(document.st_mode) && OsConstants.S_ISREG(native.st_mode))
+                assertEquals(payload.size.toLong(), document.st_size)
+                assertEquals(payload.size.toLong(), native.st_size)
+                val proof = LocalReattachmentBackingProof.observe(place, name, payload.size.toLong(), it.fileDescriptor)
+                Log.i("ChunksMappedBacking", "device_match=$sameDevice inode_match=$sameInode " +
+                    "exclusive=$exclusive timestamps_match=$timestampsMatch proof=${proof != null}")
+                assertEquals("Only an observed exclusive native identity may be admitted",
+                    sameDevice && sameInode && exclusive && timestampsMatch, proof != null)
+                proof
             }
             val first = observe()
-            assertTrue("The system provider and native path must expose the same exclusive inode", first != null)
             assertEquals(first, observe())
         } finally {
             resolver.delete(uri, null, null)
