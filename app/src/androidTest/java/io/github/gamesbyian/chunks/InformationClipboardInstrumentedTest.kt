@@ -1,0 +1,123 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipboardManager
+import android.view.ViewConfiguration
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.regex.Pattern
+
+/** Native clipboard and Android floating selection toolbar on a disposable test device. */
+@RunWith(AndroidJUnit4::class)
+class InformationClipboardInstrumentedTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun displayedMagnetCopyUsesTheExactHashAndSensitiveFlag() {
+        val hash = "1234567890".repeat(4)
+        val check = MagnetDraftCheck.Valid(
+            infoHash = hash,
+            displayName = "Fixture 雪",
+            trackerCount = 1,
+            normalized = "magnet:?xt=urn:btih:$hash&tr=https%3A%2F%2Fexample.invalid%2Fsecret-fixture",
+            convertedFromBase32 = false
+        )
+        rule.setContent {
+            ChunksTheme { Column(Modifier.padding(32.dp)) { MagnetDraftSummary(check) } }
+        }
+        rule.onNodeWithText("Copy infohash").performClick()
+        rule.runOnIdle { assertClipboard(hash) }
+    }
+
+    @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
+
+    @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse("naïve", CopyAction.ACCESSIBILITY)
+
+    @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
+
+    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR }
+
+    private fun copyProse(expected: String, via: CopyAction) {
+        val text = "Before $expected after"
+        rule.setContent {
+            ChunksTheme {
+                val clipboard = rememberInformationClipboard(text, sensitive = true) { true }
+                Column(Modifier.padding(48.dp)) {
+                    SelectableInformation(clipboard) {
+                        Text(text, modifier = Modifier.testTag("selectable-fixture"))
+                    }
+                }
+            }
+        }
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        // The full native suite can leave Android's clipboard preview open
+        // from a preceding case. Start this gesture with unobscured, focused content.
+        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+        rule.waitUntil(8_000L) { rule.activity.window.decorView.hasWindowFocus() }
+        val node = rule.onNodeWithTag("selectable-fixture")
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
+        // The installed Compose test dispatcher drives long-press time. Keep the pointer
+        // down across the timeout before delivering the release and opening the toolbar.
+        rule.mainClock.autoAdvance = false
+        try {
+            node.performTouchInput { down(midpoint) }
+            rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+            node.performTouchInput { up() }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
+            useUnmergedTree = true)
+        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .firstOrNull { it.label == "Copy selected text" }
+        assertNotNull("The installed long press must select the displayed word", action)
+        if (via == CopyAction.VISIBLE) {
+            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
+        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
+            val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
+            val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+                ?: device.findObject(By.desc(copyLabel))
+                ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+                    overflow.click()
+                    device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+                }
+            assertNotNull("Android should expose its selection Copy action", copy)
+            copy!!.click()
+        } else {
+            rule.runOnIdle { assertTrue(action!!.action()) }
+        }
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+        rule.runOnIdle { assertClipboard(expected) }
+    }
+
+    private fun assertClipboard(expected: String) {
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        assertEquals(expected, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+    }
+}
