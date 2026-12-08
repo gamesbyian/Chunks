@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
@@ -192,6 +195,39 @@ class TransferOutcomeTest {
         waitText("Stopped tracking this outcome.")
         assertNull(store.read(scope, hash).outcome)
         rule.onNodeWithText("Film").assertExists()
+    }
+
+    @Test fun reviewedDataReceiptCopiesOnlyVerifiedFactsAndRevokesOnAnotherWrite() {
+        val store = TransferOutcomeStore(context)
+        val recorded = OutcomeReceipt(120L, OutcomeEvidenceSource.LOCAL_ENGINE)
+        val saved = TransferOutcome(createdAtMillis = 100L, updatedAtMillis = 120L, dataVerified = recorded,
+            ownGoal = "Private goal fixture", checkpoint = OutcomeCheckpoint("Private next step", 120L, 1_000_000))
+        assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, store.save(scope, hash, null, saved).status)
+        val details = detail(1_000_000)
+        rule.setContent {
+            ChunksTheme {
+                UnifiedTransferDetailPanel(details, "Test client", onBack = {}, collections = { transfer ->
+                    TransferOutcomeSection(scope, transfer.key.infoHash, OutcomeObservation.of(transfer, true, true),
+                        copyOwner = DetailCopyOwner(transfer.key) { true })
+                })
+            }
+        }
+        waitText("Review copy of data receipt")
+        rule.onNodeWithText("Review copy of data receipt").performScrollTo().performClick()
+        waitText("Verified data receipt")
+        rule.onNodeWithText("Copy verified data receipt").performScrollTo().performClick()
+        rule.runOnIdle {
+            val manager = context.getSystemService(ClipboardManager::class.java)
+            val clip = manager.primaryClip?.getItemAt(0)?.text?.toString()
+            assertEquals("Data verified: complete. " + recorded.source.label + ", " +
+                outcomeTime(recorded.observedAtMillis) + ".", clip)
+            assertTrue(manager.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            assertEquals(saved, store.read(scope, hash).outcome)
+            assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED,
+                store.save(scope, hash, saved, saved.clearVerification(140L)).status)
+        }
+        waitText("The saved receipt changed. Review it again.")
+        rule.onNodeWithText("Copy verified data receipt").assertDoesNotExist()
     }
 
     @Test fun detailsReopensTheSavedNextStepAndShowsCurrentProgressWithoutWriting() {
