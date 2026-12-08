@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.gamesbyian.chunks.sevenzprobe">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <application android:label="Disposable 7z decoder fixture" android:allowBackup="false" android:debuggable="true">
+        <service android:name=".IsolatedSevenZipService" android:exported="false" android:isolatedProcess="true" />
+    </application>
+    <instrumentation android:name=".IsolatedSevenZipInstrumentation"
+        android:targetPackage="io.github.gamesbyian.chunks.sevenzprobe" />
+</manifest>

@@ -194,13 +194,18 @@ class LocalPayloadAccessInstrumentedTest {
         try {
             // Extras contain only a random opaque URI and a disposable result
             // action. No grant flag is supplied by the shell launch.
-            val command = "am start -W -n " + testPackage +
+            // The prior reader sends its receipt before its Activity finishes.
+            // A new task prevents Android from bringing that instance forward
+            // with the previous phase's opaque receipt action.
+            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            val command = "am start -W -f 0x${flags.toString(16)} -n " + testPackage +
                 "/io.github.gamesbyian.chunks.external.ExternalPayloadReaderActivity" +
                 " --es fixture_uri " + uri + " --es fixture_action " + action +
                 " --es fixture_target " + context.packageName
             val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
             val launch = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
             assertTrue("Standalone reader did not start phase=$phase", launch.contains("Status: ok"))
+            assertFalse("Standalone reader reused an Activity phase=$phase", launch.contains("Activity not started"))
             assertTrue("No receipt from separate reader process phase=$phase", done.await(20, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(uid.get() >= 0)
             assertNotEquals(android.os.Process.myUid(), uid.get())
