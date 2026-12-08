@@ -241,7 +241,7 @@ class LocalRenamedFileReviewInstrumentedTest {
             rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
         fun compare(siblingDocument: File) {
-            rule.onNodeWithText("Check with a sibling document…").performClick()
+            rule.onNodeWithText("Check with sibling documents…").performClick()
             waitFor("Which file was renamed?")
             rule.onNodeWithText("Series/episode.bin").performClick()
             pick(moved)

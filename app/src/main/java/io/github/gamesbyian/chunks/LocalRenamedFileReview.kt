@@ -49,11 +49,12 @@ import java.io.FileDescriptor
 /** Content evidence for one physical file of an exact stopped v1 registration. */
 internal object LocalRenamedFileCheck {
     private const val MAX_LAYOUT_FILES = 256
+    private const val MAX_SIBLINGS = 2
 
     internal data class PieceWindow(
         val index: Int, val path: String, val length: Long,
         val prefixLength: Long, val suffixLength: Long, val firstPiece: Int, val endPiece: Int,
-        val sibling: SiblingSlice? = null
+        val siblings: List<SiblingSlice> = emptyList()
     ) {
         val spanLength get() = prefixLength + length + suffixLength
     }
@@ -77,20 +78,25 @@ internal object LocalRenamedFileCheck {
             val files = port.files(hash) ?: return false
             val file = files.singleOrNull { it.index == window.index } ?: return false
             if (!file.wanted || file.path != window.path || file.sizeBytes != window.length) return false
-            val sibling = window.sibling ?: return true
-            val currentSibling = files.singleOrNull { it.index == sibling.index } ?: return false
-            return currentSibling.path == sibling.path && currentSibling.sizeBytes == sibling.fileLength
+            return window.siblings.all { sibling ->
+                val live = files.singleOrNull { it.index == sibling.index }
+                live != null && live.path == sibling.path && live.sizeBytes == sibling.fileLength
+            }
         }
 
         internal fun message(result: Result): String = when {
-            result == Result.MATCH && window.sibling != null ->
-                "Every torrent piece covering ${window.path} matches using both selected documents. The transfer still uses its current folder."
+            result == Result.MATCH && window.siblings.isNotEmpty() -> {
+                val selection = if (window.siblings.size == 1) "both selected documents" else "all selected documents"
+                "Every torrent piece covering ${window.path} matches using $selection. The transfer still uses its current folder."
+            }
             result == Result.MATCH && multiFile ->
                 "Every torrent piece covering ${window.path} matches the selected file. The transfer still uses its current folder."
-            result == Result.MISMATCH && window.sibling != null ->
+            result == Result.MISMATCH && window.siblings.isNotEmpty() ->
                 "The selected documents do not match the torrent pieces for ${window.path}."
-            result == Result.UNAVAILABLE && window.sibling != null ->
+            result == Result.UNAVAILABLE && window.siblings.size == 1 ->
                 "Both selected documents must be different readable files at their expected sizes."
+            result == Result.UNAVAILABLE && window.siblings.isNotEmpty() ->
+                "Select different readable documents at their expected sizes."
             else -> result.message
         }
     }
@@ -144,91 +150,84 @@ internal object LocalRenamedFileCheck {
             if (member.padding || offset == start) null else PhysicalFile(index, member.path, start, offset)
         }
         val pieceLength = preview.pieceLength
-        return physical.mapIndexedNotNull { row, file ->
+        return physical.mapNotNull { file ->
             val pieceStart = file.start - file.start % pieceLength
             val pieceEnd = file.end + minOf(preview.sizeBytes - file.end,
                 (pieceLength - file.end % pieceLength) % pieceLength)
-            // Every other byte in an overlapping piece must be declared padding.
-            val previousEnd = physical.getOrNull(row - 1)?.end ?: 0L
-            val nextStart = physical.getOrNull(row + 1)?.start ?: preview.sizeBytes
-            val window = PieceWindow(file.index, file.path, file.end - file.start,
+            if (pieceEnd - pieceStart > LocalPinnedPayloadRead.MAX_BYTES) return@mapNotNull null
+            // Every real file crossing either edge must be selected. Declared padding supplies zeros.
+            val others = physical.asSequence().filter {
+                it.index != file.index && it.start < pieceEnd && it.end > pieceStart
+            }.take(MAX_SIBLINGS + 1).toList()
+            if (others.isNotEmpty() != withSibling || others.size > MAX_SIBLINGS) return@mapNotNull null
+            val slices = others.map { other ->
+                val start = maxOf(pieceStart, other.start)
+                val end = minOf(pieceEnd, other.end)
+                SiblingSlice(other.index, other.path, other.end - other.start, start - other.start,
+                    end - start, start - pieceStart)
+            }
+            PieceWindow(file.index, file.path, file.end - file.start,
                 file.start - pieceStart, pieceEnd - file.end, (pieceStart / pieceLength).toInt(),
-                ((pieceEnd - 1) / pieceLength + 1).toInt())
-            if (previousEnd > pieceStart || nextStart < pieceEnd ||
-                pieceEnd - pieceStart > LocalPinnedPayloadRead.MAX_BYTES) {
-                if (!withSibling || window.spanLength > LocalPinnedPayloadRead.MAX_BYTES)
-                    return@mapIndexedNotNull null
-                val sibling = physical.singleOrNull {
-                    it.index != file.index && it.start < pieceEnd && it.end > pieceStart
-                } ?: return@mapIndexedNotNull null
-                val start = maxOf(pieceStart, sibling.start)
-                val end = minOf(pieceEnd, sibling.end)
-                window.copy(sibling = SiblingSlice(sibling.index, sibling.path, sibling.end - sibling.start,
-                    start - sibling.start, end - start, start - pieceStart))
-            } else window.takeUnless { withSibling }
+                ((pieceEnd - 1) / pieceLength + 1).toInt(), slices)
         }
     }
 
     fun check(resolver: ContentResolver, document: Uri, review: Review, currentPort: () -> LocalDetailsPort?,
-              siblingDocument: Uri? = null,
+              siblingDocuments: List<Uri> = emptyList(),
               cancelled: () -> Boolean = { false }): Result {
         if (cancelled()) return Result.CANCELLED
-        if (document.scheme != ContentResolver.SCHEME_CONTENT) return Result.UNAVAILABLE
-        val sibling = review.window.sibling
-        if ((sibling == null) != (siblingDocument == null) ||
-            (siblingDocument != null && (siblingDocument == document ||
-                siblingDocument.scheme != ContentResolver.SCHEME_CONTENT))) return Result.UNAVAILABLE
+        val selections = listOf(document) + siblingDocuments
+        if (siblingDocuments.size != review.window.siblings.size || selections.distinct().size != selections.size ||
+            selections.any { it.scheme != ContentResolver.SCHEME_CONTENT }) return Result.UNAVAILABLE
+        val opened = ArrayList<ParcelFileDescriptor>()
         return try {
-            if (!review.current(currentPort())) return Result.CHANGED
-            if (cancelled()) return Result.CANCELLED
-            val parcel = resolver.openFileDescriptor(document, "r") ?: return Result.UNAVAILABLE
-            ParcelFileDescriptor.AutoCloseInputStream(parcel).use { input ->
-                if (siblingDocument == null)
-                    return checkOpened(input, parcel.fileDescriptor, review, currentPort, null, cancelled)
-                if (cancelled()) return Result.CANCELLED
+            for (uri in selections) {
                 if (!review.current(currentPort())) return Result.CHANGED
-                val other = resolver.openFileDescriptor(siblingDocument, "r") ?: return Result.UNAVAILABLE
-                other.use {
-                    checkOpened(input, parcel.fileDescriptor, review, currentPort, it.fileDescriptor, cancelled)
-                }
+                if (cancelled()) return Result.CANCELLED
+                val parcel = resolver.openFileDescriptor(uri, "r") ?: return Result.UNAVAILABLE
+                opened += parcel
+            }
+            val first = opened.removeAt(0)
+            ParcelFileDescriptor.AutoCloseInputStream(first).use { input ->
+                checkOpened(input, first.fileDescriptor, review, currentPort, opened.map { it.fileDescriptor }, cancelled)
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             if (cancelled()) Result.CANCELLED else Result.UNAVAILABLE
+        } finally {
+            opened.asReversed().forEach { runCatching { it.close() } }
         }
     }
 
     private fun checkOpened(input: InputStream, fd: FileDescriptor, review: Review,
-                            currentPort: () -> LocalDetailsPort?, siblingFd: FileDescriptor?,
+                            currentPort: () -> LocalDetailsPort?, siblingFds: List<FileDescriptor>,
                             cancelled: () -> Boolean): Result {
         val window = review.window
         val pinned = pin(fd, window.length) ?: return Result.UNAVAILABLE
-        val sibling = window.sibling
-        val pinnedSibling = if (siblingFd != null && sibling != null) {
-            val identity = pin(siblingFd, sibling.fileLength) ?: return Result.UNAVAILABLE
-            if (identity.dev == pinned.dev && identity.inode == pinned.inode) return Result.UNAVAILABLE
-            identity
-        } else null
+        val identities = mutableSetOf(pinned.dev to pinned.inode)
+        val siblingPins = window.siblings.zip(siblingFds).map { (slice, siblingFd) ->
+            val observed = pin(siblingFd, slice.fileLength) ?: return Result.UNAVAILABLE
+            if (!identities.add(observed.dev to observed.inode)) return Result.UNAVAILABLE
+            observed
+        }
         if (cancelled()) return Result.CANCELLED
         if (!review.current(currentPort())) return Result.CHANGED
         val buffer = ByteArray(64 * 1024)
         val sha256 = readRange(fd, 0, window.length, buffer, cancelled)
             ?.joinToString("") { "%02x".format(it.toInt() and 0xff) }
             ?: return if (cancelled()) Result.CANCELLED else Result.UNAVAILABLE
-        val verification = verify(input, window, review.pieceLength, review.pieceHashes, sha256, buffer, cancelled) { pieces ->
-            if (siblingFd == null || sibling == null) false
-            else {
-                val first = readRange(siblingFd, sibling.fileOffset, sibling.length, buffer, cancelled)
-                val second = if (first == null) null
-                    else readRange(siblingFd, sibling.fileOffset, sibling.length, buffer, cancelled, pieces)
-                first != null && second != null && MessageDigest.isEqual(first, second)
-            }
+        val verification = verify(input, window, review.pieceLength, review.pieceHashes, sha256, buffer, cancelled) { slice, pieces ->
+            val siblingFd = siblingFds[window.siblings.indexOf(slice)]
+            val first = readRange(siblingFd, slice.fileOffset, slice.length, buffer, cancelled)
+            val second = if (first == null) null
+                else readRange(siblingFd, slice.fileOffset, slice.length, buffer, cancelled, pieces)
+            first != null && second != null && MessageDigest.isEqual(first, second)
         }
         if (cancelled()) return Result.CANCELLED
         if (!review.current(currentPort())) return Result.CHANGED
         if (!pinned.matches(Os.fstat(fd)) ||
-            (siblingFd != null && pinnedSibling?.matches(Os.fstat(siblingFd)) != true))
+            siblingFds.zip(siblingPins).any { (siblingFd, identity) -> !identity.matches(Os.fstat(siblingFd)) })
             return Result.UNAVAILABLE
         return when (verification) {
             LocalCrossSeedComparison.Verification.MATCH -> Result.MATCH
@@ -259,19 +258,24 @@ internal object LocalRenamedFileCheck {
 
     internal fun verify(input: InputStream, window: PieceWindow, pieceLength: Int, pieceHashes: ByteArray,
                         sha256: String, buffer: ByteArray, cancelled: () -> Boolean): LocalCrossSeedComparison.Verification =
-        verify(input, window, pieceLength, pieceHashes, sha256, buffer, cancelled) { false }
+        verify(input, window, pieceLength, pieceHashes, sha256, buffer, cancelled) { _, _ -> false }
 
     internal fun verify(input: InputStream, window: PieceWindow, pieceLength: Int, pieceHashes: ByteArray,
                         sha256: String, buffer: ByteArray, cancelled: () -> Boolean,
-                        consumeSibling: (LocalCrossSeedComparison.PieceAccumulator) -> Boolean
+                        consumeSibling: (SiblingSlice, LocalCrossSeedComparison.PieceAccumulator) -> Boolean
     ): LocalCrossSeedComparison.Verification {
         val pieces = LocalCrossSeedComparison.PieceAccumulator(window.spanLength, pieceLength, pieceHashes)
         fun edge(start: Long, length: Long): Boolean {
             fun zeros(count: Long) = LocalCrossSeedComparison.consumePadding(count, pieces, buffer, cancelled)
-            val sibling = window.sibling
-            if (sibling == null || sibling.windowOffset !in start until start + length) return zeros(length)
-            val before = sibling.windowOffset - start
-            return zeros(before) && consumeSibling(pieces) && zeros(length - before - sibling.length)
+            val end = start + length
+            var position = start
+            for (slice in window.siblings) {
+                if (slice.windowOffset !in start until end) continue
+                if (slice.windowOffset < position || slice.length > end - slice.windowOffset ||
+                    !zeros(slice.windowOffset - position) || !consumeSibling(slice, pieces)) return false
+                position = slice.windowOffset + slice.length
+            }
+            return zeros(end - position)
         }
         val verified = edge(0, window.prefixLength) &&
             LocalCrossSeedComparison.consumeMember(input, window.length, sha256, pieces, buffer, cancelled) &&
@@ -289,7 +293,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
     var review by remember { mutableStateOf<LocalRenamedFileCheck.Review?>(null) }
-    var renamedDocument by remember { mutableStateOf<Uri?>(null) }
+    var documents by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pickerOpen by remember { mutableStateOf(false) }
     var choices by remember { mutableStateOf<List<LocalRenamedFileCheck.Review>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -304,24 +308,23 @@ internal fun LocalRenamedFileReview(infoHash: String,
     val picker = rememberLauncherForActivityResult(contract) { uri ->
         pickerOpen = false
         val selected = review
-        val first = renamedDocument
         when {
             selected == null || uri == null -> {
                 review = null
-                renamedDocument = null
+                documents = emptyList()
                 busy = false
             }
-            selected.window.sibling != null && first == null -> renamedDocument = uri
+            documents.size < selected.window.siblings.size -> documents = documents + uri
             else -> {
+                val chosen = documents + uri
                 review = null
-                renamedDocument = null
+                documents = emptyList()
                 checking = scope.launch {
                     try {
                         message = withContext(Dispatchers.IO) {
                             val operation = currentCoroutineContext()
-                            val sibling = uri.takeIf { first != null }
-                            val result = LocalRenamedFileCheck.check(context.contentResolver, first ?: uri,
-                                selected, { currentEngine() }, sibling) { !operation.isActive }
+                            val result = LocalRenamedFileCheck.check(context.contentResolver, chosen.first(),
+                                selected, { currentEngine() }, chosen.drop(1)) { !operation.isActive }
                             selected.message(result)
                         }
                     } finally {
@@ -340,7 +343,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         } catch (_: ActivityNotFoundException) {
             pickerOpen = false
             review = null
-            renamedDocument = null
+            documents = emptyList()
             message = "No file picker is available."
             busy = false
         }
@@ -363,7 +366,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
                     busy = false
                 }
                 files.isEmpty() -> {
-                    message = if (withSibling) "No wanted file can be checked with exactly one sibling document."
+                    message = if (withSibling) "No wanted file can be checked with up to two sibling documents."
                         else "No wanted file can be checked on its own. A renamed file that shares pieces needs the other files too."
                     busy = false
                 }
@@ -376,7 +379,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         Text("Check a renamed file…")
     }
     TextButton(onClick = { begin(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Check with a sibling document…")
+        Text("Check with sibling documents…")
     }
     if (choices.isNotEmpty()) {
         val dismiss = {
@@ -386,9 +389,9 @@ internal fun LocalRenamedFileReview(infoHash: String,
         AlertDialog(onDismissRequest = dismiss, title = { Text("Which file was renamed?") },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                    Text(if (choices.first().window.sibling == null)
+                    Text(if (choices.first().window.siblings.isEmpty())
                         "These files can be checked without reading other files in the transfer."
-                        else "Choose the renamed file. Then choose the sibling document needed to check its shared piece.")
+                        else "Choose the renamed file, then each sibling document needed to check its shared pieces.")
                     choices.forEach { file ->
                         TextButton(onClick = { select(file) }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(file.window.path)
@@ -397,16 +400,18 @@ internal fun LocalRenamedFileReview(infoHash: String,
                 }
             }, confirmButton = {}, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
     }
-    val sibling = review?.window?.sibling
-    if (renamedDocument != null && sibling != null && !pickerOpen) {
+    val remaining = review?.window?.siblings.orEmpty()
+    val sibling = remaining.getOrNull(documents.size - 1)
+    if (sibling != null && !pickerOpen) {
         val dismiss = {
             review = null
-            renamedDocument = null
+            documents = emptyList()
             busy = false
         }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text("Choose the sibling document") },
+            title = { Text(if (remaining.size == 1) "Choose the sibling document"
+                else "Choose sibling document ${documents.size} of ${remaining.size}") },
             text = { Text(sibling.path) },
             confirmButton = {
                 TextButton(onClick = ::openPicker, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose file…") }
