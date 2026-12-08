@@ -28,27 +28,32 @@ internal data class LocalSpeedCalendar(
             start.nano == 0 && end.nano == 0 && limits != LocalRateLimits())
     }
 
-    fun windowAt(now: Instant): LocalSpeedWindow? {
-        if (!enabled) return null
-        val date = now.atZone(zone).toLocalDate()
-        return listOf(date.minusDays(1), date).mapNotNull { day ->
-            if (day.dayOfWeek !in days) return@mapNotNull null
-            // Gaps move forward by their length. An overlap includes both occurrences.
-            val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
-            val lastDay = if (end < start) day.plusDays(1) else day
-            val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
-            if (now >= from && now < until) LocalSpeedWindow(from, until) else null
-        }.maxByOrNull { it.end }
-    }
+    fun windowAt(now: Instant): LocalCalendarWindow? =
+        if (enabled) activeLocalCalendarWindow(now, zone, days, start, end) else null
 }
 
-internal data class LocalSpeedWindow(val start: Instant, val end: Instant) {
+internal data class LocalCalendarWindow(val start: Instant, val end: Instant) {
     init { require(start < end) }
+}
+
+/** Overnight windows belong to their starting day. Overlaps include both occurrences. */
+internal fun activeLocalCalendarWindow(
+    now: Instant, zone: ZoneId, days: Set<DayOfWeek>, start: LocalTime, end: LocalTime
+): LocalCalendarWindow? {
+    val date = now.atZone(zone).toLocalDate()
+    return listOf(date.minusDays(1), date).mapNotNull { day ->
+        if (day.dayOfWeek !in days) return@mapNotNull null
+        // A time inside a spring gap moves forward by the gap's length.
+        val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
+        val lastDay = if (end < start) day.plusDays(1) else day
+        val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
+        if (now >= from && now < until) LocalCalendarWindow(from, until) else null
+    }.maxByOrNull { it.end }
 }
 
 internal data class LocalSpeedCalendarState(
     val calendar: LocalSpeedCalendar? = null,
-    val overrideWindow: LocalSpeedWindow? = null
+    val overrideWindow: LocalCalendarWindow? = null
 ) {
     init { require(overrideWindow == null || calendar?.enabled == true) }
 
@@ -124,7 +129,7 @@ internal class LocalSpeedCalendarStore(context: Context) {
             LocalTime.parse(saved.get("start") as String), LocalTime.parse(saved.get("end") as String),
             LocalRateLimits(saved.get("download") as Int, saved.get("upload") as Int))
         val override = if (saved.has("overrideStart") || saved.has("overrideEnd")) {
-            LocalSpeedWindow(Instant.parse(saved.get("overrideStart") as String), Instant.parse(saved.get("overrideEnd") as String))
+            LocalCalendarWindow(Instant.parse(saved.get("overrideStart") as String), Instant.parse(saved.get("overrideEnd") as String))
         } else null
         return LocalSpeedCalendarState(calendar, override)
     }
