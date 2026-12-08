@@ -437,9 +437,21 @@ class RTorrentInstalledAddResponseFaultTest {
             val connectedTransfers = hasTestTag(ChunksSemantics.CONNECTION_VIEW_TRANSFERS) and
                 hasAnyAncestor(exactProfile) and isEnabled()
             val selectedTransfers = hasTestTag(ChunksSemantics.FOOTER_TRANSFERS) and isSelected()
+            val selectedConnections = hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS) and isSelected()
             rule.waitUntil(75_000) {
-                rule.onAllNodes(connectedTransfers).fetchSemanticsNodes().size == 1 ||
-                    rule.onAllNodes(selectedTransfers).fetchSemanticsNodes().size == 1
+                if (rule.onAllNodes(selectedTransfers).fetchSemanticsNodes().size == 1) {
+                    true
+                } else {
+                    // The exact profile lives in a lazy roster. Reveal only its row,
+                    // and only after observing that Connections still owns navigation.
+                    if (rule.onAllNodes(selectedConnections).fetchSemanticsNodes().size == 1 &&
+                        rule.onAllNodes(exactProfile).fetchSemanticsNodes().isEmpty()) {
+                        runCatching {
+                            rule.onNode(hasScrollToIndexAction()).performScrollToNode(exactProfile)
+                        }
+                    }
+                    rule.onAllNodes(connectedTransfers).fetchSemanticsNodes().size == 1
+                }
             }
             if (rule.onAllNodes(selectedTransfers).fetchSemanticsNodes().isNotEmpty())
                 stage("process-death-startup-reconnect-overrode-connections")
