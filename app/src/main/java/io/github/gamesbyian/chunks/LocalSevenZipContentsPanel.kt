@@ -39,9 +39,9 @@ internal fun LocalSevenZipContentsPanel(
     var attempt by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<List<LocalArchiveOutputManifest.Member>?>(null) }
     var refused by remember { mutableStateOf(false) }
-    var reviewSave by remember { mutableStateOf(false) }
+    var reviewedMember by remember { mutableStateOf<LocalArchiveOutputManifest.Member?>(null) }
     var publication by remember { mutableStateOf<LocalSevenZipDownloadsPublication.Outcome?>(null) }
-    val memberToSave = result?.singleOrNull()?.takeIf { reviewSave }
+    val memberToSave = reviewedMember?.takeIf { it in result.orEmpty() }
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
@@ -87,7 +87,7 @@ internal fun LocalSevenZipContentsPanel(
                             }
                             if (owner.current()) {
                                 publication = saved
-                                reviewSave = false
+                                reviewedMember = null
                             }
                         }
                     } finally {
@@ -101,7 +101,7 @@ internal fun LocalSevenZipContentsPanel(
             if (memberToSave != null) {
                 OutlinedButton(onClick = {
                     password = ""
-                    reviewSave = false
+                    reviewedMember = null
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel save review") }
             }
         } else {
@@ -117,7 +117,7 @@ internal fun LocalSevenZipContentsPanel(
             password = ""
             result = null
             refused = false
-            reviewSave = false
+            reviewedMember = null
             publication = null
             open = false
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close contents check") }
@@ -134,18 +134,19 @@ internal fun LocalSevenZipContentsPanel(
             onClick = { if (result === verified && owner.current()) clipboard.copy(member.sha256) },
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text(if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
-        if (verified.size == 1 && !reviewSave && attempt == null) {
+        if (reviewedMember == null && attempt == null) {
             if (OwnedMediaStoreDocumentPublication.flatMemberMime(member.path) != null) {
                 OutlinedButton(onClick = {
                     if (result !== verified || !owner.current()) return@OutlinedButton
                     password = ""
                     publication = null
-                    reviewSave = true
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review save to Downloads") }
+                    reviewedMember = member
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (verified.size == 1) "Review save to Downloads" else "Review save for " + member.path)
+                }
             } else Text("This verified file type is unavailable for saving to Downloads.")
         }
     }
-    if (verified.size > 1) Text("These files were verified. Save to Downloads is available for single-file archives.")
     val receipt = when (val saved = publication) {
         is LocalSevenZipDownloadsPublication.Outcome.Published ->
             "Saved to Downloads / Chunks Exports: " + saved.receipt.publishedName

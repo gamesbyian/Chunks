@@ -44,7 +44,7 @@ class LocalSevenZipWorkerInstrumentedTest {
                 val noPublication = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
                     context.cacheDir, member.size - 1, { false },
                     decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member.path)
                     }
                 ) { _, _ -> error("Oversized member must not reach the publisher") }
                 assertNull(noPublication)
@@ -52,7 +52,7 @@ class LocalSevenZipWorkerInstrumentedTest {
                 val published = requireNotNull(LocalArchiveOutputStage.withVerifiedOutput(
                     context.cacheDir, member.size, { false },
                     decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget, member.path)
                     }
                 ) { manifest, verified ->
                     assertEquals(listOf(member), manifest.members)
@@ -84,7 +84,7 @@ class LocalSevenZipWorkerInstrumentedTest {
         }
     }
 
-    @Test fun solidEncryptedMembersVerifyTogetherButCannotPublishAnImplicitMember() {
+    @Test fun solidEncryptedMembersVerifyTogetherAndOnlyTheSelectedMemberIsStaged() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val archive = instrumentation.context.assets.open("chunks/sevenzip/checked-members.b64")
@@ -101,12 +101,24 @@ class LocalSevenZipWorkerInstrumentedTest {
                         LocalArchiveOutputManifest.Member(name, bytes.size.toLong(), digest)
                     }
                 assertEquals(expected, verified)
-                val published = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
-                    context.cacheDir, 1024, { false }, decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                val selected = expected.last()
+                val unknown = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
+                    context.cacheDir, selected.size, { false }, decodeAndRetire = { output, budget ->
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output,
+                            budget, "unreviewed.txt")
                     }
-                ) { _, _ -> error("A multi-member archive cannot select its own publication target") }
-                assertNull(published)
+                ) { _, _ -> error("An absent member must never reach the publisher") }
+                assertNull(unknown)
+                val independentlyVerified = LocalArchiveOutputStage.withVerifiedOutput(
+                    context.cacheDir, selected.size, { false }, decodeAndRetire = { output, budget ->
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output,
+                            budget, selected.path)
+                    }
+                ) { manifest, bytes ->
+                    assertEquals(listOf(selected), manifest.members)
+                    bytes.readBytes().toString(Charsets.UTF_8)
+                }
+                assertEquals("Verified second member\n", independentlyVerified)
             } finally {
                 secret.fill('\u0000')
             }

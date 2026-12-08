@@ -44,7 +44,9 @@ internal object LocalSevenZipDownloadsPublication {
                 LocalArchiveOutputStage.withVerifiedOutput(
                     context.cacheDir, approved.size, ::cancelled,
                     decodeAndRetire = { output, budget ->
-                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, password, ::cancelled, output, budget)
+                        LocalSevenZipAndroidWorker.decodeAndRetire(
+                            context, volumes, password, ::cancelled, output, budget, approved.path
+                        )
                     }
                 ) { manifest, verified ->
                     if (manifest.members.singleOrNull() != approved || !current()) return@withVerifiedOutput null
