@@ -98,6 +98,11 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").spli
         locations.append(match[1])
 for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
     print("CHUNKS_RUNTIME_FAILURE", value)
+terminal = re.compile(r"INSTRUMENTATION_STATUS: chunks_watchdog_terminal=(ended=[A-Z_]+ service=(?:true|false) allowed=(?:true|false) channel=-?[0-9]{1,2})")
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    if match := terminal.fullmatch(line):
+        print("CHUNKS_WATCHDOG_TERMINAL", match[1])
+        break
 PY
 }
 failed=0

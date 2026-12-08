@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -115,7 +117,18 @@ class InstalledLocalWatchdogNoticeTest {
                 // Represent the already recorded retry limit without racing three real ten-minute cooldowns.
                 val watch = requireNotNull(journal.read()[added.infoHash])
                 assertTrue(journal.write(mapOf(added.infoHash to watch.copy(attempts = LocalWatchdogPolicy.MAX_ATTEMPTS))))
-                waitFor { journal.read()[added.infoHash]?.ended == LocalWatchdogPolicy.Ended.GAVE_UP && notices().size == 1 }
+                try {
+                    waitFor { journal.read()[added.infoHash]?.ended == LocalWatchdogPolicy.Ended.GAVE_UP && notices().size == 1 }
+                } catch (timeout: ComposeTimeoutException) {
+                    val ended = journal.read()[added.infoHash]?.ended?.name ?: "NONE"
+                    val foreground = manager.activeNotifications.any { it.id == LocalEngineService.NOTIFICATION_ID }
+                    val allowed = manager.areNotificationsEnabled()
+                    val channel = manager.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance ?: -1
+                    instrumentation.sendStatus(0, Bundle().apply {
+                        putString("chunks_watchdog_terminal", "ended=$ended service=$foreground allowed=$allowed channel=$channel")
+                    })
+                    throw timeout
+                }
                 val notice = notices().single()
                 assertEquals(Notification.VISIBILITY_SECRET, notice.notification.visibility)
                 assertEquals("Open Transfers on this device for the reason.",
