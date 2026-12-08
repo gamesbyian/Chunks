@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed Discovery source status clipboard
 
 on:
+  push:
+    branches: [qualification/installed-discovery-source-status]
   pull_request:
     branches: [main]
     paths:
