@@ -54,8 +54,10 @@ class InstalledLocalSpeedHistoryTest {
 
         try {
             assertTrue(settings.save(UnifiedTransferQuery()))
-            assertTrue(engine.addStoppedChecked(metainfo.torrent, root) is LocalAddResult.AddedStopped)
-            rule.waitUntil(30_000) { engine.status(exact)?.doneBytes == bytes.size.toLong() }
+            assertTrue(engine.addStopped(metainfo.torrent, root) is LocalAddResult.AddedStopped)
+            rule.waitUntil(25_000) {
+                engine.status(exact)?.let { it.stopped && it.metadataKnown && it.savePath == root.absolutePath } == true
+            }
             val launch = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(launch).use { scenario ->
