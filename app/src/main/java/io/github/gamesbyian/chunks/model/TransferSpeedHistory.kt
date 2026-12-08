@@ -4,12 +4,16 @@ package io.github.gamesbyian.chunks.model
  * F08.10 speed history: bounded, timestamped samples of the RATE each engine/client itself reported for one exact
  * transfer, taken only from CURRENT Details reads at the owning snapshot's own observation time.
  *
- * It is not a full history: nothing is persisted or reconstructed, samples exist only while this process ran and a
- * current read arrived, an unreported rate is a missing value (never zero), and a spacing much wider than the
- * typical polling interval is a labelled gap rather than an interpolated line. Rates are not cumulative counters, so
+ * A sample comes from a current observation. Unreported rates remain missing and explicitly
+ * interrupted sessions or much wider spacings are drawn as gaps. Rates are not cumulative counters, so
  * a client restart cannot appear as a negative or rolled-over delta.
  */
-data class SpeedSample(val atEpochMillis: Long, val downloadBytesPerSecond: Long?, val uploadBytesPerSecond: Long?) {
+data class SpeedSample(
+    val atEpochMillis: Long,
+    val downloadBytesPerSecond: Long?,
+    val uploadBytesPerSecond: Long?,
+    val startsAfterGap: Boolean = false
+) {
     init {
         require(atEpochMillis >= 0)
         require(downloadBytesPerSecond == null || downloadBytesPerSecond >= 0)
@@ -58,15 +62,25 @@ class TransferSpeedHistory(
 
         fun typicalInterval(samples: List<SpeedSample>): Long? {
             if (samples.size < 2) return null
-            val deltas = samples.zipWithNext { a, b -> b.atEpochMillis - a.atEpochMillis }.sorted()
-            return deltas[deltas.size / 2]
+            val deltas = samples.zipWithNext { a, b ->
+                (b.atEpochMillis - a.atEpochMillis).takeUnless { b.startsAfterGap }
+            }.filterNotNull().sorted()
+            return deltas.getOrNull(deltas.size / 2)
         }
 
         /** Indices i where the spacing between samples i-1 and i is a gap. */
         fun gapStarts(samples: List<SpeedSample>): List<Int> {
-            val typical = typicalInterval(samples) ?: return emptyList()
-            val threshold = maxOf(typical * GAP_FACTOR, MIN_GAP_MILLIS)
-            return (1 until samples.size).filter { samples[it].atEpochMillis - samples[it - 1].atEpochMillis > threshold }
+            val typical = typicalInterval(samples) ?: Long.MAX_VALUE
+            val threshold = maxOf(typical.coerceAtMost(Long.MAX_VALUE / GAP_FACTOR) * GAP_FACTOR, MIN_GAP_MILLIS)
+            return (1 until samples.size).filter {
+                samples[it].startsAfterGap || samples[it].atEpochMillis - samples[it - 1].atEpochMillis > threshold
+            }
+        }
+
+        private fun average(values: List<Long>): Long? {
+            val count = values.size
+            // Quotients and remainders keep the exact integer average without overflowing a sum.
+            return if (count == 0) null else values.sumOf { it / count } + values.sumOf { it % count } / count
         }
 
         fun summarize(samples: List<SpeedSample>): SpeedSummary {
@@ -77,9 +91,9 @@ class TransferSpeedHistory(
                 spanMillis = if (samples.isEmpty()) 0 else samples.last().atEpochMillis - samples.first().atEpochMillis,
                 typicalIntervalMillis = typicalInterval(samples),
                 gaps = gapStarts(samples).size,
-                downloadAverage = down.takeIf { it.isNotEmpty() }?.let { it.sum() / it.size },
+                downloadAverage = average(down),
                 downloadPeak = down.maxOrNull(),
-                uploadAverage = up.takeIf { it.isNotEmpty() }?.let { it.sum() / it.size },
+                uploadAverage = average(up),
                 uploadPeak = up.maxOrNull(),
                 unreportedDownload = samples.size - down.size,
                 unreportedUpload = samples.size - up.size)

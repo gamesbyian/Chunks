@@ -19,7 +19,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
 
     /** Removes expired entries and accepts events from at most one current Details observation. */
     fun observe(scope: String, hash: String, at: Long?, changes: List<ObservedChange>): History? = synchronized(lock) {
-        val key = key(scope, hash)
+        val key = transferObservationHistoryKey(scope, hash)
         val current = readKey(key) ?: return@synchronized null
         val now = clock()
         if (current.expired(now)) {
@@ -38,7 +38,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
 
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
     fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit): History? = synchronized(lock) {
-        val key = key(scope, hash)
+        val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
         pruneExpired(now)
         val before = readKey(key)
@@ -123,12 +123,6 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         else -> error("Invalid history timestamp")
     }
 
-    private fun key(scope: String, hash: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash))
-        val identity = (scope + '\u0000' + hash.uppercase(Locale.ROOT)).toByteArray(Charsets.UTF_8)
-        return MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
-
     companion object {
         const val MAX_HISTORIES = 32
         const val RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
@@ -136,7 +130,6 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         internal const val PREFS = "chunks_observed_transfer_history_v1"
         private val lock = Any()
         private val unverified = mutableSetOf<String>()
-        private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
         private val digestPattern = Regex("[0-9a-f]{64}")
         private val generationPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         private val absent = ObservedTransferState(false, false, false, false, false)
@@ -144,4 +137,12 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         private val labels = (TransferChangeRecord.differences(absent, present) +
             TransferChangeRecord.differences(present, absent)).toSet()
     }
+}
+
+private val historyHashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+
+internal fun transferObservationHistoryKey(scope: String, hash: String): String {
+    require(scope.isNotBlank() && scope.length <= 8192 && historyHashPattern.matches(hash))
+    val identity = (scope + '\u0000' + hash.uppercase(Locale.ROOT)).toByteArray(Charsets.UTF_8)
+    return MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }

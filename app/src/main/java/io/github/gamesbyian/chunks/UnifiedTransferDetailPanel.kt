@@ -122,7 +122,7 @@ internal fun UnifiedTransferDetailPanel(
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner)
             }
             TransferDetailFacts(transfer)
-            TransferSpeedHistorySection(detail)
+            TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
             TransferChangeRecordSection(detail, privateOwnerScope)
             TransferSwarmHealthSection(detail, copyOwner)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
