@@ -649,7 +649,9 @@ internal fun LocalEngineScreen(
     val shortcutStore = remember(context) { LocalPlaceShortcutStore(context) }
     var placeShortcuts by remember(shortcutStore) { mutableStateOf<LocalPlaceShortcuts?>(null) }
     LaunchedEffect(shortcutStore) {
-        val loaded = withContext(Dispatchers.IO) { runCatching { shortcutStore.read() }.getOrDefault(LocalPlaceShortcuts()) }
+        val loaded = withContext(Dispatchers.IO) {
+            try { shortcutStore.read() } catch (_: SecurityException) { LocalPlaceShortcuts() }
+        }
         if (placeShortcuts == null) placeShortcuts = loaded
     }
     fun updatePlaceShortcuts(update: () -> Boolean) {
@@ -658,7 +660,7 @@ internal fun LocalEngineScreen(
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    try { if (update()) shortcutStore.read() else null } catch (_: Exception) { null }
+                    try { if (update()) shortcutStore.read() else null } catch (_: SecurityException) { null }
                 }
                 if (updated == null) noteProblem("The download location shortcuts could not be saved.")
                 else placeShortcuts = updated
