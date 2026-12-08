@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -18,6 +20,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -25,6 +29,7 @@ import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -183,6 +188,7 @@ class LocalNestedZipWitnessTest {
             try {
                 action("Inspect nested ZIPs")
                 action("Choose several verified nested files")
+                rule.onNodeWithText("Copy nested ZIP save receipt").assertDoesNotExist()
                 rule.onNodeWithText("Review selected nested files").assertIsNotEnabled()
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.0"))
                 rule.onNodeWithText("Review selected nested files").assertIsNotEnabled()
@@ -203,11 +209,33 @@ class LocalNestedZipWitnessTest {
                 }
                 val saved = rows()
                 assertEquals(2, saved.size)
-                listOf("${nonce}one-" to first, "${nonce}two-" to second).forEach { (prefix, value) ->
-                    val published = saved.entries.single { it.key.startsWith(prefix) && it.key.endsWith(".txt") }
-                    rule.onNodeWithText(published.key).assertExists()
-                    assertArrayEquals(value, resolver.openInputStream(published.value)?.use { it.readBytes() })
+                val expectedReceipt = buildList {
+                    add("Saved and verified 2 nested files. Original ZIP kept.")
+                    listOf("${nonce}one-" to first, "${nonce}two-" to second).forEach { (prefix, value) ->
+                        val published = saved.entries.single { it.key.startsWith(prefix) && it.key.endsWith(".txt") }
+                        val actual = requireNotNull(resolver.openInputStream(published.value)).use { it.readBytes() }
+                        assertArrayEquals(value, actual)
+                        val digest = MessageDigest.getInstance("SHA-256").digest(actual).joinToString("") { "%02x".format(it) }
+                        val lines = listOf(published.key, "Verified size · ${actual.size} bytes", "SHA-256 · $digest")
+                        lines.forEach { rule.onNodeWithText(it).assertExists() }
+                        addAll(lines)
+                    }
+                }.joinToString("\n")
+                val instrument = InstrumentationRegistry.getInstrumentation()
+                val device = UiDevice.getInstance(instrument)
+                var recovered = false
+                rule.waitUntil(15_000) {
+                    val focused = rule.activity.hasWindowFocus()
+                    if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+                    focused
                 }
+                rule.onNodeWithText("Copy nested ZIP save receipt").performScrollTo().performClick()
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expectedReceipt }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                action("Close file selection")
+                rule.onNodeWithText("Copy nested ZIP save receipt").assertDoesNotExist()
+                assertEquals(expectedReceipt, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 assertEquals(earlier, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
                 assertTrue(LocalNestedZipPublication.saveSelection(context, uri, fingerprint, planned) {
                     false
@@ -299,6 +327,65 @@ class LocalNestedZipWitnessTest {
                 assertArrayEquals(original, source.readBytes())
             } finally {
                 (rows() - before).forEach { resolver.delete(it, null, null) }
+            }
+        }
+    }
+
+    @Test fun stopButtonCancelsWhileTheExactSourceDocumentIsHeld() {
+        val nonce = "stop" + UUID.randomUUID().toString().replace("-", "")
+        val original = zip("inner.zip" to zip("${nonce}one.txt" to byteArrayOf(1), "${nonce}two.txt" to byteArrayOf(2)))
+        val resolver = context.contentResolver
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        fun countOutputs(): Int {
+            val cols = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+            val cursor = if (Build.VERSION.SDK_INT == 29) {
+                resolver.query(MediaStore.setIncludePending(downloads), cols, null, null, null)
+            } else {
+                resolver.query(downloads, cols, Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                }, null)
+            }
+            return requireNotNull(cursor).use { rows ->
+                var count = 0
+                while (rows.moveToNext()) {
+                    if (rows.getString(0).startsWith(nonce) && rows.getString(1) == context.packageName) count++
+                }
+                count
+            }
+        }
+        withDocument(original) { file, uri ->
+            val hold = File(file.parentFile, file.name + ".hold-next-read")
+            val held = File(file.parentFile, file.name + ".read-held")
+            val release = File(file.parentFile, file.name + ".read-release")
+            val expected = requireNotNull(LocalZipDocumentInspector.inspect(context, uri).nestedFingerprint)
+            val previousAlerts = OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context)
+            rule.setContent {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { LocalNestedZipReviewPanel(uri, expected) }
+                }
+            }
+            fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            try {
+                action("Inspect nested ZIPs")
+                action("Choose several verified nested files")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.0"))
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.1"))
+                action("Review selected nested files")
+                assertTrue(hold.createNewFile())
+                action("Save reviewed nested files to Downloads")
+                rule.waitUntil(12_000) { held.exists() }
+                action("Stop saving files")
+                assertTrue(release.createNewFile())
+                rule.waitUntil(15_000) {
+                    rule.onAllNodesWithText("Save stopped before creating any Downloads files.")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(0, countOutputs())
+                assertEquals(previousAlerts, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
+                assertArrayEquals(original, file.readBytes())
+            } finally {
+                release.createNewFile()
+                listOf(hold, held, release).forEach { it.delete() }
             }
         }
     }

@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
 
@@ -46,14 +47,16 @@ class LocalSevenZipWorkerService : Service() {
                 val count = data.readInt()
                 require(password != null && password.size <= MAX_PASSWORD && count in 1..SevenZipVolumeReview.MAX_VOLUMES)
                 repeat(count) { volumes += ParcelFileDescriptor.CREATOR.createFromParcel(data) }
-                val budget = if (code == DECODE_OUTPUT) {
-                    val reported = data.readLong()
-                    require(reported in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
+                val selection = if (code == DECODE_OUTPUT) {
+                    val path = requireNotNull(data.readString())
+                    val bytes = data.readLong()
+                    require(FLAT_MEMBER.matches(path) && !path.endsWith('.') &&
+                        bytes in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
                     output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
-                    reported
-                } else LocalArchiveOutputManifest.MAX_OUTPUT_BYTES
+                    MemberSelection(path, bytes)
+                } else null
                 require(data.dataAvail() == 0)
-                verify(volumes, password, output, budget)
+                verify(volumes, password, output, selection)
             } catch (_: Exception) {
                 null
             } catch (_: LinkageError) {
@@ -75,8 +78,11 @@ class LocalSevenZipWorkerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = endpoint
 
+    private data class MemberSelection(val path: String, val bytes: Long)
+
     private fun verify(
-        volumes: List<ParcelFileDescriptor>, password: CharArray, output: ParcelFileDescriptor?, budget: Long
+        volumes: List<ParcelFileDescriptor>, password: CharArray, output: ParcelFileDescriptor?,
+        selection: MemberSelection?
     ): String? {
         var total = 0L
         var firstBytes = 0L
@@ -107,9 +113,9 @@ class LocalSevenZipWorkerService : Service() {
                 channel.position(0)
             }
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
-                if (output == null) verifyMember(joined, total, password, budget, null)
+                if (output == null) verifyMembers(joined, total, password, null, null)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
-                    verifyMember(joined, total, password, budget, writer)
+                    verifyMembers(joined, total, password, requireNotNull(selection), writer)
                 }
             }
         } finally {
@@ -119,41 +125,63 @@ class LocalSevenZipWorkerService : Service() {
         }
     }
 
-    private fun verifyMember(
-        channel: SeekableByteChannel, inputBytes: Long, password: CharArray, budget: Long, output: OutputStream?
+    private fun verifyMembers(
+        channel: SeekableByteChannel, inputBytes: Long, password: CharArray, selection: MemberSelection?,
+        output: OutputStream?
     ): String? {
         val builder = SevenZFile.builder().setSeekableByteChannel(channel)
             .setMaxMemoryLimitKiB(32 * 1024).setTryToRecoverBrokenArchives(false)
         if (password.isNotEmpty()) builder.setPassword(password)
         return builder.get().use { archive ->
-            val member = archive.entries.singleOrNull() ?: return null
-            val attributes = member.windowsAttributes
-            val unixType = (attributes ushr 16) and 0xf000
-            val name = member.name ?: return null
-            val size = member.size
-            if (member.isDirectory || !member.hasStream() || !member.hasWindowsAttributes ||
-                attributes and 0x8000 == 0 || unixType != 0x8000 || !member.hasCrc ||
-                size !in 1..budget ||
-                !FLAT_MEMBER.matches(name) || name.endsWith('.')) return null
-            val digest = MessageDigest.getInstance("SHA-256")
-            val crc = CRC32()
-            val buffer = ByteArray(8192)
-            var read = 0L
-            archive.getInputStream(member).use { input ->
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count == -1) break
-                    if (count <= 0 || count > size - read) return null
-                    digest.update(buffer, 0, count)
-                    crc.update(buffer, 0, count)
-                    output?.write(buffer, 0, count)
-                    read += count
-                }
+            val members = archive.entries.take(MAX_REVIEW_MEMBERS + 1)
+            if (members.size !in 1..MAX_REVIEW_MEMBERS) return null
+            val selected = selection?.let { target ->
+                members.singleOrNull { it.name == target.path && it.size == target.bytes } ?: return null
             }
-            if (read != size || crc.value != member.crcValue || channel.size() != inputBytes) return null
-            val hex = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-            "$size:$name:$hex\n"
+            val wire = StringBuilder()
+            var selectedRow: String? = null
+            var remaining = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES
+            for (member in members) {
+                val row = verifyMember(archive, member, remaining, output.takeIf { member === selected }) ?: return null
+                wire.append(row)
+                if (member === selected) selectedRow = row
+                remaining -= member.size
+            }
+            if (channel.size() != inputBytes) return null
+            val fullManifest = wire.toString()
+            if (LocalArchiveOutputManifest.parse(fullManifest, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) == null)
+                return null
+            if (selection == null) fullManifest else selectedRow
         }
+    }
+
+    private fun verifyMember(archive: SevenZFile, member: SevenZArchiveEntry, budget: Long, output: OutputStream?): String? {
+        val attributes = member.windowsAttributes
+        val unixType = (attributes ushr 16) and 0xf000
+        val name = member.name ?: return null
+        val size = member.size
+        if (member.isDirectory || member.isAntiItem || !member.hasStream() || !member.hasWindowsAttributes ||
+            attributes and 0x8000 == 0 || unixType != 0x8000 || !member.hasCrc ||
+            size !in 1..budget ||
+            !FLAT_MEMBER.matches(name) || name.endsWith('.')) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        val crc = CRC32()
+        val buffer = ByteArray(8192)
+        var read = 0L
+        archive.getInputStream(member).use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                if (count <= 0 || count > size - read) return null
+                digest.update(buffer, 0, count)
+                crc.update(buffer, 0, count)
+                output?.write(buffer, 0, count)
+                read += count
+            }
+        }
+        if (read != size || crc.value != member.crcValue) return null
+        val hex = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        return "$size:$name:$hex\n"
     }
 
     internal companion object {
@@ -162,6 +190,7 @@ class LocalSevenZipWorkerService : Service() {
         const val RETIRE = VERIFY + 1
         const val DECODE_OUTPUT = RETIRE + 1
         const val MAX_PASSWORD = 128
+        const val MAX_REVIEW_MEMBERS = 8
         private val FLAT_MEMBER = Regex("[A-Za-z0-9_.-]{1,128}")
     }
 }
@@ -170,20 +199,24 @@ internal object LocalSevenZipAndroidWorker {
     fun verify(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray,
         cancelled: () -> Boolean
-    ): LocalArchiveOutputManifest.Member? {
+    ): List<LocalArchiveOutputManifest.Member>? {
         val manifest = request(context, volumes, password, cancelled) ?: return null
         return LocalArchiveOutputManifest.parse(manifest, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
-            ?.members?.singleOrNull()?.takeIf { it.size > 0 && '/' !in it.path }
+            ?.members?.takeIf { members ->
+                members.size <= LocalSevenZipWorkerService.MAX_REVIEW_MEMBERS &&
+                    members.all { it.size > 0 && '/' !in it.path }
+            }
     }
 
     fun decodeAndRetire(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
-        output: ParcelFileDescriptor, budget: Long
-    ): String? = request(context, volumes, password, cancelled, output, budget)
+        output: ParcelFileDescriptor, budget: Long, selectedPath: String
+    ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath)
 
     private fun request(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
-        output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES
+        output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
+        selectedPath: String? = null
     ): String? {
         if (volumes.size !in 1..SevenZipVolumeReview.MAX_VOLUMES ||
             password.size > LocalSevenZipWorkerService.MAX_PASSWORD ||
@@ -198,6 +231,7 @@ internal object LocalSevenZipAndroidWorker {
                 input.writeInt(volumes.size)
                 volumes.forEach { it.descriptor.writeToParcel(input, 0) }
                 val code = if (output == null) LocalSevenZipWorkerService.VERIFY else {
+                    input.writeString(requireNotNull(selectedPath))
                     input.writeLong(budget)
                     output.writeToParcel(input, 0)
                     LocalSevenZipWorkerService.DECODE_OUTPUT

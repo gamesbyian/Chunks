@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|archive-family) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -61,6 +61,16 @@ cases=(
     'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
 )
+if [[ "$scope" == archive-family ]]; then
+    cases+=(
+        'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
+        'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
+        'LocalNestedZipWitnessTest#reviewedNestedSetPublishesOnlyExplicitFilesAndRefusesReplay'
+        'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
+        'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
+        'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+    )
+fi
 if [[ "$scope" == storage ]]; then
     cases+=(
         'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
@@ -178,5 +188,8 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     fi
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
+fi
+if [[ "$scope" == archive-family ]] && (( failed == 0 )); then
+    bash tools/batch_cold_restore_probe.sh "$api" nested | tee "$out/archive-nested-cold-restore.txt"
 fi
 exit "$failed"

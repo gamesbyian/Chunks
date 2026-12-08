@@ -39,7 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Disposable API29/API35 two-process test of actual on-device ZIP batch
+ * Disposable two-process test of actual on-device ZIP batch
  * recovery. Only a separate guarded shell may invoke each phase; all-class
  * UI suites without the phase flag skip it rather than mutating user files.
  */
@@ -54,6 +54,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
     // One host-selected nonce is shared across both processes. Repeated runs
     // against retained app data cannot adopt an earlier test receipt.
     private val runId get() = InstrumentationRegistry.getArguments().getString("chunksBatchRunId").orEmpty()
+    private val nested get() = InstrumentationRegistry.getArguments().getString("chunksBatchLayout") == "nested"
     private val fixture get() = File(context.filesDir, "chunks-batch-cold-restore-test-$runId")
     private val marker get() = File(fixture, "receipt.properties")
     private val exactOperationId get() = runId + runId
@@ -63,7 +64,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
     private fun phase(value: String) {
         assumeTrue("Only guarded batch-cold process harness may run",
             InstrumentationRegistry.getArguments().getString("chunksBatchPhase") == value &&
-                Build.VERSION.SDK_INT in setOf(29, 35))
+                Build.VERSION.SDK_INT in setOf(29, 35, 37))
         assertTrue("Cold-process phases require a unique shared fixture ID",
             runId.matches(Regex("[0-9a-f]{16}")))
         assertTrue("No physical device may be targeted by this test",
@@ -87,6 +88,25 @@ class LocalZipBatchColdRestoreInstrumentedTest {
                 }
             }
         }.toByteArray()
+
+    private fun nestedZip(first: String, second: String) =
+        ByteArrayOutputStream().also { buffer ->
+            ZipOutputStream(buffer).use { writer ->
+                writer.putNextEntry(ZipEntry("inside.zip"))
+                writer.write(zip(first, second))
+                writer.closeEntry()
+            }
+        }.toByteArray()
+
+    private fun plan(source: Uri, first: String, second: String): Pair<String, List<LocalNestedZipPublication.SelectedOutput>> {
+        val fingerprint = requireNotNull(LocalZipDocumentInspector.inspect(context, source).nestedFingerprint)
+        val report = requireNotNull(inspectNestedLocalZip(context, source, fingerprint))
+        assertTrue(report.complete)
+        return fingerprint to listOf(first, second).map { name ->
+            val choice = report.choices.single { it.archives == listOf("inside.zip") && it.name == name }
+            LocalNestedZipPublication.SelectedOutput(choice, name)
+        }
+    }
 
     private fun createSource(bytes: ByteArray, name: String): Uri {
         val uri = requireNotNull(resolver.insert(downloads, ContentValues().apply {
@@ -135,25 +155,36 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         val nonce = UUID.randomUUID().toString().replace("-", "").take(16)
         val first = "chunkscold" + nonce + ".txt"
         val second = "laterchunkscold" + nonce + ".bin"
-        val sourceBytes = zip(first, second)
+        val sourceBytes = if (nested) nestedZip(first, second) else zip(first, second)
         val source = createSource(sourceBytes, "fixture-cold-" + nonce + ".zip")
         val prefix = first.substringBeforeLast('.')
         val secondPrefix = second.substringBeforeLast('.')
-        val result = LocalMultiZipMediaStoreExport.extractNew(context, source) {
-            // A pending FIRST row is not a finished file. Wait for its
-            // independently verified publication before stopping the batch.
-            exactOutputs(prefix, publishedOnly = true).isNotEmpty()
+        val publishedUri = if (nested) {
+            val (fingerprint, selected) = plan(source, first, second)
+            val result = LocalNestedZipPublication.saveSelection(context, source, fingerprint, selected) {
+                exactOutputs(prefix, publishedOnly = true).isNotEmpty()
+            }
+            assertEquals("Stopped after 1 verified Downloads file.", result.message)
+            val row = result.receipts.single()
+            assertTrue(row.publishedName.startsWith("$prefix-"))
+            row.uri
+        } else {
+            val result = LocalMultiZipMediaStoreExport.extractNew(context, source) {
+                // A pending row does not count as an independently verified publication.
+                exactOutputs(prefix, publishedOnly = true).isNotEmpty()
+            }
+            assertEquals(result.message, LocalMultiZipMediaStoreExport.State.PARTIAL, result.state)
+            assertEquals(1, result.published.size)
+            assertEquals(1, result.remaining)
+            val row = result.published.single()
+            assertEquals(first, row.originalName)
+            row.uri
         }
-        assertEquals(result.message, LocalMultiZipMediaStoreExport.State.PARTIAL, result.state)
-        assertEquals(1, result.published.size)
-        assertEquals(1, result.remaining)
-        val row = result.published.single()
-        assertEquals(first, row.originalName)
-        assertEquals(setOf(row.uri), exactOutputs(prefix))
+        assertEquals(setOf(publishedUri), exactOutputs(prefix))
         assertTrue("Unpublished second member must not exist, even as a hidden pending row",
             exactOutputs(secondPrefix).isEmpty())
         val expected = ("cold batch: " + first).toByteArray()
-        assertArrayEquals(expected, read(row.uri))
+        assertArrayEquals(expected, read(publishedUri))
         assertArrayEquals(sourceBytes, read(source))
         assertEquals("Current batch must add exactly one durable partial warning",
             priorStoppedBatches + 1, stoppedWarningCount())
@@ -171,7 +202,8 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             setProperty("prefix", prefix)
             setProperty("secondPrefix", secondPrefix)
             setProperty("source", source.toString())
-            setProperty("published", row.uri.toString())
+            setProperty("published", publishedUri.toString())
+            setProperty("layout", if (nested) "nested" else "flat")
             setProperty("payloadSha", sha(expected))
             setProperty("sourceSha", sha(sourceBytes))
             setProperty("exactPublished", exact.uri.toString())
@@ -190,6 +222,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         phase("b")
         assertTrue("A different process must retain the first phase's receipt", marker.isFile)
         val receipt = Properties().apply { marker.inputStream().use { load(it) } }
+        assertEquals(if (nested) "nested" else "flat", receipt.getProperty("layout"))
         val prefix = requireNotNull(receipt.getProperty("prefix"))
         assertTrue(prefix.matches(Regex("chunkscold[0-9a-f]{16}")))
         val secondPrefix = requireNotNull(receipt.getProperty("secondPrefix"))
@@ -221,6 +254,14 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             secondBefore, exactOutputs(secondPrefix))
         assertEquals(receipt.getProperty("payloadSha"), sha(read(published)))
         assertEquals(receipt.getProperty("sourceSha"), sha(read(source)))
+        if (nested) {
+            val (fingerprint, selected) = plan(source, "$prefix.txt", "$secondPrefix.bin")
+            val replay = LocalNestedZipPublication.saveSelection(context, source, fingerprint, selected) { false }
+            assertTrue(replay.message.contains("earlier Downloads operation"))
+            assertTrue(replay.receipts.isEmpty())
+            assertEquals(before, exactOutputs(prefix))
+            assertEquals(secondBefore, exactOutputs(secondPrefix))
+        }
         val exactPublished = Uri.parse(requireNotNull(receipt.getProperty("exactPublished")))
         val exactPrefix = exactName.substringBeforeLast('.')
         val exactBytes = exactSource

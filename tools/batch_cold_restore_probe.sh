@@ -4,7 +4,11 @@
 set -euo pipefail
 # Bound every Android instrumentation phase independently; timeouts are failures.
 api="$1"
-[[ "$api" == 29 || "$api" == 35 ]] || {
+layout="${2:-flat}"
+[[ "$layout" == flat || "$layout" == nested ]] || {
+  echo 'CHUNKS_BATCH_COLD: unsupported ZIP fixture layout' >&2; exit 1;
+}
+[[ "$api" == 29 || "$api" == 35 || ( "$api" == 37 && "$layout" == nested ) ]] || {
   echo 'CHUNKS_BATCH_COLD: unsupported SDK request' >&2; exit 1;
 }
 # Refuse contradictory device selectors before any app/process/logcat mutation.
@@ -50,6 +54,7 @@ run_phase() {
   if ! timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
       -e class "$class#$test" \
       -e chunksBatchPhase "$phase" \
+      -e chunksBatchLayout "$layout" \
       -e chunksBatchRunId "$run_id" "$runner" >"$output" 2>&1; then
     rm -f "$output"
     echo "CHUNKS_BATCH_COLD: instrumentation command failed phase=$phase" >&2
@@ -77,3 +82,6 @@ run_phase b phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow \
   'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true'
 adb shell am force-stop "$pkg"
 echo "CHUNKS_BATCH_COLD=PASS api=$api real_two_process_partial_and_readonly_recovery"
+if [[ "$layout" == nested ]]; then
+  echo "CHUNKS_NESTED_BATCH_COLD=PASS api=$api"
+fi

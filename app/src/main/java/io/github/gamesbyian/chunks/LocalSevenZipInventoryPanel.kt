@@ -47,7 +47,7 @@ internal object LocalSevenZipInventory {
     fun verifyContents(
         context: Context, engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group,
         password: CharArray, authorized: () -> Boolean
-    ): LocalArchiveOutputManifest.Member? {
+    ): List<LocalArchiveOutputManifest.Member>? {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         fun current() = !cancelled() && matches(engine, reviewed, candidate)
         if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
