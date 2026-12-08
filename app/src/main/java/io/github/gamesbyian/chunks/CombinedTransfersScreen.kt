@@ -1419,15 +1419,15 @@ internal fun CombinedTransfersScreen(
                         }
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
@@ -1438,7 +1438,7 @@ internal fun CombinedTransfersScreen(
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
                                 enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
-                                shareTag = null, explainFailure = null,
+                                shareTag = null, explainFailure = null, copyOwner = copyOwner,
                                 unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
                                     ".torrent definition for this transfer."
                             )

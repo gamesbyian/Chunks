@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.app.NotificationManager
+import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,6 +123,18 @@ class DiscoverScreenTest {
         assertEquals(1, requests.size)
         list.performScrollToNode(hasTestTag("chunks.discover.count"))
         rule.onNodeWithText("2 items from your feeds").assertExists()
+        list.performScrollToNode(hasTestTag("chunks.discover.select_text"))
+        rule.onNodeWithTag("chunks.discover.select_text").assertHeightIsAtLeast(48.dp).performClick()
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onNodeWithTag("chunks.discover.review_add").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Copy full title for Distro 1.0").performClick()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        assertEquals("Distro 1.0", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        assertTrue(reviewed.isEmpty())
+        assertEquals(1, requests.size)
+        list.performScrollToNode(hasTestTag("chunks.discover.select_text"))
+        rule.onNodeWithTag("chunks.discover.select_text").performClick()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
         rule.waitForIdle()
