@@ -61,6 +61,7 @@ cases=(
 if [[ "$scope" == smoke ]]; then
     cases=(
         'InformationClipboardInstrumentedTest#displayedMagnetCopyUsesTheExactHashAndSensitiveFlag'
+        'InformationClipboardInstrumentedTest#accessibleSelectionCopyWritesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
     )
 fi
