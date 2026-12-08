@@ -49,9 +49,9 @@ internal object OwnedMediaStoreDocumentPublication {
         "srt" to "application/x-subrip",
         "vtt" to "text/vtt"
     )
-    // Android 10's Downloads publication scan indexes these two extensions as
-    // generic text and binary. Request the same type the exact row will retain.
-    private val android10SubtitleTypes = mapOf("srt" to "text/plain", "vtt" to "application/octet-stream")
+    // Android 10 normalizes both subtitle types. Android 37 also indexes VTT
+    // as generic binary. Request the MIME that the exact Downloads row retains.
+    private val normalizedSubtitleTypes = mapOf("srt" to "text/plain", "vtt" to "application/octet-stream")
     private const val CHUNK = 32 * 1024
 
     fun flatMemberMime(name: String): String? =
@@ -59,14 +59,18 @@ internal object OwnedMediaStoreDocumentPublication {
 
     fun zipMemberMime(name: String): String? {
         val extension = extension(name, requestedStem)
-        val platformType = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) android10SubtitleTypes[extension] else null
+        val platformType = when {
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> normalizedSubtitleTypes[extension]
+            Build.VERSION.SDK_INT == 37 && extension == "vtt" -> normalizedSubtitleTypes[extension]
+            else -> null
+        }
         return documentTypes[extension] ?: platformType ?: mediaTypes[extension]
     }
 
     fun validPublication(name: String, mime: String, publishedName: Boolean): Boolean {
         val extension = extension(name, if (publishedName) publishedStem else requestedStem)
         if (extension in documentTypes) return mime in documentTypes.values
-        return if (publishedName) mediaTypes[extension] == mime || android10SubtitleTypes[extension] == mime
+        return if (publishedName) mediaTypes[extension] == mime || normalizedSubtitleTypes[extension] == mime
         else zipMemberMime(name) == mime
     }
 

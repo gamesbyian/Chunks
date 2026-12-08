@@ -186,7 +186,7 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
             "$base.srt" to ("1\n00:00:00,000 --> 00:00:01,000\nExact subtitle\n".toByteArray() to
                 if (android10) "text/plain" else "application/x-subrip"),
             "$base.vtt" to ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nExact subtitle\n".toByteArray() to
-                if (android10) "application/octet-stream" else "text/vtt")
+                if (android10 || Build.VERSION.SDK_INT == 37) "application/octet-stream" else "text/vtt")
         )
         // The ZIP writer verifies member bytes and their provider receipts.
         // Decoder acceptance is a separate capability.
