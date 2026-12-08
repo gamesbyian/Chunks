@@ -140,8 +140,15 @@ class InformationClipboardInstrumentedTest {
         }
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
         node.assertTextEquals(text, includeEditableText = true)
-        node.performTextReplacement("Replaced résumé")
-        node.assertTextEquals("Replaced résumé", includeEditableText = true)
+        val replacement = "Replaced résumé"
+        node.performTextReplacement(replacement)
+        node.assertTextEquals(replacement, includeEditableText = true)
+        node.performSemanticsAction(SemanticsActions.SetSelection) { setSelection ->
+            assertTrue(setSelection(replacement.length, replacement.length, false))
+        }
+        awaitClipboardFocus()
+        assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        node.assertTextEquals(replacement + "café", includeEditableText = true)
     }
 
     private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
