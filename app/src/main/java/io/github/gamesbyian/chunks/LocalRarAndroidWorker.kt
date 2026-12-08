@@ -1,22 +1,16 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Service
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Binder
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import android.os.SystemClock
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** App-owned one-attempt isolated decoder. The app never loads its native code. */
@@ -99,55 +93,10 @@ internal class LocalRarAndroidWorker(
     ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
             input.size !in 2..32 || outputBudget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
-        val ready = ArrayBlockingQueue<IBinder>(1)
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) { ready.offer(service) }
-            override fun onServiceDisconnected(name: ComponentName) = Unit
-        }
-        val app = context.applicationContext
-        val bound = runCatching {
-            app.bindService(Intent(app, LocalRarWorkerService::class.java), connection, Context.BIND_AUTO_CREATE)
-        }.getOrDefault(false)
-        if (!bound) return null
-
-        val thread = Executors.newSingleThreadExecutor { action ->
-            Thread(action, "Chunks archive binder").apply { isDaemon = true }
-        }
-        try {
-            val deadline = SystemClock.elapsedRealtime() + 20_000
-            val endpoint = await(deadline) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
-            val death = CountDownLatch(1)
-            endpoint.linkToDeath({ death.countDown() }, 0)
-            val reply = try {
-                val request = thread.submit<Reply> {
-                    send(endpoint, legacyNumbering, input, output, outputBudget.toInt())
-                }
-                await(deadline) { wait ->
-                    try { request.get(wait, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }
-                }
-            } finally {
-                retire(endpoint)
-            }
-            if (!death.await(5, TimeUnit.SECONDS) || cancelled()) return null
-            return reply?.takeIf { it.accepted }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            return null
-        } catch (_: Exception) {
-            return null
-        } finally {
-            thread.shutdownNow()
-            app.unbindService(connection)
-        }
-    }
-
-    private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {
-        while (!cancelled()) {
-            val remaining = deadline - SystemClock.elapsedRealtime()
-            if (remaining <= 0) return null
-            poll(minOf(remaining, 100))?.let { return it }
-        }
-        return null
+        return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
+            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled).attempt { endpoint ->
+            send(endpoint, legacyNumbering, input, output, outputBudget.toInt())
+        }?.takeIf { it.accepted }
     }
 
     private fun send(
@@ -176,16 +125,4 @@ internal class LocalRarAndroidWorker(
         }
     }
 
-    private fun retire(endpoint: IBinder) {
-        val message = Parcel.obtain()
-        try {
-            message.writeInterfaceToken(LocalRarWorkerService.INTERFACE)
-            if (endpoint.isBinderAlive)
-                endpoint.transact(LocalRarWorkerService.RETIRE, message, null, IBinder.FLAG_ONEWAY)
-        } catch (_: android.os.RemoteException) {
-            // The death recipient remains the authority on retirement.
-        } finally {
-            message.recycle()
-        }
-    }
 }
