@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.OptionsCategory
 import io.github.gamesbyian.chunks.SealingKeys
@@ -73,6 +75,41 @@ class DiscoverScreenTest {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+    }
+
+    @Test fun checkedSourceStatusCopiesOnlyTheVisibleAccountFactsAndRevokesOnDisable() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val name = "Lab Cafe\u0301"
+        val saved = sources.add(name, "https://feeds.example/owned-path/rss?key=secret-value")
+            as FeedSubscriptionStore.Saved.Persisted
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("Copy cannot open Add") },
+                fetcherFactory = { error("Copy cannot fetch a source") }, storeFactory = { sources },
+                filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") },
+                syncWatch = {})
+        }
+        fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        action("Review source status for $name")
+        rule.onNodeWithTag("chunks.discover.refresh").assertDoesNotExist()
+        rule.onNodeWithText("Remove feed").assertDoesNotExist()
+        action("Copy source status")
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        assertEquals("$name\nRSS/Atom feed · contacts feeds.example\nNot refreshed yet",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        val toggle = hasTestTag("chunks.discover.enabled")
+        LazyComposeActions.activateOnce(rule, toggle)
+        rule.waitUntil(5_000) { !DiscoveryRuntime.gate(context).enabled && !DiscoveryResults.changingEnabled.value }
+        rule.onNodeWithText("Copy source status").assertDoesNotExist()
+        LazyComposeActions.activateOnce(rule, toggle)
+        rule.waitUntil(5_000) { DiscoveryRuntime.gate(context).enabled && !DiscoveryResults.changingEnabled.value }
+        rule.onNodeWithText("Copy source status").assertDoesNotExist()
+        action("Review source status for $name")
+        action("Done reviewing source status")
+        rule.onNodeWithTag("chunks.discover.refresh").assertExists()
+        assertEquals(saved.subscription, sources.list().single())
     }
 
     @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {

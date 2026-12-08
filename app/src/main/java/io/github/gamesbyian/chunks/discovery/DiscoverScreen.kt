@@ -273,7 +273,8 @@ internal fun DiscoverScreen(
         }
         if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
         item {
-            FeedsSection(subs, enabled, jobs.keys, onRefresh = ::refresh, onRemove = { sub ->
+            FeedsSection(subs, enabled, jobs.keys, gate = gate, sourceTicket = { store?.ticket(it) },
+                onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
                 jobs.remove(sub.id)?.cancel()
                 jobs.remove(SEARCH + sub.id)?.cancel()
@@ -567,6 +568,8 @@ private fun FeedsSection(
     subs: List<FeedSubscription>,
     enabled: Boolean,
     refreshing: Set<String>,
+    gate: DiscoveryGate?,
+    sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
     onRemove: (FeedSubscription) -> Unit,
     onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit,
@@ -581,6 +584,13 @@ private fun FeedsSection(
     // F06.08: a replacement key is typed here, kept in memory only and sent nowhere until a search.
     var replacing by remember { mutableStateOf<String?>(null) }
     var newKey by remember { mutableStateOf("") }
+    var copyReview by remember { mutableStateOf<SourceStatusReview?>(null) }
+    val savedReview = copyReview
+    val reviewing = savedReview?.takeIf { it.current(gate, sourceTicket) }
+    BackHandler(reviewing != null) { copyReview = null }
+    LaunchedEffect(savedReview, reviewing) {
+        if (reviewing == null && copyReview === savedReview) copyReview = null
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Feeds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         if (subs.isEmpty()) Text("No feeds yet. Add an RSS or Atom feed address below.", style = MaterialTheme.typography.bodySmall)
@@ -589,44 +599,72 @@ private fun FeedsSection(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val indexer = sub.kind == FeedSubscription.Kind.TORZNAB
-                    Text(sub.label, fontWeight = FontWeight.Bold)
-                    Text((if (indexer) "Torznab indexer · " else "RSS/Atom feed · ") + "contacts ${sub.host}",
-                        style = MaterialTheme.typography.bodySmall)
-                    if (!indexer) Text(feedStatus(state, enabled), style = MaterialTheme.typography.bodySmall,
-                        color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    else Text(if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off.",
-                        style = MaterialTheme.typography.bodySmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
-                            Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
+                    val source = if (indexer) "Torznab indexer · contacts ${sub.host}" else "RSS/Atom feed · contacts ${sub.host}"
+                    val status = if (!indexer) feedStatus(state, enabled)
+                        else if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off."
+                    val review = reviewing?.takeIf { it.subscription == sub }
+                    val sourceText: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(sub.label, fontWeight = FontWeight.Bold)
+                            Text(source, style = MaterialTheme.typography.bodySmall)
+                            Text(status, style = MaterialTheme.typography.bodySmall,
+                                color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         }
-                        if (confirmRemove == sub.id) {
-                            OutlinedButton(onClick = { confirmRemove = null; onRemove(sub) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Confirm remove feed")
-                            }
-                            OutlinedButton(onClick = { confirmRemove = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") }
-                        } else OutlinedButton(onClick = { confirmRemove = sub.id }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Remove feed")
-                        }
-                        if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
-                                .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
                     }
-                    if (indexer && replacing == sub.id) {
-                        Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
-                            "to that site.", style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(value = newKey, onValueChange = { newKey = it.take(200) }, singleLine = true,
-                            label = { Text("New API key") },
-                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth().testTag("chunks.discover.new_key"))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onReplaceKey(sub, newKey.trim()) { replacing = null; newKey = "" } },
-                                enabled = FeedSubscription.validApiKey(newKey.trim()),
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_key")) { Text("Save new key") }
-                            OutlinedButton(onClick = { replacing = null; newKey = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Cancel")
+                    if (review == null) sourceText() else {
+                        val clipboard = rememberInformationClipboard(review, sensitive = true) {
+                            copyReview === review && review.current(gate, sourceTicket)
+                        }
+                        SelectableInformation(clipboard, sourceText)
+                        OutlinedButton(onClick = { clipboard.copy(listOf(sub.label, source, status).joinToString("\n")) },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy source status") }
+                        OutlinedButton(onClick = { copyReview = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Done reviewing source status")
+                        }
+                    }
+                    if (review == null && enabled && !DiscoveryResults.changingEnabled.value &&
+                        confirmRemove != sub.id && replacing != sub.id) {
+                        OutlinedButton(onClick = {
+                            val session = gate?.begin() ?: return@OutlinedButton
+                            val owner = sourceTicket(sub) ?: return@OutlinedButton
+                            val checked = SourceStatusReview(owner, session, state)
+                            if (checked.current(gate, sourceTicket)) copyReview = checked
+                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review source status for ${sub.label}") }
+                    }
+                    if (review == null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
+                                Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
+                            }
+                            if (confirmRemove == sub.id) {
+                                OutlinedButton(onClick = { confirmRemove = null; onRemove(sub) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Confirm remove feed")
+                                }
+                                OutlinedButton(onClick = { confirmRemove = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") }
+                            } else OutlinedButton(onClick = { confirmRemove = sub.id }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Remove feed")
+                            }
+                            if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
+                                    .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
+                        }
+                        if (indexer && replacing == sub.id) {
+                            Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
+                                "to that site.", style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(value = newKey, onValueChange = { newKey = it.take(200) }, singleLine = true,
+                                label = { Text("New API key") },
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth().testTag("chunks.discover.new_key"))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onReplaceKey(sub, newKey.trim()) { replacing = null; newKey = "" } },
+                                    enabled = FeedSubscription.validApiKey(newKey.trim()),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_key")) { Text("Save new key") }
+                                OutlinedButton(onClick = { replacing = null; newKey = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Cancel")
+                                }
                             }
                         }
                     }
@@ -673,6 +711,19 @@ private fun FeedsSection(
             Text(if (indexerForm) "Save indexer" else "Save feed")
         }
     }
+}
+
+private class SourceStatusReview(
+    private val owner: FeedSubscriptionStore.SourceTicket,
+    private val session: DiscoveryGate.Ticket,
+    private val state: FeedRefreshState?
+) {
+    val subscription get() = owner.source
+
+    fun current(gate: DiscoveryGate?, ticket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?): Boolean =
+        !DiscoveryResults.changingEnabled.value && gate?.stillAllowed(session) == true &&
+            owner.current && ticket(subscription) === owner &&
+            DiscoveryResults.states[subscription.id].fromCurrentSource(subscription) === state
 }
 
 private const val SEARCH = "search:"
