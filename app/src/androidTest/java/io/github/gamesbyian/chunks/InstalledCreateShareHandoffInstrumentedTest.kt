@@ -1,9 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipData
-import android.content.ComponentName
-import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
