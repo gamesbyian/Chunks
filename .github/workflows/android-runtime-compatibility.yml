@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed unmetered-only Local hold
 
 on:
+  push:
+    branches: [qualification/installed-local-unmetered-hold]
   pull_request:
     branches: [main]
     paths:
