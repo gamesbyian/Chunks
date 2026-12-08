@@ -90,11 +90,11 @@ class DiscoverScreenTest {
             }
         }
         val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
-        val fixtureStore = FeedSubscriptionStore(context, Keys())
+        val persisted = FeedSubscriptionStore(context, Keys())
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
-                storeFactory = { fixtureStore },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) },
                 filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
                 searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
@@ -109,7 +109,7 @@ class DiscoverScreenTest {
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
         rule.onNodeWithTag("chunks.discover.save_feed").assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(15_000) { fixtureStore.list().singleOrNull()?.host == "feeds.example" }
+        rule.waitUntil(15_000) { persisted.list().singleOrNull()?.host == "feeds.example" }
         // Storage and the lazily rendered row commit separately.
         rule.waitUntil(15_000) {
             runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess
