@@ -99,7 +99,13 @@ def seed_inventory(container, secret, payload_directory):
          **{"download-dir": "/fixture/payloads"})
     def snapshot():
         rows = call("torrent-get", fields=["id", "hashString", "metadataPercentComplete", "status"])["torrents"]
-        return {row["hashString"].lower(): (row["id"], row["metadataPercentComplete"], row["status"]) for row in rows}
+        result = {}
+        for row in rows:
+            digest = row["hashString"].lower()
+            # An offline unresolved magnet moves between XMWebUI's metadata states on its own.
+            # Its native ID and percentage must stay exact. Both complete rows must stay stopped.
+            result[digest] = (row["id"], row["metadataPercentComplete"], None if digest == pending else row["status"])
+        return result
 
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -185,7 +191,7 @@ def main(engine, plugin, command):
             serve(container, secret, expected_hash, command)
             assert snapshot() == before
             assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
-            print("CHUNKS_BIGLY_FIXTURE: exact stopped roster and original payload bytes preserved", flush=True)
+            print("CHUNKS_BIGLY_FIXTURE: both exact stopped rows, unresolved metadata and original payload bytes preserved", flush=True)
         finally:
             docker("stop", "--time", "3", container, check=False)
 
