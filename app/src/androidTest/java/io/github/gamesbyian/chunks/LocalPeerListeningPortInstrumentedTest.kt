@@ -4,11 +4,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasTestTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.net.InetAddress
@@ -39,8 +35,8 @@ class LocalPeerListeningPortInstrumentedTest {
                 ServerSocket(0, 1, loopback).use { nextReservation ->
                     val first = firstReservation.localPort
                     val next = nextReservation.localPort
-                    rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
-                    rule.onNodeWithTag(OptionsCategory.PRIVACY.tag).performScrollTo().performClick()
+                    LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+                    LazyComposeActions.activateOnce(rule, hasTestTag(OptionsCategory.PRIVACY.tag))
                     await("Local peer listening port")
                     savePort(first, expectedBefore = 0)
                     assertNull("Changing the preference must not start the engine", LocalEngineHolder.current())
@@ -69,20 +65,23 @@ class LocalPeerListeningPortInstrumentedTest {
 
     private fun savePort(port: Int, expectedBefore: Int) {
         val store = LocalPeerListenPortStore(InstrumentationRegistry.getInstrumentation().targetContext)
-        rule.onNode(hasText("Listening port") and hasSetTextAction()).performScrollTo().performTextReplacement(port.toString())
-        rule.onNodeWithText("Review listening port").performScrollTo().performClick()
+        LazyComposeActions.replaceText(rule, hasText("Listening port") and hasSetTextAction(), port.toString())
+        LazyComposeActions.activateOnce(rule, hasText("Review listening port"))
+        await("Use port $port for the next Local engine session?", substring = true)
         assertEquals(expectedBefore, store.read())
-        rule.onNodeWithText("Save listening port").performScrollTo().performClick()
+        LazyComposeActions.activateOnce(rule, hasText("Save listening port"))
         await("Listening port saved for the next session.")
         assertEquals(port, store.read())
     }
 
     private fun checkCurrentPort(message: String) {
-        rule.onNodeWithText("Check current listening port").performScrollTo().performClick()
+        LazyComposeActions.activateOnce(rule, hasText("Check current listening port"))
         await(message)
     }
 
-    private fun await(text: String) {
-        rule.waitUntil(15_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun await(text: String, substring: Boolean = false) {
+        rule.waitUntil(15_000) {
+            rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }
