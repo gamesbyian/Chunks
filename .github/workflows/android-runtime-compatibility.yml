@@ -125,21 +125,18 @@ jobs:
           sha256sum "$fixture/payload/bystander" > "$fixture/bystander.sha256"
           image=qbittorrentofficial/qbittorrent-nox@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
           docker pull "$image"
-          container="$(docker run --detach --rm --network none --user "$(id -u):$(id -g)" \
+          network="$(docker network create --internal --driver bridge "chunks-qbit-queue-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")"
+          [[ "$network" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$network" > "$fixture/network"
+          test "$(docker network inspect -f '{{.Internal}}' "$network")" = true
+          container="$(docker run --detach --rm --network "$network" --user "$(id -u):$(id -g)" \
             --tmpfs /config:rw,mode=1777 --mount "type=bind,src=$fixture/payload,dst=/downloads" \
             -e QBT_LEGAL_NOTICE=confirm "$image")"
           [[ "$container" =~ ^[0-9a-f]{64}$ ]]
           printf '%s\n' "$container" > "$fixture/container"
-          pid="$(docker inspect -f '{{.State.Pid}}' "$container")"
-          [[ "$pid" =~ ^[1-9][0-9]+$ ]]
-          export CHUNKS_QBIT_FIXTURE_PID="$pid"
-          cat > "$fixture/relay.sh" <<'RELAY'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          exec sudo -n nsenter --target "$CHUNKS_QBIT_FIXTURE_PID" --net socat STDIO TCP:127.0.0.1:8080
-          RELAY
-          chmod 700 "$fixture/relay.sh"
-          socat TCP-LISTEN:19091,bind=127.0.0.1,reuseaddr,fork "EXEC:$fixture/relay.sh" > "$fixture/relay.log" 2>&1 &
+          server="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          [[ "$server" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          socat TCP-LISTEN:19091,bind=127.0.0.1,reuseaddr,fork "TCP:$server:8080,connect-timeout=3" > "$fixture/relay.log" 2>&1 &
           printf '%s\n' "$!" > "$fixture/relay-pid"
           for attempt in {1..25}; do
             status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' \
@@ -147,6 +144,7 @@ jobs:
             if [[ "$status" == 403 ]]; then break; fi
             sleep 0.4
           done
+          printf "FIXTURE_RPC_CHALLENGE_STATUS=%s\n" "$status"
           test "$status" = 403
           password="$(docker logs "$container" 2>&1 | python3 -c 'import re, sys; match = re.search(r"temporary password[^\n]*:\s*(\S+)", sys.stdin.read(), re.IGNORECASE); assert match; print(match.group(1))')"
           test -n "$password"
@@ -170,6 +168,7 @@ jobs:
           if [[ -f "$fixture/bystander.sha256" ]]; then sha256sum --check "$fixture/bystander.sha256"; fi
           if [[ -f "$fixture/relay-pid" ]]; then kill "$(cat "$fixture/relay-pid")" 2>/dev/null || true; fi
           if [[ -f "$fixture/container" ]]; then docker stop --time 3 "$(cat "$fixture/container")" >/dev/null; fi
+          if [[ -f "$fixture/network" ]]; then docker network rm "$(cat "$fixture/network")" >/dev/null; fi
           if [[ -d "$fixture/payload" ]]; then
             test "$(find "$fixture/payload" -type f -printf '%f\n')" = bystander
           fi
