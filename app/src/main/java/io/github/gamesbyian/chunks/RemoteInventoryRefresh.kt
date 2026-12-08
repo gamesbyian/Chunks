@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -72,10 +73,13 @@ private class RemoteInventoryRefreshStore(context: Context) {
             saved
         } catch (_: SecurityException) {
             false
+        } finally {
+            revision.value++
         }
     }
 
     companion object {
+        val revision = MutableStateFlow(0L)
         private val lock = Any()
         private var unverified = false
     }
@@ -84,9 +88,12 @@ private class RemoteInventoryRefreshStore(context: Context) {
 /** The pollers wait for the persisted choice before sending any automatic read. */
 @Composable
 internal fun rememberRemoteInventoryRefresh(): RemoteInventoryRefresh? {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     return produceState<RemoteInventoryRefresh?>(null, context) {
-        value = withContext(Dispatchers.IO) { RemoteInventoryRefreshStore(context).read() }
+        val store = RemoteInventoryRefreshStore(context)
+        RemoteInventoryRefreshStore.revision.collect {
+            value = withContext(Dispatchers.IO) { store.read() }
+        }
     }.value
 }
 
@@ -94,14 +101,13 @@ internal fun rememberRemoteInventoryRefresh(): RemoteInventoryRefresh? {
 internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = remember(context) { RemoteInventoryRefreshStore(context) }
-    val initial = rememberRemoteInventoryRefresh()
+    val choice = rememberRemoteInventoryRefresh()
     val coroutine = rememberCoroutineScope()
-    var choice by remember(initial) { mutableStateOf(initial) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     Column(modifier.selectableGroup()) {
         Text("Remote transfer refresh", style = MaterialTheme.typography.titleMedium)
-        Text("Controls automatic reads of saved remote clients and connected Transmission, qBittorrent and Deluge in Transfers. Refresh is available under Client status.",
+        Text("Controls automatic reads of saved remote clients and connected Transmission, qBittorrent and Deluge while Transfers is visible. Refresh is available under Client status.",
             style = MaterialTheme.typography.bodySmall)
         for (mode in RemoteInventoryRefresh.entries) {
             val selected = choice == mode
@@ -113,8 +119,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
                     failed = false
                     coroutine.launch {
                         try {
-                            if (withContext(Dispatchers.IO) { store.save(mode) }) choice = mode
-                            else failed = true
+                            failed = !withContext(Dispatchers.IO) { store.save(mode) }
                         } finally {
                             saving = false
                         }

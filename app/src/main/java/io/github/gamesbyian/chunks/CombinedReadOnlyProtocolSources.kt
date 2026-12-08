@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.os.SystemClock
+
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -193,7 +195,7 @@ internal fun rememberCombinedProtocolSources(
         val epochPolicy = policyEpoch
         val epochLifecycle = lifecycleEpoch
         val ticket = fence.begin(SavedListingResponseFence.Source(id, witness))
-        attempts[SavedProfileAutoRead.Key(id, witness)] = System.currentTimeMillis()
+        attempts[SavedProfileAutoRead.Key(id, witness)] = SystemClock.elapsedRealtime()
         val old = listings[id]?.takeIf { it.witness == witness }
             ?: CombinedReadOnlyProtocolListing(witness = witness)
         listings = listings + (id to old.copy(loading = true, failed = false))
@@ -222,7 +224,7 @@ internal fun rememberCombinedProtocolSources(
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val clock = System.currentTimeMillis()
+                val clock = SystemClock.elapsedRealtime()
                 currentProfiles.value.values.forEach { profile ->
                     val id = profile.environment
                     val witness = profile.identityWitness

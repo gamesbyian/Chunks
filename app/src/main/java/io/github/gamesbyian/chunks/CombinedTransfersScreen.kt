@@ -5,6 +5,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 
 import android.app.Activity
+import android.os.SystemClock
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -829,7 +830,7 @@ internal fun CombinedTransfersScreen(
             val load = profile.listOnly ?: return@forEach
             val identity = profile.aliasScope ?: return@forEach
             if (activeSavedScopes[id] != identity || listings[id]?.loading == true) return@forEach
-            autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = System.currentTimeMillis()
+            autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = SystemClock.elapsedRealtime()
             val ticket = savedListingFence.begin(
                 SavedListingResponseFence.Source(id, identity))
             val previous = listings[id]?.takeIf { it.sourceAliasScope == identity }
@@ -875,7 +876,7 @@ internal fun CombinedTransfersScreen(
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
         inventoryLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val nowMs = System.currentTimeMillis()
+                val nowMs = SystemClock.elapsedRealtime()
                 val due = currentLoadable.value.filter { profile ->
                     val scope = profile.aliasScope ?: return@filter false
                     val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
