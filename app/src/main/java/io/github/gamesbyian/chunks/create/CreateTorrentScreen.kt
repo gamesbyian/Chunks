@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks.create
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -48,6 +46,9 @@ import io.github.gamesbyian.chunks.ChunksBanner
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTone
 import io.github.gamesbyian.chunks.ExternalIntakeDelivery
+import io.github.gamesbyian.chunks.InformationClipboard
+import io.github.gamesbyian.chunks.SelectableInformation
+import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
@@ -73,6 +74,7 @@ internal fun CreateTorrentScreen(
     onSharedConsumed: () -> Unit = {},
     /** Source itself lives in an Activity-retained RAM owner when supplied. */
     retainedSourceState: androidx.compose.runtime.MutableState<CreateTorrentSource?>? = null,
+    isSourceCurrent: () -> Boolean = { true },
     /** Read-only preview; actual copying independently validates the Place again. */
     seedCopyReview: (Context, TorrentMetainfoBuilder.Result, TorrentMetainfoBuilder.Request?) -> SeedReview =
         ::reviewSeedCopy
@@ -89,8 +91,8 @@ internal fun CreateTorrentScreen(
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Long?>(null) }
-    var result by remember { mutableStateOf<TorrentMetainfoBuilder.Result?>(null) }
-    var builtWith by remember { mutableStateOf<TorrentMetainfoBuilder.Request?>(null) }
+    var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
+    var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
     var seedReview by remember { mutableStateOf<SeedReview?>(null) }
     var seeding by remember { mutableStateOf<CreateSeedCopy.Outcome.Seeding?>(null) }
     var copying by remember { mutableStateOf<Long?>(null) }
@@ -99,7 +101,14 @@ internal fun CreateTorrentScreen(
 
     fun scan(block: () -> CreateTorrentSource, onHandled: () -> Unit = {}) {
         val currentRevision = ++scanRevision
-        source = null; result = null; message = null; scanning = true; cancel.set(false)
+        source = null
+        created = null
+        progress = null
+        buildSignal?.set(true)
+        buildSignal = null
+        message = null
+        scanning = true
+        cancel.set(false)
         scope.launch {
             // A configuration change cancels this read-only scan. Keep the
             // shared request queued, so the new Activity can read it again.
@@ -139,7 +148,14 @@ internal fun CreateTorrentScreen(
                 onHandled = onSharedConsumed
             )
             is SharedCreateDocument.Request.Unusable -> {
-                source = null; result = null; message = request.reason
+                ++scanRevision
+                source = null
+                created = null
+                progress = null
+                buildSignal?.set(true)
+                buildSignal = null
+                scanning = false
+                message = request.reason
                 onSharedConsumed()
             }
             null -> return@LaunchedEffect
@@ -167,14 +183,17 @@ internal fun CreateTorrentScreen(
         if (scanning) Text("Reading the file list…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
         source?.let { picked ->
-            CreateReview(picked)
-            OutlinedTextField(value = trackers, onValueChange = { trackers = it; result = null },
+            val sourceClipboard = rememberInformationClipboard(picked, sensitive = true) {
+                isSourceCurrent() && sourceHolder.value === picked
+            }
+            CreateReview(picked, sourceClipboard)
+            OutlinedTextField(value = trackers, onValueChange = { trackers = it; created = null },
                 label = { Text("Trackers (optional, one per line)") }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), minLines = 2)
             Text("Without trackers, other BitTorrent apps can still find peers through DHT, but some " +
                 "apps and seedboxes need at least one tracker.", style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(value = private, enabled = !busy, role = Role.Checkbox, onValueChange = { private = it; result = null }),
+                .toggleable(value = private, enabled = !busy, role = Role.Checkbox, onValueChange = { private = it; created = null }),
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = private, enabled = !busy, onCheckedChange = null)
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
@@ -186,33 +205,60 @@ internal fun CreateTorrentScreen(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 ChunkedProgressBar(if (picked.totalBytes > 0) hashed.toFloat() / picked.totalBytes else 0f,
                     Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { cancel.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                OutlinedButton(onClick = { buildSignal?.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Cancel")
                 }
-            } else if (result == null) ActionTile("Create torrent", ChunksColors.Green, {
+            } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, {
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private)
+                val revision = scanRevision
+                val signal = AtomicBoolean(false)
+                buildSignal = signal
+                fun currentBuild() = scanRevision == revision && sourceHolder.value === picked && isSourceCurrent()
                 scope.launch {
                     try {
-                        result = withContext(Dispatchers.IO) {
+                        val metainfo = withContext(Dispatchers.IO) {
                             TorrentMetainfoBuilder.build(
                                 request,
-                                onProgress = { done -> scope.launch { progress = done } },
-                                isCancelled = { cancel.get() })
+                                onProgress = { done -> scope.launch {
+                                    if (currentBuild() && progress != null) progress = done
+                                } },
+                                isCancelled = signal::get)
                         }
-                        builtWith = request
-                    } catch (_: TorrentMetainfoBuilder.Cancelled) { message = "Cancelled. Nothing was created."
-                    } catch (e: Exception) { message = e.message ?: "The torrent could not be created."
-                    } finally { progress = null }
+                        if (currentBuild()) created = CreatedTorrentReview(picked, metainfo, request)
+
+                    } catch (failure: kotlinx.coroutines.CancellationException) {
+                        throw failure
+                    } catch (_: TorrentMetainfoBuilder.Cancelled) {
+                        if (currentBuild()) message = "Cancelled. Nothing was created."
+                    } catch (e: Exception) {
+                        if (currentBuild()) message = e.message ?: "The torrent could not be created."
+                    } finally {
+                        if (currentBuild()) {
+                            progress = null
+                            buildSignal = null
+                        }
+                    }
                 }
             }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_add_torrent, stacked = false)
         }
 
-        result?.let { done ->
+        created?.takeIf { it.source === source }?.let { finished ->
+            val done = finished.metainfo
+            val resultClipboard = rememberInformationClipboard(finished, sensitive = true) {
+                isSourceCurrent() && created === finished && sourceHolder.value === finished.source
+            }
             Text("Torrent created", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} · info hash ${done.infoHashV1}",
-                style = MaterialTheme.typography.bodySmall)
+            SelectableInformation(resultClipboard) {
+                Column {
+                    Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} " +
+                        "(${done.pieceLength} bytes per piece)", style = MaterialTheme.typography.bodySmall)
+                    Text("Info hash ${done.infoHashV1}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy created info hash") }
             val seeded = seeding
             if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
@@ -238,7 +284,7 @@ internal fun CreateTorrentScreen(
                         review.warning?.let { ChunksBanner("Peers may not find this device", it, ChunksTone.ERROR) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionTile("Copy and seed", ChunksColors.Green, {
-                                val request = builtWith ?: return@ActionTile
+                                val request = finished.request
                                 seedReview = null; cancel.set(false); copying = 0L; message = null
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.IO) {
@@ -257,7 +303,7 @@ internal fun CreateTorrentScreen(
                         }
                     }
                     else -> ActionTile("Seed a copy on this device", ChunksColors.Green, {
-                        scope.launch { seedReview = withContext(Dispatchers.IO) { seedCopyReview(context, done, builtWith) } }
+                        scope.launch { seedReview = withContext(Dispatchers.IO) { seedCopyReview(context, done, finished.request) } }
                     }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
                 }
             }
@@ -284,11 +330,8 @@ internal fun CreateTorrentScreen(
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
                         .setType("text/plain").putExtra(Intent.EXTRA_TEXT, magnet), "Share magnet link"))
                 }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
-                OutlinedButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                        .setPrimaryClip(ClipData.newPlainText("Magnet link", magnet))
-                    message = "Magnet link copied."
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
+                OutlinedButton(onClick = { resultClipboard.copy(magnet) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
             }
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -296,16 +339,27 @@ internal fun CreateTorrentScreen(
     }
 }
 
+private class CreatedTorrentReview(
+    val source: CreateTorrentSource,
+    val metainfo: TorrentMetainfoBuilder.Result,
+    val request: TorrentMetainfoBuilder.Request
+)
+
 @Composable
-private fun CreateReview(source: CreateTorrentSource) {
-    Text(source.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    Text("${source.entries.size} file${if (source.entries.size == 1) "" else "s"} · ${Units.bytes(source.totalBytes)}")
-    source.entries.take(5).forEach {
-        Text(it.path.joinToString("/") + " · " + Units.bytes(it.sizeBytes), style = MaterialTheme.typography.bodySmall,
-            color = ChunksColors.TextSecondary)
+private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClipboard) {
+    SelectableInformation(clipboard) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(source.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("${source.entries.size} file${if (source.entries.size == 1) "" else "s"} · " +
+                "${Units.bytes(source.totalBytes)} (${source.totalBytes} bytes)")
+            source.entries.take(5).forEach {
+                Text(it.path.joinToString("/") + " · " + Units.bytes(it.sizeBytes),
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            }
+            if (source.entries.size > 5) Text("and ${source.entries.size - 5} more", style = MaterialTheme.typography.bodySmall,
+                color = ChunksColors.TextSecondary)
+        }
     }
-    if (source.entries.size > 5) Text("and ${source.entries.size - 5} more", style = MaterialTheme.typography.bodySmall,
-        color = ChunksColors.TextSecondary)
     ChunksBanner("What recipients will see",
         "Anyone with this torrent sees the name, every file and folder name, and their sizes. Once shared, " +
             "a torrent cannot be taken back. Seeding later will show your IP address to peers.", ChunksTone.PAUSED)

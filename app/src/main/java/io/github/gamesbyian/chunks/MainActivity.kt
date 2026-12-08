@@ -2008,7 +2008,10 @@ internal fun ChunksApp(
                 onSharedConsumed = {
                     if (createRequest === shownCreateRequest) createRequest = null
                 },
-                retainedSourceState = retainedAddOwner.createSource
+                retainedSourceState = retainedAddOwner.createSource,
+                isSourceCurrent = {
+                    section == Section.CREATE && (createRequest == null || createRequest === shownCreateRequest)
+                }
             )
         } else if (section in setOf(Section.ADD_CHOOSE, Section.LOCAL, Section.OPTIONS)) {
             UniversalAddRoute(
