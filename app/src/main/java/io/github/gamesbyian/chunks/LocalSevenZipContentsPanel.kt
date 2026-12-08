@@ -37,17 +37,17 @@ internal fun LocalSevenZipContentsPanel(
     var open by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var attempt by remember { mutableStateOf<Job?>(null) }
-    var result by remember { mutableStateOf<LocalArchiveOutputManifest.Member?>(null) }
+    var result by remember { mutableStateOf<List<LocalArchiveOutputManifest.Member>?>(null) }
     var refused by remember { mutableStateOf(false) }
     var reviewSave by remember { mutableStateOf(false) }
     var publication by remember { mutableStateOf<LocalSevenZipDownloadsPublication.Outcome?>(null) }
-    val memberToSave = result?.takeIf { reviewSave }
+    val memberToSave = result?.singleOrNull()?.takeIf { reviewSave }
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
     } else {
         if (memberToSave == null) {
-            Text("Verify one regular file up to 16 MiB from the current archive. The check creates no extracted file.")
+            Text("Verify up to eight regular files in the current archive, with 16 MiB total output. The check creates no extracted files.")
         } else {
             SelectableInformation(clipboard) {
                 Text("Save " + memberToSave.path + " (" + memberToSave.size +
@@ -124,19 +124,20 @@ internal fun LocalSevenZipContentsPanel(
     }
     if (refused) Text("Could not verify the exact archive. Check the password, volumes or file format.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    result?.let { member ->
+    val verified = result.orEmpty()
+    verified.forEach { member ->
         SelectableInformation(clipboard) {
             Text("Verified ${member.path} · ${member.size} bytes\nSHA-256 ${member.sha256}",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         OutlinedButton(
-            onClick = { if (result === member && owner.current()) clipboard.copy(member.sha256) },
+            onClick = { if (result === verified && owner.current()) clipboard.copy(member.sha256) },
             modifier = Modifier.heightIn(min = 48.dp)
-        ) { Text("Copy verified SHA-256") }
-        if (!reviewSave && attempt == null) {
+        ) { Text(if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
+        if (verified.size == 1 && !reviewSave && attempt == null) {
             if (OwnedMediaStoreDocumentPublication.flatMemberMime(member.path) != null) {
                 OutlinedButton(onClick = {
-                    if (result !== member || !owner.current()) return@OutlinedButton
+                    if (result !== verified || !owner.current()) return@OutlinedButton
                     password = ""
                     publication = null
                     reviewSave = true
@@ -144,6 +145,7 @@ internal fun LocalSevenZipContentsPanel(
             } else Text("This verified file type is unavailable for saving to Downloads.")
         }
     }
+    if (verified.size > 1) Text("These files were verified. Save to Downloads is available for single-file archives.")
     val receipt = when (val saved = publication) {
         is LocalSevenZipDownloadsPublication.Outcome.Published ->
             "Saved to Downloads / Chunks Exports: " + saved.receipt.publishedName

@@ -26,20 +26,10 @@ class LocalSevenZipWorkerInstrumentedTest {
             .bufferedReader().use { it.readLines() }.map { Base64.decode(it, Base64.DEFAULT) }
         assertEquals(listOf(1024, 1024), bytes.take(2).map { it.size })
         assertEquals(3, bytes.size)
-        val volumes = mutableListOf<LocalArchiveDiskStage.ReadOnlyVolume>()
-        try {
-            for (data in bytes) {
-                val writable = openAnonymousDiskFile(context.cacheDir)
-                val duplicate = try { ParcelFileDescriptor.dup(writable) } finally { Os.close(writable) }
-                val view = duplicate.use { owned ->
-                    assertEquals(data.size, Os.pwrite(owned.fileDescriptor, data, 0, data.size, 0))
-                    ParcelFileDescriptor.open(File("/proc/self/fd/${owned.fd}"), ParcelFileDescriptor.MODE_READ_ONLY)
-                }
-                volumes += LocalArchiveDiskStage.ReadOnlyVolume(view, data.size.toLong(), "")
-            }
+        withVolumes(bytes) { volumes ->
             fun verify(supplied: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: String): LocalArchiveOutputManifest.Member? {
                 val secret = password.toCharArray()
-                return try { LocalSevenZipAndroidWorker.verify(context, supplied, secret) { false } }
+                return try { LocalSevenZipAndroidWorker.verify(context, supplied, secret) { false }?.singleOrNull() }
                 finally { secret.fill('\u0000') }
             }
             assertNull(verify(volumes, "wrong-fixture-password"))
@@ -91,6 +81,54 @@ class LocalSevenZipWorkerInstrumentedTest {
                 assertEquals(expected.size, Os.pread(volume.descriptor.fileDescriptor, observed, 0, observed.size, 0))
                 org.junit.Assert.assertArrayEquals(expected, observed)
             }
+        }
+    }
+
+    @Test fun solidEncryptedMembersVerifyTogetherButCannotPublishAnImplicitMember() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val archive = instrumentation.context.assets.open("chunks/sevenzip/checked-members.b64")
+            .bufferedReader().use { Base64.decode(it.readText(), Base64.DEFAULT) }
+        withVolumes(listOf(archive)) { volumes ->
+            val secret = "chunks-fixture-only".toCharArray()
+            try {
+                val verified = requireNotNull(LocalSevenZipAndroidWorker.verify(context, volumes, secret) { false })
+                val expected = listOf("first.txt" to "Verified first member\n", "second.txt" to "Verified second member\n")
+                    .map { (name, text) ->
+                        val bytes = text.toByteArray()
+                        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                            .joinToString("") { "%02x".format(it.toInt() and 255) }
+                        LocalArchiveOutputManifest.Member(name, bytes.size.toLong(), digest)
+                    }
+                assertEquals(expected, verified)
+                val published = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
+                    context.cacheDir, 1024, { false }, decodeAndRetire = { output, budget ->
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                    }
+                ) { _, _ -> error("A multi-member archive cannot select its own publication target") }
+                assertNull(published)
+            } finally {
+                secret.fill('\u0000')
+            }
+        }
+    }
+
+    private fun withVolumes(
+        bytes: List<ByteArray>, inspect: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> Unit
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val volumes = mutableListOf<LocalArchiveDiskStage.ReadOnlyVolume>()
+        try {
+            for (data in bytes) {
+                val writable = openAnonymousDiskFile(context.cacheDir)
+                val duplicate = try { ParcelFileDescriptor.dup(writable) } finally { Os.close(writable) }
+                val view = duplicate.use { owned ->
+                    assertEquals(data.size, Os.pwrite(owned.fileDescriptor, data, 0, data.size, 0))
+                    ParcelFileDescriptor.open(File("/proc/self/fd/${owned.fd}"), ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+                volumes += LocalArchiveDiskStage.ReadOnlyVolume(view, data.size.toLong(), "")
+            }
+            inspect(volumes)
         } finally {
             volumes.forEach { it.descriptor.close() }
         }

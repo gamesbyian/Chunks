@@ -72,7 +72,7 @@ internal interface LocalDetailsPort {
     fun verifySevenZipContents(
         context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
         password: CharArray, authorized: () -> Boolean
-    ): LocalArchiveOutputManifest.Member? = null
+    ): List<LocalArchiveOutputManifest.Member>? = null
     fun publishSevenZipMember(
         context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
         member: LocalArchiveOutputManifest.Member, password: CharArray, authorized: () -> Boolean
