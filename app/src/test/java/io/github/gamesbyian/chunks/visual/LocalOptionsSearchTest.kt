@@ -55,7 +55,7 @@ class LocalOptionsSearchTest {
         search("speed")
         rule.onNodeWithText("Download and upload limits for this device · in Options").performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Now: unlimited download and upload (default).").assertIsDisplayed()
+        rule.onNodeWithText("Normal limits: unlimited download and upload (default).").assertIsDisplayed()
         assertEquals("Choosing a result clears the search", 0,
             rule.onAllNodesWithText("Download and upload limits for this device · in Options").fetchSemanticsNodes().size)
     }
@@ -120,6 +120,6 @@ class LocalOptionsSearchTest {
         rule.onNodeWithText("No matching option", substring = true).assertExists()
         // Filtering must not leave the entire settings tree behind the results.
         rule.onNodeWithText("Create a torrent…").assertDoesNotExist()
-        rule.onNodeWithText("Now: unlimited download and upload (default).").assertDoesNotExist()
+        rule.onNodeWithText("Normal limits: unlimited download and upload (default).").assertDoesNotExist()
     }
 }
