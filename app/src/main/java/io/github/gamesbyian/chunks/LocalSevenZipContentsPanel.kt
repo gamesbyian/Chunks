@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,16 +39,26 @@ internal fun LocalSevenZipContentsPanel(
     var attempt by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<LocalArchiveOutputManifest.Member?>(null) }
     var refused by remember { mutableStateOf(false) }
+    var reviewSave by remember { mutableStateOf(false) }
+    var publication by remember { mutableStateOf<LocalSevenZipDownloadsPublication.Outcome?>(null) }
+    val memberToSave = result?.takeIf { reviewSave }
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
     } else {
-        Text("Verify one regular file up to 16 MiB from the current archive. The check creates no extracted file.")
+        if (memberToSave == null) {
+            Text("Verify one regular file up to 16 MiB from the current archive. The check creates no extracted file.")
+        } else {
+            SelectableInformation(clipboard) {
+                Text("Save " + memberToSave.path + " (" + memberToSave.size +
+                    " bytes) as a new file in Downloads / Chunks Exports? The source volumes will be kept.")
+            }
+        }
         if (attempt == null) {
             OutlinedTextField(
                 value = password,
                 onValueChange = { if (it.length <= LocalSevenZipWorkerService.MAX_PASSWORD) password = it },
-                label = { Text("Archive password (optional)") },
+                label = { Text(if (memberToSave == null) "Archive password (optional)" else "Re-enter archive password if required") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 visualTransformation = PasswordVisualTransformation()
@@ -56,29 +67,58 @@ internal fun LocalSevenZipContentsPanel(
                 if (attempt != null || !owner.current()) return@OutlinedButton
                 val secret = password.toCharArray()
                 password = ""
-                result = null
+                if (memberToSave == null) result = null
                 refused = false
+                publication = null
                 attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
-                        val observed = runInterruptible(Dispatchers.IO) {
-                            engine()?.verifySevenZipContents(context, review, candidate, secret, owner.current)
-                        }
-                        if (owner.current()) {
-                            result = observed
-                            refused = observed == null
+                        if (memberToSave == null) {
+                            val observed = runInterruptible(Dispatchers.IO) {
+                                engine()?.verifySevenZipContents(context, review, candidate, secret, owner.current)
+                            }
+                            if (owner.current()) {
+                                result = observed
+                                refused = observed == null
+                            }
+                        } else {
+                            val saved = runInterruptible(Dispatchers.IO) {
+                                engine()?.publishSevenZipMember(context, review, candidate, memberToSave, secret,
+                                    owner.current) ?: LocalSevenZipDownloadsPublication.Outcome.Refused
+                            }
+                            if (owner.current()) {
+                                publication = saved
+                                reviewSave = false
+                            }
                         }
                     } finally {
                         secret.fill('\u0000')
                         attempt = null
                     }
                 }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Verify archive contents") }
-        } else Text("Verifying archive contents…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (memberToSave == null) "Verify archive contents" else "Save verified archive file")
+            }
+            if (memberToSave != null) {
+                OutlinedButton(onClick = {
+                    password = ""
+                    reviewSave = false
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel save review") }
+            }
+        } else {
+            val progress = when {
+                memberToSave != null -> "Saving verified archive file…"
+                publication != null -> "Checking save receipt…"
+                else -> "Verifying archive contents…"
+            }
+            Text(progress, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         OutlinedButton(onClick = {
             attempt?.cancel()
             password = ""
             result = null
             refused = false
+            reviewSave = false
+            publication = null
             open = false
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close contents check") }
     }
@@ -93,5 +133,48 @@ internal fun LocalSevenZipContentsPanel(
             onClick = { if (result === member && owner.current()) clipboard.copy(member.sha256) },
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text("Copy verified SHA-256") }
+        if (!reviewSave && attempt == null) {
+            if (OwnedMediaStoreDocumentPublication.flatMemberMime(member.path) != null) {
+                OutlinedButton(onClick = {
+                    if (result !== member || !owner.current()) return@OutlinedButton
+                    password = ""
+                    publication = null
+                    reviewSave = true
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review save to Downloads") }
+            } else Text("This verified file type is unavailable for saving to Downloads.")
+        }
+    }
+    val receipt = when (val saved = publication) {
+        is LocalSevenZipDownloadsPublication.Outcome.Published ->
+            "Saved to Downloads / Chunks Exports: " + saved.receipt.publishedName
+        is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ->
+            "This exact archive file was already saved."
+        is LocalSevenZipDownloadsPublication.Outcome.NeedsAttention ->
+            (if (saved.pendingBytesVerified) "The bytes match, but the file is still pending in Downloads."
+            else "Could not confirm this save.") + " Operation " + saved.operationId + "."
+        LocalSevenZipDownloadsPublication.Outcome.Refused ->
+            "Could not save the exact archive file. Check the password and current source volumes."
+        null -> null
+    }
+    receipt?.let {
+        SelectableInformation(clipboard) {
+            Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+    val needsAttention = publication as? LocalSevenZipDownloadsPublication.Outcome.NeedsAttention
+    if (needsAttention != null) {
+        OutlinedButton(enabled = attempt == null, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (attempt != null || !owner.current()) return@OutlinedButton
+            attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val checked = runInterruptible(Dispatchers.IO) {
+                        LocalSevenZipDownloadsPublication.check(context, needsAttention.operationId)
+                    }
+                    if (owner.current()) publication = checked
+                } finally {
+                    attempt = null
+                }
+            }
+        }) { Text("Check save receipt") }
     }
 }

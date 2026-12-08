@@ -74,6 +74,10 @@ internal interface LocalDetailsPort {
         context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
         password: CharArray, authorized: () -> Boolean
     ): LocalArchiveOutputManifest.Member? = null
+    fun publishSevenZipMember(
+        context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
+        member: LocalArchiveOutputManifest.Member, password: CharArray, authorized: () -> Boolean
+    ): LocalSevenZipDownloadsPublication.Outcome = LocalSevenZipDownloadsPublication.Outcome.Refused
     fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         SevenZipVolumeReview.Header.UNAVAILABLE
     fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,
@@ -128,6 +132,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
         password: CharArray, authorized: () -> Boolean
     ) = LocalSevenZipInventory.verifyContents(context, engine, review, candidate, password, authorized)
+    override fun publishSevenZipMember(
+        context: android.content.Context, review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
+        member: LocalArchiveOutputManifest.Member, password: CharArray, authorized: () -> Boolean
+    ) = LocalSevenZipDownloadsPublication.publish(context, engine, review, candidate, member, password, authorized)
     override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         LocalSevenZipInventory.inspect(engine, review, candidate)
     override fun inspectArchiveHeaders(review: LocalArchiveInventory.Review,

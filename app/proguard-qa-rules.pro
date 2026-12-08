@@ -88,6 +88,10 @@
 -keep class io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader { public *** preview(...); public static *** INSTANCE; }
 -keep class io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal { public static *** Companion; }
 -keep class io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal$Companion { public *; }
+-keep class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication {
+    public *** publishVerified(...);
+    public static *** INSTANCE;
+}
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication$Receipt { public *; }
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal { public static *** Companion; }
 -keep class io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal$Companion { public *; }

@@ -38,16 +38,17 @@ internal object LocalSevenZipInventory {
         return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups)
     }
 
+    fun matches(engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group): Boolean {
+        val current = review(engine, reviewed.hash) ?: return false
+        return current.token == reviewed.token && current.place == reviewed.place && candidate in current.groups
+    }
+
     fun verifyContents(
         context: Context, engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group,
         password: CharArray, authorized: () -> Boolean
     ): LocalArchiveOutputManifest.Member? {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
-        fun current(): Boolean {
-            if (cancelled()) return false
-            val after = review(engine, reviewed.hash) ?: return false
-            return after.token == reviewed.token && after.place == reviewed.place && candidate in after.groups
-        }
+        fun current() = !cancelled() && matches(engine, reviewed, candidate)
         if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
         val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
             reviewed.place, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return null

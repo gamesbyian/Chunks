@@ -5,8 +5,12 @@ import android.system.Os
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.openAnonymousDiskFile
 import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -41,10 +45,46 @@ class LocalSevenZipWorkerInstrumentedTest {
             assertNull(verify(volumes, "wrong-fixture-password"))
             assertNull(verify(volumes.dropLast(1), "chunks-fixture-only"))
             assertNull(verify(listOf(volumes[0], volumes[0], volumes[2]), "chunks-fixture-only"))
-            val member = verify(volumes, "chunks-fixture-only")
-            assertEquals("payload.bin", member?.path)
-            assertEquals(2300L, member?.size)
-            assertEquals("345475a88a87a0920938777d89bde1074337a7b1f5c26b1e99a9d9fe692b149b", member?.sha256)
+            val member = requireNotNull(verify(volumes, "chunks-fixture-only"))
+            assertEquals("payload.bin", member.path)
+            assertEquals(2300L, member.size)
+            assertEquals("345475a88a87a0920938777d89bde1074337a7b1f5c26b1e99a9d9fe692b149b", member.sha256)
+            val secret = "chunks-fixture-only".toCharArray()
+            try {
+                val noPublication = LocalArchiveOutputStage.withVerifiedOutput<Unit>(
+                    context.cacheDir, member.size - 1, { false },
+                    decodeAndRetire = { output, budget ->
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                    }
+                ) { _, _ -> error("Oversized member must not reach the publisher") }
+                assertNull(noPublication)
+                val operation = UUID.randomUUID().toString().replace("-", "")
+                val published = requireNotNull(LocalArchiveOutputStage.withVerifiedOutput(
+                    context.cacheDir, member.size, { false },
+                    decodeAndRetire = { output, budget ->
+                        LocalSevenZipAndroidWorker.decodeAndRetire(context, volumes, secret, { false }, output, budget)
+                    }
+                ) { manifest, verified ->
+                    assertEquals(listOf(member), manifest.members)
+                    OwnedMediaStoreDocumentPublication.publishVerified(context, member.path, "application/octet-stream",
+                        verified, member.size, member.sha256, operation, { false })
+                })
+                try {
+                    val bytesRead = requireNotNull(context.contentResolver.openInputStream(published.uri)).use {
+                        it.readBytes()
+                    }
+                    assertEquals(member.size, bytesRead.size.toLong())
+                    val digest = MessageDigest.getInstance("SHA-256").digest(bytesRead)
+                        .joinToString("") { "%02x".format(it.toInt() and 255) }
+                    assertEquals(member.sha256, digest)
+                    assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                        OwnedMediaStorePublicationJournal.assess(context, operation).verdict)
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(published.uri, null, null))
+                }
+            } finally {
+                secret.fill('\u0000')
+            }
             for ((index, volume) in volumes.withIndex()) {
                 val expected = bytes[index]
                 val observed = ByteArray(expected.size)
