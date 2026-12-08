@@ -155,7 +155,7 @@ internal fun CanonicalRemoteFilesControls(
                     else "Waiting for a current remote inventory before reading this transfer's files.",
                     style = MaterialTheme.typography.bodySmall)
                 problem?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall,
+                    SelectableInfoText(it, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error)
                 }
                 files?.let { currentFiles ->

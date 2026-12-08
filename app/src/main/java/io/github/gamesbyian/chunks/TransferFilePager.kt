@@ -105,6 +105,7 @@ internal fun TransferFilePager(
             if (searchResult?.isEmpty() == true) Text(
                 "No files match this search. Clear it to see the full list.",
                 style = MaterialTheme.typography.bodySmall)
+            val selecting = fileTextSelectionMode(hash, enabled = mainView && !snapshotStale && matchedIndices.isNotEmpty())
             for (pageIndex in current.firstIndex until current.endExclusive) {
                 // 'i' remains the original server file index for all read-only
                 // details and guarded priority actions, even after searching.
@@ -115,6 +116,10 @@ internal fun TransferFilePager(
                     1 -> "Normal"
                     2 -> "High"
                     else -> "Priority unknown"
+                }
+                if (selecting) {
+                    SelectableFileFacts(file.path, file.sizeBytes, priority)
+                    continue
                 }
                 RemoteFilePageRow(
                     index = i, file = file, priorityLabel = priority,

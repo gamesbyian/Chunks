@@ -268,7 +268,7 @@ private fun LocalDetailsFiles(
         Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
     }
     if (!expanded) return
-    readProblem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    readProblem?.let { SelectableInfoText(it, style = MaterialTheme.typography.bodySmall) }
     if (readProblem != null && files == null) return
     LocalFileSelection(
         files, locked, transferKey = infoHash, sharedPieces = shared,

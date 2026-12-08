@@ -1,14 +1,11 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -21,9 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -118,12 +112,11 @@ internal fun DiagnosticSummaryPanel(collect: (Context) -> DiagnosticSummary.Fact
     val context = LocalContext.current
     var summary by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
             onClick = {
-                busy = true; copied = false
+                busy = true
                 scope.launch {
                     summary = try {
                         withContext(Dispatchers.IO) { DiagnosticSummary.text(collect(context.applicationContext)) }
@@ -136,20 +129,12 @@ internal fun DiagnosticSummaryPanel(collect: (Context) -> DiagnosticSummary.Fact
         summary?.let { text ->
             Text("This is everything that would be copied. Nothing is sent; you choose where to paste it.",
                 style = MaterialTheme.typography.bodySmall)
-            SelectionContainer {
-                Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$TAG.text"))
+            TextCopyScope(enabled = !busy, generation = text, sensitive = false) {
+                SelectableInfoText(text, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("$TAG.text"))
+                CopyTextButton(CopyTextValue("Copy summary", text),
+                    modifier = Modifier.fillMaxWidth().testTag("$TAG.copy"))
             }
-            OutlinedButton(
-                onClick = {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    copied = try {
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Chunks diagnostic summary", text)); clipboard != null
-                    } catch (_: RuntimeException) { false }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.copy")
-            ) { Text("Copy summary") }
-            if (copied) Text("Copied.", style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
 }

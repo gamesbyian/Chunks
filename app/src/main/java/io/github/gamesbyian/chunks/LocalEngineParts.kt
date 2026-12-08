@@ -689,9 +689,10 @@ internal fun LocalFileSelection(
             "No files match this search. Clear it to see the full list.",
             style = MaterialTheme.typography.bodySmall)
     }
+    val selecting = fileTextSelectionMode(transferKey, enabled = !busy && files.isNotEmpty())
     // Ordered completion always reads the complete exact transfer, not the visible search subset.
-    finishInOrder?.invoke(files)
-    if (onFocusEpisodes != null && focusPlan != null) {
+    if (!selecting) finishInOrder?.invoke(files)
+    if (!selecting && onFocusEpisodes != null && focusPlan != null) {
         OutlinedButton(onClick = { pendingEpisodeFocus = !pendingEpisodeFocus },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -735,7 +736,7 @@ internal fun LocalFileSelection(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next page") }
         }
     }
-    if (onBatchFileWanted != null && pageFiles.isNotEmpty()) {
+    if (!selecting && onBatchFileWanted != null && pageFiles.isNotEmpty()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { pendingBatch = true }, enabled = !busy,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
@@ -775,6 +776,11 @@ internal fun LocalFileSelection(
         // Multiplying done bytes by 100 can overflow Long for large files.
         val percent = if (file.sizeBytes <= 0L) 100 else
             (file.doneBytes.toDouble() / file.sizeBytes * 100).toInt().coerceIn(0, 100)
+        if (selecting) {
+            SelectableFileFacts(file.path, file.sizeBytes,
+                "$percent%" + if (file.wanted) "" else " · skipped")
+            return@forEach
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 48.dp)
                 .testTag("local-file-toggle-${file.index}")

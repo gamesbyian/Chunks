@@ -1277,6 +1277,23 @@ internal fun CombinedTransfersScreen(
         UnifiedTransferDetailPanel(
             detail = details,
             privateOwnerScope = renameScope,
+            copyGeneration = listOf(localSource, verifiedOwner, focusedProtocol?.identityWitness,
+                privacyRevision, policyRevision, privacyVisibilityRevision),
+            mayCopyCurrent = {
+                latestMoveFocus.value == focusedKey &&
+                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                    TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision &&
+                    TransferPrivacyPolicyStore.revision == policyRevision &&
+                    when {
+                        focusedKey.environment == EnvironmentSnapshots.LOCAL ->
+                            latestLocalPrivacy.value && LocalEngineHolder.current() === localSource
+                        focusedProtocol != null -> protocolOwnerCurrent(focusedProtocol)
+                        focusedKey.environment == latestServerId.value ->
+                            latestServerPrivacy.value && verifiedOwner != null &&
+                                verifiedCombinedLifecycleOwner(latestServer.value, latestServerId.value) == verifiedOwner
+                        else -> false
+                    }
+            },
             rename = if (renameScope == null) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
                     io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)

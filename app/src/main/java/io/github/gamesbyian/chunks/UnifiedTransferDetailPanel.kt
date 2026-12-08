@@ -78,14 +78,24 @@ internal fun UnifiedTransferDetailPanel(
     rename: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
     collections: (@Composable (UnifiedTransferObservation) -> Unit)? = null,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
-    privateOwnerScope: String? = null
+    privateOwnerScope: String? = null,
+    copyGeneration: Any? = null,
+    mayCopyCurrent: () -> Boolean = { true }
 ) {
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
     val technicalDetailsOpen = rememberSaveable(detail.key.environment.value, detail.key.infoHash) {
         mutableStateOf(false)
     }
-    Column(
+    TextCopyScope(
+        enabled = detail.readState == TransferDetailReadState.CURRENT && detail.observation != null && mayCopyCurrent(),
+        generation = Triple(detail.key, privateOwnerScope, copyGeneration),
+        sensitive = true,
+        isAuthorized = {
+            val age = detail.observedAtEpochMillis?.let { System.currentTimeMillis() - it }
+            (age == null || age in 0L..EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS) && mayCopyCurrent()
+        }
+    ) { Column(
         // The global root keeps its Transfers pane title, but entering
         // dedicated Details is a distinct screen-reader window. Never put
         // a file name, passkey or remote account in this route announcement.
@@ -95,12 +105,14 @@ internal fun UnifiedTransferDetailPanel(
     ) {
         if (!hidden) detail.observation?.let { transfer ->
             TransferMediaDetailSection(transfer, identity = {
-                Text(transfer.displayName, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.semantics { heading() })
+                SelectableInfoText(transfer.displayName, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
+                    values = listOf(CopyTextValue("Copy torrent display name", transfer.displayName)))
                 if (transfer.displayName != transfer.originalName)
-                    Text("Original torrent name: " + transfer.originalName,
-                        style = MaterialTheme.typography.bodySmall)
-                Text((if (detail.readState == TransferDetailReadState.CURRENT) "" else "Last known: ") +
+                    SelectableInfoText("Original torrent name: " + transfer.originalName,
+                        style = MaterialTheme.typography.bodySmall,
+                        values = listOf(CopyTextValue("Copy original torrent name", transfer.originalName)))
+                SelectableInfoText((if (detail.readState == TransferDetailReadState.CURRENT) "" else "Last known: ") +
                     transferAtAGlance(transfer), style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -110,6 +122,7 @@ internal fun UnifiedTransferDetailPanel(
                 }
                 rename?.invoke(transfer)
             })
+            CopyTextMenu("Copy transfer details", detailCopyValues(transfer, technicalDetailsOpen.value))
             if (collections != null) collections(transfer)
             else if (privateOwnerScope != null) {
                 DetailsCollections(privateOwnerScope, transfer.key.infoHash, transfer.displayName,
@@ -124,7 +137,7 @@ internal fun UnifiedTransferDetailPanel(
             similar?.invoke(transfer)
         }
         if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
-        Text("Observation: " + detail.readState.explanation,
+        SelectableInfoText("Observation: " + detail.readState.explanation,
             style = MaterialTheme.typography.bodyMedium)
         // Ordinary actions two across (shared ResponsiveActionGroup); environment tools follow.
         if (!hidden && (onReviewStartStop != null || onOpenOwningList != null || onRefreshOwningList != null))
@@ -190,11 +203,11 @@ internal fun UnifiedTransferDetailPanel(
             Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 stallCheckError?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error,
+                    SelectableInfoText(it, color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 stallReport?.let { report ->
-                    Text(report.explanation(), style = MaterialTheme.typography.bodyMedium)
+                    SelectableInfoText(report.explanation(), style = MaterialTheme.typography.bodyMedium)
                     Text("Remote client requested Start: ${report.started}; engine active: ${report.active}; " +
                         "torrent open: ${report.open}; metadata placeholder: " +
                         "${report.awaitingMetadata?.toString() ?: "unknown"}; " +
@@ -225,15 +238,16 @@ internal fun UnifiedTransferDetailPanel(
             }
         }
         if (!hidden && technicalDetailsOpen.value) {
-            Text("Exact infohash: " + detail.key.infoHash,
-                style = MaterialTheme.typography.bodySmall)
+            SelectableInfoText("Exact infohash: " + detail.key.infoHash,
+                style = MaterialTheme.typography.bodySmall,
+                values = listOf(CopyTextValue("Copy infohash", detail.key.infoHash)))
             // Two instances on one host share a short name only if unique; technical
             // details still prove exactly which client this observation belongs to.
             exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {
                 Text("Exact client: $it", style = MaterialTheme.typography.bodySmall)
             }
             detail.observedAtEpochMillis?.let { whenObserved ->
-                Text("Last observed: " + DateFormat.getDateTimeInstance(
+                SelectableInfoText("Last observed: " + DateFormat.getDateTimeInstance(
                     DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault()
                 ).format(Date(whenObserved)), style = MaterialTheme.typography.bodySmall)
             }
@@ -262,7 +276,7 @@ internal fun UnifiedTransferDetailPanel(
             Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 capabilityCheckError?.let {
-                    Text("Capability check could not be completed: $it",
+                    SelectableInfoText("Capability check could not be completed: $it",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium)
                 }
@@ -272,8 +286,22 @@ internal fun UnifiedTransferDetailPanel(
                 }
             }
         }
-    }
+    } }
 }
+
+private fun detailCopyValues(transfer: UnifiedTransferObservation, technicalOpen: Boolean): List<CopyTextValue> =
+    buildList {
+        add(CopyTextValue("Copy torrent display name", transfer.displayName))
+        if (transfer.displayName != transfer.originalName) {
+            add(CopyTextValue("Copy original torrent name", transfer.originalName))
+        }
+        transfer.reportedSaveFolder?.let { add(CopyTextValue("Copy reported save folder", it)) }
+        transfer.sizeBytes?.let {
+            add(CopyTextValue("Copy displayed size", io.github.gamesbyian.chunks.model.Units.bytes(it)))
+            add(CopyTextValue("Copy exact size in bytes", it.toString()))
+        }
+        if (technicalOpen) add(CopyTextValue("Copy infohash", transfer.key.infoHash))
+    }
 
 @Composable
 private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
@@ -284,31 +312,31 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
             false -> "Stopped in the last observed list."
             null -> "Start/Stop state unknown."
         }
-        Text(state, style = MaterialTheme.typography.bodyMedium)
+        SelectableInfoText(state, style = MaterialTheme.typography.bodyMedium)
         val progress = transfer.progressPpm?.let {
             String.format(Locale.ROOT, "%.1f%%", it / 10_000.0)
         } ?: "unknown"
-        Text("Progress: " + progress, style = MaterialTheme.typography.bodyMedium)
-        Text("Size: " + (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
+        SelectableInfoText("Progress: " + progress, style = MaterialTheme.typography.bodyMedium)
+        SelectableInfoText("Size: " + (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
             ?: "unknown"), style = MaterialTheme.typography.bodyMedium)
-        Text("Save folder reported by engine: " +
+        SelectableInfoText("Save folder reported by engine: " +
             (transfer.reportedSaveFolder ?: "not reported"),
             style = MaterialTheme.typography.bodyMedium)
         Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
             style = MaterialTheme.typography.bodySmall)
-        Text("Download rate: " + (transfer.downloadBytesPerSecond?.let {
+        SelectableInfoText("Download rate: " + (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
         } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
-        Text("Upload rate: " + (transfer.uploadBytesPerSecond?.let {
+        SelectableInfoText("Upload rate: " + (transfer.uploadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
         } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
-        Text("Peers: " + (transfer.peers?.toString() ?: "not reported"),
+        SelectableInfoText("Peers: " + (transfer.peers?.toString() ?: "not reported"),
             style = MaterialTheme.typography.bodyMedium)
-        Text("Share ratio: " + (transfer.ratioThousandths?.let {
+        SelectableInfoText("Share ratio: " + (transfer.ratioThousandths?.let {
             String.format(Locale.ROOT, "%.2f", it / 1_000.0)
         } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
         if (transfer.hasError) {
-            Text("An error was reported. Inspect the owning engine for its cause.",
+            SelectableInfoText("An error was reported. Inspect the owning engine for its cause.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error)
         }
