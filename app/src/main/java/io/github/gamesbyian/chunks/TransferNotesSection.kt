@@ -36,16 +36,16 @@ import kotlinx.coroutines.withContext
 
 /** Only compose inside the exact client's already-authorized Details route. */
 @Composable
-internal fun TransferNotesSection(scope: String, infoHash: String) {
+internal fun TransferNotesSection(scope: String, infoHash: String, copyOwner: DetailCopyOwner? = null) {
     val context = LocalContext.current
     val store = remember(context) { TransferNotesStore(context) }
     key(scope, infoHash) {
-        ScopedTransferNotes(scope, infoHash, store)
+        ScopedTransferNotes(scope, infoHash, store, copyOwner)
     }
 }
 
 @Composable
-private fun ScopedTransferNotes(scope: String, infoHash: String, store: TransferNotesStore) {
+private fun ScopedTransferNotes(scope: String, infoHash: String, store: TransferNotesStore, copyOwner: DetailCopyOwner?) {
     // Private user text must never enter saved instance state. Leaving or locking Details
     // disposes the editor; a new authorized entry reads the exact persisted value.
     var observed by remember { mutableStateOf<String?>(null) }
@@ -182,7 +182,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                     }
                     OutlinedButton(onClick = { draft = current; editing = true; status = null },
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit private note") }
-                    PrivateTransferNoteShare(scope, infoHash, current, store) { reload++ }
+                    PrivateTransferNoteShare(scope, infoHash, current, store, copyOwner) { reload++ }
                 }
             }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall,

@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +29,30 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class PortableSetupTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun copyExportsOnlyTheReviewedSanitizedSetup() {
+        val raw = Entry(RemoteBackendKind.DELUGE, "Équipe 雪",
+            "https://alice:synthetic-password@box.example.net/json?token=synthetic-token")
+        val expected = PortableSetup.export(PortableSetup.exportPlan(listOf(raw)).entries)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        rule.setContent {
+            ChunksTheme {
+                PortableSetupPanel(listOf(raw), true) { error("Copy must never import setup") }
+            }
+        }
+        rule.onNodeWithTag("chunks.connections.portable_setup.export").performClick()
+        assertNull(clipboard.primaryClip)
+        rule.onNodeWithTag("chunks.connections.portable_setup.copy").performClick()
+        rule.runOnIdle {
+            val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
+            assertEquals(expected, text)
+            assertFalse(text.contains("synthetic-"))
+            assertTrue(clipboard.primaryClipDescription!!.extras!!
+                .getBoolean("android.content.extra.IS_SENSITIVE"))
+        }
+    }
 
     @Test fun addressesKeepOnlyTheHttpsOriginAndPath() {
         assertEquals("https://seed.example.net:8443/rutorrent/plugins/httprpc/action.php",

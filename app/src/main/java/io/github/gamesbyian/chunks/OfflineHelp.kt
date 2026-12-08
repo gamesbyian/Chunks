@@ -122,8 +122,15 @@ internal fun OfflineHelpPanel() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.topic")
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
             ) { Text(item.title) }
-            if (expanded) Text(item.body, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$TAG.body"))
+            if (expanded) {
+                val clipboard = rememberInformationClipboard(item, sensitive = false) {
+                    open && topic == item.title
+                }
+                SelectableInformation(clipboard) {
+                    Text(item.body, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("$TAG.body"))
+                }
+            }
         }
     }
 }
