@@ -84,7 +84,10 @@ class LocalAddDestinationContinuityInstrumentedTest {
         val store = LocalPlaceShortcutStore(context)
         val defaultPrefs = context.getSharedPreferences("local-download-place", android.content.Context.MODE_PRIVATE)
         fun openLocations() {
-            if (rule.onAllNodesWithText("Done choosing location").fetchSemanticsNodes().isEmpty()) {
+            val closed = hasText("Change download location") and hasClickAction()
+            val opened = hasText("Done choosing location") and hasClickAction()
+            rule.waitUntil(20_000) { rule.onAllNodes(closed or opened).fetchSemanticsNodes().size == 1 }
+            if (rule.onAllNodes(opened).fetchSemanticsNodes().isEmpty()) {
                 clickReady("Change download location")
             }
         }
@@ -108,6 +111,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
             clickReady("Use local default for this Add")
             rule.waitForIdle()
             rule.activityRule.scenario.recreate()
+            rule.onNodeWithText("+ Add").performClick()
             openLocations()
             clickReady("Use pinned location: Chunks app folder")
             awaitPlace()
