@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Intent
-import android.net.ConnectivityManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.hasClickAction
@@ -31,9 +30,13 @@ class InstalledLocalUnmeteredHoldTest {
         assertTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+        fun assertFixtureWifi() {
+            assertTrue("The default Wi-Fi connection must be the configured emulator fixture",
+                Regex("(?:connected to|SSID:) \"?AndroidWifi(?:\"|,|$)", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(shell("cmd wifi status")))
+        }
         val originalWifi = shell("settings get global wifi_on")
         val originalData = shell("settings get global mobile_data")
         assertTrue(originalWifi in setOf("0", "1") && originalData in setOf("0", "1"))
@@ -58,7 +61,7 @@ class InstalledLocalUnmeteredHoldTest {
                 val reading = DeviceTransferConditions.read(context)
                 reading.wifi == true && reading.unmetered == true
             }
-            val network = requireNotNull(connectivity.activeNetwork)
+            assertFixtureWifi()
             val engine = LocalEngineHolder.get(context)
             assertEquals(emptyList<String>(), engine.completeIdentityInventory())
             val added = engine.addStopped(torrent.torrent, folder) as LocalAddResult.AddedStopped
@@ -85,8 +88,9 @@ class InstalledLocalUnmeteredHoldTest {
                 shell("cmd netpolicy set metered-network AndroidWifi true")
                 rule.waitUntil(30_000) {
                     val reading = DeviceTransferConditions.read(context)
-                    connectivity.activeNetwork == network && reading.wifi == true && reading.unmetered == false
+                    reading.wifi == true && reading.unmetered == false
                 }
+                assertFixtureWifi()
                 await("Waiting for an unmetered connection.")
                 rule.waitUntil(30_000) { engine.status(hash)?.stopped == true }
                 assertEquals(LocalCommandOutcome.REFUSED, engine.resume(hash).outcome)
@@ -96,8 +100,9 @@ class InstalledLocalUnmeteredHoldTest {
                 shell("cmd netpolicy set metered-network AndroidWifi false")
                 rule.waitUntil(30_000) {
                     val reading = DeviceTransferConditions.read(context)
-                    connectivity.activeNetwork == network && reading.wifi == true && reading.unmetered == true
+                    reading.wifi == true && reading.unmetered == true
                 }
+                assertFixtureWifi()
                 await("Current conditions are met.")
                 assertTrue(engine.status(hash)?.stopped == true)
                 assertEquals(approved, store.read())
