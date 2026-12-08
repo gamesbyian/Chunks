@@ -37,7 +37,13 @@ internal class BiglyBtReadOnlyRpc(
         override fun toString() = "BiglyBT job (redacted)"
     }
 
-    suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
+    data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean) {
+        override fun toString() = "BiglyBT file (redacted)"
+    }
+
+    private class Session(val authorization: String, val csrf: String)
+
+    private suspend fun authenticate(): Session {
         if (credentials.password.isEmpty()) throw IOException("BiglyBT needs an authenticated WebUI account")
         val sessionRequest = accessor("session-get", SESSION_FIELDS, tag = SESSION_TAG)
         val anonymous = exchange(sessionRequest)
@@ -59,9 +65,13 @@ internal class BiglyBtReadOnlyRpc(
             session.exactFileInteger("rpc-version") != 17L || session.exactFileInteger("az-rpc-version") != 8L) {
             throw IOException("Unqualified BiglyBT or XMWebUI version")
         }
+        return Session(authorization, csrf)
+    }
 
+    suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
+        val session = authenticate()
         val inventory = arguments(exchange(accessor("torrent-get", INVENTORY_FIELDS, tag = INVENTORY_TAG),
-            authorization, csrf), INVENTORY_TAG)
+            session.authorization, session.csrf), INVENTORY_TAG)
         val rows = inventory.opt("torrents") as? JSONArray ?: throw IOException("Incomplete BiglyBT inventory")
         if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
         val hashes = HashSet<String>()
@@ -105,6 +115,59 @@ internal class BiglyBtReadOnlyRpc(
         Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
     }
 
+    /** A selected report can authorize only the exact complete WebUI row in this session. */
+    suspend fun inspectFiles(reviewed: Job): List<FileFact> = withContext(Dispatchers.IO) {
+        if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
+            throw IOException("BiglyBT file metadata is unavailable")
+        val session = authenticate()
+        val first = fileFacts(session, reviewed, FILES_TAG)
+        val latest = fileFacts(session, reviewed, FILES_READBACK_TAG)
+        if (first.map { it.copy(completedBytes = 0) } != latest.map { it.copy(completedBytes = 0) })
+            throw IOException("The BiglyBT file selection changed during inspection")
+        latest
+    }
+
+    private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long): List<FileFact> {
+        val reply = arguments(exchange(accessor("torrent-get", FILES_FIELDS, tag, reviewed.nativeId),
+            session.authorization, session.csrf), tag)
+        val jobs = reply.optJSONArray("torrents") ?: throw IOException("BiglyBT returned no file roster")
+        val row = jobs.optJSONObject(0)
+        val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT file length is unavailable")
+        if (jobs.length() != 1 || row == null ||
+            row.exactFileInteger("id") != reviewed.nativeId ||
+            row.opt("hashString") != reviewed.reportedHash ||
+            row.opt("name") != reviewed.name ||
+            row.opt("downloadDir") != reviewed.reportedDirectory ||
+            exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0 ||
+            row.exactFileInteger("totalSize") != totalBytes)
+            throw IOException("The selected BiglyBT file owner could not be confirmed")
+
+        val files = row.optJSONArray("files") ?: throw IOException("BiglyBT returned no files")
+        val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
+        if (files.length() !in 1..MAX_FILES || files.length() != stats.length())
+            throw IOException("Incomplete BiglyBT file roster")
+        val filesByIndex = exactIndexedFiles(files).sortedBy { it.first }
+        val statsByIndex = exactIndexedFiles(stats).sortedBy { it.first }
+        val paths = HashSet<String>()
+        var unaccounted = totalBytes
+        val facts = filesByIndex.zip(statsByIndex) { (_, file), (_, selection) ->
+            val path = file.text("name", 4096)?.takeIf { value ->
+                value.none(Char::isISOControl) && paths.add(value)
+            } ?: throw IOException("Invalid or ambiguous BiglyBT file path")
+            val size = file.nonnegative("length")?.takeIf { it <= unaccounted }
+                ?: throw IOException("Invalid BiglyBT file length")
+            val completed = file.nonnegative("bytesCompleted")?.takeIf {
+                it <= size && selection.nonnegative("bytesCompleted") == it
+            } ?: throw IOException("Inconsistent BiglyBT file completion")
+            val wanted = selection.opt("wanted") as? Boolean
+                ?: throw IOException("BiglyBT file selection was unavailable")
+            unaccounted -= size
+            FileFact(path, size, completed, wanted)
+        }
+        if (unaccounted != 0L) throw IOException("BiglyBT file sizes did not account for the torrent")
+        return facts
+    }
+
     private suspend fun exchange(
         body: ByteArray, authorization: String? = null, csrf: String? = null
     ) = wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body, authorization, csrf, searchBounded = true))
@@ -118,9 +181,11 @@ internal class BiglyBtReadOnlyRpc(
         return envelope.optJSONObject("arguments") ?: throw IOException("BiglyBT accessor returned no arguments")
     }
 
-    private fun accessor(method: String, fields: List<String>, tag: Long): ByteArray =
+    private fun accessor(method: String, fields: List<String>, tag: Long, id: Long? = null): ByteArray =
         JSONObject().put("method", method).put("tag", tag)
-            .put("arguments", JSONObject().put("fields", JSONArray(fields))).toString().toByteArray(Charsets.UTF_8)
+            .put("arguments", JSONObject().put("fields", JSONArray(fields)).apply {
+                id?.let { put("ids", JSONArray().put(it)) }
+            }).toString().toByteArray(Charsets.UTF_8)
 
     private fun JSONObject.text(field: String, max: Int) =
         (opt(field) as? String)?.takeIf { it.isNotBlank() && it.length <= max && '\u0000' !in it }
@@ -132,10 +197,15 @@ internal class BiglyBtReadOnlyRpc(
         const val WEBUI_VERSION = "1.3.3"
         const val SESSION_TAG = 1L
         const val INVENTORY_TAG = 2L
+        const val FILES_TAG = 3L
+        const val FILES_READBACK_TAG = 4L
         const val MAX_ROWS = 2048
+        const val MAX_FILES = 512
         val REPORTED_HASH = Regex("[A-Fa-f0-9]{40}")
         val SESSION_FIELDS = listOf("biglybt-version", "version", "rpc-version", "az-rpc-version")
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",
             "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload", "queuePosition")
+        val FILES_FIELDS = listOf("id", "hashString", "name", "downloadDir", "metadataPercentComplete",
+            "totalSize", "files", "fileStats")
     }
 }

@@ -67,6 +67,39 @@ class BiglyBtReadOnlyRpcTest {
         assertTrue(checked.jobs.all { it.queuePosition == null })
     }
 
+    @Test fun fileReviewConfirmsTheExactRowAndIndependentlyReadsBackTheMapping() = runBlocking {
+        val calls = mutableListOf<String>()
+        val hash = "A".repeat(40)
+        val source = row(hash, 10)
+        val initial = fileRoster(source)
+        val latest = initial.replace("\"bytesCompleted\":32", "\"bytesCompleted\":64")
+        val client = adapter(calls, inventory = """{"torrents":[$source]}""",
+            files = { tag -> if (tag == 3) initial else latest })
+        val chosen = client.inspect().jobs.single()
+        val files = client.inspectFiles(chosen)
+        assertEquals(listOf(
+            BiglyBtReadOnlyRpc.FileFact("Folder/Café.bin", 512, 64, true),
+            BiglyBtReadOnlyRpc.FileFact("Folder/skipped.bin", 512, 0, false)
+        ), files)
+        assertEquals(3, calls.count { it == "torrent-get" })
+    }
+
+    @Test fun fileReviewRefusesReplacedRowsAndChangedOrContradictoryFileFacts() = runBlocking {
+        val source = row("A".repeat(40), 10)
+        val valid = fileRoster(source)
+        val changed = listOf(
+            valid.replace("\"id\":10", "\"id\":11"),
+            valid.replace("Café.bin", "Different.bin"),
+            valid.replace("\"bytesCompleted\":32,\"wanted", "\"bytesCompleted\":256,\"wanted"),
+            valid.replace("\"length\":512", "\"length\":511")
+        )
+        for (invalid in changed) {
+            val client = adapter(mutableListOf(), inventory = """{"torrents":[$source]}""",
+                files = { tag -> if (tag == 3) valid else invalid })
+            assertRefused { client.inspectFiles(client.inspect().jobs.single()) }
+        }
+    }
+
     @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
         for (status in listOf(200, 302)) {
             var requests = 0
@@ -113,7 +146,8 @@ class BiglyBtReadOnlyRpcTest {
     private fun adapter(
         calls: MutableList<String>,
         version: String = VERSION,
-        inventory: String = """{"torrents":[]}"""
+        inventory: String = """{"torrents":[]}""",
+        files: ((Int) -> String)? = null
     ): BiglyBtReadOnlyRpc = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
         assertEquals(credentials.endpoint, request.endpoint.toString())
         assertTrue(request.searchBounded)
@@ -128,11 +162,31 @@ class BiglyBtReadOnlyRpcTest {
             else -> {
                 assertTrue(requireNotNull(request.authorization).startsWith("Basic "))
                 assertEquals("fixture-session", request.csrfSession)
-                val result = if (method == "session-get") version else inventory
+                val result = when {
+                    method == "session-get" -> version
+                    tag in 3..4 -> {
+                        val ids = json.getJSONObject("arguments").getJSONArray("ids")
+                        assertEquals(1, ids.length())
+                        assertEquals(10, ids.getInt(0))
+                        requireNotNull(files)(tag)
+                    }
+                    else -> inventory
+                }
                 reply(200, """{"tag":$tag,"result":"success","arguments":$result}""")
             }
         }
     })
+
+    private fun fileRoster(row: String): String {
+        val withFiles = JSONObject(row).apply {
+            put("files", org.json.JSONArray("""[
+                {"name":"Folder/Café.bin","length":512,"bytesCompleted":32},
+                {"name":"Folder/skipped.bin","length":512,"bytesCompleted":0}]"""))
+            put("fileStats", org.json.JSONArray("""[
+                {"bytesCompleted":32,"wanted":true},{"bytesCompleted":0,"wanted":false}]"""))
+        }
+        return """{"torrents":[$withFiles]}"""
+    }
 
     private fun row(hash: String, id: Int, partial: Boolean = false) = if (partial)
         """{"hashString":"$hash","id":$id,"name":"Metadata pending","downloadDir":"/fixture/private/internal",

@@ -49,18 +49,26 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
     val positionContext: String? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
-        val position: String? = null)
+        val position: String? = null, val readFiles: (suspend () -> List<BiglyBtReadOnlyRpc.FileFact>)? = null)
 }
+
+private class InspectedFiles(val row: ClientInventoryReview.Row, val files: List<BiglyBtReadOnlyRpc.FileFact>)
 
 private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
     withTimeout(45_000L) {
         when (kind) {
             InspectableRemoteClient.BIGLYBT -> {
-                val result = BiglyBtReadOnlyRpc(credentials).inspect()
+                val rpc = BiglyBtReadOnlyRpc(credentials)
+                val result = rpc.inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
-                    result.jobs.map {
-                        ClientInventoryReview.Row(it.name, "Reported WebUI hash", it.reportedHash, it.totalBytes,
-                            it.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" })
+                    result.jobs.map { job ->
+                        val readFiles: (suspend () -> List<BiglyBtReadOnlyRpc.FileFact>)? =
+                            if (job.metadataKnown && job.totalBytes != null && job.reportedDirectory != null) {
+                                { rpc.inspectFiles(job) }
+                            } else null
+                        ClientInventoryReview.Row(job.name, "Reported WebUI hash", job.reportedHash, job.totalBytes,
+                            job.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" },
+                            readFiles)
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.ARIA2 -> {
@@ -102,10 +110,12 @@ private fun AdditionalClientInspectionDialog(
     var result by remember { mutableStateOf<ClientInventoryReview?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf(0) }
+    var files by remember { mutableStateOf<InspectedFiles?>(null) }
     val busy = job != null
 
     fun clearReview() {
         result = null
+        files = null
         error = null
         page = 0
     }
@@ -115,6 +125,29 @@ private fun AdditionalClientInspectionDialog(
         secret = ""
         clearReview()
         close()
+    }
+
+    fun inspectFiles(review: ClientInventoryReview, row: ClientInventoryReview.Row) {
+        val readFiles = row.readFiles ?: return
+        if (job != null || result !== review) return
+        files = null
+        error = null
+        val request = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val found = withTimeout(40_000L) { readFiles() }
+                if (result === review) files = InspectedFiles(row, found)
+            } catch (_: TimeoutCancellationException) {
+                error = "The client did not answer before the file inspection timed out."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                error = "Could not confirm the selected file list. Read the current inventory again."
+            } finally {
+                job = null
+            }
+        }
+        job = request
+        request.start()
     }
 
     DisposableEffect(lifecycle) {
@@ -153,16 +186,25 @@ private fun AdditionalClientInspectionDialog(
                     label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
                     enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                if (busy) Text("Reading authenticated inventory…", modifier = Modifier.semantics {
+                if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading selected files…",
+                    modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                 })
                 error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 result?.let { current ->
-                    val reviewedPage = page
-                    val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
-                        result === current && page == reviewedPage
+                    val openFiles = files
+                    if (openFiles != null) {
+                        InspectedFileResults(openFiles, authorized = { result === current && files === openFiles }) {
+                            files = null
+                        }
+                    } else {
+                        val reviewedPage = page
+                        val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
+                            result === current && page == reviewedPage && files == null && job == null
+                        }
+                        ClientInspectionResults(current, clipboard, reviewedPage, onPage = { page = it },
+                            readFiles = if (busy) null else { row -> inspectFiles(current, row) })
                     }
-                    ClientInspectionResults(current, clipboard, reviewedPage) { next -> page = next }
                 }
             }
         },
@@ -201,7 +243,13 @@ private fun AdditionalClientInspectionDialog(
 }
 
 @Composable
-private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: InformationClipboard, page: Int, onPage: (Int) -> Unit) {
+private fun ClientInspectionResults(
+    review: ClientInventoryReview,
+    clipboard: InformationClipboard,
+    page: Int,
+    onPage: (Int) -> Unit,
+    readFiles: ((ClientInventoryReview.Row) -> Unit)?
+) {
     val pageSize = 12
     SelectableInformation(clipboard) {
         Column {
@@ -223,6 +271,11 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
         OutlinedButton(onClick = { clipboard.copy(row.reportedHash) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Copy reported hash for ${row.name}")
         }
+        if (row.readFiles != null && readFiles != null) {
+            OutlinedButton(onClick = { readFiles(row) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Read files for ${row.name}")
+            }
+        }
     }
     if (review.rows.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -231,4 +284,33 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
         OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * pageSize < review.rows.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next results") }
     }
+}
+
+@Composable
+private fun InspectedFileResults(review: InspectedFiles, authorized: () -> Boolean, close: () -> Unit) {
+    var page by remember(review) { mutableStateOf(0) }
+    val pageSize = 4
+    val start = page * pageSize
+    val displayed = review.files.drop(start).take(pageSize)
+    val report = displayed.joinToString("\n\n") {
+        "${it.path}\n${it.completedBytes} of ${it.sizeBytes} bytes reported · " +
+            if (it.wanted) "Wanted" else "Skipped"
+    }
+    val clipboard = rememberInformationClipboard(review to start, sensitive = true) {
+        page * pageSize == start && authorized()
+    }
+    Text("Files for ${review.row.name}", style = MaterialTheme.typography.titleSmall)
+    Text("Files ${start + 1}–${start + displayed.size} of ${review.files.size}")
+    SelectableInformation(clipboard) { Text(report) }
+    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Copy displayed file facts")
+    }
+    if (review.files.size > pageSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Previous files")
+        }
+        OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
+    }
+    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
