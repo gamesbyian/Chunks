@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
     var available by remember { mutableStateOf<Boolean?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var reviewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(settings) {
         withContext(Dispatchers.IO) { LocalRarAndroidWorker.packaged(app) to settings.read() }.let {
@@ -64,16 +66,51 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
         Text("Archive extraction on this device", modifier = headingModifier,
             style = MaterialTheme.typography.titleMedium)
         val selected = values ?: return@Column
-        val editable = available == true && !saving
+        val packaged = available ?: return@Column
+        val editable = packaged && !saving && !reviewing
+        BackHandler(reviewing) { reviewing = false }
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
-        Text(if (available == false) "This build does not include the Local RAR worker."
+        Text(if (!packaged) "This build does not include the Local RAR worker."
             else "Approve automatic extraction in a Local transfer’s RAR review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (reviewing) {
+            val report = archiveTimingReport(selected, packaged)
+            val clipboard = rememberInformationClipboard(report, sensitive = true) {
+                reviewing && !saving && !failed && values == selected && settings.read() == selected
+            }
+            SelectableInformation(clipboard) { Text(report) }
+            OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Copy archive timing settings")
+            }
+            OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Done reviewing archive timing")
+            }
+        } else {
+            OutlinedButton(onClick = { reviewing = true }, enabled = !saving && !failed,
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Review archive timing settings")
+            }
+        }
     }
+}
+
+internal fun archiveTimingReport(saved: LocalArchiveAutomaticSettings.Values, workerAvailable: Boolean): String {
+    val timing = when {
+        !workerAvailable -> "Unavailable in this build"
+        !saved.enabled -> "Off"
+        saved.early -> "Before or after the torrent finishes"
+        else -> "After the torrent finishes"
+    }
+    return listOf(
+        "Local RAR worker · " + if (workerAvailable) "Available" else "Unavailable",
+        "Saved automatic extraction · " + if (saved.enabled) "On" else "Off",
+        "Saved early extraction · " + if (saved.early) "On" else "Off",
+        "Timing for approved transfers · $timing"
+    ).joinToString("\n")
 }
 
 @Composable
