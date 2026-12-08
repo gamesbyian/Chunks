@@ -111,7 +111,7 @@ private fun LocalSpeedWindowControls(status: LocalSpeedCalendarStatus, state: Lo
     saving: Boolean, save: (LocalSpeedCalendarState) -> Unit) {
     val calendar = state.calendar ?: return
     val hours = "${calendar.start}–${calendar.end} (${calendar.zone.id})"
-    val days = calendar.days.sortedBy { it.value }.joinToString(", ") { it.getDisplayName(TextStyle.FULL, Locale.ROOT) }
+    val days = calendar.days.sortedBy { it.value }.joinToString(", ") { it.getDisplayName(TextStyle.FULL, Locale.getDefault()) }
     val heading = "Saved speed calendar · ${calendar.name}"
     CopyableClientSettingValues(
         owner = state,
