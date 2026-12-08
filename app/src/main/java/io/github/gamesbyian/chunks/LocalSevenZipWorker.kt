@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
 
@@ -107,9 +108,9 @@ class LocalSevenZipWorkerService : Service() {
                 channel.position(0)
             }
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
-                if (output == null) verifyMember(joined, total, password, budget, null)
+                if (output == null) verifyMembers(joined, total, password, budget, null)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
-                    verifyMember(joined, total, password, budget, writer)
+                    verifyMembers(joined, total, password, budget, writer)
                 }
             }
         } finally {
@@ -119,41 +120,53 @@ class LocalSevenZipWorkerService : Service() {
         }
     }
 
-    private fun verifyMember(
+    private fun verifyMembers(
         channel: SeekableByteChannel, inputBytes: Long, password: CharArray, budget: Long, output: OutputStream?
     ): String? {
         val builder = SevenZFile.builder().setSeekableByteChannel(channel)
             .setMaxMemoryLimitKiB(32 * 1024).setTryToRecoverBrokenArchives(false)
         if (password.isNotEmpty()) builder.setPassword(password)
         return builder.get().use { archive ->
-            val member = archive.entries.singleOrNull() ?: return null
-            val attributes = member.windowsAttributes
-            val unixType = (attributes ushr 16) and 0xf000
-            val name = member.name ?: return null
-            val size = member.size
-            if (member.isDirectory || !member.hasStream() || !member.hasWindowsAttributes ||
-                attributes and 0x8000 == 0 || unixType != 0x8000 || !member.hasCrc ||
-                size !in 1..budget ||
-                !FLAT_MEMBER.matches(name) || name.endsWith('.')) return null
-            val digest = MessageDigest.getInstance("SHA-256")
-            val crc = CRC32()
-            val buffer = ByteArray(8192)
-            var read = 0L
-            archive.getInputStream(member).use { input ->
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count == -1) break
-                    if (count <= 0 || count > size - read) return null
-                    digest.update(buffer, 0, count)
-                    crc.update(buffer, 0, count)
-                    output?.write(buffer, 0, count)
-                    read += count
-                }
+            val members = archive.entries.take(MAX_REVIEW_MEMBERS + 1)
+            if (members.size !in 1..MAX_REVIEW_MEMBERS || (output != null && members.size != 1)) return null
+            val wire = StringBuilder()
+            var remaining = budget
+            for (member in members) {
+                val row = verifyMember(archive, member, remaining, output) ?: return null
+                wire.append(row)
+                remaining -= member.size
             }
-            if (read != size || crc.value != member.crcValue || channel.size() != inputBytes) return null
-            val hex = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-            "$size:$name:$hex\n"
+            wire.toString().takeIf { channel.size() == inputBytes }
         }
+    }
+
+    private fun verifyMember(archive: SevenZFile, member: SevenZArchiveEntry, budget: Long, output: OutputStream?): String? {
+        val attributes = member.windowsAttributes
+        val unixType = (attributes ushr 16) and 0xf000
+        val name = member.name ?: return null
+        val size = member.size
+        if (member.isDirectory || member.isAntiItem || !member.hasStream() || !member.hasWindowsAttributes ||
+            attributes and 0x8000 == 0 || unixType != 0x8000 || !member.hasCrc ||
+            size !in 1..budget ||
+            !FLAT_MEMBER.matches(name) || name.endsWith('.')) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        val crc = CRC32()
+        val buffer = ByteArray(8192)
+        var read = 0L
+        archive.getInputStream(member).use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                if (count <= 0 || count > size - read) return null
+                digest.update(buffer, 0, count)
+                crc.update(buffer, 0, count)
+                output?.write(buffer, 0, count)
+                read += count
+            }
+        }
+        if (read != size || crc.value != member.crcValue) return null
+        val hex = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        return "$size:$name:$hex\n"
     }
 
     internal companion object {
@@ -162,6 +175,7 @@ class LocalSevenZipWorkerService : Service() {
         const val RETIRE = VERIFY + 1
         const val DECODE_OUTPUT = RETIRE + 1
         const val MAX_PASSWORD = 128
+        const val MAX_REVIEW_MEMBERS = 8
         private val FLAT_MEMBER = Regex("[A-Za-z0-9_.-]{1,128}")
     }
 }
@@ -170,10 +184,13 @@ internal object LocalSevenZipAndroidWorker {
     fun verify(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray,
         cancelled: () -> Boolean
-    ): LocalArchiveOutputManifest.Member? {
+    ): List<LocalArchiveOutputManifest.Member>? {
         val manifest = request(context, volumes, password, cancelled) ?: return null
         return LocalArchiveOutputManifest.parse(manifest, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES)
-            ?.members?.singleOrNull()?.takeIf { it.size > 0 && '/' !in it.path }
+            ?.members?.takeIf { members ->
+                members.size <= LocalSevenZipWorkerService.MAX_REVIEW_MEMBERS &&
+                    members.all { it.size > 0 && '/' !in it.path }
+            }
     }
 
     fun decodeAndRetire(
