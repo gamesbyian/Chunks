@@ -19,11 +19,14 @@ import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.LocalMediaReadPort
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.ui.LocalMediaInspectionPicker
 import io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails
+import io.github.gamesbyian.chunks.media.ui.mediaFilenameReviewText
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +42,16 @@ class MediaTechnicalDetailsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val temp = TemporaryFolder()
     private val mkv = javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")!!.readBytes()
+
+    @Test fun filenameReviewKeepsFilenameTagsAndCheckedVideoFactsSeparate() {
+        val path = "Series/Serie.Cafe\u0301.1x01.1080p.x265.mkv"
+        val media = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(mkv)))
+        val lines = mediaFilenameReviewText(path, media).lines()
+        assertEquals("File name · $path", lines[0])
+        assertEquals("Filename tags · 1080p, x265", lines[1])
+        assertEquals("Video 1 header · H.264 · 320×180", lines[2])
+        assertTrue("Suggested file name · Series/Serie.Cafe\u0301.s01e01.1080p.x265.mkv" in lines)
+    }
 
     @Test fun nothingIsReadUntilInspectIsTappedThenTracksShow() {
         var opens = 0
