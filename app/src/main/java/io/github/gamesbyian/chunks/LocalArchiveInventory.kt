@@ -76,26 +76,52 @@ internal object LocalArchiveInventory {
         read: (LocalArchivePiecePlan, (LocalTransferFile) -> MediaByteSource?) -> T?
     ): T? {
         if (candidate !in reviewed.candidates || !canCapture(candidate, budget) || cancelled()) return null
-        val selected = candidate.volumes.map { it.file }
+        return captureVerifiedGroup(engine, reviewed.infoHash, reviewed.nativeToken, reviewed.savePath,
+            candidate.volumes.map { it.file }, budget, discard, cancelled,
+            current = {
+                val after = review(engine, reviewed.infoHash)
+                after != null && after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
+                    candidate in after.candidates
+            }, read = read)
+    }
+
+    /** Reuse the same whole-piece and Place fence for small read-only format checks. */
+    fun captureVerifiedSmallGroup(
+        engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+        selected: List<LocalTransferFile>, cancelled: () -> Boolean = ::interrupted
+    ): LocalArchiveByteSnapshot? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, discard = {}, cancelled = cancelled, current = { true }) { plan, source ->
+        LocalArchiveByteSnapshot.capture(plan, source, cancelled)
+    }
+
+    fun stageVerifiedSmallGroup(
+        engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+        selected: List<LocalTransferFile>, privateCache: File, cancelled: () -> Boolean, current: () -> Boolean
+    ): LocalArchiveDiskStage? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveDiskStage::close, cancelled, current) { plan, source ->
+        LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
+    }
+
+    private fun <T : Any> captureVerifiedGroup(
+        engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+        selected: List<LocalTransferFile>, budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,
+        cancelled: () -> Boolean, current: () -> Boolean,
+        read: (LocalArchivePiecePlan, (LocalTransferFile) -> MediaByteSource?) -> T?
+    ): T? {
         return try {
-            if (!engine.flushVerifiedFilesForRead(reviewed.infoHash, reviewed.nativeToken,
-                    reviewed.savePath, selected)) return null
-            fun plan() = engine.readArchivePiecePlan(reviewed.infoHash, reviewed.nativeToken,
-                reviewed.savePath, selected, budget)
+            if (cancelled() || !engine.flushVerifiedFilesForRead(infoHash, nativeToken, savePath, selected)) return null
+            fun plan() = engine.readArchivePiecePlan(infoHash, nativeToken, savePath, selected, budget)
             if (cancelled()) return null
             val before = plan() ?: return null
             val files = before.pieces.flatMap { it.slices }.map { it.file }.distinct()
-            val reader = LocalCompletedMediaFiles(reviewed.savePath, files)
+            val reader = LocalCompletedMediaFiles(savePath, files)
             val captured = read(before, reader::openPieceBoundary) ?: return null
-            var current = false
+            var accepted = false
             try {
-                if (cancelled()) return null
-                val after = review(engine, reviewed.infoHash) ?: return null
-                current = after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
-                    candidate in after.candidates && !cancelled() && before == plan() && !cancelled()
-                if (current) captured else null
+                accepted = !cancelled() && current() && !cancelled() && before == plan() && !cancelled()
+                if (accepted) captured else null
             } finally {
-                if (!current) discard(captured)
+                if (!accepted) discard(captured)
             }
         } catch (_: Exception) { null }
     }
