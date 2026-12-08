@@ -35,15 +35,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var saved by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
-    var observed by remember(context) { mutableStateOf<DeviceTransferConditions?>(null) }
+    var observed by remember(context) { mutableStateOf<Pair<DeviceTransferConditions, Instant>?>(null) }
     var attemptedRead by remember(context) { mutableStateOf(false) }
     var proposed by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
     var message by remember(context) { mutableStateOf<String?>(null) }
@@ -60,7 +62,7 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
         }
         attemptedRead = true
         while (true) {
-            observed = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) }
+            observed = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) to Instant.now() }
             delay(3_000)
         }
     }
@@ -96,10 +98,18 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             val draft = LocalTransferConditions(wifi, unmetered, charging, minimum, window)
             val editable = proposed == null && !saving
             if (!savedConditions.enabled) Text("Automatic pause is off.")
-            else observed?.let {
-                val unmet = savedConditions.unmet(it)
+            else observed?.let { (conditions, at) ->
+                val unmet = savedConditions.unmet(conditions, at)
                 Text(if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + ".",
                     style = MaterialTheme.typography.bodyMedium)
+            }
+            val at = observed?.second
+            if (configuredWindow != null && at != null) {
+                val line = "Saved schedule ${activityWindowBoundaryText(configuredWindow, at)}"
+                val clipboard = rememberInformationClipboard(line, sensitive = true) {
+                    saved == savedConditions && !saving && proposed == null
+                }
+                SelectableInformation(clipboard) { Text(line, style = MaterialTheme.typography.bodySmall) }
             }
             ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
             ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
@@ -130,6 +140,10 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                         "Chunks checks them while monitoring transfers and pauses eligible jobs when a requirement is unmet."
                     else "Turn off automatic pause for these conditions?",
                     style = MaterialTheme.typography.bodyMedium)
+                if (review.activityWindow != null && at != null) {
+                    Text("If applied, the schedule ${activityWindowBoundaryText(review.activityWindow, at)}",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 OutlinedButton(onClick = {
                     if (saving) return@OutlinedButton
                     saving = true
@@ -160,6 +174,12 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
+}
+
+private fun activityWindowBoundaryText(window: LocalActivityWindow, now: Instant): String {
+    val boundary = window.nextBoundary(now) ?: return "has no change in the next two weeks."
+    val at = boundary.at.atZone(window.zone).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu HH:mm XXX"))
+    return "${if (boundary.opens) "opens" else "closes"} $at (${window.zone.id})."
 }
 
 @Composable

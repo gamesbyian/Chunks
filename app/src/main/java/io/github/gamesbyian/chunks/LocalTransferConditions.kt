@@ -50,6 +50,24 @@ internal data class LocalActivityWindow(
     }
 
     fun allows(now: Instant): Boolean = activeLocalCalendarWindow(now, zone, days, start, end) != null
+
+    data class Boundary(val at: Instant, val opens: Boolean)
+
+    fun nextBoundary(now: Instant): Boundary? {
+        val date = now.atZone(zone).toLocalDate()
+        // Two weeks also covers a weekly occurrence made empty by a forward clock change.
+        val windows = (-1L..14L).mapNotNull { offset ->
+            localCalendarWindowStartingOn(date.plusDays(offset), zone, days, start, end)
+        }.sortedBy { it.start }
+        val active = activeLocalCalendarWindow(now, zone, days, start, end)
+        if (active == null) return windows.firstOrNull { it.start > now }?.let { Boundary(it.start, true) }
+        var until = active.end
+        for (window in windows) {
+            if (window.start > until) break
+            if (window.end > until) until = window.end
+        }
+        return Boundary(until, false)
+    }
 }
 
 internal data class DeviceTransferConditions(
