@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks.engine
 
 import android.database.sqlite.SQLiteDatabase
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -242,6 +245,7 @@ class LocalResumeDatabaseTest {
         Files.delete(File(file(root).parentFile, "authority").toPath())
         sql(root).use { database ->
             database.execSQL("DROP TABLE resumes")
+            database.execSQL("DROP TABLE resume_metainfo")
             database.execSQL("PRAGMA application_id=0")
             database.version = 0
             database.beginTransaction()
@@ -263,5 +267,108 @@ class LocalResumeDatabaseTest {
         open(root).use { assertArrayEquals("committed database".toByteArray(), it.current(hash)) }
         assertTrue(File(file(root).parentFile, "authority").isFile)
         assertEquals("old snapshot", legacy.readText())
+    }
+
+    @Test fun identityUpgradeKeepsLegacyPayloadRevisionAndPendingRemovalWithoutInferringSha1() {
+        val root = root()
+        val payload = "original legacy resume".toByteArray()
+        val retired = "b".repeat(40)
+        open(root).close()
+        sql(root).use { database ->
+            database.execSQL("DROP TABLE resumes")
+            database.execSQL("DROP TABLE resume_metainfo")
+            database.execSQL("CREATE TABLE resumes (hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, " +
+                "payload BLOB, digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL)")
+            database.execSQL("INSERT INTO resumes VALUES (?, 'SAVED', ?, ?, ?, NULL, 42)",
+                arrayOf(hash, payload, MessageDigest.getInstance("SHA-256").digest(payload).toHexString(), "$hash.resume"))
+            database.execSQL("INSERT INTO resumes VALUES (?, 'REMOVE_INTENT', NULL, NULL, ?, NULL, 9)",
+                arrayOf(retired, "$retired.resume-event"))
+            database.version = 1
+        }
+        open(root).use { migrated ->
+            assertArrayEquals(payload, migrated.current(hash))
+            assertNull(migrated.boundIdentity(hash))
+            assertEquals(listOf(retired), migrated.pendingRemovals())
+            assertFalse(migrated.canRegister(retired))
+        }
+        sql(root).use { database ->
+            assertEquals(3, database.version)
+            database.rawQuery("SELECT revision, source FROM resumes WHERE hash=?", arrayOf(hash)).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(42, cursor.getInt(0))
+                assertEquals("$hash.resume", cursor.getString(1))
+            }
+        }
+    }
+
+    @Test fun typedBindingRefusesConflictingOrStaleSnapshotsAndKeepsTheFullDigestUntilRetirement() {
+        val root = root()
+        val payload = "exact resume".toByteArray()
+        val v2 = TorrentIdentity(null, hash + "b".repeat(24))
+        val conflict = TorrentIdentity(null, hash + "c".repeat(24))
+        open(root).use { current ->
+            current.save(hash, payload)
+            open(root).use { stale ->
+                assertFalse(current.bindVerifiedIdentity(hash, byteArrayOf(1), v2))
+                assertTrue(current.bindVerifiedIdentity(hash, payload, v2))
+                assertFalse(current.bindVerifiedIdentity(hash, payload, conflict))
+                refused { stale.bindVerifiedIdentity(hash, payload, conflict) }
+                assertArrayEquals(payload, current.current(hash))
+            }
+        }
+        open(root).use { restored ->
+            assertEquals(v2, restored.boundIdentity(hash))
+            restored.save(hash, "new native checkpoint".toByteArray())
+            assertEquals(v2, restored.boundIdentity(hash))
+            restored.removeIntent(hash)
+            assertEquals(v2, restored.boundIdentity(hash))
+            assertFalse(restored.bindVerifiedIdentity(hash, payload, v2))
+            restored.removeCommit(hash)
+            restored.save(hash, "separately added job".toByteArray())
+            assertNull(restored.boundIdentity(hash))
+        }
+    }
+
+    @Test fun metainfoUpgradeRetainsExactDefinitionAndDetectsAChangedBlobAfterReopen() {
+        val root = root()
+        val metainfo = requireNotNull(javaClass.getResourceAsStream("/bep52/v2.torrent")).use { it.readBytes() }
+        val identity = TorrentMetainfoReader.inspectV2(metainfo).identity
+        val key = identity.legacyLocator()
+        val snapshot = byteArrayOf(1, 3, 5)
+        open(root).use {
+            it.save(key, snapshot)
+            assertTrue(it.bindVerifiedIdentity(key, snapshot, identity))
+        }
+        sql(root).use { database ->
+            database.execSQL("DROP TABLE resume_metainfo")
+            database.version = 2
+        }
+        open(root).use { upgraded ->
+            assertArrayEquals(snapshot, upgraded.current(key))
+            assertEquals(identity, upgraded.boundIdentity(key))
+            assertNull(upgraded.retainedMetainfo(key))
+            assertFalse(upgraded.bindVerifiedIdentity(key, snapshot, identity, metainfo.copyOf(12)))
+            assertTrue(upgraded.bindVerifiedIdentity(key, snapshot, identity, metainfo))
+            assertTrue(upgraded.bindVerifiedIdentity(key, snapshot, identity, metainfo))
+            assertFalse(upgraded.bindVerifiedIdentity(key, snapshot, identity, metainfo.copyOf(12)))
+            upgraded.save(key, byteArrayOf(2, 4, 6))
+        }
+        open(root).use { assertArrayEquals(metainfo, it.retainedMetainfo(key)) }
+        sql(root).use { database ->
+            database.execSQL("UPDATE resume_metainfo SET definition=? WHERE hash=?",
+                arrayOf(metainfo.copyOf().apply { this[lastIndex] = 0 }, key))
+        }
+        open(root).use { reopened ->
+            refused { reopened.retainedMetainfo(key) }
+            assertArrayEquals(byteArrayOf(2, 4, 6), reopened.current(key))
+            reopened.removeIntent(key)
+        }
+        open(root).use { reopened ->
+            assertEquals(listOf(key), reopened.pendingRemovals())
+            reopened.removeCommit(key)
+            reopened.save(key, snapshot)
+            assertNull(reopened.retainedMetainfo(key))
+            assertNull(reopened.boundIdentity(key))
+        }
     }
 }
