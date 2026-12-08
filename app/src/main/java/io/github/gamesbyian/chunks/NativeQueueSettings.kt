@@ -30,6 +30,7 @@ import io.github.gamesbyian.chunks.rpc.NativeQueue
 import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import io.github.gamesbyian.chunks.rpc.TransmissionQueueActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,7 +40,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * time through [ClientQueueEditor]. Nothing is shown or offered when the client has no queue.
  */
 @Composable
-internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueueEditor, load: suspend () -> NativeQueue?) {
+internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueueEditor,
+    queueActivity: (suspend () -> TransmissionQueueActivity?)? = null, load: suspend () -> NativeQueue?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var queue by remember(editor) { mutableStateOf<NativeQueue?>(null) }
@@ -85,21 +87,32 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                     }
                 }
             } else {
-                QueueEditReview(label, current, field, onCancel = { editing = null }) { target ->
-                    applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                QueueEditReview(label, current, field, queueActivity,
+                    canCopy = { queue === current && editing == field && !loading && !applying },
+                    onCancel = { editing = null }) { target, preview ->
+                    if (!applying && queue === current && editing == field) {
+                        applying = true
+                        scope.launch {
+                            try {
+                                val freshPreview = if (queueActivity != null) readQueueActivity(queueActivity) else null
+                                result = if (queueActivity != null && (freshPreview == null || freshPreview != preview)) {
+                                    "The waiting or active jobs changed since this review. No limit change was sent."
+                                } else {
+                                    val outcome = try {
+                                        editor.apply(current, field, target)
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (_: Exception) {
+                                        SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                                    }
+                                    queueOutcomeText(queueFieldName(field), outcome)
+                                }
+                            } finally {
+                                editing = null
+                                applying = false
+                                refresh++
+                            }
                         }
-                        result = queueOutcomeText(queueFieldName(field), outcome)
-                        editing = null
-                        applying = false
-                        // Every outcome is followed by a fresh read; nothing is ever re-sent.
-                        refresh++
                     }
                 }
             }
@@ -112,7 +125,8 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
 @Composable
 private fun QueueEditReview(
     label: String, reviewed: NativeQueue, field: QueueField,
-    onCancel: () -> Unit, onApply: (QueueTarget) -> Unit
+    queueActivity: (suspend () -> TransmissionQueueActivity?)?, canCopy: () -> Boolean,
+    onCancel: () -> Unit, onApply: (QueueTarget, TransmissionQueueActivity?) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
     var target by remember(field) { mutableStateOf<QueueTarget?>(null) }
@@ -149,12 +163,37 @@ private fun QueueEditReview(
         }
         Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
+        var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<TransmissionQueueActivity?>(null) }
+        var reading by remember(chosen, reviewed, queueActivity) { mutableStateOf(queueActivity != null) }
+        LaunchedEffect(chosen, reviewed, queueActivity) {
+            if (queueActivity != null) preview = readQueueActivity(queueActivity)
+            reading = false
+        }
+        val observed = preview
+        if (queueActivity != null) {
+            val lines = observed?.preview(field, chosen, reviewed)
+            when {
+                reading -> Text("Reading current waiting and active jobs…")
+                lines == null -> Text("Could not confirm this client's waiting and active jobs. Go back and review again.")
+                else -> CopyableClientSettingValues(requireNotNull(observed), listOf("Queue review for $label", "Requested limit · $value") + lines,
+                    "Copy queue limit review") { canCopy() && preview === observed }
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
+            Button(onClick = { onApply(chosen, observed) }, enabled = queueActivity == null || observed != null,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
             OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
+}
+
+private suspend fun readQueueActivity(read: suspend () -> TransmissionQueueActivity?): TransmissionQueueActivity? = try {
+    withTimeoutOrNull(20_000) { read() }
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: Exception) {
+    null
 }
 
 internal fun queueLines(queue: NativeQueue): List<String> = buildList {
