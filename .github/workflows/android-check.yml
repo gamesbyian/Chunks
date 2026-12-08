@@ -83,13 +83,22 @@ jobs:
             sleep 0.5
           done
           test "$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "$CHUNKS_QUEUE_DISPOSABLE_URL")" = 401
-          gradle --no-daemon --console=plain :app:testDebugUnitTest --tests '*TransmissionQueueOrderInteropTest'
+          test_status=0
+          gradle --no-daemon --console=plain :app:testDebugUnitTest --tests '*TransmissionQueueOrderInteropTest' || test_status=$?
+          export CHUNKS_QUEUE_TEST_STATUS="$test_status"
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
           tests = Path("app/build/test-results/testDebugUnitTest")
           result, = tests.glob("*TransmissionQueueOrderInteropTest.xml")
           root = ET.parse(result).getroot()
+          import os
+          import sys
+          if os.environ["CHUNKS_QUEUE_TEST_STATUS"] != "0":
+              failure = root.find("./testcase/failure")
+              if failure is not None:
+                  print(failure.get("message", "Test failed"))
+              sys.exit(int(os.environ["CHUNKS_QUEUE_TEST_STATUS"]))
           assert all(root.get(key) == str(expected) for key, expected in
                      [("tests", 1), ("skipped", 0), ("failures", 0), ("errors", 0)])
           assert "CHUNKS_TRANSMISSION_QUEUE: two reviewed moves" in root.findtext("system-out", "")

@@ -36,20 +36,22 @@ class TransmissionQueueOrderInteropTest {
             source.infoHash
         }
         val reviewed = client.queueRoster()
-        assertTrue(reviewed.allStopped)
+        assertTrue("Every newly registered transfer is stopped", reviewed.allStopped)
         val selected = hashes.last()
-        assertEquals(3, reviewed.position(selected))
+        assertEquals("Registration preserved the expected ordering", 3, reviewed.position(selected))
         var written = 0
         val boundary = ClientOperationWriteBoundary { written++ }
-        assertTrue(withContext(boundary) {
+        val forward = withContext(boundary) {
             client.moveInStoppedQueue(selected, reviewed, TransmissionQueueEdge.FRONT)
-        } is ClientOperationOutcome.Verified)
+        }
+        assertTrue("Front move reported ${forward.javaClass.simpleName}; writes=$written", forward is ClientOperationOutcome.Verified)
         val front = client.queueRoster()
         assertEquals(listOf(2, 3, 1), hashes.map(front::position))
         assertTrue(front.allStopped)
-        assertTrue(withContext(boundary) {
+        val reverse = withContext(boundary) {
             client.moveInStoppedQueue(selected, front, TransmissionQueueEdge.BACK)
-        } is ClientOperationOutcome.Verified)
+        }
+        assertTrue("Back move reported ${reverse.javaClass.simpleName}; writes=$written", reverse is ClientOperationOutcome.Verified)
         assertEquals(reviewed, client.queueRoster())
         assertEquals(2, written)
         println("CHUNKS_TRANSMISSION_QUEUE: two reviewed moves with matching full readback and stopped bystanders")
