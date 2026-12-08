@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed Local connection limits clipboard
 
 on:
+  push:
+    branches: [qualification/installed-local-connection-limits-copy]
   pull_request:
     branches: [main]
     paths:
