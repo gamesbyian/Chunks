@@ -28,6 +28,11 @@
             android:exported="false"
             android:isolatedProcess="true"
             android:process=":localArchiveWorker" />
+        <service
+            android:name=".LocalSevenZipWorkerService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":localSevenZipWorker" />
         <!-- Discover background feed checks: their own opt-in, scheduled by JobScheduler only while
              Enable Discovery is on; never adds or starts a transfer. -->
         <service

@@ -1675,8 +1675,8 @@
       "id": "space-guard-pauses-seeding",
       "invariant": "The low-storage hold never pauses a completed (seeding) transfer",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSpaceGuard.kt",
-      "old": "    private fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&",
-      "new": "    private fun holdable(t: LocalTransferStatus) = !t.stopped || incomplete(t) &&",
+      "old": "    fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&",
+      "new": "    fun holdable(t: LocalTransferStatus) = !t.stopped || incomplete(t) &&",
       "tests": [
         "*LocalSpaceGuardEngineTest"
       ]
@@ -1906,8 +1906,8 @@
       "id": "data-budget-pauses-before-durable-mark",
       "invariant": "A data-limit Pause is dispatched only after its at-most-once mark is durable",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudget.kt",
-      "old": "        if (!store.write(usage, marks.toMap())) return TickResult(0, usage, settings.limitBytes)",
-      "new": "        store.write(usage, marks.toMap())",
+      "old": "        if (!store.writeIfCurrent(state, reserved.usage, reserved.marks)) return TickResult(0, usage, settings.limitBytes)",
+      "new": "        store.writeIfCurrent(state, reserved.usage, reserved.marks)",
       "tests": [
         "*LocalDataBudgetPolicyTest"
       ]
