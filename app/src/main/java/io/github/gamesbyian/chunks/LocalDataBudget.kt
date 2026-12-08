@@ -92,7 +92,7 @@ internal object LocalDataBudgetPolicy {
     }
 
     /** Running and moving or able to move payload; a check-only or stopped job is left alone. */
-    private fun holdable(t: LocalTransferStatus) = !t.stopped && !t.stopsAfterCheck &&
+    fun holdable(t: LocalTransferStatus) = !t.stopped && !t.stopsAfterCheck &&
         (t.state == LocalTransferState.DOWNLOADING || t.state == LocalTransferState.SEEDING ||
             t.state == LocalTransferState.FINISHED || t.state == LocalTransferState.DOWNLOADING_METADATA)
 
@@ -190,8 +190,8 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
 }
 
 internal object LocalDataBudget {
-    interface Port {
-        fun pause(infoHash: String): LocalCommandOutcome
+    fun interface Port {
+        fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome
     }
 
     const val PERSIST_EVERY_MS = 30_000L
@@ -205,6 +205,19 @@ internal object LocalDataBudget {
             !it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         }
     } catch (_: Exception) { null }
+
+    fun mayPause(
+        store: LocalDataBudgetJournal, current: LocalTransferStatus, now: Long, metered: Boolean?,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Boolean {
+        val state = store.read()
+        val usage = state.usage ?: return false
+        val settings = state.settings
+        return settings.enabled && state.marks[current.infoHash] == LocalDataBudgetPolicy.Mark.ATTEMPT &&
+            LocalDataBudgetPolicy.holdable(current) && usage.usedBytes >= settings.limitBytes &&
+            usage.periodStartMillis == LocalDataBudgetPolicy.periodStart(now, settings.resetDay, zone) &&
+            (!settings.meteredOnly || metered == true)
+    }
 
     /** One step from the foreground-service poll lane, after a complete inventory read. */
     fun tick(
@@ -225,7 +238,11 @@ internal object LocalDataBudget {
         val priorMarks = if (newPeriod) emptyMap() else state.marks
         val plan = LocalDataBudgetPolicy.plan(settings, usage, priorMarks, observed, metered)
         val marks = LinkedHashMap(plan.marks)
-        if (plan.hold.isEmpty()) {
+        val byHash = observed.groupBy { it.infoHash }
+        val targets = plan.hold.distinct().mapNotNull { hash ->
+            byHash[hash]?.singleOrNull()?.takeIf { it.nativeReviewToken.isNotBlank() }
+        }
+        if (targets.isEmpty()) {
             // Counters are cumulative and stored with the total, so a skipped write is simply
             // recounted from the stored snapshot next time: nothing is lost or counted twice.
             val stale = usage != null && (state.usage == null || newPeriod ||
@@ -233,12 +250,13 @@ internal object LocalDataBudget {
             if (marks != state.marks || stale || (usage == null) != (state.usage == null)) store.write(usage, marks.toMap())
             return TickResult(0, usage, settings.limitBytes)
         }
-        plan.hold.forEach { marks[it] = LocalDataBudgetPolicy.Mark.ATTEMPT }
+        targets.forEach { marks[it.infoHash] = LocalDataBudgetPolicy.Mark.ATTEMPT }
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
         if (!store.write(usage, marks.toMap())) return TickResult(0, usage, settings.limitBytes)
         var held = 0
-        plan.hold.forEach { hash ->
-            val outcome = try { port.pause(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
+        targets.forEach { reviewed ->
+            val hash = reviewed.infoHash
+            val outcome = try { port.pause(reviewed) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             when (outcome) {
                 LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalDataBudgetPolicy.Mark.HELD; held++ }
                 LocalCommandOutcome.NOT_FOUND, LocalCommandOutcome.REFUSED -> marks.remove(hash)

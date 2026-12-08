@@ -76,13 +76,16 @@ class LocalDataBudgetEngineTest {
         device.addStopped(wanted, temp.newFolder("downloads"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
 
         val pauses = ArrayList<String>()
-        val port = object : LocalDataBudget.Port {
-            override fun pause(infoHash: String): LocalCommandOutcome { pauses += infoHash; return device.pause(infoHash).outcome }
-        }
         val limit = 512L * 1024
         val journal = MemoryJournal(LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = limit, meteredOnly = false))
         val start = System.currentTimeMillis()
         var now = start
+        val port = LocalDataBudget.Port { reviewed ->
+            pauses += reviewed.infoHash
+            device.pauseIfMatching(reviewed) {
+                LocalDataBudget.mayPause(journal, it, now, null, zone)
+            }.outcome
+        }
         // The first observation is the baseline: nothing from before counting is charged.
         assertEquals(0, LocalDataBudget.tick(journal, port, device.list(), now, metered = null, zone = zone).newlyHeld)
         assertEquals(0L, journal.usage!!.usedBytes)
@@ -135,7 +138,7 @@ class LocalDataBudgetEngineTest {
         device.addStopped(wanted, temp.newFolder("dl"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
         val journal = MemoryJournal(LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = 64L * 1024, meteredOnly = true))
         val port = object : LocalDataBudget.Port {
-            override fun pause(infoHash: String): LocalCommandOutcome = throw AssertionError("nothing may be paused")
+            override fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome = throw AssertionError("nothing may be paused")
         }
         LocalDataBudget.tick(journal, port, device.list(), System.currentTimeMillis(), metered = false, zone = zone)
         device.resume(hash)
