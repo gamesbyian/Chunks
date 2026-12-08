@@ -104,17 +104,31 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Start disposable remote clients for the paired runtime test
-        if: env.CHUNKS_RUNTIME_SCOPE == 'remote'
+      - name: Start the pinned loopback Deluge fixture
         run: |
-          bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
-          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
-          sudo pkill -x transmission-da 2>/dev/null || true
-          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
-          if [ -f /etc/apparmor.d/transmission ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
+          set -euo pipefail
+          umask 077
+          fixture="$RUNNER_TEMP/chunks-deluge-piece"
+          mkdir "$fixture"
+          cp experiments/remote-client-expansion/deluge/{stopped_queue.py,piece_review_fixture.py} tools/interop/loopback_tracker.py "$fixture/"
+          docker build --tag chunks-deluge-pieces:2.2.0 experiments/remote-client-expansion/deluge
+          docker run --detach --rm --init --network host --user "$(id -u):$(id -g)" --volume "$fixture:/fixture" \
+            --entrypoint bash chunks-deluge-pieces:2.2.0 -c 'exec python3 /fixture/piece_review_fixture.py > /fixture/result.log 2>&1' \
+            > "$fixture/container"
+          for attempt in {1..90}; do
+            if [[ -f "$fixture/ready" ]]; then break; fi
+            sleep 0.5
+          done
+          if [[ ! -f "$fixture/ready" ]]; then
+            printf '%s\n' 'The pinned Deluge fixture did not become ready.' >&2
+            exit 1
           fi
-          SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+          mapfile -t identity < "$fixture/ready"
+          [[ "${#identity[@]}" == 2 && "${identity[0]}" =~ ^[0-9a-f]{36}$ && "${identity[1]}" =~ ^[0-9a-f]{40}$ ]]
+          password_b64="$(printf %s "${identity[0]}" | base64 -w 0)"
+          printf '::add-mask::%s\n' "${identity[0]}" "$password_b64"
+          printf 'CHUNKS_DELUGE_PIECE_TOKEN_B64=%s\n' "$password_b64" >> "$GITHUB_ENV"
+          printf 'CHUNKS_DELUGE_PIECE_HASH=%s\n' "${identity[1]}" >> "$GITHUB_ENV"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -126,6 +140,21 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh
+      - name: Recheck the exact stopped Deluge registration and original bytes
+        if: always()
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/chunks-deluge-piece"
+          if [[ -f "$fixture/ready" ]]; then
+            touch "$fixture/finish"
+            for attempt in {1..30}; do
+              if [[ -f "$fixture/verified" ]]; then break; fi
+              sleep 0.3
+            done
+            test -f "$fixture/verified"
+            grep -Fx 'CHUNKS_DELUGE_PIECES: stopped 3/0/3, 18384 verified bytes, native registration and sources unchanged' "$fixture/result.log"
+          fi
+          if [[ -s "$fixture/container" ]]; then docker stop --time 3 "$(cat "$fixture/container")" >/dev/null 2>&1 || true; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
