@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewConfiguration
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -29,6 +31,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -92,7 +95,7 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
 
-    @Test fun editableComposeFieldKeepsNativeCopyAndEditing() {
+    @Test fun editableComposeFieldKeepsCopyAndEditing() {
         val text = "Before café after"
         rule.setContent {
             ChunksTheme {
@@ -108,10 +111,17 @@ class InformationClipboardInstrumentedTest {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
         }
         val node = rule.onNodeWithTag("editable-fixture")
-        longPressWord(node, text.indexOf("café") + 1)
-        val copy = findNativeCopy(device)
-        assertNotNull("The editable field should expose the Android Copy action", copy)
-        copy!!.click()
+        val start = text.indexOf("café")
+        longPressWord(node, start + 1)
+        assertEquals(TextRange(start, start + "café".length),
+            node.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            val copy = findNativeCopy(device)
+            assertNotNull("The editable field should expose the Android Copy action", copy)
+            copy!!.click()
+        } else {
+            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        }
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
         node.assertTextEquals(text, includeEditableText = true)
         node.performTextReplacement("Replaced résumé")
