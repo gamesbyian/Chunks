@@ -58,6 +58,13 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
 )
+if [[ "$scope" == smoke ]]; then
+    cases=(
+        'LocalSevenZipWorkerInstrumentedTest#solidEncryptedMembersVerifyTogetherAndOnlyTheSelectedMemberIsStaged'
+        'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+        'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
+    )
+fi
 if [[ "$scope" == storage ]]; then
     cases+=(
         'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
