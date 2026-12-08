@@ -155,13 +155,35 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    case_args=()
+    large_text=false
+    case "$name" in
+        InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
+        InstalledPinnedTransferViewsTest\#*)
+            large_text=true
+            case_args=(-e chunksPinnedViews authorized)
+            ;;
+    esac
+    if [[ "$large_text" == true ]]; then
+        display_font_scale="$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')"
+        timeout 15s adb shell settings put system font_scale 2.0
+        [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
+        printf 'display_font_scale=2.0\n' >> "$out/installed-identity.txt"
+    fi
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "${protocol_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
+    if [[ "$large_text" == true ]]; then
+        if [[ "$display_font_scale" == null ]]; then
+            timeout 15s adb shell settings delete system font_scale >/dev/null
+        else
+            timeout 15s adb shell settings put system font_scale "$display_font_scale"
+        fi
+    fi
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
@@ -207,7 +229,7 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
 fi
-if [[ "$scope" == archive-family ]] && (( failed == 0 )); then
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]] && (( failed == 0 )); then
     bash tools/batch_cold_restore_probe.sh "$api" nested | tee "$out/archive-nested-cold-restore.txt"
 fi
 exit "$failed"
