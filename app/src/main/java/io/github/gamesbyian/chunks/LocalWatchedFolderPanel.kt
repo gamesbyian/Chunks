@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +51,7 @@ internal fun LocalWatchedFolderPanel(
     var loaded by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<Uri?>(null) }
     var scan by remember { mutableStateOf<LocalWatchedFolder.Scan.Listed?>(null) }
+    var scannedDisclosure by remember { mutableStateOf<FolderDisclosure?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
@@ -90,6 +96,20 @@ internal fun LocalWatchedFolderPanel(
     }
     val privacyRevision = TransferPrivacyPolicyStore.revision
     val maySchedule = remember(context, privacyRevision) { LocalWatchedFolderBackground.allowed(context) }
+    var reviewingNames by remember(selected, scan) { mutableStateOf(false) }
+    val listing = scan
+    val disclosure = scannedDisclosure
+    if (selected != null && listing != null && disclosure != null &&
+        folderDisclosureSessionCurrent(disclosure) && reviewingNames) {
+        WatchedFolderNameCopyDialog(
+            listing,
+            authorized = {
+                reviewingNames && scan === listing && folder == selected &&
+                    currentFolderDisclosure(context, disclosure) && folderStore.canReviewNames(selected, listing)
+            },
+            onClose = { reviewingNames = false }
+        )
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Watched folder", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
@@ -157,6 +177,7 @@ internal fun LocalWatchedFolderPanel(
                     when (result) {
                         is LocalWatchedFolder.Scan.Listed -> {
                             scan = result
+                            scannedDisclosure = visibility
                             message = when {
                                 result.truncated -> "Showing up to ${LocalWatchedFolder.MAX_MATCHES} files from the part of the folder Chunks could inspect."
                                 result.files.isEmpty() -> "No eligible .torrent files were found in this folder."
@@ -169,6 +190,19 @@ internal fun LocalWatchedFolderPanel(
                 }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag("chunks.options.watch_folder.scan")) { Text("Scan folder") }
+            if (listing != null && disclosure != null && folderDisclosureSessionCurrent(disclosure) &&
+                (listing.folderName.isNotEmpty() || listing.files.isNotEmpty())) {
+                OutlinedButton(onClick = {
+                    if (currentFolderDisclosure(context, disclosure) &&
+                        folderStore.canReviewNames(selected, listing)) reviewingNames = true
+                    else {
+                        scan = null
+                        message = "The folder could not be confirmed. Scan again."
+                    }
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Select watched folder text")
+                }
+            }
             OutlinedButton(onClick = {
                 busy = true
                 scope.launch {
@@ -213,6 +247,41 @@ internal fun LocalWatchedFolderPanel(
     }
 }
 
+@Composable
+private fun WatchedFolderNameCopyDialog(
+    listing: LocalWatchedFolder.Scan.Listed,
+    authorized: () -> Boolean,
+    onClose: () -> Unit
+) {
+    val clipboard = rememberInformationClipboard(listing, sensitive = true, authorized = authorized)
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Watched folder names") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (listing.folderName.isNotEmpty()) {
+                    WatchedFolderCopyName(listing.folderName, "Copy folder name", clipboard)
+                }
+                listing.files.forEach { file ->
+                    key(file.uri) { WatchedFolderCopyName(file.name, "Copy file name", clipboard) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } }
+    )
+}
+
+@Composable
+private fun WatchedFolderCopyName(name: String, label: String, clipboard: InformationClipboard) {
+    SelectableInformation(clipboard) { Text(name) }
+    OutlinedButton(onClick = { clipboard.copy(name) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(label)
+    }
+}
+
 private data class FolderDisclosure(
     val visibility: Int,
     val lifecycle: Int,
@@ -228,5 +297,11 @@ private fun folderDisclosure(context: Context) = FolderDisclosure(
 )
 
 private fun currentFolderDisclosure(context: Context, expected: FolderDisclosure): Boolean =
-    folderDisclosure(context) == expected &&
+    folderDisclosureSessionCurrent(expected) &&
+        (context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) == expected.deviceSecure
+
+private fun folderDisclosureSessionCurrent(expected: FolderDisclosure): Boolean =
+    TransferPrivacyRuntime.visibilityRevision == expected.visibility &&
+        TransferPrivacyRuntime.lifecycleRevision == expected.lifecycle &&
+        TransferPrivacyPolicyStore.revision == expected.policy &&
         TransferPrivacyRuntime.session.mayView(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
