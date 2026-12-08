@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -140,7 +141,7 @@ internal fun SelectableInfoText(
 @Composable
 internal fun CopyTextButton(value: CopyTextValue, modifier: Modifier = Modifier) {
     val lease = LocalTextCopyLease.current ?: return
-    TextButton(onClick = { lease.copy(value.text) }, modifier = modifier.heightIn(min = 48.dp)) {
+    OutlinedButton(onClick = { lease.copy(value.text) }, modifier = modifier.heightIn(min = 48.dp)) {
         Text(value.label)
     }
 }

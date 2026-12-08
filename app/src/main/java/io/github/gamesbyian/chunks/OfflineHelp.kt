@@ -122,8 +122,10 @@ internal fun OfflineHelpPanel() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.topic")
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
             ) { Text(item.title) }
-            if (expanded) Text(item.body, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$TAG.body"))
+            if (expanded) TextCopyScope(enabled = true, generation = item.title, sensitive = false) {
+                SelectableInfoText(item.body, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("$TAG.body"))
+            }
         }
     }
 }
@@ -139,7 +141,11 @@ internal fun WhatsNewPanel() {
         if (open) OfflineHelp.whatsNew.forEach { release ->
             Text(release.date, style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            release.changes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+            TextCopyScope(enabled = true, generation = release.date, sensitive = false) {
+                release.changes.forEach {
+                    SelectableInfoText("• $it", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }

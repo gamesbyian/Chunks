@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -258,25 +256,25 @@ internal fun PortableSetupPanel(
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
-            exportPlan.entries.forEach { Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
-                style = MaterialTheme.typography.bodySmall) }
-            if (exportPlan.omitted > 0) Text(
-                "${exportPlan.omitted} entries are not included (invalid, repeated or beyond the export limit).",
-                style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    try {
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
-                    } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
-                OutlinedButton(onClick = {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    notice = try {
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Chunks setup", text))
-                        if (clipboard != null) "Setup copied." else "The setup could not be copied."
-                    } catch (_: RuntimeException) { "The setup could not be copied." }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
+            TextCopyScope(enabled = true, generation = exportPlan, sensitive = true) {
+                exportPlan.entries.forEach { entry ->
+                    SelectableInfoText("• ${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
+                        style = MaterialTheme.typography.bodySmall,
+                        values = listOf(CopyTextValue("Copy HTTPS address", entry.address)))
+                }
+                if (exportPlan.omitted > 0) Text(
+                    "${exportPlan.omitted} entries are not included (invalid, repeated or beyond the export limit).",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        try {
+                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
+                        } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
+                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
+                    CopyTextButton(CopyTextValue("Copy", text),
+                        modifier = Modifier.weight(1f).testTag("$TAG.copy"))
+                }
             }
         }
         if (importing) {

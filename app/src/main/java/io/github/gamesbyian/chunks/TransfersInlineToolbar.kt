@@ -33,7 +33,8 @@ internal fun TransfersInlineToolbar(
     batchExpanded: Boolean,
     filtersActive: Boolean,
     onFilters: () -> Unit,
-    onBatch: () -> Unit
+    onBatch: () -> Unit,
+    batchEnabled: Boolean = true
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -60,6 +61,7 @@ internal fun TransfersInlineToolbar(
         ) { TransfersFilterSortGlyph(filtersActive || filtersExpanded) }
         OutlinedIconButton(
             onClick = onBatch,
+            enabled = batchEnabled,
             shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
             modifier = Modifier.size(48.dp)
                 .testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)

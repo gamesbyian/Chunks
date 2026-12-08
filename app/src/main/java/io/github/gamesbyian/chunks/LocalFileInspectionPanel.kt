@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -253,15 +252,21 @@ internal fun LocalFileInspectionPanel(
         }
         when (val result = outcome) {
             is LocalFileInspection.Outcome.Refused ->
-                Text(result.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            is LocalFileInspection.Outcome.Observed -> {
-                Text("Two matching reads of " + result.file.path + " (" + result.file.sizeBytes + " bytes).",
+                SelectableInfoText(result.reason, style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                SelectionContainer { Text("SHA-256: " + result.sha256) }
+            is LocalFileInspection.Outcome.Observed -> {
+                SelectableInfoText("Two matching reads of " + result.file.path + " (" + result.file.sizeBytes + " bytes).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 val checksums = mapOf(LocalChecksumComparison.Algorithm.SHA256 to result.sha256) + result.legacy
-                result.legacy.forEach { (algorithm, digest) ->
-                    SelectionContainer { Text(algorithm.label + ": " + digest) }
+                val copyDigests = checksums.map { (algorithm, digest) ->
+                    CopyTextValue("Copy ${algorithm.label} checksum", digest)
                 }
+                checksums.entries.forEachIndexed { index, (algorithm, digest) ->
+                    SelectableInfoText(algorithm.label + ": " + digest, style = MaterialTheme.typography.bodyMedium,
+                        values = listOf(copyDigests[index]))
+                }
+                CopyTextMenu("Copy checksum", copyDigests)
                 if (checksums.size > 1) {
                     checksums.keys.forEach { algorithm ->
                         OutlinedButton(onClick = { comparisonAlgorithm = algorithm; supplied = "" },
@@ -288,7 +293,8 @@ internal fun LocalFileInspectionPanel(
                 result.textPreview?.let { preview ->
                     Text(if (result.previewTruncated) "UTF-8 text preview (first 64 KiB; truncated)"
                         else "UTF-8 text preview", style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer { Text(preview, style = MaterialTheme.typography.bodySmall) }
+                    SelectableInfoText(preview, style = MaterialTheme.typography.bodySmall)
+                    CopyTextButton(CopyTextValue("Copy text preview", preview))
                 }
             }
             null -> Unit

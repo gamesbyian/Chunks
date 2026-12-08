@@ -15,8 +15,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,5 +91,20 @@ class TextCopyTest {
         lease.revoke()
         assertFalse(lease.copy(path))
         assertEquals("retain this text", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test fun rowCopyRequiresTheSameCurrentObservationOnTheSameClient() {
+        val client = EnvironmentId("copy-client")
+        val hash = "ad".repeat(20)
+        val row = UnifiedTransferObservation(UnifiedTransferKey.of(client, hash), "Alias", "Name",
+            sizeBytes = 32, progressPpm = 0, started = false, downloadBytesPerSecond = null,
+            uploadBytesPerSecond = null, peers = null)
+        val source = EnvironmentTransferSnapshot(client, EnvironmentAvailability.LIVE, true, 1000L, listOf(row))
+
+        assertTrue(source.allowsRowCopy(row, 1001L))
+        assertFalse(source.allowsRowCopy(row.copy(displayName = "Changed"), 1001L))
+        assertFalse(source.allowsRowCopy(row.copy(key = UnifiedTransferKey.of(EnvironmentId("another"), hash)), 1001L))
+        assertFalse(source.allowsRowCopy(row, 122_000L))
+        assertFalse(source.copy(availability = EnvironmentAvailability.LOCKED).allowsRowCopy(row, 1001L))
     }
 }

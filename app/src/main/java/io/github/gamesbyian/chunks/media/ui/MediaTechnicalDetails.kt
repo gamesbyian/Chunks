@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.SelectableInfoText
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -76,7 +77,7 @@ fun MediaTechnicalDetails(fileName: String, open: () -> MediaByteSource?, modifi
                 Text("Reading file headers…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             info != null -> {
-                Text(listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ") +
+                SelectableInfoText(listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ") +
                     "\n" + MediaTrackInspector.summary(info), style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
                 if (info.partial) Text("Partial: only the readable headers were inspected.", style = MaterialTheme.typography.bodySmall,
                     color = ChunksColors.TextSecondary)
@@ -87,13 +88,15 @@ fun MediaTechnicalDetails(fileName: String, open: () -> MediaByteSource?, modifi
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     info.tracks.forEachIndexed { i, t ->
                         val kind = when (t.kind) { TrackKind.VIDEO -> "Video"; TrackKind.AUDIO -> "Audio"; TrackKind.SUBTITLE -> "Subtitles"; TrackKind.OTHER -> "Other" }
-                        Text("${i + 1}. $kind — ${trackLine(t)}", style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
+                        SelectableInfoText("${i + 1}. $kind — ${trackLine(t)}",
+                            style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
                     }
                     Text("How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded.",
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
                 }
             }
-            state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            state.attempted -> SelectableInfoText("Technical details unavailable for this file.",
+                style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             else -> Text("Reads only this file's container headers, on this device.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         if (!state.running && state.info == null) OutlinedButton(onClick = {
