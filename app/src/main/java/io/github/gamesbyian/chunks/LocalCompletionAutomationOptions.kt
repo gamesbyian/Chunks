@@ -1,9 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.text.DateFormat
+import java.time.Instant
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,6 +86,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
         }
     }
+    if (!reading && !receipts.isNullOrEmpty()) {
+        CopyCompletionHistory(receipts, revision, clearing)
+    }
     error?.let { Text(it) }
     if (!reading && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
         enabled = !clearing,
@@ -98,4 +107,38 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         },
         modifier = Modifier.heightIn(min = 48.dp)
     ) { Text("Clear rule history") }
+}
+
+@Composable
+private fun CopyCompletionHistory(
+    receipts: List<LocalCompletionHistoryStore.Receipt>,
+    revision: Long,
+    clearing: Boolean
+) {
+    val context = LocalContext.current.applicationContext
+    var open by remember(revision, receipts) { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, enabled = !clearing,
+        modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Review rule history copy")
+    }
+    if (open) {
+        val report = remember(receipts) {
+            receipts.joinToString("\n") { "${Instant.ofEpochMilli(it.recordedAt)} · ${it.outcome.description}" }
+        }
+        val clipboard = rememberInformationClipboard(receipts, sensitive = true) {
+            open && !clearing && LocalCompletionNotices.historyRevision.value == revision &&
+                LocalCompletionNotices.readHistory(context) == receipts
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Anonymous rule history") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectableInformation(clipboard) { Text(report) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { clipboard.copy(report) }) { Text("Copy rule history") } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
+        )
+    }
 }
