@@ -78,8 +78,6 @@ internal data class DeviceTransferConditions(
             )
         }
 
-        fun chargingNow(context: Context): Boolean = chargingOf(batterySnapshot(context)) == true
-
         private fun batterySnapshot(context: Context): Intent? = runCatching {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull()

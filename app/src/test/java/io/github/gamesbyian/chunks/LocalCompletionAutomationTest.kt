@@ -63,6 +63,8 @@ class LocalCompletionAutomationTest {
             compose.onNode(hasText("Rule name") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("Evening completion")
             compose.onNodeWithText("Only while charging").performScrollTo().performClick()
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
@@ -104,35 +106,35 @@ class LocalCompletionAutomationTest {
         assertTrue(watches.centre.value.isEmpty())
     }
 
-    @Test fun chargingIsCheckedAfterVerificationAndAClosedRuleNeverReplays() {
+    @Test fun allSelectedConditionsAreCheckedAfterVerificationAndAClosedRuleNeverReplays() {
         val watches = LocalCompletionWatches()
         val selected = listOf(0)
         val guarded = row("guarded")
         val ordinary = row("ordinary")
         val ready = listOf(guarded, ordinary).map { it.copy(
             state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32) }
-        val condition = LocalCompletionWatches.Rule("Private active name", requireCharging = true)
+        val condition = LocalCompletionWatches.Rule("Private active name", requireCharging = true, requireUnmetered = true)
         assertTrue(watches.watch(guarded, selected, condition))
         assertTrue(watches.watch(ordinary, selected))
         fun exactRead(key: LocalCompletionWatches.Key, verified: Boolean) =
             LocalCompletionObservation(ready.single { it.nativeReviewToken == key.generation }, selected, verified)
-        watches.observe(ready, { exactRead(it, false) }, isCharging = { error("Incomplete bytes cannot test charging") }) {
+        watches.observe(ready, { exactRead(it, false) }, readConditions = { error("Incomplete bytes cannot test device conditions") }) {
             error("Incomplete bytes cannot notify")
         }
         var sent = 0
-        watches.observe(ready, { exactRead(it, true) }, isCharging = { false }) { sent += it; true }
+        watches.observe(ready, { exactRead(it, true) }, readConditions = { DeviceTransferConditions(null, null, true, null) }) { sent += it; true }
         assertEquals(1, sent)
         assertEquals(LocalCompletionWatches.Outcome.CONDITION_UNMET, watches.outcomes.value[LocalCompletionWatches.key(guarded)])
         assertEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(ordinary)])
         assertTrue(watches.centre.value.all { it.activeName == null })
-        watches.observe(ready, { error("Settled rules never reread completion") }, isCharging = { true }) {
-            error("Charging later never replays a settled notification")
+        watches.observe(ready, { error("Settled rules never reread completion") }, readConditions = { DeviceTransferConditions(null, true, true, null) }) {
+            error("Conditions changing later never replays a settled notification")
         }
         val newRule = row("charging")
         val verifiedNew = newRule.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
         assertTrue(watches.watch(newRule, selected, condition))
         watches.observe(listOf(verifiedNew), { LocalCompletionObservation(verifiedNew, selected, true) },
-            isCharging = { true }) { sent += it; true }
+            readConditions = { DeviceTransferConditions(null, true, true, null) }) { sent += it; true }
         assertEquals(2, sent)
     }
 

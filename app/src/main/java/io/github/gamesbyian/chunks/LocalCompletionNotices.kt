@@ -59,8 +59,15 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         TARGET_LOST, CANCELLED
     }
 
-    data class Rule(val name: String, val requireCharging: Boolean = false) {
+    data class Rule(val name: String, val requireCharging: Boolean = false, val requireUnmetered: Boolean = false) {
         init { require(validName(name)) }
+
+        fun permits(readConditions: () -> DeviceTransferConditions): Boolean {
+            if (!requireCharging && !requireUnmetered) return true
+            val observed = readConditions()
+            return (!requireCharging || observed.charging == true) &&
+                (!requireUnmetered || observed.unmetered == true)
+        }
 
         companion object {
             const val MAX_NAME_LENGTH = 48
@@ -126,7 +133,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     fun observe(
         rows: List<LocalTransferStatus>,
         readCompletion: (Key) -> LocalCompletionObservation?,
-        isCharging: () -> Boolean = { false },
+        readConditions: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -172,7 +179,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                     current.selectedFiles != watch.files || current.status.wantedBytes != watch.wantedBytes ->
                         Outcome.FILES_CHANGED
                     !completed(current.status) || !current.verifiedFilesComplete -> continue
-                    watch.rule.requireCharging && !isCharging() -> Outcome.CONDITION_UNMET
+                    !watch.rule.permits(readConditions) -> Outcome.CONDITION_UNMET
                     else -> {
                         val awaitingDelivery = watch.copy(outcome = Outcome.DELIVERY_BLOCKED)
                         ready[key] = awaitingDelivery
@@ -280,7 +287,7 @@ internal object LocalCompletionNotices {
         rows: List<LocalTransferStatus>,
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
-        watches.observe(rows, readCompletion, isCharging = { DeviceTransferConditions.chargingNow(context) }) deliver@{ count ->
+        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) }) deliver@{ count ->
             if (!allowed(context)) return@deliver false
             try {
                 val open = PendingIntent.getActivity(context, 0,
@@ -329,6 +336,7 @@ internal fun LocalCompletionNoticePanel(
     var review by remember(view) { mutableStateOf<CompletionReview?>(null) }
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
+    var requireUnmetered by remember(view) { mutableStateOf(false) }
     var notice by remember(view) { mutableStateOf<String?>(null) }
     val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
@@ -405,12 +413,19 @@ internal fun LocalCompletionNoticePanel(
                 FilterChip(selected = requireCharging, onClick = { requireCharging = !requireCharging },
                     enabled = !pending, label = { Text("Only while charging") },
                     modifier = Modifier.heightIn(min = 48.dp))
-                if (requireCharging) Text("If Android cannot confirm charging at completion, no notification is sent.")
+                FilterChip(selected = requireUnmetered, onClick = { requireUnmetered = !requireUnmetered },
+                    enabled = !pending, label = { Text("Only on an unmetered connection") },
+                    modifier = Modifier.heightIn(min = 48.dp))
+                if (requireCharging || requireUnmetered) {
+                    Text("Android must confirm every selected condition when the files finish.")
+                }
                 Text("Then post one Android notification during this download session")
                 val label = name.trim()
                 OutlinedButton(enabled = !pending && LocalCompletionWatches.Rule.validName(label),
                     modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = { checkSelection(openReview, LocalCompletionWatches.Rule(label, requireCharging)) }) {
+                    onClick = {
+                        checkSelection(openReview, LocalCompletionWatches.Rule(label, requireCharging, requireUnmetered))
+                    }) {
                     Text("Enable completion rule")
                 }
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
@@ -418,6 +433,7 @@ internal fun LocalCompletionNoticePanel(
                         review = null
                         name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                         requireCharging = false
+                        requireUnmetered = false
                         notice = null
                     }) { Text("Close rule preview") }
             }
@@ -430,7 +446,7 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.WATCHING -> "Waiting for the selected files to finish."
     LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
     LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
-    LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. Android did not confirm charging for this rule."
+    LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. Android did not confirm all device conditions for this rule."
     LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
     LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
