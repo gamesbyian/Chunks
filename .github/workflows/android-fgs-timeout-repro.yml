@@ -1,8 +1,8 @@
 name: Android lifecycle repro (opt-in)
 
-# Isolated: shortens Android's dataSync FGS limit on a disposable API35
-# emulator (official test controls) to check onTimeout handling. Path-scoped
-# to the service timeout code only; not part of the ordinary native suite.
+# Run the Local lifecycle journeys on a disposable API35 emulator. Start
+# sudden death on the fresh guest, then exercise the shortened dataSync
+# limit, volume hold, reboot and intake with their existing assertions.
 on:
   pull_request:
     branches: [main]
@@ -70,7 +70,7 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Shortened dataSync limit pauses honestly
+      - name: Verify the dedicated Local lifecycle journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -79,8 +79,16 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 600
           disable-animations: true
-          # Timeout first installs both APKs. The hold's clean app reset precedes provider intake.
-          script: bash tools/fgs_timeout_repro.sh && bash tools/installed_local_space_hold.sh && bash tools/process_death_repro.sh && bash tools/reboot_repro.sh && bash tools/local_intake_journey.sh
+          # Establish the actual process-absence boundary before other fixture
+          # journeys can leave the app's content providers in use.
+          script: >-
+            adb install app/build/outputs/apk/debug/app-debug.apk &&
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk &&
+            bash tools/process_death_repro.sh &&
+            bash tools/fgs_timeout_repro.sh &&
+            bash tools/installed_local_space_hold.sh &&
+            bash tools/reboot_repro.sh &&
+            bash tools/local_intake_journey.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
