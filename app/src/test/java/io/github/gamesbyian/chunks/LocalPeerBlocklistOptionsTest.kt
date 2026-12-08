@@ -93,7 +93,8 @@ class LocalPeerBlocklistOptionsTest {
         val port = Port(store)
         rule.setContent { ChunksTheme { LocalPeerBlocklistOptions({ port }) } }
         waitText("Using level1.p2p: 1 ranges, about 256 IPv4 addresses", "existing-list")
-        rule.onNodeWithText("SHA-256", substring = true).assertExists()
+        val savedDigest = requireNotNull(store.read()).second.sourceSha256
+        rule.onNodeWithText("SHA-256 ${savedDigest.take(16)}…", substring = true).assertExists()
         rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Replace with another file…").assertExists()
         assertEquals("nothing changes until asked", 0, port.removes)
