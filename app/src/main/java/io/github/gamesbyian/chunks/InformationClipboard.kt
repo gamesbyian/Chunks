@@ -7,6 +7,8 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
@@ -101,7 +103,9 @@ internal fun SelectableInformation(clipboard: InformationClipboard, content: @Co
     androidx.compose.runtime.key(clipboard) {
         // Keep selection in the open generation only, outside saved instance state.
         val selection = remember { SelectionState() }
-        val accessible = Modifier.semantics {
+        val accessible = Modifier.filterTextContextMenuComponents { item ->
+            item.key === TextContextMenuKeys.CopyKey || item.key === TextContextMenuKeys.SelectAllKey
+        }.semantics {
             customActions = buildList {
                 add(CustomAccessibilityAction("Select all text") {
                     selection.selectAll()

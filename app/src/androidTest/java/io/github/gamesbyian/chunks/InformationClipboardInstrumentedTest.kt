@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,7 +28,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.regex.Pattern
-import kotlin.math.roundToInt
 
 /** Native clipboard and Android floating selection toolbar on a disposable test device. */
 @RunWith(AndroidJUnit4::class)
@@ -70,20 +70,17 @@ class InformationClipboardInstrumentedTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val midpoint = layouts.single().getBoundingBox(text.indexOf("café") + 1).center
-        val bounds = node.fetchSemanticsNode().boundsInWindow
-        val windowOrigin = rule.runOnIdle {
-            val screen = IntArray(2)
-            val local = IntArray(2)
-            rule.activity.window.decorView.getLocationOnScreen(screen)
-            rule.activity.window.decorView.getLocationInWindow(local)
-            (screen[0] - local[0]) to (screen[1] - local[1])
+        // The installed Compose test dispatcher drives long-press time. Keep the pointer
+        // down across the timeout before delivering the release and opening the toolbar.
+        rule.mainClock.autoAdvance = false
+        try {
+            node.performTouchInput { down(midpoint) }
+            rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+            node.performTouchInput { up() }
+        } finally {
+            rule.mainClock.autoAdvance = true
         }
-        val x = (bounds.left + midpoint.x).roundToInt() + windowOrigin.first
-        val y = (bounds.top + midpoint.y).roundToInt() + windowOrigin.second
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        // UiDevice steps hold a real press through the platform timeout and use the actual window.
-        val steps = (ViewConfiguration.getLongPressTimeout() + 500) / 5
-        assertTrue(device.swipe(x, y, x, y, steps))
         val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
             useUnmergedTree = true)
         val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
