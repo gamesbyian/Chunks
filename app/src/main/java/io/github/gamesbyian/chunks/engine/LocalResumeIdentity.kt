@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.io.File
 import java.util.Locale
 import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.InfoHash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
@@ -15,13 +16,12 @@ import org.libtorrent4j.swig.libtorrent
 
 /** Read the full native digests and prove a legacy association against the retained definition. */
 internal object LocalResumeIdentity {
-    fun read(info: TorrentInfo): TorrentIdentity {
-        val hashes = info.infoHashes()
-        return TorrentIdentity(
-            if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT) else null,
-            if (hashes.hasV2()) hashes.swig().getV2().to_hex().lowercase(Locale.ROOT) else null
-        )
-    }
+    fun read(info: TorrentInfo): TorrentIdentity = read(info.infoHashes())
+
+    private fun read(hashes: InfoHash): TorrentIdentity = TorrentIdentity(
+        if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT) else null,
+        if (hashes.hasV2()) hashes.swig().getV2().to_hex().lowercase(Locale.ROOT) else null
+    )
 
     /** Prove the original definition against a particular native metainfo readback. */
     fun verifyV2Definition(bytes: ByteArray, info: TorrentInfo): TorrentV2Definition? {
@@ -44,8 +44,12 @@ internal object LocalResumeIdentity {
                 val raw = libtorrent.read_resume_data_ex(vector, error) ?: return null
                 try {
                     if (error.value() != 0 || !isColdRegistration(raw, reviewedPlace)) return null
-                    val info = AddTorrentParams(raw).torrentInfo ?: return null
-                    verifyV2Definition(metainfo, info)?.identity
+                    val params = AddTorrentParams(raw)
+                    val info = params.torrentInfo ?: return null
+                    val identity = verifyV2Definition(metainfo, info)?.identity ?: return null
+                    // The native parser can retain the embedded hybrid info even
+                    // when only one of its two resume-header digests is present.
+                    identity.takeIf { read(params.infoHashes) == identity }
                 } finally { raw.delete() }
             } finally {
                 error.delete()
