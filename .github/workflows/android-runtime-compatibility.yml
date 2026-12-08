@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Local Start condition explanation
 
 on:
   pull_request:
