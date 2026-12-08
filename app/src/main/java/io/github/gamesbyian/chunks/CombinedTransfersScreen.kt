@@ -1071,11 +1071,9 @@ internal fun CombinedTransfersScreen(
     // Capture only actual size changes and use stable scroll state for visibility.
     val viewportHeightPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val focusedKey = detailKey
-    val latestServer = rememberUpdatedState(server)
-    val latestServerId = rememberUpdatedState(serverId)
-    val latestMoveFocus = rememberUpdatedState(focusedKey)
-    val latestLocalPrivacy = rememberUpdatedState(localPrivacy.mayShow)
-    val latestServerPrivacy = rememberUpdatedState(serverPrivacy?.mayShow == true)
+    val latestDetailScope = rememberUpdatedState(CombinedDetailActionScope(
+        server, serverId, focusedKey, localPrivacy.mayShow, serverPrivacy?.mayShow == true
+    ))
     val detailProbes = remember(batchScope) { CombinedDetailProbeOwner(batchScope) }
     val probeBinding = detailProbes.bind(
         session = verifiedCombinedLifecycleOwner(server, serverId),
@@ -1163,7 +1161,7 @@ internal fun CombinedTransfersScreen(
         }
         val localMoveConnection = if (localPrivacy.mayShow)
             ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
-                aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestLocalPrivacy.value },
+                aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestDetailScope.value.localMayShow },
                 createOperations = localTargetOperations) else null
         val localMoveTarget = localMoveConnection?.takeUnless { localRunning && localFrame.stale }
         val rtorrentMoveConnection = (server?.authenticatedSession as? RTorrentRemote)?.takeIf {
@@ -1172,8 +1170,8 @@ internal fun CombinedTransfersScreen(
             ProtocolMoveTarget(requireNotNull(serverId).value,
                 labels[serverId]?.removePrefix("Remote · ") ?: "rTorrent", aliasScopes[serverId],
                 connectionWitness = remote, ownerCurrent = {
-                    latestServer.value?.authenticatedSession === remote &&
-                        latestServerId.value == serverId && latestServerPrivacy.value
+                    latestDetailScope.value.server?.authenticatedSession === remote &&
+                        latestDetailScope.value.serverId == serverId && latestDetailScope.value.serverMayShow
                 }) {
                 io.github.gamesbyian.chunks.rpc.ClientOperations(
                     io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
@@ -1335,7 +1333,7 @@ internal fun CombinedTransfersScreen(
                             sourceGeneration = EnvironmentSnapshots.LOCAL.value,
                             canReconcile = localMoveReadable,
                             isOwnerCurrent = {
-                                latestMoveFocus.value == focusedKey && latestLocalPrivacy.value &&
+                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&
                                     LocalEngineHolder.current() === localSource
                             }
                         )
@@ -1450,9 +1448,9 @@ internal fun CombinedTransfersScreen(
                             sourceGeneration = boundRemote.commandGeneration,
                             canReconcile = serverMoveReadable,
                             isOwnerCurrent = {
-                                latestMoveFocus.value == focusedKey && latestServerId.value == serverId &&
-                                    latestServerPrivacy.value &&
-                                    verifiedCombinedLifecycleOwner(latestServer.value, serverId) === boundRemote
+                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.serverId == serverId &&
+                                    latestDetailScope.value.serverMayShow &&
+                                    verifiedCombinedLifecycleOwner(latestDetailScope.value.server, serverId) === boundRemote
                             }
                         )
                     }
@@ -1486,6 +1484,9 @@ internal fun CombinedTransfersScreen(
                         sortOptionsVisible = showingViewOptions && showingSortOptions))
                 }
             }) else null,
+            copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
+                verifiedOwner.takeIf { focusedKey.environment == serverId },
+                focusedProtocol, protocolOwnerCurrent),
             onCheckCapabilities = readOnlyProbe?.let { probe ->
                 { detailProbes.requestCapabilities(probeBinding, probe) }
             },
@@ -1571,6 +1572,41 @@ internal fun CombinedTransfersScreen(
             }
             block?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             quickResults[key]?.forEach { line -> Text(line, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+    val textSelection = remember(batchIdentity, query.scope, query.filter, query.search) { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(textSelection.value) { textSelection.value = false }
+    val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
+        val source = sourcesByEnvironment[row.key.environment]
+        if (textSelection.value) {
+            val reviewedQuery = query
+            val profile = protocolProfiles.singleOrNull { it.environment == row.key.environment }
+            CombinedInventoryTextRow(row, rowLabels[row.key.environment].orEmpty(), source,
+                session = latestDetailScope, protocol = profile, protocolCurrent = protocolOwnerCurrent,
+                selectionCurrent = {
+                    textSelection.value && query == reviewedQuery &&
+                        latestBatchIdentity.value == batchIdentity &&
+                        TransferPrivacyPolicyStore.revision == policyRevision &&
+                        TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                        TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                })
+        } else {
+            CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
+                visibleEnvironmentLabel = rowLabels[row.key.environment],
+                source = source,
+                selection = if (findingFiles) row.key in fileSelection else if (selecting) row.key in selected else null,
+                onSelect = { on ->
+                    if (findingFiles) fileSelection = if (on) fileSelection + row.key else fileSelection - row.key
+                    else if (selecting) selected = if (on) selected + row.key else selected - row.key
+                },
+                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.infoHash) },
+                expanded = rowKeyText(row.key) in expandedRows,
+                onToggleExpanded = if (selecting || findingFiles) null else ({
+                    val id = rowKeyText(row.key)
+                    expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
+                }),
+                quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }),
+                presentation = query.rowPresentation)
         }
     }
     val visibleAddReceipts = addReceipts.filter { receipt ->
@@ -1700,40 +1736,44 @@ internal fun CombinedTransfersScreen(
         // exact-account safety-gated sections; these icons only reveal them.
         item(key = "transfers-search-tools") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TransfersInlineToolbar(
-                search = query.search,
-                onSearchChange = {
-                    queryTouched = true
-                    query = query.copy(search = it)
-                    searchState?.value = it
-                    onManualSearchEdited()
-                },
-                filtersExpanded = showingViewOptions,
-                batchExpanded = showingBatchTools,
-                filtersActive = query.filter != UnifiedTransferFilter.ALL ||
-                    query.sortKey != UnifiedSortKey.NAME ||
-                    query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                    query.groupByEnvironment,
-                onFilters = {
-                    showingViewOptions = !showingViewOptions
-                    if (!showingViewOptions) showingSortOptions = false
-                },
-                onBatch = {
-                    findingFiles = false
-                    fileSelection = emptySet()
-                    showingBatchTools = !showingBatchTools
+                if (textSelection.value) {
+                    TransferTextSelectionButton(active = true) { textSelection.value = false }
+                } else {
+                    TransfersInlineToolbar(
+                        search = query.search,
+                        onSearchChange = {
+                            queryTouched = true
+                            query = query.copy(search = it)
+                            searchState?.value = it
+                            onManualSearchEdited()
+                        },
+                        filtersExpanded = showingViewOptions,
+                        batchExpanded = showingBatchTools,
+                        filtersActive = query.filter != UnifiedTransferFilter.ALL ||
+                            query.sortKey != UnifiedSortKey.NAME ||
+                            query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
+                            query.groupByEnvironment,
+                        onFilters = {
+                            showingViewOptions = !showingViewOptions
+                            if (!showingViewOptions) showingSortOptions = false
+                        },
+                        onBatch = {
+                            findingFiles = false
+                            fileSelection = emptySet()
+                            showingBatchTools = !showingBatchTools
+                        }
+                    )
+                    OutlinedButton(onClick = {
+                        findingFiles = !findingFiles
+                        fileSelection = emptySet()
+                        selecting = false
+                        selected = emptySet()
+                        showingBatchTools = false
+                    }, enabled = !batchRunning && quickRunning == null,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("transfers-find-files")) {
+                        Text(if (findingFiles) "Done finding files" else "Find files…")
+                    }
                 }
-            )
-            OutlinedButton(onClick = {
-                findingFiles = !findingFiles
-                fileSelection = emptySet()
-                selecting = false
-                selected = emptySet()
-                showingBatchTools = false
-            }, enabled = !batchRunning && quickRunning == null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("transfers-find-files")) {
-                Text(if (findingFiles) "Done finding files" else "Find files…")
-            }
             }
         }
         // Explain a nondefault view and expose recovery inside its disclosure,
@@ -1801,6 +1841,22 @@ internal fun CombinedTransfersScreen(
                 Text((if (showingSortOptions) "Hide" else "Change") + " sort & grouping · " +
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
                     (if (query.groupByEnvironment) " · By client" else " · Together"))
+            }
+            CombinedRowPresentationControls(query.rowPresentation) { presentation ->
+                update(query.copy(rowPresentation = presentation))
+            }
+            CombinedNamedViewControls(query, onUse = { saved -> update(saved) })
+            if (!textSelection.value && !batchRunning && quickRunning == null && result.transfers.isNotEmpty()) {
+                TransferTextSelectionButton(active = false) {
+                    selecting = false
+                    selected = emptySet()
+                    findingFiles = false
+                    fileSelection = emptySet()
+                    showingBatchTools = false
+                    showingViewOptions = false
+                    showingSortOptions = false
+                    textSelection.value = true
+                }
             }
         }
         if (showingViewOptions && showingSortOptions) item {
@@ -2007,40 +2063,12 @@ internal fun CombinedTransfersScreen(
                     }
                 }
                 items(group.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                    CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
-                    visibleEnvironmentLabel = rowLabels[row.key.environment],
-                    source = sourcesByEnvironment[row.key.environment],
-                        selection = if (findingFiles) row.key in fileSelection else if (selecting) row.key in selected else null,
-                        onSelect = { on ->
-                            if (findingFiles) fileSelection = if (on) fileSelection + row.key else fileSelection - row.key
-                            else if (selecting) selected = if (on) selected + row.key else selected - row.key
-                        },
-                        onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.infoHash) },
-                        expanded = rowKeyText(row.key) in expandedRows,
-                        onToggleExpanded = if (selecting || findingFiles) null else ({
-                            val id = rowKeyText(row.key)
-                            expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
-                        }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                    showTransferRow(row)
                 }
             }
         } else {
             items(result.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
-                    visibleEnvironmentLabel = rowLabels[row.key.environment],
-                    source = sourcesByEnvironment[row.key.environment],
-                    selection = if (findingFiles) row.key in fileSelection else if (selecting) row.key in selected else null,
-                    onSelect = { on ->
-                            if (findingFiles) fileSelection = if (on) fileSelection + row.key else fileSelection - row.key
-                            else if (selecting) selected = if (on) selected + row.key else selected - row.key
-                        },
-                        onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.infoHash) },
-                        expanded = rowKeyText(row.key) in expandedRows,
-                        onToggleExpanded = if (selecting || findingFiles) null else ({
-                            val id = rowKeyText(row.key)
-                            expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
-                        }),
-                        quickControls = if (selecting || findingFiles) null else ({ quickControlsFor(row) }))
+                showTransferRow(row)
             }
         }
         // #2026: retained typed-client receipts whose job is no longer listed
@@ -2193,6 +2221,7 @@ internal fun CombinedTransfersScreen(
         },
         onAdd = { batchScope.launch { listState.scrollToItem(COMBINED_ADD_ITEM_INDEX) } },
         onOptions = {
+            textSelection.value = false
             showingViewOptions = !showingViewOptions
             batchScope.launch { listState.scrollToItem(COMBINED_VIEW_ITEM_INDEX) }
         },

@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +27,8 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +88,48 @@ class SelectedFileSearchSectionTest {
         rule.onNodeWithText("Find files across selected transfers").assertExists()
         rule.onNodeWithText("folder/target.mkv").assertDoesNotExist()
         assertEquals(1, reads)
+    }
+
+    @Test fun fileCopyUsesTheExactPathAndSelectionSuspendsRowActivation() {
+        val exact = UnifiedTransferKey.of(EnvironmentId("test-remote"), "c".repeat(40))
+        val path = " cafe\u0301/" + "雪".repeat(125) + " target.mkv "
+        val permitted = mutableStateOf(true)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        var opened = 0
+        val target = SelectedFileSearch.Target(exact, "Test client", "Transfer", false,
+            read = { listOf(ClientFile(0, path, 42, null, ClientFilePriority.NORMAL)) },
+            authorized = { permitted.value })
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectedFileSearchSection(listOf(target), "exact session", { permitted.value }) { opened++ }
+                }
+            }
+        }
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("target")
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Copy full file path").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertNull(clipboard.primaryClip)
+        rule.onNodeWithText("Select text").performScrollTo().performClick()
+        rule.onNodeWithText("Open transfer details").assertDoesNotExist()
+        rule.onNodeWithText("Copy full file path").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(path, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertTrue(clipboard.primaryClipDescription!!.extras!!
+                .getBoolean("android.content.extra.IS_SENSITIVE"))
+            assertEquals(0, opened)
+        }
+        rule.onNodeWithText("Done selecting text").performScrollTo().performClick()
+        rule.onNodeWithText("Open transfer details").performScrollTo().performClick()
+        rule.runOnIdle { permitted.value = false }
+        rule.onNodeWithText("Copy full file path").assertDoesNotExist()
+        assertEquals(path, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertEquals(1, opened)
     }
 
     @Test fun sameTransferKeyOnReplacementOwnerNeverRetainsOrReplaysSearch() {
