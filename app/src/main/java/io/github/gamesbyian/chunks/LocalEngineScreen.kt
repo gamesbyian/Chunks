@@ -3447,7 +3447,7 @@ internal fun LocalEngineScreen(
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
-        LocalDataBudgetOptions()
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {

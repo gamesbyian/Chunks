@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -76,16 +77,40 @@ internal object LocalDataBudgetText {
             (if (state.unconfirmed > 0) " ${state.unconfirmed} pause request" +
                 (if (state.unconfirmed == 1) " was" else "s were") + " not confirmed; check Transfers." else "")
     }
+
+    fun exactUsage(state: LocalDataBudgetStore.State, zone: ZoneId): String? {
+        val settings = state.settings
+        val usage = state.usage ?: return null
+        val sampled = usage.lastObservedMillis ?: return null
+        if (!settings.enabled) return null
+        return buildList {
+            add("Local monthly data usage")
+            add("Recorded payload · ${usage.usedBytes} bytes")
+            add("Monthly limit · ${settings.limitBytes} bytes")
+            add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
+            add("Counting began · ${Instant.ofEpochMilli(usage.countingSinceMillis)}")
+            add("Last reading · ${Instant.ofEpochMilli(sampled)}")
+            if (LocalDataBudgetPolicy.periodStart(sampled, settings.resetDay, zone) == usage.periodStartMillis) {
+                val reset = Instant.ofEpochMilli(LocalDataBudgetPolicy.nextReset(usage.periodStartMillis, zone))
+                add("Next reset · ${reset.atZone(zone).toOffsetDateTime()} (${zone.id})")
+            }
+        }.joinToString("\n")
+    }
 }
 
 /** Options → Downloads & storage: the opt-in monthly data limit for This device. */
 @Composable
-internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> LocalDataBudgetStore = ::LocalDataBudgetStore) {
+internal fun LocalDataBudgetOptions(
+    storeFactory: (android.content.Context) -> LocalDataBudgetStore = ::LocalDataBudgetStore,
+    reviewVisible: () -> Boolean = { true }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalDataBudgetStore?>(null) }
     var state by remember { mutableStateOf<LocalDataBudgetStore.State?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<Pair<LocalDataBudgetStore.State, ZoneId>?>(null) }
+    var copying by remember { mutableStateOf(false) }
     // One lock for the periodic reread and every save: a reread that began before a save can never replace the
     // saved state afterwards, and each save changes the freshly stored settings, never a stale copy of them.
     val lock = remember { Mutex() }
@@ -159,6 +184,45 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
         current?.let(LocalDataBudgetText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.status"))
+        }
+        val checked = review
+        val source = checked?.first
+        val zone = checked?.second
+        val report = if (source != null && zone != null) LocalDataBudgetText.exactUsage(source, zone) else null
+        val reportCurrent = {
+            reviewVisible() && review === checked && settings.enabled && state?.settings == source?.settings &&
+                state?.settingsRevision == source?.settingsRevision &&
+                state?.usage?.periodStartMillis == source?.usage?.periodStartMillis && ZoneId.systemDefault() == zone
+        }
+        val open = report != null && reportCurrent()
+        BackHandler(open) { review = null }
+        LaunchedEffect(checked, open) { if (!open && review === checked) review = null }
+        if (report != null && open) {
+            val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = reportCurrent)
+            SelectableInformation(clipboard) { Text(report) }
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (copying || !reportCurrent()) return@OutlinedButton
+                copying = true
+                scope.launch {
+                    try {
+                        lock.withLock {
+                            val observed = withContext(Dispatchers.IO) { journal.read() }
+                            state = observed
+                            if (reportCurrent()) clipboard.copy(report)
+                        }
+                    } finally {
+                        copying = false
+                    }
+                }
+            }, enabled = !copying, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded data usage") }
+            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Done reviewing data usage")
+            }
+        } else if (settings.enabled && current?.usage?.lastObservedMillis != null) {
+            OutlinedButton(onClick = {
+                if (reviewVisible() && state === current) review = current to ZoneId.systemDefault()
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review exact data usage") }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
