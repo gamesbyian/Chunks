@@ -7,12 +7,13 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class QueueOrderEdge { FRONT, BACK }
+internal enum class QueueOrderMove { FRONT, EARLIER, LATER, BACK }
 
 internal interface ReviewedQueueClient {
+    val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_ROWS
     suspend fun queueRoster(): ReviewedQueueRoster
     suspend fun moveInStoppedQueue(
-        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome
 }
 
@@ -26,7 +27,9 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         val stopped: Boolean,
         val place: String,
         val stagedPath: String? = null,
-        val completedBytes: Long? = null
+        val completedBytes: Long? = null,
+        val totalBytes: Long? = null,
+        val nativeGeneration: String? = null
     )
 
     val size get() = rows.size
@@ -35,18 +38,47 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 
-    fun targetPosition(edge: QueueOrderEdge) = if (edge == QueueOrderEdge.FRONT) 1 else size
-
-    fun move(hash: String, edge: QueueOrderEdge): ReviewedQueueRoster? {
-        val current = position(hash) ?: return null
-        if (!allStopped || current == targetPosition(edge)) return null
-        val selected = rows[current - 1]
-        val others = rows - selected
-        return copy(rows = if (edge == QueueOrderEdge.FRONT) listOf(selected) + others else others + selected)
+    fun targetPosition(current: Int, direction: QueueOrderMove): Int = when (direction) {
+        QueueOrderMove.FRONT -> 1
+        QueueOrderMove.EARLIER -> maxOf(1, current - 1)
+        QueueOrderMove.LATER -> minOf(size, current + 1)
+        QueueOrderMove.BACK -> size
     }
+
+    fun move(hash: String, direction: QueueOrderMove): ReviewedQueueRoster? {
+        val current = position(hash) ?: return null
+        val target = targetPosition(current, direction)
+        if (!allStopped || current == target) return null
+        val reordered = rows.toMutableList()
+        val selected = reordered.removeAt(current - 1)
+        reordered.add(target - 1, selected)
+        return copy(rows = reordered.toList())
+    }
+
+    data class LocalRow(
+        val position: Int,
+        val hash: String,
+        val generation: String,
+        val state: String,
+        val place: String,
+        val completedBytes: Long
+    )
 
     companion object {
         const val MAX_ROWS = 512
+        const val MAX_DELUGE_ROWS = 16
+
+        fun local(owner: Any, jobs: List<LocalRow>): ReviewedQueueRoster {
+            if (jobs.size > MAX_ROWS) throw IOException("This device's queue exceeds the review limit")
+            val ordered = jobs.sortedBy(LocalRow::position)
+            if (ordered.indices.any { ordered[it].position != it } ||
+                ordered.map { it.hash }.toSet().size != ordered.size)
+                throw IOException("This device could not confirm the complete native queue order")
+            return ReviewedQueueRoster(owner, ordered.map { job ->
+                Row(job.hash, 0, job.state, true, job.place, completedBytes = job.completedBytes,
+                    nativeGeneration = job.generation)
+            })
+        }
 
         fun transmission(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
             val ids = HashSet<Long>()
@@ -77,6 +109,33 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
                     row.exactFilePath("save_path"), stagedPath, completed)
             }
 
+        fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {
+            if (torrents.length() > MAX_DELUGE_ROWS) throw IOException("Deluge queue exceeds review limit")
+            val ordered = arrayOfNulls<Row>(torrents.length())
+            for (reported in torrents.keys()) {
+                val hash = ClientHashes.requireHash(reported)
+                if (hash != reported) throw IOException("Invalid Deluge queue identifier")
+                val row = torrents.opt(reported) as? JSONObject ?: throw IOException("Unknown Deluge queue row")
+                val position = row.exactFileInteger("queue")?.takeIf { it in 0 until ordered.size.toLong() }
+                    ?.toInt() ?: throw IOException("Incomplete Deluge queue order")
+                if (ordered[position] != null) throw IOException("Ambiguous Deluge queue position")
+                val added = row.exactFileInteger("time_added")?.takeIf { it > 0 }
+                    ?: throw IOException("Unknown Deluge registration time")
+                val size = row.exactFileInteger("total_size")?.takeIf { it > 0 }
+                    ?: throw IOException("Deluge metadata size is unavailable")
+                val completed = row.exactFileInteger("total_done")?.takeIf { it in 0..size }
+                    ?: throw IOException("Unknown Deluge completed bytes")
+                val state = row.exactFilePath("state")
+                ordered[position] = Row(hash, added, state, state == "Paused",
+                    row.exactFilePath("download_location"), completedBytes = completed, totalBytes = size)
+            }
+            return ReviewedQueueRoster(owner, ordered.map { requireNotNull(it) })
+        }
+
+        fun hasOnlyReportedV1Topic(hash: String, magnet: String): Boolean =
+            runCatching { io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(magnet) }.getOrNull()
+                ?.let { it.btih == hash && it.btmh == null } == true
+
         private fun JSONObject.exactQueueHash(field: String): String = ClientHashes.requireHash(
             opt(field) as? String ?: throw IOException("Invalid queue hash"))
 
@@ -105,12 +164,13 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
 internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
     hash: String,
     reviewed: ReviewedQueueRoster,
-    edge: QueueOrderEdge,
+    direction: QueueOrderMove,
     readbackDelaysMillis: List<Long> = listOf(0L),
+    observeReadback: (suspend (ReviewedQueueRoster) -> ReviewedQueueRoster)? = null,
     write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit
 ): ClientOperationOutcome {
     val exact = ClientHashes.requireHash(hash)
-    val expected = reviewed.move(exact, edge)
+    val expected = reviewed.move(exact, direction)
         ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
     val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
         ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
@@ -126,7 +186,7 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
         }
         for (waitMillis in readbackDelaysMillis) {
             delay(waitMillis)
-            val observed = queueRoster()
+            val observed = if (observeReadback == null) queueRoster() else observeReadback(expected)
             if (observed == expected) return ClientOperationOutcome.Verified(exact, null)
             // An asynchronous acknowledgement may precede the move. Stop observing if any
             // concurrent change is visible, even if a later read might happen to look expected.

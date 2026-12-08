@@ -47,7 +47,7 @@ class TransmissionQueueOrderTest {
         val outcome = withContext(ClientOperationWriteBoundary {
             assertEquals(2, wire.calls.size)
             attempts++
-        }) { client.moveInStoppedQueue(b, reviewed, QueueOrderEdge.FRONT) }
+        }) { client.moveInStoppedQueue(b, reviewed, QueueOrderMove.FRONT) }
         assertTrue(outcome is ClientOperationOutcome.Verified)
         assertEquals(1, attempts)
         assertEquals(listOf("torrent-get", "torrent-get", "queue-move-top", "torrent-get"),
@@ -61,9 +61,9 @@ class TransmissionQueueOrderTest {
         val wire = Wire(before(), roster(row(a, 0), row(b, 1, id = 1000), row(c, 2)))
         val client = client(wire)
         val reviewed = client.queueRoster()
-        assertTrue(client.moveInStoppedQueue(b, reviewed, QueueOrderEdge.FRONT) is ClientOperationOutcome.Refused)
+        assertTrue(client.moveInStoppedQueue(b, reviewed, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
         assertTrue(withContext(ClientOperationWriteBoundary { fail("No dispatch") }) {
-            client.moveInStoppedQueue(b, reviewed, QueueOrderEdge.FRONT)
+            client.moveInStoppedQueue(b, reviewed, QueueOrderMove.FRONT)
         } is ClientOperationOutcome.Refused)
         assertEquals(listOf("torrent-get", "torrent-get"), wire.calls.map { it.getString("method") })
     }
@@ -86,7 +86,7 @@ class TransmissionQueueOrderTest {
         val client = client(wire)
         val active = client.queueRoster()
         assertTrue(withContext(ClientOperationWriteBoundary { fail("No dispatch") }) {
-            client.moveInStoppedQueue(b, active, QueueOrderEdge.FRONT)
+            client.moveInStoppedQueue(b, active, QueueOrderMove.FRONT)
         } is ClientOperationOutcome.Refused)
         assertEquals(1, wire.calls.size)
     }
@@ -96,7 +96,7 @@ class TransmissionQueueOrderTest {
         val client = client(noAck)
         val reviewed = client.queueRoster()
         assertTrue(withContext(ClientOperationWriteBoundary {}) {
-            client.moveInStoppedQueue(b, reviewed, QueueOrderEdge.FRONT)
+            client.moveInStoppedQueue(b, reviewed, QueueOrderMove.FRONT)
         } is ClientOperationOutcome.Uncertain)
         assertEquals(1, noAck.calls.count { it.getString("method") == "queue-move-top" })
 
@@ -104,7 +104,7 @@ class TransmissionQueueOrderTest {
         val other = client(noOrder)
         val otherReview = other.queueRoster()
         assertTrue(withContext(ClientOperationWriteBoundary {}) {
-            other.moveInStoppedQueue(b, otherReview, QueueOrderEdge.FRONT)
+            other.moveInStoppedQueue(b, otherReview, QueueOrderMove.FRONT)
         } is ClientOperationOutcome.Pending)
         assertEquals(1, noOrder.calls.count { it.getString("method") == "queue-move-top" })
     }

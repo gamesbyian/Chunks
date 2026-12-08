@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ContentUris
+import android.content.Intent
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
@@ -8,10 +9,15 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
@@ -39,7 +45,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class LocalZipBatchColdRestoreInstrumentedTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createEmptyComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val resolver get() = context.contentResolver
@@ -202,12 +208,14 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             requireNotNull(receipt.getProperty("expectedStoppedWarnings")).toInt(),
             stoppedWarningCount())
 
-        compose.setContent { MaterialTheme { LocalZipInterruptedExtractions() } }
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("An earlier ZIP batch was stopped after 1 of 2",
-                substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { MaterialTheme { LocalZipInterruptedExtractions() } } }
+            compose.waitUntil(20_000) {
+                compose.onAllNodesWithText("An earlier ZIP batch was stopped after 1 of 2",
+                    substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Earlier file operations need review").assertExists()
         }
-        compose.onNodeWithText("Earlier file operations need review").assertExists()
         assertEquals("UI recovery may not publish more first-member objects", before, exactOutputs(prefix))
         assertEquals("UI recovery may not create any second-member objects",
             secondBefore, exactOutputs(secondPrefix))
@@ -218,6 +226,19 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         val exactBytes = exactSource
         assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
             OwnedMediaStorePublicationJournal.assess(context, exactOperationId).verdict)
+        val exactRecorded = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, exactOperationId))
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<MainActivity>(launch).use {
+            LazyComposeActions.activateOnce(compose, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+            LazyComposeActions.activateOnce(compose, hasText("Downloads & storage") and hasClickAction())
+            LazyComposeActions.activateOnce(compose, hasText("Review Downloads export receipts") and hasClickAction())
+            LazyComposeActions.activateOnce(compose, hasText("Check export ${exactRecorded.requestedName}") and hasClickAction())
+            compose.waitUntil(20_000) {
+                compose.onAllNodesWithText("The published Downloads file matches the verified bytes.")
+                    .fetchSemanticsNodes().size == 1
+            }
+        }
         assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
         try {
             exactBytes.inputStream().use {
@@ -229,7 +250,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
         assertArrayEquals(exactBytes, read(exactPublished))
         android.util.Log.i("ChunksBatchCold",
-            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true")
+            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true")
         // Cleanup ONLY exact returned test-owned provider row IDs. Production
         // recovery has no mutation or cleanup path whatsoever.
         assertEquals(1, resolver.delete(published, null, null))

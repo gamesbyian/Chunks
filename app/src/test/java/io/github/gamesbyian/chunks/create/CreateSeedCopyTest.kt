@@ -28,14 +28,19 @@ class CreateSeedCopyTest {
         allowMultipleConnectionsPerIp = true)).also { it.start(); engines += it }
 
     private val payload = mapOf("one.bin" to 70_001, "sub/two.bin" to 33_000).mapValues { (_, n) -> ByteArray(n).also(Random(9)::nextBytes) }
-    private fun request(changed: Boolean = false) = TorrentMetainfoBuilder.Request("Shared set", payload.map { (path, bytes) ->
+    private fun request(changed: Boolean = false, alignFiles: Boolean = false) = TorrentMetainfoBuilder.Request("Shared set", payload.map { (path, bytes) ->
         val data = if (changed && path == "one.bin") bytes.copyOf().also { it[0] = (it[0] + 1).toByte() } else bytes
         TorrentMetainfoBuilder.Entry(path.split('/'), data.size.toLong()) { ByteArrayInputStream(data) }
-    })
+    }, alignFiles = alignFiles)
 
-    @Test fun seedsAVerifiedCopyThatAnotherPeerDownloadsExactly() {
-        val req = request()
+    @Test fun seedsAVerifiedCopyThatAnotherPeerDownloadsExactly() = verifySeededCopy(alignFiles = false)
+
+    @Test fun alignedTorrentTransfersExactBytesWithoutCreatingPaddingFiles() = verifySeededCopy(alignFiles = true)
+
+    private fun verifySeededCopy(alignFiles: Boolean) {
+        val req = request(alignFiles = alignFiles)
         val created = TorrentMetainfoBuilder.build(req)
+        if (alignFiles) assertEquals(11_919L, created.paddingBytes)
         val root = temp.newFolder("place")
         val seeder = engine()
         val outcome = CreateSeedCopy.copyVerifyAndSeed(req, created, root, seeder)
@@ -57,6 +62,9 @@ class CreateSeedCopyTest {
         // handle has acknowledged CACHE_FLUSHED, then byte-for-byte readback.
         assertTrue("Native leecher never confirmed a completed cache flush",
             leecher.flushCompletedForLibraryRead(hash, timeoutMs = 20_000L))
+        assertFalse("The seeding copy must not materialize virtual padding", File(root, "Shared set/.pad").exists())
+        assertFalse("The downloaded copy must not materialize virtual padding", File(target, "Shared set/.pad").exists())
+        assertEquals(payload.size, leecher.files(hash)?.size)
         for ((path, bytes) in payload) {
             val downloaded = File(target, "Shared set/$path")
             assertTrue("Native peer reported completion but file is missing: " +

@@ -314,9 +314,14 @@ internal class TransmissionClient(
     }
 
     override suspend fun moveInStoppedQueue(
-        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
-    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge) { exact, beforeWrite ->
-        val method = if (edge == QueueOrderEdge.FRONT) "queue-move-top" else "queue-move-bottom"
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction) { exact, beforeWrite ->
+        val method = when (direction) {
+            QueueOrderMove.FRONT -> "queue-move-top"
+            QueueOrderMove.EARLIER -> "queue-move-up"
+            QueueOrderMove.LATER -> "queue-move-down"
+            QueueOrderMove.BACK -> "queue-move-bottom"
+        }
         call(method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true, beforeWrite = beforeWrite)
     }
 

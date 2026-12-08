@@ -2136,8 +2136,8 @@
       "id": "watchdog-starts-after-network-changes",
       "invariant": "An unmetered-only retry must recheck the connection at dispatch even after journaling",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "        if (reviewed.unmeteredOnly && !unmetered()) {\n",
-      "new": "        if (false) {\n",
+      "old": "        val networkPermits = { !reviewed.unmeteredOnly || unmetered() }\n",
+      "new": "        val networkPermits = { true }\n",
       "tests": [
         "*LocalWatchdogTest"
       ]
