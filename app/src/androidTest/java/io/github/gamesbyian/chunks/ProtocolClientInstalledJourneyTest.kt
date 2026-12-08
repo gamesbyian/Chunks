@@ -55,6 +55,8 @@ import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -290,6 +292,88 @@ class ProtocolClientInstalledJourneyTest {
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+    }
+
+    @Test fun installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster() {
+        assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_queue") == "authorized")
+        val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
+        val address = decoded("chunks_protocol_url_b64")
+        val user = decoded("chunks_protocol_user_b64")
+        val pass = decoded("chunks_protocol_pass_b64")
+        val direct = RemoteTorrentClients.create(kind, RemoteCredentials(address, user, pass), null)
+        val queue = direct as ReviewedQueueClient
+        assertEquals("The fixture daemon starts with an empty queue", 0, runBlocking { queue.queueRoster().size })
+        val fixtures = (1..3).map { fixture("reviewed-queue-$it") }
+        runBlocking {
+            fixtures.forEach { source ->
+                direct.add(ClientAddRequest(ClientAddSource.TorrentFile(source.torrent), null, startNow = false))
+            }
+        }
+        val before = runBlocking {
+            withTimeout(12_000L) {
+                var observed = queue.queueRoster()
+                while (observed.size != fixtures.size || !observed.allStopped) {
+                    delay(100)
+                    observed = queue.queueRoster()
+                }
+                observed
+            }
+        }
+        assertEquals(listOf(1, 2, 3), fixtures.map { before.position(it.infoHashV1) })
+        val selected = fixtures.last()
+        val name = TorrentMetainfoReader.preview(selected.torrent).name
+        val exact = selected.infoHashV1
+
+        fun activate(label: String) {
+            val target = hasText(label)
+            waitFor(label) { runCatching { scrollToNode(target) }.isSuccess }
+            LazyComposeActions.activateOnce(rule, target)
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            connect(kind, address, user, pass, ::mappingStage)
+            val details = hasContentDescription("Details for $name", substring = true)
+            waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
+            rule.onAllNodes(details).onFirst().performClick()
+            activate("Review queue order")
+            activate("Move to front…")
+            assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
+            activate("Confirm queue move")
+            val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
+            waitFor("confirmed front move") {
+                visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
+            }
+            assertTrue(atFront.allStopped)
+            mappingStage("reviewed-queue-front-verified")
+            activate("Review queue order")
+            activate("Move to back…")
+            assertEquals("The reverse preview must also be read-only", atFront, runBlocking { queue.queueRoster() })
+            activate("Confirm queue move")
+            waitFor("confirmed back move") {
+                visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == before
+            }
+            assertTrue(before.allStopped)
+            mappingStage("reviewed-queue-back-verified")
+
+            activate("Review queue order")
+            activate("Move one position earlier…")
+            assertEquals(before, runBlocking { queue.queueRoster() })
+            activate("Confirm queue move")
+            val earlier = requireNotNull(before.move(exact, QueueOrderMove.EARLIER))
+            assertEquals(listOf(1, 3, 2), fixtures.map { earlier.position(it.infoHashV1) })
+            waitFor("confirmed adjacent earlier move") {
+                visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == earlier
+            }
+            mappingStage("reviewed-queue-earlier-verified")
+            activate("Review queue order")
+            activate("Move one position later…")
+            assertEquals(earlier, runBlocking { queue.queueRoster() })
+            activate("Confirm queue move")
+            waitFor("confirmed adjacent later move") {
+                visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == before
+            }
+            mappingStage("reviewed-queue-later-verified")
+        }
     }
 
     @Test fun qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant() {
