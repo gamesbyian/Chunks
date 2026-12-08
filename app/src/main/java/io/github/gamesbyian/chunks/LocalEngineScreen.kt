@@ -646,29 +646,6 @@ internal fun LocalEngineScreen(
     val addPlaceHolder = addPlaceState ?: rememberSaveable { mutableStateOf<String?>(null) }
     var currentAddPlaceId by addPlaceHolder
     var placeSaving by remember { mutableStateOf(false) }
-    val shortcutStore = remember(context) { LocalPlaceShortcutStore(context) }
-    var placeShortcuts by remember(shortcutStore) { mutableStateOf<LocalPlaceShortcuts?>(null) }
-    LaunchedEffect(shortcutStore) {
-        val loaded = withContext(Dispatchers.IO) {
-            try { shortcutStore.read() } catch (_: SecurityException) { LocalPlaceShortcuts() }
-        }
-        if (placeShortcuts == null) placeShortcuts = loaded
-    }
-    fun updatePlaceShortcuts(update: () -> Boolean) {
-        if (placeSaving) return
-        placeSaving = true
-        scope.launch {
-            try {
-                val updated = withContext(Dispatchers.IO) {
-                    try { if (update()) shortcutStore.read() else null } catch (_: SecurityException) { null }
-                }
-                if (updated == null) noteProblem("The download location shortcuts could not be saved.")
-                else placeShortcuts = updated
-            } finally {
-                placeSaving = false
-            }
-        }
-    }
     // Android 10: after the user answers, re-probe; a grant alone never selects
     // Downloads, the write probe and the remembered choice still decide.
     val storagePermission = rememberLauncherForActivityResult(
@@ -1562,23 +1539,12 @@ internal fun LocalEngineScreen(
                 },
                 destination = { addDestinationPicker?.invoke() },
                 saveTo = {
-                    LocalDownloadPlacePicker(
+                    LocalAddPlaceShortcutsPicker(
                         resolution = addPlaceResolution,
                         enabled = !busy && !inventoryStale && !placeSaving &&
                             localAddAttemptSession?.attemptedTicket == null,
-                        currentAdd = true,
                         defaultResolution = placeResolution,
-                        onChoose = { choice ->
-                            currentAddPlaceId = LocalAddPlacePolicy.identity(choice.place)
-                            updatePlaceShortcuts { shortcutStore.rememberChoice(choice) }
-                        },
-                        shortcuts = placeShortcuts ?: LocalPlaceShortcuts(),
-                        onPin = if (placeShortcuts == null) null else { choice ->
-                            updatePlaceShortcuts { shortcutStore.pin(choice) }
-                        },
-                        onClearRecent = {
-                            updatePlaceShortcuts { shortcutStore.clearRecent() }
-                        },
+                        onChoose = { choice -> currentAddPlaceId = LocalAddPlacePolicy.identity(choice.place) },
                         onUseDefault = { currentAddPlaceId = null },
                         onSaveDefault = { choice ->
                             placeSaving = true
