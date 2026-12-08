@@ -55,7 +55,8 @@ class InformationClipboardInstrumentedTest {
     @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse(useSystemToolbar = false)
 
     private fun copyProse(useSystemToolbar: Boolean) {
-        val text = "Before café after"
+        val expected = if (useSystemToolbar) "café" else "naïve"
+        val text = "Before $expected after"
         rule.setContent {
             ChunksTheme {
                 val clipboard = rememberInformationClipboard(text, sensitive = true) { true }
@@ -66,10 +67,15 @@ class InformationClipboardInstrumentedTest {
                 }
             }
         }
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        // The full native suite can leave Android's clipboard preview open
+        // from a preceding case. Start this gesture with unobscured, focused content.
+        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+        rule.waitUntil(8_000L) { rule.activity.window.decorView.hasWindowFocus() }
         val node = rule.onNodeWithTag("selectable-fixture")
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        val midpoint = layouts.single().getBoundingBox(text.indexOf("café") + 1).center
+        val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
         // The installed Compose test dispatcher drives long-press time. Keep the pointer
         // down across the timeout before delivering the release and opening the toolbar.
         rule.mainClock.autoAdvance = false
@@ -80,7 +86,6 @@ class InformationClipboardInstrumentedTest {
         } finally {
             rule.mainClock.autoAdvance = true
         }
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
             useUnmergedTree = true)
         val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
@@ -88,18 +93,20 @@ class InformationClipboardInstrumentedTest {
         assertNotNull("The installed long press must select the displayed word", action)
         if (useSystemToolbar) {
             val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
-            val copy = device.wait(Until.findObject(By.text(copyLabel)), 3_000L)
+            val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
                 ?: device.findObject(By.desc(copyLabel))
                 ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
                     overflow.click()
-                    device.wait(Until.findObject(By.text(copyLabel)), 3_000L)
+                    device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
                 }
             assertNotNull("Android should expose its selection Copy action", copy)
             copy!!.click()
         } else {
             rule.runOnIdle { assertTrue(action!!.action()) }
         }
-        rule.runOnIdle { assertClipboard("café") }
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+        rule.runOnIdle { assertClipboard(expected) }
     }
 
     private fun assertClipboard(expected: String) {
