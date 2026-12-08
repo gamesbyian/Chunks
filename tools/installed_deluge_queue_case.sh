@@ -21,4 +21,8 @@ receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"
-(( status == 0 && receipt == 0 ))
+if (( status != 0 || receipt != 0 )); then
+    # Preserve the fixed failed move name without logging remote text or credentials.
+    grep -Eo 'Timed out: confirmed Deluge queue (front|earlier|later|back)' "$scratch/instrumentation.txt" | head -n 1 || true
+    exit 1
+fi
