@@ -74,21 +74,25 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
         unavailable = false
         saved = null
         try {
-            val (observed, permission) = withContext(Dispatchers.IO) {
-                store.readAnnotations(scope, hash) to store.annotationExportAllowed(scope)
-            }
-            if (current()) {
-                saved = observed
-                allowed = permission
-            }
+            val observed = withContext(Dispatchers.IO) { store.readAnnotations(scope, hash) }
+            if (current()) saved = observed
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             unavailable = true
         }
     }
-    LaunchedEffect(revision) {
+    LaunchedEffect(revision, reload) {
         if (review?.second != revision) review = null
+        allowed = false
+        val permission = withContext(Dispatchers.IO) {
+            try {
+                store.annotationExportAllowed(scope)
+            } catch (_: ClassCastException) {
+                false
+            }
+        }
+        if (current() && TransferNotesStore.exportRevision.value == revision) allowed = permission
     }
 
     fun perform(message: String, action: suspend () -> Boolean) {

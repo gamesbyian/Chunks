@@ -371,6 +371,85 @@ class TransferNotesTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun canonicalDetailsEditsAndExportsTypedAnnotationsWithCurrentConsent() {
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent:annotation-test"), hash)
+        fun detail(available: Boolean) = UnifiedTransferDetails.resolve(key,
+            listOf(EnvironmentTransferSnapshot(key.environment,
+                if (available) EnvironmentAvailability.LIVE else EnvironmentAvailability.LOCKED, true, 100L,
+                if (available) listOf(UnifiedTransferObservation(key, "Sample", "Sample", 100L, 500_000, false,
+                    0L, 0L, null)) else emptyList())), null, 110L)
+        val available = mutableStateOf(true)
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val store = TransferNotesStore(context)
+        val app = shadowOf(context as Application)
+        rule.setContent {
+            ChunksTheme {
+                UnifiedTransferDetailPanel(detail(available.value), "Remote test", onBack = {},
+                    collections = { transfer ->
+                        DetailsCollections(remote, transfer.key.infoHash, transfer.displayName,
+                            noteCopyOwner = DetailCopyOwner(transfer.key) { available.value })
+                    })
+            }
+        }
+        waitText("Private annotations…")
+        rule.onNodeWithText("Private annotations…").performScrollTo().performClick()
+        waitText("Add annotation")
+        rule.onNodeWithText("Add annotation").performScrollTo().performClick()
+        rule.onNodeWithText("Annotation name").performScrollTo().performTextInput("Episode")
+        rule.onNodeWithText("Whole number").performScrollTo().performClick()
+        rule.onNodeWithText("Annotation value").performScrollTo().performTextInput("42")
+        rule.onNodeWithText("Save annotation").performScrollTo().performClick()
+        waitText("Whole number · 42")
+        val expected = listOf(TransferAnnotation("Episode", AnnotationType.INTEGER, "42"))
+        assertEquals(expected, store.readAnnotations(remote, hash).values)
+        assertTrue(store.readAnnotations(local, hash).values.isEmpty())
+
+        val grant = "Allow annotation export for this client"
+        val review = "Review annotation export…"
+        val copy = "Copy annotation JSON"
+        rule.onNodeWithText(review).assertDoesNotExist()
+        rule.onNodeWithText(grant).performScrollTo().performClick()
+        waitText(review)
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        waitText(copy)
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithText(copy).performScrollTo().performClick()
+        rule.runOnIdle {
+            val actual = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            assertEquals(TransferAnnotation.export(expected), actual)
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Test", "unchanged"))
+        }
+        assertTrue(store.setAnnotationExportAllowed(remote, false))
+        waitText(grant)
+        rule.onNodeWithText(copy).assertDoesNotExist()
+        rule.onNodeWithText(review).assertDoesNotExist()
+        assertEquals("unchanged", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertNull(app.peekNextStartedActivity())
+
+        rule.onNodeWithText(grant).performScrollTo().performClick()
+        waitText(review)
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        waitText("Choose app to share annotations")
+        rule.onNodeWithText("Choose app to share annotations").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
+        val chooser = requireNotNull(app.nextStartedActivity)
+        val share = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        assertEquals("application/json", share.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            share.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        val uri = requireNotNull(share.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        assertEquals(OwnedDiagnosticExportProvider.authority(context), uri.authority)
+        assertArrayEquals(TransferAnnotation.export(expected).toByteArray(), File(
+            OwnedDiagnosticExportProvider.folder(context), requireNotNull(uri.lastPathSegment)).readBytes())
+
+        rule.runOnIdle { available.value = false }
+        rule.onNodeWithText("Private annotations…").assertDoesNotExist()
+        rule.onNodeWithText(copy).assertDoesNotExist()
+        assertEquals(expected, store.readAnnotations(remote, hash).values)
+    }
+
     @Test fun canonicalDetailsSavesExactNoteAndLockDisposesPrivateDraft() {
         val key = UnifiedTransferKey.of(EnvironmentId("rtorrent:note-test"), hash)
         fun detail(availability: EnvironmentAvailability) = UnifiedTransferDetails.resolve(key,
