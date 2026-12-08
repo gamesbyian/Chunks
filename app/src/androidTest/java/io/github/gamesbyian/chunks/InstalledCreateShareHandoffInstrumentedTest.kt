@@ -1,11 +1,13 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -13,12 +15,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.create.SharedCreateDocument
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentInfo
 
 /**
  * Installed Android task and actual ACTION_SEND → Create torrent alias.
@@ -84,4 +95,93 @@ class InstalledCreateShareHandoffInstrumentedTest {
             }
         }
     }
+    @Test fun installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo() {
+        val folder = File(base, "Aligned folder fixture").apply { assertTrue(mkdir()) }
+        val first = ByteArray(4_101) { (it % 239).toByte() }
+        val second = ByteArray(7_231) { (it % 163).toByte() }
+        val firstFile = File(folder, "a.bin").apply { writeBytes(first) }
+        val secondFile = File(folder, "b.bin").apply { writeBytes(second) }
+        val exportFolder = OwnedDiagnosticExportProvider.folder(context)
+        val before = exportFolder.list()?.toSet().orEmpty()
+        val picker = DebugFixtureFolderPicker(folder.name, listOf(firstFile.name, secondFile.name), "aligned-create")
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        fun waitText(label: String) = compose.waitUntil(25_000) {
+            compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        var exported: File? = null
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(document())).use { scenario ->
+                ready()
+                fun focused(): Boolean {
+                    var result = false
+                    scenario.onActivity { result = it.hasWindowFocus() }
+                    return result
+                }
+                picker.requireForeground("before-aligned-folder-launch", ::focused)
+                activate("Choose a folder")
+                picker.choose()
+                picker.requireForeground("after-aligned-folder-grant", ::focused)
+                waitText(folder.name)
+                compose.onNodeWithText("Torrent created").assertDoesNotExist()
+                assertEquals(before, exportFolder.list()?.toSet().orEmpty())
+                activate("Align each file to a piece boundary")
+                activate("Create torrent")
+                waitText("12283 virtual padding bytes")
+                waitText("Not seeding yet")
+                assertEquals(before, exportFolder.list()?.toSet().orEmpty())
+                picker.requireForeground("before-aligned-hash-copy", ::focused)
+                scenario.onActivity {
+                    it.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("aligned Create test", "before copy"))
+                }
+                activate("Copy created info hash")
+                var copiedHash: String? = null
+                compose.waitUntil(5_000) {
+                    scenario.onActivity { activity ->
+                        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                        copiedHash = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                        if (copiedHash?.matches(Regex("[a-f0-9]{40}")) == true) {
+                            assertTrue(clipboard.primaryClipDescription?.extras
+                                ?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                        }
+                    }
+                    copiedHash?.matches(Regex("[a-f0-9]{40}")) == true
+                }
+                activate("Share or save .torrent file")
+                compose.waitUntil(15_000) {
+                    val new = exportFolder.listFiles().orEmpty().filter {
+                        it.name !in before && it.name.startsWith("chunks-created-") && it.extension == "torrent"
+                    }
+                    exported = new.singleOrNull()?.takeIf { it.length() > 0 }
+                    exported != null
+                }
+                val bytes = requireNotNull(exported).readBytes()
+                val info = TorrentInfo.bdecode(bytes)
+                assertTrue(info.isValid)
+                val storage = info.files()
+                val padding = (0 until storage.numFiles()).single(storage::padFileAt)
+                val payload = (0 until storage.numFiles()).filterNot(storage::padFileAt)
+                assertEquals(listOf(firstFile.name, secondFile.name), payload.map { storage.filePath(it).substringAfterLast('/') })
+                assertEquals(listOf(0L, 16_384L), payload.map(storage::fileOffset))
+                assertEquals(listOf(first.size.toLong(), second.size.toLong()), payload.map(storage::fileSize))
+                assertEquals(12_283L, storage.fileSize(padding))
+                assertEquals(2, info.numPieces())
+                fun sha1(data: ByteArray) = MessageDigest.getInstance("SHA-1").digest(data)
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                assertEquals(sha1(first.copyOf(16_384)), info.hashForPiece(0).toHex().lowercase(Locale.ROOT))
+                assertEquals(sha1(second), info.hashForPiece(1).toHex().lowercase(Locale.ROOT))
+                val hash = info.infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                assertEquals(hash, copiedHash)
+                assertTrue(requireNotNull(exported).name.startsWith("chunks-created-$hash-"))
+                assertNull(LocalEngineHolder.current()?.status(hash))
+                assertArrayEquals(first, firstFile.readBytes())
+                assertArrayEquals(second, secondFile.readBytes())
+                assertEquals(setOf(firstFile.name, secondFile.name), folder.list()?.toSet())
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
+
 }
