@@ -227,10 +227,10 @@ internal fun LocalDetailsOperations(
         if (current) {
             LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
-            LocalDetailsReachability(infoHash, engine)
+            LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash)
-            LocalDetailsMetainfoReview(infoHash, engine)
+            LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }

@@ -13,7 +13,7 @@ fail_smoke() { echo "CHUNKS_RELEASE_SMOKE: $*"; exit 1; }
 tmp="$(mktemp -d)" || fail_smoke "cannot create temporary directory"
 remote_ui="/sdcard/chunks-release-smoke-$$.xml"
 trap 'rm -rf "$tmp"; adb shell rm -f "$remote_ui" >/dev/null 2>&1 || true' EXIT
-rm -f "$out/release-ui.xml" "$out/release-installed-identity.txt" "$out/release-logcat.txt" "$out/release-logcat-app.txt" "$out/release-engine.txt" "$out/release-engine-final-ui.xml" "$out/release-engine-transfers-ui.xml"
+rm -f "$out/release-ui.xml" "$out/release-ui-launcher-anr.xml" "$out/release-installed-identity.txt" "$out/release-logcat.txt" "$out/release-logcat-app.txt" "$out/release-engine.txt" "$out/release-engine-final-ui.xml" "$out/release-engine-transfers-ui.xml"
 adb install -r "$apk" || fail_smoke "install failed"
 installed="$(adb shell pm path "$pkg")" || fail_smoke "cannot resolve installed APK"
 installed="${installed//$'\r'/}"
@@ -32,9 +32,22 @@ fail=0
 pid="$(adb shell pidof "$pkg")" || pid=""
 pid="${pid//$'\r'/}"
 [[ "$pid" =~ ^[0-9]+$ ]] || { echo "CHUNKS_RELEASE_SMOKE: process not alive after launch (or ambiguous PID)"; fail=1; }
-adb shell rm -f "$remote_ui" >/dev/null 2>&1 &&
-    adb shell uiautomator dump "$remote_ui" >/dev/null 2>&1 &&
-    adb pull "$remote_ui" "$out/release-ui.xml" >/dev/null 2>&1 || fail_smoke "fresh UI capture failed"
+capture_ui() {
+    adb shell rm -f "$remote_ui" >/dev/null 2>&1 &&
+        adb shell uiautomator dump "$remote_ui" >/dev/null 2>&1 &&
+        adb pull "$remote_ui" "$out/release-ui.xml" >/dev/null 2>&1 || fail_smoke "fresh UI capture failed"
+}
+capture_ui
+if [[ "$fail" -eq 0 ]] && tap=$(python3 "$script_dir/native_atlas_launcher_anr.py" "$out/release-ui.xml"); then
+    cp "$out/release-ui.xml" "$out/release-ui-launcher-anr.xml" || fail_smoke "cannot retain original launcher overlay"
+    read -r tap_x tap_y <<< "$tap"
+    echo "CHUNKS_RELEASE_SMOKE: foreground_blocker=pixel_launcher_anr recovery=one_dismissal"
+    adb shell input tap "$tap_x" "$tap_y" || fail_smoke "could not dismiss Pixel Launcher overlay"
+    sleep 3
+    capture_ui
+    observed_pid="$(adb shell pidof "$pkg")" || observed_pid=""
+    [[ "${observed_pid//$'\r'/}" == "$pid" ]] || { echo "CHUNKS_RELEASE_SMOKE: app process changed during launcher recovery"; fail=1; }
+fi
 # Count only nonblank text from this package, not permission dialogs, the launcher or Settings.
 texts="$(python3 - "$out/release-ui.xml" "$pkg" <<'PY'
 import sys
@@ -43,15 +56,17 @@ root = ET.parse(sys.argv[1]).getroot()
 if root.tag != "hierarchy":
     raise ValueError("not a UI hierarchy")
 nodes = list(root.iter("node"))
-print(sum(1 for node in nodes if node.get("package") == sys.argv[2] and node.get("text", "").strip()))
 if any(node.get("package") == "android" and node.get("resource-id") == "android:id/alertTitle"
        and node.get("text") == "Pixel Launcher isn't responding" for node in nodes):
     print("CHUNKS_RELEASE_SMOKE: foreground_blocker=pixel_launcher_anr", file=sys.stderr)
+    print(0)
+else:
+    print(sum(1 for node in nodes if node.get("package") == sys.argv[2] and node.get("text", "").strip()))
 PY
 )" || fail_smoke "invalid UI hierarchy"
 echo "CHUNKS_RELEASE_SMOKE: pid=${pid:-none} rendered_text_nodes=$texts"
 [ "$texts" -ge 3 ] || { echo "CHUNKS_RELEASE_SMOKE: app-owned Compose UI did not render"; fail=1; }
-if [[ "$mode" == --engine ]]; then
+if [[ "$mode" == --engine && "$fail" -eq 0 ]]; then
     if ! /usr/bin/python3 "$script_dir/release_engine_witness.py" --fixture-root "$tmp/chunks-peer" 2>&1 |
         tee "$out/release-engine.txt"; then
         echo "CHUNKS_RELEASE_SMOKE: installed native peer journey failed"

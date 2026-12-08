@@ -40,7 +40,9 @@ object TorrentMetainfoBuilder {
         val pieceLength: Int = 0,
         val comment: String? = null,
         /** Seconds since the epoch, or null to leave creation date out (deterministic output). */
-        val creationDate: Long? = null
+        val creationDate: Long? = null,
+        /** Opt in to virtual BEP 47 padding between payload files in v1 metainfo. */
+        val alignFiles: Boolean = false
     )
 
     class Result(
@@ -50,7 +52,8 @@ object TorrentMetainfoBuilder {
         val pieceCount: Int,
         val totalBytes: Long,
         /** Null for private torrents: their trackers are not shared through magnets. */
-        val magnet: String?
+        val magnet: String?,
+        val paddingBytes: Long = 0
     )
 
     class Cancelled : Exception("Torrent creation was cancelled")
@@ -94,10 +97,31 @@ object TorrentMetainfoBuilder {
             "Piece size must be a power of two between 16 KiB and 16 MiB"
         }
 
-        val pieces = hashPieces(entries, pieceLength, total, onProgress, isCancelled)
+        val padding = IntArray(entries.size)
+        if (request.alignFiles && entries.size > 1) {
+            require(entries.none { it.path.first().equals(".pad", ignoreCase = true) }) {
+                "Rename the top-level .pad entry before aligning files"
+            }
+            val lastPayload = entries.indexOfLast { it.sizeBytes > 0 }
+            for (index in 0 until lastPayload) {
+                val remainder = (entries[index].sizeBytes % pieceLength).toInt()
+                if (remainder != 0) padding[index] = pieceLength - remainder
+            }
+        }
+        require(entries.size + padding.count { it > 0 } <= MAX_FILES) { "File alignment exceeds the metainfo file limit" }
+        val paddingBytes = padding.sumOf { it.toLong() }
+        require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
+        val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled)
         val info = linkedMapOf<String, Any>()
         if (single) info["length"] = total
-        else info["files"] = entries.map { mapOf("length" to it.sizeBytes, "path" to it.path) }
+        else info["files"] = buildList<Map<String, Any>> {
+            entries.forEachIndexed { index, entry ->
+                add(mapOf("length" to entry.sizeBytes, "path" to entry.path))
+                val padBytes = padding[index]
+                if (padBytes > 0) add(mapOf("length" to padBytes, "path" to listOf(".pad", "${index + 1}-$padBytes"),
+                    "attr" to "p"))
+            }
+        }
         info["name"] = name
         info["piece length"] = pieceLength.toLong()
         info["pieces"] = pieces
@@ -122,22 +146,23 @@ object TorrentMetainfoBuilder {
         val magnet = if (request.private) null else buildString {
             append("magnet:?xt=urn:btih:").append(hash)
             append("&dn=").append(encode(name))
-            append("&xl=").append(total)
+            append("&xl=").append(total + paddingBytes)
             for (url in trackers.flatten().distinct()) append("&tr=").append(encode(url))
         }
-        return Result(torrent, hash, pieceLength, pieces.size / 20, total, magnet)
+        return Result(torrent, hash, pieceLength, pieces.size / 20, total, magnet, paddingBytes)
     }
 
     private fun hashPieces(
-        entries: List<Entry>, pieceLength: Int, total: Long,
+        entries: List<Entry>, padding: IntArray, pieceLength: Int, total: Long,
         onProgress: (Long) -> Unit, isCancelled: () -> Boolean
     ): ByteArray {
         val digests = ByteArrayOutputStream()
         val sha1 = MessageDigest.getInstance("SHA-1")
         val buffer = ByteArray(64 * 1024)
+        val zeros by lazy { ByteArray(buffer.size) }
         var inPiece = 0
         var hashed = 0L
-        for (entry in entries) {
+        for ((index, entry) in entries.withIndex()) {
             var remaining = entry.sizeBytes
             entry.open().use { input ->
                 while (remaining > 0) {
@@ -153,6 +178,19 @@ object TorrentMetainfoBuilder {
                     }
                 }
                 check(input.read() == -1) { "${entry.path.joinToString("/")} is longer than expected; it may have changed" }
+            }
+            var virtual = padding[index]
+            if (virtual > 0) {
+                check(virtual == pieceLength - inPiece)
+                while (virtual > 0) {
+                    if (isCancelled()) throw Cancelled()
+                    val count = minOf(virtual, zeros.size)
+                    sha1.update(zeros, 0, count)
+                    virtual -= count
+                }
+                digests.write(sha1.digest())
+                inPiece = 0
+                onProgress(hashed)
             }
         }
         if (inPiece > 0) { digests.write(sha1.digest()); onProgress(hashed) }
