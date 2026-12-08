@@ -73,7 +73,7 @@ if [[ "$scope" == smoke ]]; then
         'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#keyboardCopiesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
-        'InformationClipboardInstrumentedTest#editableComposeFieldKeepsNativeCopyAndEditing'
+        'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
     )
 fi
 if [[ "$scope" == storage ]]; then
