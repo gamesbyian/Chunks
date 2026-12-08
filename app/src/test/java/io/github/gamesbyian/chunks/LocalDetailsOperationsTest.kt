@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
@@ -49,6 +53,7 @@ class LocalDetailsOperationsTest {
             LocalTransferFile(1, "Show S01/e02.mkv", 5, 0, true))
         override fun status(infoHash: String) = current
         override fun files(infoHash: String) = fileList
+        override fun fileCopyGeneration(infoHash: String) = current?.nativeReviewToken
         var notes: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
         override fun sharedPieces(infoHash: String) = notes
         override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
@@ -185,6 +190,40 @@ class LocalDetailsOperationsTest {
         waitText("e02.mkv")
         rule.onNodeWithText("Hide files & priorities").assertExists()
         assertTrue("reading files writes nothing", port.calls.isEmpty())
+    }
+
+    @Test fun fileSelectionCopiesExactPathAndRejectsTheReplacedNativeGeneration() {
+        val port = FakePort(status)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(ClipboardManager::class.java)
+        rule.setContent {
+            ChunksTheme {
+                LocalDetailsOperations(hash, current = true, stale = false,
+                    copyOwner = DetailCopyOwner(hash) { true }, engine = { port })
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performClick()
+        waitText("Select text")
+        rule.onNodeWithText("Select page").performClick()
+        rule.onNodeWithText("Confirm select page").assertExists()
+        rule.onNodeWithText("Select text").performClick()
+        rule.onNodeWithTag("local-file-toggle-1").assertDoesNotExist()
+        rule.onNodeWithText("Confirm select page").assertDoesNotExist()
+        val copy = rule.onNodeWithTag("local-file-copy-1")
+        copy.assertHeightIsAtLeast(48.dp).performClick()
+        rule.runOnIdle {
+            assertEquals("Show S01/e02.mkv", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            clipboard.setPrimaryClip(ClipData.newPlainText("test", "unchanged"))
+            port.current = status.copy(nativeReviewToken = "replacement")
+        }
+        copy.performClick()
+        rule.runOnIdle {
+            assertEquals("unchanged", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(port.calls.isEmpty())
+        }
+        rule.onNodeWithText("Done selecting text").performClick()
+        rule.onNodeWithTag("local-file-toggle-1").assertExists()
+        rule.onNodeWithText("Confirm select page").assertDoesNotExist()
     }
 
     @Test fun theFileListExplainsPiecesSharedAcrossAFileBoundary() {
