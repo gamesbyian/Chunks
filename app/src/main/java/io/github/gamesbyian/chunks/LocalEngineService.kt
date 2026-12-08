@@ -317,10 +317,11 @@ class LocalEngineService : Service() {
         var retriesWaiting = 0
         if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
-                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
-                    if (localConditionsPermitActivity(this) == true)
-                        engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
-                    else LocalCommandOutcome.REFUSED
+                retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
+                    engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
+                        !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
+                            localConditionsPermitActivity(this) == true && networkPermits()
+                    }?.outcome
                 }, observed, System.currentTimeMillis(),
                     LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
                     LocalWatchdog.unmetered(this)

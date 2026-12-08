@@ -88,10 +88,12 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
                 ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
                 ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
+                ("LocalPeerListeningPortInstrumentedTest",
+                 "savedPortAppliesOnNextEngineStartAndTheLiveSocketStaysOnItsReadBackPort"),
             )
         }
         self.assertEqual(expected, REQUIRED_NATIVE_WITNESS_IDS)
-        self.assertEqual(9, self.check()["required_native_witnesses_passed"])
+        self.assertEqual(10, self.check()["required_native_witnesses_passed"])
         self.change(1, lambda d: d["test_cases"][-1].update(id_sha256="f" * 64))
         with self.assertRaisesRegex(ValueError, "required native witness"):
             self.check()
@@ -100,7 +102,7 @@ class ShardedNativeAddTests(unittest.TestCase):
         # Exercise the actual producer, not another copy of the hash formula.
         from ci_failure_digest import make_digest
         import xml.etree.ElementTree as ET
-        suite = ET.Element("testsuite", tests="9", failures="0", errors="0", skipped="0")
+        suite = ET.Element("testsuite", tests="10", failures="0", errors="0", skipped="0")
         for cls, method in (
             ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
             ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
@@ -111,6 +113,8 @@ class ShardedNativeAddTests(unittest.TestCase):
             ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
             ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
             ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
+            ("LocalPeerListeningPortInstrumentedTest",
+             "savedPortAppliesOnNextEngineStartAndTheLiveSocketStaysOnItsReadBackPort"),
         ):
             ET.SubElement(suite, "testcase", classname="io.github.gamesbyian.chunks." + cls, name=method)
         path = self.root / "witnesses.xml"
@@ -338,9 +342,15 @@ class ShardedNativeAddTests(unittest.TestCase):
             hashlib.sha256(("io.github.gamesbyian.chunks." + test_class + "\\0" + test).encode()).hexdigest()
             for test_class, test in (
                 ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
+                ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),
                 ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
                 ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
                 ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),
+                ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
+                ("InstalledLocalMeteredBaselineTest", "foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage"),
+                ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
+                ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
+                ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
                 ("LocalInstalledAddProcessDeathTest", "killAfterRealLocalRegistrationWhileStartIsUnverified"),
                 ("LocalInstalledAddProcessDeathTest", "freshProcessCanReviewOriginalMagnetWithoutReplayingIt"),
                 ("ExternalDocumentProcessLossInstrumentedTest", "externalReviewTaskSurvivesProcessLossWithoutReplayingTheDocument"),

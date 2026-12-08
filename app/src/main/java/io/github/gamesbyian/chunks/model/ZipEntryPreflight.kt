@@ -38,7 +38,9 @@ data class ZipPreflightResult(
     val reasons: List<String>,
     val declaredOutputBytes: Long?,
     val fileCount: Int,
-    val names: List<String>
+    val names: List<String>,
+    /** Original spellings of the first eight validated entries, for preview and exact copying. */
+    internal val previewSourceNames: List<String> = emptyList()
 )
 
 object ZipEntryPreflight {
@@ -48,6 +50,7 @@ object ZipEntryPreflight {
     ): ZipPreflightResult {
         val problems = mutableListOf<String>()
         val names = mutableListOf<String>()
+        val preview = mutableListOf<String>()
         val seen = TreeMap<String, Boolean>()
         var total: Long? = 0
         var files = 0
@@ -64,6 +67,7 @@ object ZipEntryPreflight {
             if (seen.putIfAbsent(key, entry.directory) != null)
                 problems += "ZIP contains duplicate or Unicode/case-colliding paths"
             names += canonical
+            if (preview.size < 8) preview += entry.rawName
             if (entry.directory) continue
 
             files++
@@ -109,7 +113,8 @@ object ZipEntryPreflight {
             problems.distinct(),
             total,
             files,
-            names
+            names,
+            if (problems.isEmpty()) preview else emptyList()
         )
     }
 

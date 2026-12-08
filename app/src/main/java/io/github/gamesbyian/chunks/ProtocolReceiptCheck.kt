@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import kotlinx.coroutines.CancellationException
 
 /** Result of one explicit read-only check of a retained typed-client receipt. */
@@ -12,8 +12,8 @@ internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, OWNER_CHANGED,
 /**
  * The ONE read-only reconciliation of a retained receipt (#2026), shared by
  * Details and the Transfers card for receipts whose job is no longer listed.
- * It reads the receipt's own hash or the complete queue for a reorder, and never writes.
- * and releases only that receipt, only while the same owner, credentials,
+ * It reads the receipt's own hash or the complete queue for a reorder, and never writes. It
+ * releases only that receipt, only while the same owner, credentials,
  * privacy policy and lifecycle are still current.
  */
 internal suspend fun checkRetainedProtocolReceipt(
@@ -29,7 +29,7 @@ internal suspend fun checkRetainedProtocolReceipt(
     val hash = receipt.ticket.key.hash
     val present = try {
         if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
-            val client = operations.client as? TransmissionClient ?: return ProtocolReceiptCheck.READ_FAILED
+            val client = operations.client as? ReviewedQueueClient ?: return ProtocolReceiptCheck.READ_FAILED
             client.queueRoster().position(hash) != null
         } else {
             val row = operations.client.torrent(hash)

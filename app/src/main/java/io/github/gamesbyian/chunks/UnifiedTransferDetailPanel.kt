@@ -124,7 +124,7 @@ internal fun UnifiedTransferDetailPanel(
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
             TransferChangeRecordSection(detail, privateOwnerScope)
-            TransferSwarmHealthSection(detail)
+            TransferSwarmHealthSection(detail, copyOwner)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
             similar?.invoke(transfer)
         }

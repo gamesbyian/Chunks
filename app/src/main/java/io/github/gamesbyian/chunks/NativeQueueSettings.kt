@@ -40,14 +40,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @Composable
 internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueueEditor, load: suspend () -> NativeQueue?) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var queue by remember { mutableStateOf<NativeQueue?>(null) }
-    var editing by remember { mutableStateOf<QueueField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var refresh by remember(editor) { mutableIntStateOf(0) }
+    var loading by remember(editor) { mutableStateOf(true) }
+    var queue by remember(editor) { mutableStateOf<NativeQueue?>(null) }
+    var editing by remember(editor) { mutableStateOf<QueueField?>(null) }
+    var applying by remember(editor) { mutableStateOf(false) }
+    var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(editor, refresh) {
         loading = true
         queue = null
         try {
@@ -69,7 +69,11 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
             else -> "Could not confirm queue limits for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = queue
-        current?.let { queueLines(it).forEach { line -> Text(line) } }
+        current?.let {
+            CopyableClientSettingValues(editor, queueLines(it), "Copy queue limits") {
+                queue === current && !loading && !applying
+            }
+        }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {
