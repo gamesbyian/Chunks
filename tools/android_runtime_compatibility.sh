@@ -27,6 +27,21 @@ printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s ru
     "$api" "$revision" "$source_sha" "$source_tree" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" \
     | tee "$out/installed-identity.txt"
 
+# Boot completion alone can precede a responsive Package Manager on this image.
+ready=0
+for attempt in {1..30}; do
+    if package_path="$(timeout 4s adb shell cmd package path android 2>/dev/null | tr -d '\r')" &&
+        [[ "$package_path" == package:/system/framework/framework-res.apk ]]; then
+        ready=$((ready + 1))
+        if (( ready == 3 )); then break; fi
+    else
+        ready=0
+    fi
+    sleep 2
+done
+printf 'CHUNKS_RUNTIME_PACKAGE_SERVICE: consecutive_ready=%s\n' "$ready"
+(( ready == 3 ))
+
 install_and_verify() {
     local package="$1" apk="$2" reply path identity status=0
     reply="$(timeout --kill-after=5s 120s adb install --no-streaming "$apk" 2>&1)" || status=$?
