@@ -43,13 +43,21 @@ internal suspend fun shareReviewedTransferNote(
         OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
     },
     handoff: (Uri) -> Unit
+): Boolean = shareReviewedPrivateDocument(context, "transfer-note.txt",
+    { store.reviewedShareBytes(scope, hash, saved) }, prepare, handoff)
+
+internal suspend fun shareReviewedPrivateDocument(
+    context: Context, filename: String, reviewedBytes: () -> ByteArray?,
+    prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport =
+        { ctx, name, bytes -> OwnedDiagnosticExportProvider.prepare(ctx, name, bytes) },
+    handoff: (Uri) -> Unit
 ): Boolean {
     var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
     try {
         val stillReviewed = withContext(Dispatchers.IO) {
-            val bytes = store.reviewedShareBytes(scope, hash, saved) ?: return@withContext false
-            prepared = prepare(context, "transfer-note.txt", bytes)
-            store.reviewedShareBytes(scope, hash, saved) != null
+            val bytes = reviewedBytes() ?: return@withContext false
+            prepared = prepare(context, filename, bytes)
+            reviewedBytes()?.contentEquals(bytes) == true
         }
         if (!stillReviewed) return false
         currentCoroutineContext().ensureActive()
@@ -61,7 +69,7 @@ internal suspend fun shareReviewedTransferNote(
         prepared?.let { export ->
             withContext(NonCancellable + Dispatchers.IO) {
                 try { export.close() } catch (_: java.io.IOException) {
-                    android.util.Log.w("ChunksNoteShare", "Pending note export cleanup could not be confirmed")
+                    android.util.Log.w("ChunksNoteShare", "Pending private export cleanup could not be confirmed")
                 }
             }
         }

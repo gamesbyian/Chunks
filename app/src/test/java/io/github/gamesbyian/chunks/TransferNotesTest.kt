@@ -75,6 +75,66 @@ class TransferNotesTest {
         assertEquals("", TransferNotesStore(context).read(remote, hash).text)
     }
 
+    @Test fun typedAnnotationsAndReviewedExportsStayOnTheExactClientAndTransfer() {
+        val first = TransferNotesStore(context)
+        val second = TransferNotesStore(context)
+        val annotations = listOf(
+            TransferAnnotation("Title", AnnotationType.TEXT, "Cafe\u0301 雪"),
+            TransferAnnotation("Episode", AnnotationType.INTEGER, "42"),
+            TransferAnnotation("Reviewed", AnnotationType.FLAG, "true"),
+            TransferAnnotation("Date", AnnotationType.DATE, "2028-02-29")
+        )
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.save(remote, hash, "", "Separate note").status)
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, emptyList(), annotations))
+        assertEquals(annotations, second.readAnnotations(remote, hash.uppercase()).values)
+        assertTrue(second.readAnnotations(remote + "-other", hash).values.isEmpty())
+        assertTrue(second.readAnnotations(remote, "b".repeat(40)).values.isEmpty())
+        assertEquals("Separate note", second.read(remote, hash).text)
+        assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
+            second.saveAnnotations(remote, hash, emptyList(), annotations.take(1)))
+        assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
+            second.saveAnnotations(remote, hash, annotations, emptyList()) { false })
+
+        assertTrue(first.setSharingAllowed(remote, true))
+        assertNull(first.reviewedAnnotations(remote, hash, annotations))
+        assertTrue(first.setAnnotationExportAllowed(remote, true))
+        assertFalse(second.annotationExportAllowed(local))
+        assertFalse(second.annotationExportAllowed(remote + "-other"))
+        val (wire, revision) = requireNotNull(second.reviewedAnnotations(remote, hash, annotations))
+        val data = org.json.JSONObject(wire)
+        val rows = data.getJSONArray("annotations")
+        assertEquals(1, data.getInt("version"))
+        assertEquals("Cafe\u0301 雪", rows.getJSONObject(0).getString("value"))
+        assertEquals(42, rows.getJSONObject(1).get("value"))
+        assertEquals(true, rows.getJSONObject(2).get("value"))
+        assertEquals("2028-02-29", rows.getJSONObject(3).getString("value"))
+        assertFalse(wire.contains(hash))
+        assertFalse(wire.contains(remote))
+        assertFalse(wire.contains("Separate note"))
+
+        assertTrue(first.setAnnotationExportAllowed(remote, false))
+        assertNull(second.reviewedAnnotations(remote, hash, annotations))
+        assertTrue(TransferNotesStore.exportRevision.value > revision)
+        assertTrue(first.sharingAllowed(remote))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, annotations, emptyList()))
+        assertTrue(second.readAnnotations(remote, hash).values.isEmpty())
+        assertEquals("Separate note", second.read(remote, hash).text)
+    }
+
+    @Test fun annotationValidationRejectsAmbiguousNamesAndInvalidScalars() {
+        assertNull(TransferAnnotation.draft("Day", AnnotationType.DATE, "2026-02-29"))
+        assertNull(TransferAnnotation.draft("Flag", AnnotationType.FLAG, "yes"))
+        assertNull(TransferAnnotation.draft("Count", AnnotationType.INTEGER, "9223372036854775808"))
+        assertNull(TransferAnnotation.draft("Name", AnnotationType.TEXT, "line\nbreak"))
+        val one = requireNotNull(TransferAnnotation.draft("Count", AnnotationType.INTEGER, "0042"))
+        assertEquals("42", one.value)
+        assertFalse(TransferAnnotation.accepts(listOf(one, one.copy(name = "count"))))
+        try {
+            TransferAnnotation.decode("""{"version":1,"annotations":[{"name":"Count","type":"INTEGER","value":"42"}]}""")
+            fail("A text value cannot masquerade as a whole number")
+        } catch (_: IllegalStateException) { }
+    }
+
     @Test fun permissionIsPerExactClientAndShareRequiresTheUnchangedSavedNote() {
         val store = TransferNotesStore(context)
         val text = "Private observation – first line\nSecond line"
