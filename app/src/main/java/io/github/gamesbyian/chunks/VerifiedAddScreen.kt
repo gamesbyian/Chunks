@@ -666,6 +666,8 @@ internal fun VerifiedAddScreen(
             if (outcome == null && !submitting) RemoteAddScopeIntro(environmentLabel, finishInOrderScope)
         },
         saveTo = {
+            val placeCopy = RemoteAddPlaceCopyOwner(listOf(remote, finishInOrderScope, destination, savedDefaultPlace,
+                configuredDefault)) { isSourceOwnerCurrent() && !submitting && !alreadyAttempted }
             OutlinedTextField(
                 value = destination,
                 onValueChange = {
@@ -692,9 +694,8 @@ internal fun VerifiedAddScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(remoteAddSaveToSummary(destination, savedDefaultPlace,
-                    defaultReadComplete, configuredDefault),
-                    style = MaterialTheme.typography.bodySmall,
+                SelectableRemoteAddPlace(remoteAddSaveToSummary(destination, savedDefaultPlace,
+                    defaultReadComplete, configuredDefault), placeCopy,
                     modifier = Modifier.weight(1f).testTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
                 TextButton(
                     onClick = { showServerFolderPicker = true },
@@ -714,6 +715,11 @@ internal fun VerifiedAddScreen(
                 },
                 onDismiss = { showServerFolderPicker = false }
             )
+            if (destination.isBlank() && !alreadyAttempted) {
+                (savedDefaultPlace ?: configuredDefault)?.takeIf { it.startsWith("/") }?.let {
+                    CopyRemoteAddDefaultPath(it, placeCopy, !submitting)
+                }
+            }
             val unresolvedDefault = destination.isBlank() && savedDefaultPlace == null &&
                 defaultReadComplete && configuredDefault == null
             var showFolderExplanation by rememberSaveable(finishInOrderScope) {
@@ -798,7 +804,9 @@ internal fun VerifiedAddScreen(
                             " remote folder suggestions · $recentCount recent · $observedCount observed"
                     )
                 }
-                if (showFolderShortcuts) {
+                if (showFolderShortcuts) RemoteAddFolderText(
+                    recentPlaces, observedPlaces, placeCopy, available = !submitting
+                ) {
                     if (recentPlaces.isNotEmpty()) {
                         RecentRemotePlaces(recentPlaces, enabled = !submitting, onClear = onClearRecentPlaces) { parent ->
                             onDestination(parent)

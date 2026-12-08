@@ -38,14 +38,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The client's alternative-speed schedule, with separate review for each changed field. */
 @Composable
 internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor, load: suspend () -> NativeSchedule?) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var schedule by remember { mutableStateOf<NativeSchedule?>(null) }
-    var editing by remember { mutableStateOf<ScheduleField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var refresh by remember(editor) { mutableIntStateOf(0) }
+    var loading by remember(editor) { mutableStateOf(true) }
+    var schedule by remember(editor) { mutableStateOf<NativeSchedule?>(null) }
+    var editing by remember(editor) { mutableStateOf<ScheduleField?>(null) }
+    var applying by remember(editor) { mutableStateOf(false) }
+    var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(editor, refresh) {
         loading = true
         schedule = null
         try {
@@ -69,7 +69,11 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
             else -> "Could not confirm this client's speed schedule."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = schedule
-        current?.let { scheduleLines(it).forEach { line -> Text(line) } }
+        current?.let {
+            CopyableClientSettingValues(editor, scheduleLines(it), "Copy schedule settings") {
+                schedule === current && !loading && !applying
+            }
+        }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {

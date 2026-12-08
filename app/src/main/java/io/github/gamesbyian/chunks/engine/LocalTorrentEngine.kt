@@ -1538,11 +1538,43 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Survey, consent and native Start share the metadata callback's handle fence. */
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
-        command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = config.startHold) { handle ->
+        resumeWithReview(infoHash, readbackTimeoutMs)
+
+    /** Null records a proven policy deferral before the first native Start operation. */
+    internal fun resumeAfterWatchdogError(
+        review: LocalTransferStatus, readbackTimeoutMs: Long, conditionsPermit: () -> Boolean
+    ): LocalCommandResult? {
+        if (review.nativeReviewToken.isBlank() || !review.retryableError)
+            return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+        var deferred = false
+        var admitted = false
+        val result = resumeWithReview(review.infoHash, readbackTimeoutMs, review, startHold = {
+            config.startHold()?.also { deferred = true }
+        }, authorize = {
+            conditionsPermit().also { admitted = it; deferred = !it }
+        })
+        if (deferred) return null
+        val observed = result.status
+        return if (admitted && (observed == null || observed.nativeReviewToken != review.nativeReviewToken ||
+                observed.savePath != review.savePath))
+            LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
+    }
+
+    private fun resumeWithReview(
+        infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
+        startHold: () -> String? = config.startHold, authorize: () -> Boolean = { true }
+    ): LocalCommandResult =
+        command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = startHold) { handle ->
             val key = normal(infoHash)
             if (unresolvedVerifiedRestores.isNotEmpty()) {
                 checkedStartProblems[key] = UNRESOLVED_VERIFIED_BACKING
                 return@command false
+            }
+            if (review != null) {
+                val current = snapshot(key, handle) ?: return@command false
+                if (current.nativeReviewToken != review.nativeReviewToken || current.savePath != review.savePath ||
+                    !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
+                    return@command false
             }
             if (checkedPayloadReservations.isRebinding(key)) return@command false
             // status() caches metadata for 500 ms. Query the same fresh native
@@ -1597,7 +1629,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }.getOrDefault(false)
             // A storage inspection may have taken long enough for conditions to change.
             // Recheck before clearing metadata-only flags or submitting native Start.
-            config.startHold()?.let { throw StartHeld(it) }
+            startHold()?.let { throw StartHeld(it) }
+            if (!authorize()) return@command false
             if (releaseUploadMode) {
                 // Consume admission before native writes begin. A queued
                 // metadata alert must not resurvey our authorized payload.
