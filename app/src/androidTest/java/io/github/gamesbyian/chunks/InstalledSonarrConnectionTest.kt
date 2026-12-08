@@ -1,0 +1,106 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipboardManager
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URI
+import java.net.URL
+import java.util.Collections
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class InstalledSonarrConnectionTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun authenticatesRealSonarrAndCopiesOnlyAggregateHealth() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("chunksSonarrCheck") == "authorized")
+        val fixtureKey = requireNotNull(args.getString("chunksSonarrFixtureValue"))
+        val addresses = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val status = "/api/v3/system/status"
+        val health = "/api/v3/health"
+        val app = rule.activity.applicationContext
+        val device = UiDevice.getInstance(instrumentation)
+        val profiles = RememberedRemoteProtocolProfiles(app)
+        val before = profiles.list().map { it.id }
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) =
+                getSigned(uri, addresses, timeoutMs, emptyMap())
+
+            override fun getSigned(uri: URI, ips: List<InetAddress>, timeoutMs: Int,
+                                   headers: Map<String, String>): TorrentLinkHop {
+                check(uri.scheme == "https" && uri.host == "192.0.2.1" && uri.rawQuery == null)
+                check(ips.single().hostAddress == "192.0.2.1" && uri.rawPath in setOf(status, health))
+                addresses += uri.rawPath to ("X-Api-Key" in headers)
+                val connection = URL("http://127.0.0.1:19098${uri.rawPath}").openConnection() as HttpURLConnection
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = timeoutMs
+                connection.readTimeout = timeoutMs
+                headers.forEach(connection::setRequestProperty)
+                return object : TorrentLinkHop {
+                    override val status = connection.responseCode
+                    override val contentLength = connection.contentLengthLong
+                    override fun header(name: String): String? = connection.getHeaderField(name)
+                    override fun body(): InputStream = if (status >= 400) {
+                        connection.errorStream ?: byteArrayOf().inputStream()
+                    } else connection.inputStream
+                    override fun close() = connection.disconnect()
+                }
+            }
+        }
+        DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(transport) { host ->
+            listOf(InetAddress.getByName(host))
+        }
+        try {
+            fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            fun set(label: String, content: String) = LazyComposeActions.replaceText(rule, hasText(label), content)
+            fun await(label: String) = rule.waitUntil(35_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+            press("Check a Sonarr connection")
+            set("Sonarr HTTPS address", "https://192.0.2.1")
+            set("Sonarr API key", "0".repeat(32))
+            press("Read version and health")
+            await("Sonarr did not accept the API key for this check.")
+            assertEquals(listOf(status to false, status to true), addresses.toList())
+            set("Sonarr API key", fixtureKey)
+            press("Read version and health")
+            val report = """
+                Sonarr 4.0.20.3014
+                Authenticated version and health check
+                Notices · 0
+                Warnings · 0
+                Errors · 0
+            """.trimIndent()
+            await(report)
+            rule.waitUntil(12_000) { device.currentPackageName == app.packageName }
+            rule.onNodeWithText("Copy Sonarr check").performScrollTo().performClick()
+            val clipboard = app.getSystemService(ClipboardManager::class.java)
+            rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == report }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            assertEquals(listOf(status to false, status to true, status to false, status to true, health to true),
+                addresses.toList())
+            press("Close")
+            rule.waitUntil(12_000) { rule.onAllNodes(hasText("Copy Sonarr check")).fetchSemanticsNodes().isEmpty() }
+            assertEquals(before, profiles.list().map { it.id })
+        } finally {
+            DebugTorrentLinkTransportOverride.fixture = null
+        }
+    }
+}
