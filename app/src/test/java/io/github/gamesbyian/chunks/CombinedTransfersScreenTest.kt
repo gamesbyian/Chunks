@@ -598,13 +598,15 @@ class CombinedTransfersScreenTest {
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(clearAction)
         rule.onNode(clearAction).assertIsDisplayed()
         LazyComposeActions.activateOnce(rule, clearAction)
-        val restored = hasText("2 transfers", substring = true) and
-            !hasText("1 of 2 transfers", substring = true)
-        reveal(restored)
-        rule.onNode(restored).assertExists()
-        assertEquals(originalScope, CombinedViewPreferences(context).load().scope)
+        val fullCount = SemanticsMatcher("unfiltered count for both transfers") { node ->
+            node.config.getOrElseNullable(SemanticsProperties.Text) { null }
+                ?.any { it.text.startsWith("2 transfers") } == true
+        }
+        reveal(fullCount)
+        rule.onNode(fullCount).assertExists()
         rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
             .assertDoesNotExist()
+        assertEquals(originalScope, CombinedViewPreferences(context).load().scope)
         assertTrue("Viewing and clearing a search must issue no server lifecycle commands",
             commands.isEmpty())
     }

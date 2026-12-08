@@ -1888,6 +1888,17 @@ internal fun CombinedTransfersScreen(
             }
             CombinedNamedViewControls(query, scopeAvailable = ::namedViewAvailable, onUse = ::update)
             PortableTransferDisplayControls(query, onApply = ::update)
+            TransferShortcutControls(
+                resolve = { key ->
+                    if (key.environment !in aliasScopes ||
+                        privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
+                        privacyEvidence?.current(requestedPrivacyScopes,
+                            TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) != true) null
+                    else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
+                },
+                label = { environment -> labels[environment] ?: "Client" },
+                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) }
+            )
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
                     batchControls.selecting = false
