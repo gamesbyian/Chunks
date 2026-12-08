@@ -72,6 +72,7 @@ cases=(
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
     'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
+    'InstalledLocalMediaChoiceTest#canonicalFilesInspectsTheSelectedCompletedMp4AndDropsItsDetailsAfterScopeRevocation'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
