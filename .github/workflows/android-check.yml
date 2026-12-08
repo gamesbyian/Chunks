@@ -2,6 +2,11 @@ name: Read exact-source installed C1 failure receipts
 
 on:
   workflow_dispatch:
+    inputs:
+      run-id:
+        description: Exact source workflow run ID
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: 47974260303
+          run-id: ${{ inputs.run-id }}
           pattern: chunks-*-*attempt-1
           path: ${{ runner.temp }}/c1-original-receipts
       - name: Print exact failed case names from the original JUnit receipts
@@ -27,41 +32,22 @@ jobs:
           import json
           import os
           from pathlib import Path
-          import xml.etree.ElementTree as ET
           receipts = Path(os.environ["RECEIPTS"])
-          failures = 0
-          for package in ("chunks-native-add-receipt-shard-0-attempt-1", "chunks-protocol-lane-local-document-attempt-1"):
-              root = receipts / package
-              paths = list(root.rglob("*.xml"))
-              if package == "chunks-native-add-receipt-shard-0-attempt-1":
-                  digest, = root.rglob("digest.json")
+          for shard in range(2):
+              name = f"chunks-native-add-receipt-shard-{shard}-attempt-1"
+              root = receipts / name
+              for digest in root.rglob("digest.json"):
                   data = json.loads(digest.read_text())
-                  print("Native failed cases:", data.get("failed_cases"))
-                  def failed_cases(node):
-                      if isinstance(node, dict):
-                          if str(node.get("result", node.get("status", ""))).lower() in {"failure", "failed", "error"}:
-                              print({x: node[x] for x in ("case", "class", "classname", "method", "name", "status", "result")
-                                     if isinstance(node.get(x), str)})
-                          for item in node.values():
-                              failed_cases(item)
-                      if isinstance(node, list):
-                          for item in node:
-                              failed_cases(item)
-                  failed_cases(data)
-                  continue
-              for name in ("document-first-failure.txt", "document-preflight-diagnostic.txt", "local-add-death-boundary.txt"):
-                  document = next(root.rglob(name), None)
-                  if document:
-                      print(name)
-                      for line in document.read_text(errors="replace").splitlines()[:22]:
-                          print(line[:250])
-              for path in sorted(paths):
-                  for case in ET.parse(path).getroot().iter("testcase"):
-                      for node in case:
-                          if node.tag in {"failure", "error"}:
-                              failures += 1
-                              print(package, case.get("classname"), case.get("name"))
-                              for line in (node.text or "").splitlines()[:9]:
-                                  print(line[:250])
-          print("JUnit test failures:", failures)
+                  print("Native shard", shard, "failed cases:", data.get("failed_cases"))
+          root = receipts / "chunks-protocol-lane-local-document-attempt-1"
+          allowed = ("CHUNKS_DOCUMENT_", "CHUNKS_LOCAL_ADD_DEATH:")
+          for name in ("document-first-failure.txt", "document-preflight-diagnostic.txt",
+                       "document-sender-focus-diagnostic.txt", "document-sender-comparison.txt",
+                       "document-input-focus-diagnostic.txt", "document-restored-diagnostic.txt",
+                       "local-add-death-boundary.txt"):
+              for document in root.rglob(name):
+                  for line in document.read_text(errors="replace").splitlines()[:12]:
+                      if line.startswith(allowed):
+                          print(line[:300])
+
           PY
