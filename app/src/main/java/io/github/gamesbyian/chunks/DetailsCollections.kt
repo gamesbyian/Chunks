@@ -51,5 +51,5 @@ internal fun DetailsCollections(
     }
     TransferNotesSection(scope, infoHash, noteCopyOwner)
     noteCopyOwner?.let { TransferAnnotationsSection(scope, infoHash, it) }
-    outcome?.let { TransferOutcomeSection(scope, infoHash, it) }
+    outcome?.let { TransferOutcomeSection(scope, infoHash, it, copyOwner = noteCopyOwner) }
 }

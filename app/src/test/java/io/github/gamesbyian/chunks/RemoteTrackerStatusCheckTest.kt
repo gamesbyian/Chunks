@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
@@ -10,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.remoteTrackerLines
 import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -70,6 +75,36 @@ class RemoteTrackerStatusCheckTest {
         rule.onNodeWithText("Tested: at least one tracker is answering Studio for this transfer.").assertExists()
         rule.onNodeWithText("Tracker addresses are not shown or kept. No announce was sent.", substring = true).assertExists()
         rule.onNodeWithText("Check trackers again").assertExists()
+    }
+
+    @Test fun copyUsesTheCurrentCountReportAndDoesNotReadOrCopyAfterRevocation() {
+        val facts = TrackerFacts(3, 1, 0, 1)
+        val client = Client { facts }
+        val current = mutableStateOf(true)
+        var authorized = true
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.setContent { ChunksTheme {
+            RemoteTrackerStatusCheck(hash, "Studio", current.value, client, DetailCopyOwner(hash) { authorized })
+        } }
+        val copy = rule.onNodeWithText("Copy tracker check")
+        copy.assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_TRACKER_STATUS).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy tracker check").fetchSemanticsNodes().isNotEmpty() }
+        copy.performClick()
+        rule.runOnIdle {
+            assertEquals(remoteTrackerLines(facts, "Studio").joinToString("\n"),
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertEquals(1, client.reads.get())
+            authorized = false
+            clipboard.setPrimaryClip(ClipData.newPlainText("fixture", "prior clipboard"))
+        }
+        copy.performClick()
+        rule.runOnIdle {
+            assertEquals("prior clipboard", clipboard.primaryClip?.getItemAt(0)?.text)
+            current.value = false
+        }
+        copy.assertDoesNotExist()
+        assertEquals(1, client.reads.get())
     }
 
     @Test fun aFailedReadSaysSoAndClaimsNothing() {

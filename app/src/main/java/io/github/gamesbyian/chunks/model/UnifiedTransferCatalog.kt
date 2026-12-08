@@ -134,10 +134,12 @@ enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLO
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE }
+enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
 data class TransferRowPresentation(
     val textOnly: Boolean = false,
-    val fields: Set<TransferRowField> = emptySet()
+    val fields: Set<TransferRowField> = emptySet(),
+    val density: TransferRowDensity = TransferRowDensity.STANDARD
 )
 
 data class UnifiedTransferQuery(
@@ -149,8 +151,13 @@ data class UnifiedTransferQuery(
     val groupByEnvironment: Boolean = false,
     /** Only orders group headers, never reinterprets the transfer sort key. */
     val environmentOrder: List<EnvironmentId> = emptyList(),
-    val rowPresentation: TransferRowPresentation = TransferRowPresentation()
-)
+    val rowPresentation: TransferRowPresentation = TransferRowPresentation(),
+    val groupByStatus: Boolean = false
+) {
+    init { require(!groupByEnvironment || !groupByStatus) }
+
+    val groupingEnabled get() = groupByEnvironment || groupByStatus
+}
 
 data class UnifiedTransferGroup(
     val source: EnvironmentTransferSnapshot,

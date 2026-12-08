@@ -166,14 +166,14 @@ internal fun NativeBandwidthSettings(
     restartNote: String? = null,
     load: suspend () -> BandwidthReading?
 ) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var reading by remember { mutableStateOf<BandwidthReading?>(null) }
-    var editing by remember { mutableStateOf<BandwidthField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var refresh by remember(identity, editor) { mutableIntStateOf(0) }
+    var loading by remember(identity, editor) { mutableStateOf(true) }
+    var reading by remember(identity, editor) { mutableStateOf<BandwidthReading?>(null) }
+    var editing by remember(identity, editor) { mutableStateOf<BandwidthField?>(null) }
+    var applying by remember(identity, editor) { mutableStateOf(false) }
+    var result by remember(identity, editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(identity, editor, refresh) {
         loading = true
         reading = null
         try {
@@ -199,8 +199,16 @@ internal fun NativeBandwidthSettings(
             else -> "Could not confirm bandwidth limits for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         when (val current = reading) {
-            is BandwidthReading.Configured -> configuredBandwidthLines(current.value).forEach { Text(it) }
-            is BandwidthReading.Effective -> effectiveBandwidthLines(current.value).forEach { Text(it) }
+            is BandwidthReading.Configured -> CopyableClientSettingValues(identity to editor,
+                configuredBandwidthLines(current.value), "Copy exact bandwidth limits",
+                configuredBandwidthLines(current.value, ::exactRate)) {
+                reading === current && !loading && !applying
+            }
+            is BandwidthReading.Effective -> CopyableClientSettingValues(identity to editor,
+                effectiveBandwidthLines(current.value), "Copy exact bandwidth limits",
+                effectiveBandwidthLines(current.value, ::exactRate)) {
+                reading === current && !loading && !applying
+            }
             null -> Unit
         }
         if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -320,7 +328,7 @@ private fun rate(bytes: Long): String = "${Units.bytes(bytes)}/s"
 internal const val RTORRENT_LIVE_ONLY_NOTE =
     "rTorrent forgets this change when it restarts unless its configuration file sets the same value."
 
-private fun configuredBandwidthLines(value: NativeBandwidth): List<String> = buildList {
+private fun configuredBandwidthLines(value: NativeBandwidth, rate: (Long) -> String = ::rate): List<String> = buildList {
     fun limit(label: String, limit: NativeBandwidth.Limit): String = when {
         limit.enabled -> "$label limit · ${rate(limit.bytesPerSecond)}"
         limit.bytesPerSecond > 0 -> "$label limit off · saved ${rate(limit.bytesPerSecond)}"
@@ -336,11 +344,14 @@ private fun configuredBandwidthLines(value: NativeBandwidth): List<String> = bui
     }
 }
 
-private fun effectiveBandwidthLines(value: EffectiveBandwidth): List<String> = listOf(
+private fun effectiveBandwidthLines(value: EffectiveBandwidth, rate: (Long) -> String = ::rate): List<String> = listOf(
     if (value.alternateMode) "Alternative limits active" else "Normal limits active",
-    "Effective download · ${effectiveRate(value.downloadBytesPerSecond)}",
-    "Effective upload · ${effectiveRate(value.uploadBytesPerSecond)}",
+    "Effective download · ${effectiveRate(value.downloadBytesPerSecond, rate)}",
+    "Effective upload · ${effectiveRate(value.uploadBytesPerSecond, rate)}",
     "Saved limits for the inactive mode are unavailable from this client."
 )
 
-private fun effectiveRate(bytes: Long): String = if (bytes == 0L) "Unlimited" else rate(bytes)
+private fun effectiveRate(bytes: Long, rate: (Long) -> String = ::rate): String =
+    if (bytes == 0L) "Unlimited" else rate(bytes)
+
+private fun exactRate(bytes: Long): String = "$bytes B/s"
