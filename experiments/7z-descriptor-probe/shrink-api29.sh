@@ -13,7 +13,13 @@ cd "$scratch"
 mkdir classes dex
 "$jdk/bin/javac" --release 11 -cp "$jars/*" -d classes "$probe"
 "$jdk/bin/jar" -cf probe.jar -C classes .
-printf '%s\n' '-keep class SevenZProbe { public static void main(java.lang.String[]); }' > rules.txt
+cat > rules.txt <<'RULES'
+-keep class SevenZProbe { public static void main(java.lang.String[]); }
+# Android Class.getEnumConstants() invokes values() reflectively. SevenZMethod.byId uses it.
+-keepclassmembers enum org.apache.commons.compress.archivers.sevenz.SevenZMethod {
+    public static org.apache.commons.compress.archivers.sevenz.SevenZMethod[] values();
+}
+RULES
 
 # This compiles a DEX feasibility witness, not an app package. Do not treat
 # the DEX as distribution-ready or use it to waive dependency-notice bundling.
