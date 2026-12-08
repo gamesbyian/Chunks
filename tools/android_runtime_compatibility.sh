@@ -73,8 +73,8 @@ if [[ "$scope" == storage ]]; then
 fi
 if [[ "$scope" == mapped-backing ]]; then
     cases=(
-        'LocalReattachmentBackingProofInstrumentedTest#reopensExactDocumentAndRefusesEqualCopySharedBackingAndChangedPlace'
-        'engine.OwnedMediaStoreDescriptorInstrumentedTest#ownedPlatformDownloadDescriptorMatchesTheApprovedNativePlace'
+        'LocalReattachmentBackingProofInstrumentedTest#reopensExactDocumentAndRefusesEqualCopyIndirectPathAndChangedPlace'
+        'engine.OwnedMediaStoreDescriptorInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
     )
 fi
@@ -127,6 +127,18 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == mapped-backing ]]; then
+    timeout 15s adb shell logcat -d -v brief -s ChunksMappedBacking:I '*:S' | tr -d '\r' |
+        sed -nE 's/^.*: (device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false))$/\1/p' |
+        tee "$out/provider-backing.txt"
+    if [[ "$(wc -l < "$out/provider-backing.txt")" != 2 ]]; then
+        echo 'CHUNKS_RUNTIME: expected two reopened platform backing observations' >&2
+        failed=1
+    fi
+    if ! bash tools/installed_local_hardlink_remove.sh "$out/TEST-mapped-backing-hardlink.xml"; then
+        failed=1
+    fi
+fi
 if [[ "$scope" == remote ]] && (( failed == 0 )); then
     # The paired job already verified both installed APKs and the guest API.
     # The established runner reuses those APKs and independently checks each
