@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|local-foundations) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -71,6 +71,17 @@ if [[ "$scope" == storage ]]; then
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )
 fi
+if [[ "$scope" == local-foundations ]]; then
+    cases+=(
+        'engine.LocalResumeEventStoreInstrumentedTest#androidResumeIdentityUpgradeRestoresExactV1AndRefusesAConflictingFullDigest'
+        'engine.LocalResumeEventStoreInstrumentedTest#androidRetainedV2MetainfoProvesNativeColdRestoreAndSurvivesTheNextCheckpoint'
+        'LocalTorrentEngineInstrumentedTest#androidNativeV2PeerTransfersExactFilesAndRestoresStopped'
+        'LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped'
+        'LocalReattachmentBackingProofInstrumentedTest#reopensExactDocumentAndRefusesEqualCopyIndirectPathAndChangedPlace'
+        'engine.OwnedMediaStoreDescriptorInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity'
+        'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
+    )
+fi
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
@@ -120,6 +131,18 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == local-foundations ]]; then
+    timeout 15s adb shell logcat -d -v brief -s ChunksMappedBacking:I '*:S' | tr -d '\r' |
+        sed -nE 's/^.*: (device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false))$/\1/p' |
+        tee "$out/provider-backing.txt"
+    if [[ "$(wc -l < "$out/provider-backing.txt")" != 2 ]]; then
+        echo 'CHUNKS_RUNTIME: expected two reopened platform backing observations' >&2
+        failed=1
+    fi
+    if ! bash tools/installed_local_hardlink_remove.sh "$out/TEST-mapped-backing-hardlink.xml"; then
+        failed=1
+    fi
+fi
 if [[ "$scope" == remote ]] && (( failed == 0 )); then
     # The paired job already verified both installed APKs and the guest API.
     # The established runner reuses those APKs and independently checks each
