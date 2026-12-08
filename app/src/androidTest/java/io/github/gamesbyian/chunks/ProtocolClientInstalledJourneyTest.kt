@@ -513,6 +513,57 @@ class ProtocolClientInstalledJourneyTest {
         mappingStage("transmission-exact-piece-clipboard-and-registration-verified")
     }
 
+    @Test fun delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport() {
+        assumeTrue(args.getString("chunksDelugePieceReport") == "authorized")
+        val hash = requireNotNull(args.getString("chunksDelugePieceHash"))
+        require(hash.matches(Regex("[0-9a-f]{40}")))
+        val password = decoded("chunksDelugePieceTokenB64")
+        val endpoint = "http://127.0.0.1:19102/json"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val expected = listOf("Deluge reported 2 of 3 verified pieces.",
+            "Piece 1 · 1 verified · 0 downloading · 0 known available · 0 missing with no known source",
+            "Piece 2 · 0 verified · 0 downloading · 0 known available · 1 missing with no known source",
+            "Piece 3 · 1 verified · 0 downloading · 0 known available · 0 missing with no known source").joinToString("\n")
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasClickAction() and hasText(text))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            connect(RemoteBackendKind.DELUGE, endpoint, "", password, recordStage = {})
+            val profiles = RememberedRemoteProtocolProfiles(context)
+            waitFor("the exact Deluge client is connected") {
+                profiles.list().any { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }
+            }
+            val profileId = profiles.list().single { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }.id
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.$hash")
+            waitFor("the exact fixture has a Details entry") {
+                runCatching {
+                    scrollToNode(details)
+                    rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+            action("Review piece states…")
+            awaitPieceClipboardFocus(scenario)
+            scenario.onActivity {
+                val clipboard = it.getSystemService(ClipboardManager::class.java)
+                clipboard.setPrimaryClip(InformationClipboard.plainTextClip("Unrelated clipboard fixture", true))
+                assertEquals("Unrelated clipboard fixture", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            }
+            action("Copy reviewed piece states")
+            rule.waitUntil(10_000) {
+                var matched = false
+                scenario.onActivity {
+                    val clipboard = it.getSystemService(ClipboardManager::class.java)
+                    matched = clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected &&
+                        clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+                }
+                matched
+            }
+            action("Hide piece states")
+            rule.onNode(hasText("Copy reviewed piece states")).assertDoesNotExist()
+        }
+    }
+
     @Test fun qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant() {
         assumeTrue("Requires the installed disposable mapping lane", args.getString("chunks_qbit_mapping") == "authorized")
         val url = "http://127.0.0.1:18080/"

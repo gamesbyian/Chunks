@@ -345,6 +345,8 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),
                 ("ProtocolClientInstalledJourneyTest", "qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport"),
                 ("ProtocolClientInstalledJourneyTest", "transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece"),
+                ("ProtocolClientInstalledJourneyTest", "delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport"),
+                ("InstalledRTorrentPieceMapTest", "canonicalDetailsCopiesTheCheckedStoppedRTorrentPieceMap"),
                 ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
                 ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
                 ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),

@@ -98,6 +98,8 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
         # Require these cases in the paired scope with pinned native daemons.
         ("ProtocolClientInstalledJourneyTest", "qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport"),
         ("ProtocolClientInstalledJourneyTest", "transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece"),
+        ("ProtocolClientInstalledJourneyTest", "delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport"),
+        ("InstalledRTorrentPieceMapTest", "canonicalDetailsCopiesTheCheckedStoppedRTorrentPieceMap"),
         ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
         ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
         ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),

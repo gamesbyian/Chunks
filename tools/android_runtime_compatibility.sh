@@ -123,6 +123,7 @@ if [[ "$scope" == remote-piece-maps ]]; then
     cases=(
         'ProtocolClientInstalledJourneyTest#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport'
         'ProtocolClientInstalledJourneyTest#transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece'
+        'ProtocolClientInstalledJourneyTest#delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport'
     )
 fi
 record_platform_failure() {
@@ -165,6 +166,15 @@ for name in "${cases[@]}"; do
             -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_TRANSMISSION_PASSWORD:?}")"
         )
     fi
+    if [[ "$method" == delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        timeout 20s adb reverse tcp:19102 tcp:18112 >/dev/null
+        protocol_args=(
+            -e chunksDelugePieceReport authorized
+            -e chunksDelugePieceHash "${CHUNKS_DELUGE_PIECE_HASH:?}"
+            -e chunksDelugePieceTokenB64 "${CHUNKS_DELUGE_PIECE_TOKEN_B64:?}"
+        )
+    fi
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
@@ -188,6 +198,12 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == remote-piece-maps ]]; then
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    mkdir -p "$out/rtorrent"
+    python3 experiments/remote-client-expansion/rtorrent_piece_witness.py \
+        bash tools/installed_rtorrent_piece_case.sh "$out/rtorrent" "$scratch" || failed=1
+fi
 if [[ "$scope" == remote ]] && (( failed == 0 )); then
     # The paired job already verified both installed APKs and the guest API.
     # The established runner reuses those APKs and independently checks each

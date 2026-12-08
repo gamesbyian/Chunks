@@ -193,6 +193,37 @@ jobs:
           fi
           printf 'CHUNKS_TEST_TRANSMISSION_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
           printf 'CHUNKS_TEST_TRANSMISSION_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
+      - name: Start the pinned loopback Deluge fixture
+        if: env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps'
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$RUNNER_TEMP/chunks-deluge-piece"
+          mkdir "$fixture"
+          cp experiments/remote-client-expansion/deluge/{stopped_queue.py,piece_review_fixture.py} tools/interop/loopback_tracker.py "$fixture/"
+          docker build --tag chunks-deluge-pieces:2.2.0 experiments/remote-client-expansion/deluge
+          docker run --detach --rm --init --network host --user "$(id -u):$(id -g)" --volume "$fixture:/fixture" \
+            --entrypoint bash chunks-deluge-pieces:2.2.0 -c 'exec python3 /fixture/piece_review_fixture.py > /fixture/result.log 2>&1' \
+            > "$fixture/container"
+          for attempt in {1..90}; do
+            if [[ -f "$fixture/ready" ]]; then break; fi
+            sleep 0.5
+          done
+          if [[ ! -f "$fixture/ready" ]]; then
+            printf '%s\n' 'The pinned Deluge fixture did not become ready.' >&2
+            exit 1
+          fi
+          mapfile -t identity < "$fixture/ready"
+          [[ "${#identity[@]}" == 2 && "${identity[0]}" =~ ^[0-9a-f]{36}$ && "${identity[1]}" =~ ^[0-9a-f]{40}$ ]]
+          password_b64="$(printf %s "${identity[0]}" | base64 -w 0)"
+          printf '::add-mask::%s\n' "${identity[0]}" "$password_b64"
+          printf 'CHUNKS_DELUGE_PIECE_TOKEN_B64=%s\n' "$password_b64" >> "$GITHUB_ENV"
+          printf 'CHUNKS_DELUGE_PIECE_HASH=%s\n' "${identity[1]}" >> "$GITHUB_ENV"
+      - name: Provision the pinned rTorrent fixture
+        if: env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps'
+        run: |
+          bash tools/apt_install_retry.sh rtorrent
+          test "$(dpkg-query -W -f='${Version}' rtorrent)" = '0.9.8-1.1ubuntu2'
       - name: Prepare the aria2 Linux fixture package
         if: env.CHUNKS_RUNTIME_SCOPE == 'additional-client-inspection'
         run: |
@@ -244,6 +275,26 @@ jobs:
             done
             test -f "$fixture/verified"
             grep -Fx 'CHUNKS_TRANSMISSION_PIECES: exact stopped v1; 3 pieces, 0xA0, 18384 valid bytes; original preserved' "$fixture/result.log"
+          fi
+      - name: Recheck the exact stopped Deluge registration and original bytes
+        if: always() && env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps'
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/chunks-deluge-piece"
+          retire_fixture() {
+            if [[ -s "$fixture/container" ]]; then
+              docker stop --time 3 "$(cat "$fixture/container")" >/dev/null 2>&1 || true
+            fi
+          }
+          trap retire_fixture EXIT
+          if [[ -f "$fixture/ready" ]]; then
+            touch "$fixture/finish"
+            for attempt in {1..30}; do
+              if [[ -f "$fixture/verified" ]]; then break; fi
+              sleep 0.3
+            done
+            test -f "$fixture/verified"
+            grep -Fx 'CHUNKS_DELUGE_PIECES: stopped 3/0/3, 18384 verified bytes, native registration and sources unchanged' "$fixture/result.log"
           fi
       - name: Recheck the independent bystander and retire the fixture
         if: always() && (env.CHUNKS_RUNTIME_SCOPE == 'reviewed-qbit-queue' || env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps')
