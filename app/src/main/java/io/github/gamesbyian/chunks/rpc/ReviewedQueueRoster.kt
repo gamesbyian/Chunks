@@ -144,6 +144,7 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
     reviewed: ReviewedQueueRoster,
     direction: QueueOrderMove,
     readbackDelaysMillis: List<Long> = listOf(0L),
+    observeReadback: suspend (ReviewedQueueRoster) -> ReviewedQueueRoster = { queueRoster() },
     write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit
 ): ClientOperationOutcome {
     val exact = ClientHashes.requireHash(hash)
@@ -163,7 +164,7 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
         }
         for (waitMillis in readbackDelaysMillis) {
             delay(waitMillis)
-            val observed = queueRoster()
+            val observed = observeReadback(expected)
             if (observed == expected) return ClientOperationOutcome.Verified(exact, null)
             // An asynchronous acknowledgement may precede the move. Stop observing if any
             // concurrent change is visible, even if a later read might happen to look expected.
