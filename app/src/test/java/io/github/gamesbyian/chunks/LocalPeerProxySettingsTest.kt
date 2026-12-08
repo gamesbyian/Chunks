@@ -1,12 +1,16 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
@@ -178,5 +182,29 @@ class LocalPeerProxySettingsTest {
         rule.onNodeWithTag("$PEER_PROXY_TAG.stop").assertHeightIsAtLeast(48.dp).performClick()
         waitText("Connections now go direct")
         assertNull(port.engine.proxy)
+    }
+
+    @Test fun copyUsesTheSavedLiteralAndPortWithoutSignInOrDraftValues() {
+        val saved = LocalPeerProxy("2001:DB8::A", 1080, "private-fixture-user", "private-fixture-password")
+        val port = Port(Engine(saved), Journal(saved), dht = true)
+        rule.setContent { LocalPeerProxyOptions(portFactory = { port }) }
+        val copyLabel = "Copy saved proxy address"
+        waitText(copyLabel)
+        rule.onNodeWithTag("$PEER_PROXY_TAG.host").performTextReplacement("Different.Example")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.port").performTextReplacement("1090")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.password").performTextInput("new-fixture-password")
+        rule.onNodeWithText(copyLabel).assertHeightIsAtLeast(48.dp).performClick()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle {
+            assertEquals("[2001:DB8::A]:1080", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            assertTrue(port.engine.sets.isEmpty())
+            assertTrue(port.journal.writes.isEmpty())
+        }
+        rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
+        waitText("Turn off DHT first")
+        rule.onNodeWithText(copyLabel).assertDoesNotExist()
+        assertEquals(saved, port.journal.saved)
+        assertEquals("[2001:DB8::A]:1080", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 }

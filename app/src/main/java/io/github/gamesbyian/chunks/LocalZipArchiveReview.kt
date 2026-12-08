@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +28,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.ZipArchiveInventory
@@ -48,7 +52,8 @@ internal data class LocalZipReview(
     val stagedBytes: Long,
     val inventory: ZipPreflightResult? = null,
     val verification: ZipPayloadVerification? = null,
-    val failure: String? = null
+    val failure: String? = null,
+    val nestedFingerprint: String? = null
 )
 
 /**
@@ -101,7 +106,12 @@ internal object LocalZipDocumentInspector {
             if (inventory.status == ZipPreflightStatus.BLOCKED)
                 return@use LocalZipReview(safeLabel, owned.copiedBytes, inventory = inventory)
             val verified = ZipPayloadVerifier.verify(stagedFile)
-            LocalZipReview(safeLabel, owned.copiedBytes, inventory, verified)
+            val fingerprint = owned.sha256?.takeIf {
+                verified.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
+                    owned.copiedBytes <= LocalNestedZipReview.MAX_ROOT_BYTES &&
+                    inventory.names.any(LocalNestedZipReview::candidateName)
+            }
+            LocalZipReview(safeLabel, owned.copiedBytes, inventory, verified, nestedFingerprint = fingerprint)
         }
     }
 
@@ -109,6 +119,8 @@ internal object LocalZipDocumentInspector {
         val file: File?, val copiedBytes: Long, val failure: String?,
         private val retained: AnonymousZipReviewStage? = null
     ) : java.io.Closeable {
+        val sha256: String? get() = retained?.sha256
+
         /** Never delete a pathname. Release the owned anonymous descriptor. */
         override fun close() { retained?.close() }
     }
@@ -185,7 +197,7 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
         }
         Text("Local ZIP review", style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold)
-        Text("Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes before offering a bounded, single-file new-Downloads extraction when supported. General ZIP folder extraction and selected destinations remain unavailable. Your selected ZIP is never changed or deleted.")
+        Text("Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes. Review supported files before saving new copies to Downloads/Chunks Exports. The original ZIP is kept.")
         LocalZipInterruptedExtractions()
         // Android document providers disagree on ZIP MIME types. Show all
         // openable documents, then trust ONLY our actual ZIP validation.
@@ -194,53 +206,89 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
             modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_archive, stacked = false)
         Text("Read-only limits: up to 256 MiB ZIP input and 64 MiB expanded output. Larger or unsupported archives are not verified or extracted. The private temporary copy is discarded after each review or extraction.",
             style = MaterialTheme.typography.bodySmall)
-        if (review != null) LocalZipReviewResults(requireNotNull(review))
+        val shown = review
+        val reviewedSource = source
+        if (shown != null) LocalZipReviewResults(shown) { !busy && review === shown && source == reviewedSource }
         val verifiedReview = review
         val verifiedSource = source
         if (verifiedReview != null && verifiedSource != null &&
             verifiedReview.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY) {
+            verifiedReview.nestedFingerprint?.let { LocalNestedZipReviewPanel(verifiedSource, it) }
             LocalZipExtractionPanel(verifiedSource, verifiedReview)
         }
     }
 }
 
 @Composable
-internal fun LocalZipReviewResults(review: LocalZipReview) {
+internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Boolean = { true }) {
+    val clipboard = rememberInformationClipboard(review, sensitive = true, authorized = isCurrent)
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(review.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Copied for inspection: " + Units.bytes(review.stagedBytes))
-            val preflight = review.inventory
-            when {
-                review.failure != null -> Text("Not verified: " + review.failure,
-                    color = MaterialTheme.colorScheme.error)
-                preflight == null -> Text("No ZIP result available.",
-                    color = MaterialTheme.colorScheme.error)
-                preflight.status == ZipPreflightStatus.BLOCKED ->
-                    Text("Unsafe or unsupported ZIP: " + preflight.reasons.joinToString("; "),
-                        color = MaterialTheme.colorScheme.error)
-                review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY -> {
-                    val outcome = requireNotNull(review.verification)
-                    Text("Read-only integrity checks passed for " + outcome.verifiedFiles +
-                        " files (" + Units.bytes(outcome.actualOutputBytes ?: 0L) +
-                        " decompressed).", color = MaterialTheme.colorScheme.primary)
-                }
-                else -> Text("ZIP not verified: " +
-                    (review.verification?.reason ?: "No streamed integrity result"),
-                    color = MaterialTheme.colorScheme.error)
-            }
-            if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
-                Text("Contents preview: " + preflight.fileCount + " files")
-                preflight.names.take(8).forEach { name ->
-                    Text(name.take(160), style = MaterialTheme.typography.bodySmall)
-                }
-                if (preflight.names.size > 8) {
-                    Text("And " + (preflight.names.size - 8) + " more entries…",
+            SelectableInformation(clipboard) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(review.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Copied for inspection: " + Units.bytes(review.stagedBytes))
+                    val preflight = review.inventory
+                    when {
+                        review.failure != null -> Text("Not verified: " + review.failure,
+                            color = MaterialTheme.colorScheme.error)
+                        preflight == null -> Text("No ZIP result available.",
+                            color = MaterialTheme.colorScheme.error)
+                        preflight.status == ZipPreflightStatus.BLOCKED ->
+                            Text("Unsafe or unsupported ZIP: " + preflight.reasons.joinToString("; "),
+                                color = MaterialTheme.colorScheme.error)
+                        review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY -> {
+                            val outcome = requireNotNull(review.verification)
+                            Text("Read-only integrity checks passed for " + outcome.verifiedFiles +
+                                " files (" + Units.bytes(outcome.actualOutputBytes ?: 0L) +
+                                " decompressed).", color = MaterialTheme.colorScheme.primary)
+                        }
+                        else -> Text("ZIP not verified: " +
+                            (review.verification?.reason ?: "No streamed integrity result"),
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
+                        Text("Contents preview: " + preflight.fileCount + " files")
+                        preflight.previewSourceNames.forEach { name ->
+                            Text(name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        val hiddenPaths = preflight.names.size - preflight.previewSourceNames.size
+                        if (hiddenPaths > 0) {
+                            Text("And $hiddenPaths more entries…",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a remote rTorrent client are not accessible through this device-only picker.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a remote rTorrent client are not accessible through this device-only picker.",
-                style = MaterialTheme.typography.bodySmall)
+            ArchivePathCopy(review.inventory?.previewSourceNames.orEmpty(), "Copy reviewed member path…",
+                "chunks.zip.copy-member", clipboard, isCurrent)
+        }
+    }
+}
+
+/** An inline picker keeps Android clipboard dispatch in the focused review window. */
+@Composable
+internal fun ArchivePathCopy(
+    paths: List<String>, label: String, rowTag: String, clipboard: InformationClipboard, isCurrent: () -> Boolean
+) {
+    if (paths.isEmpty()) return
+    var choosingPath by remember(clipboard) { mutableStateOf(false) }
+    if (!choosingPath) {
+        OutlinedButton(onClick = { if (isCurrent()) choosingPath = true },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+    } else {
+        BackHandler { choosingPath = false }
+        Text("Choose a member path to copy.", style = MaterialTheme.typography.bodySmall)
+        paths.forEachIndexed { index, path ->
+            TextButton(onClick = { choosingPath = false; clipboard.copy(path) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$rowTag.$index")) {
+                Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        OutlinedButton(onClick = { choosingPath = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Cancel path selection")
         }
     }
 }

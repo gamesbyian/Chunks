@@ -359,8 +359,8 @@ class RemoteAddSessionContinuityTest {
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertDoesNotExist()
         assertEquals(io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED,
             session.coordinator.phase)
-        rule.onNodeWithText("Acknowledge registered job; Start unverified").performClick()
-        rule.waitForIdle()
+        LazyComposeActions.activateOnce(rule, hasText("Acknowledge registered job; Start unverified") and hasClickAction(),
+            timeoutMillis = 15_000)
         assertEquals(io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.EMPTY,
             session.coordinator.phase)
         assertFalse(session.alreadyAttempted)
