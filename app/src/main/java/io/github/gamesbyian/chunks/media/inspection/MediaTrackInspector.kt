@@ -19,7 +19,9 @@ data class MediaTrack(
     val channels: Int? = null,
     val sampleRate: Int? = null,
     val isDefault: Boolean? = null,
-    val colour: VideoColourFacts? = null
+    val colour: VideoColourFacts? = null,
+    val forcedSubtitle: Boolean? = null,
+    val hearingImpairedSubtitle: Boolean? = null
 )
 
 /** Values recorded in the container's colour header, without inferring display capability. */
@@ -54,11 +56,13 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 5
+    const val VERSION = 6
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
     private const val MAX_EXTENDED_LANGUAGE_BOX_BYTES = 68
+    private const val MKV_FLAG_FORCED = 0x55AAL
+    private const val MKV_FLAG_HEARING_IMPAIRED = 0x55ABL
     private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
 
     fun inspect(src: MediaByteSource): MediaTechnicalInfo? = runCatching {
@@ -234,6 +238,7 @@ object MediaTrackInspector {
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null; var def: Boolean? = null
         var colour: VideoColourFacts? = null
         var colourSeen = false
+        val subtitleFlags = mutableMapOf<Long, Boolean?>()
         e.children(s, end) { id, ds, de ->
             val n = de - ds
             when (id) {
@@ -243,6 +248,17 @@ object MediaTrackInspector {
                 0x22B59DL -> ietf = e.str(ds, n)
                 0x536EL -> name = e.str(ds, n)
                 0x88L -> def = e.uint(ds, n) != 0L
+                MKV_FLAG_FORCED, MKV_FLAG_HEARING_IMPAIRED -> {
+                    val flag = if (id !in subtitleFlags && n in 1L..8L) {
+                        when (e.uint(ds, n)) {
+                            0L -> false
+                            1L -> true
+                            else -> null
+                        }
+                    } else null
+                    if (flag == null) e.partial = true
+                    subtitleFlags[id] = flag
+                }
                 0xE0L -> e.children(ds, de) { vid, vs, ve ->
                     when (vid) {
                         0xB0L -> w = e.uint(vs, ve - vs).toInt()
@@ -266,7 +282,9 @@ object MediaTrackInspector {
         val src = when { ietf != null || lang != null -> if (language == null) FactSource.MISSING else FactSource.DETECTED; else -> FactSource.CONTAINER_DEFAULT }
         return MediaTrack(kind, codec?.let(::mkvCodec), if (src == FactSource.CONTAINER_DEFAULT) "eng" else language, src, name?.take(80),
             w?.takeIf { it in 1..20_000 }, h?.takeIf { it in 1..20_000 }, ch?.takeIf { it in 1..64 }, rate?.takeIf { it in 1..1_000_000 }, def,
-            colour.takeIf { kind == TrackKind.VIDEO })
+            colour.takeIf { kind == TrackKind.VIDEO },
+            forcedSubtitle = subtitleFlags[MKV_FLAG_FORCED].takeIf { kind == TrackKind.SUBTITLE },
+            hearingImpairedSubtitle = subtitleFlags[MKV_FLAG_HEARING_IMPAIRED].takeIf { kind == TrackKind.SUBTITLE })
     }
 
     private fun mkvColour(e: Ebml, start: Long, end: Long): VideoColourFacts? {

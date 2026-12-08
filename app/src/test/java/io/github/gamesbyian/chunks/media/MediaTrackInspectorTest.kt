@@ -39,6 +39,28 @@ class MediaTrackInspectorTest {
         assertTrue(inspect("tracks.mkv").chapters.isEmpty())
     }
 
+    @Test fun matroskaKeepsForcedAndHearingImpairedFlagsWithTheirExactSubtitleTracks() {
+        val info = inspect("subtitle-dispositions.mkv")
+        assertEquals(listOf("eng", "spa"), info.subtitles.map { it.language })
+        assertEquals(listOf(true, null), info.subtitles.map { it.forcedSubtitle })
+        assertEquals(listOf(null, true), info.subtitles.map { it.hearingImpairedSubtitle })
+        assertTrue(inspect("tracks.mkv").subtitles.all { it.forcedSubtitle != true && it.hearingImpairedSubtitle != true })
+        assertNull(inspect("tracks.mp4").video.single().forcedSubtitle)
+    }
+
+    @Test fun malformedMatroskaSubtitleFlagDoesNotCreateAForcedOrHearingImpairedClaim() {
+        val fixture = bytes("subtitle-dispositions.mkv")
+        val flag = fixture.indices.single { at ->
+            at + 3 < fixture.size && fixture[at] == 0x55.toByte() && fixture[at + 1] == 0xaa.toByte() &&
+                fixture[at + 2] == 0x81.toByte() && fixture[at + 3] == 1.toByte()
+        }
+        fixture[flag + 3] = 2
+        val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
+        assertTrue(info.partial)
+        assertNull(info.subtitles.first().forcedSubtitle)
+        assertEquals(true, info.subtitles.last().hearingImpairedSubtitle)
+    }
+
     @Test fun matroskaColourReportsObservedPqAndBt2020WithoutGuessingBitDepth() {
         // A synthetic HEVC Main 10 stream, remuxed so ffprobe also sees explicit container colour.
         val info = inspect("pq-colour.mkv")
