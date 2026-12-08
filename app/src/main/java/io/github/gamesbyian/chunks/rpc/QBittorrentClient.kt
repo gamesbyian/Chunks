@@ -461,6 +461,40 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
+    private data class PieceMapIdentity(
+        val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int
+    )
+
+    /** The WebUI locator can be a truncated v2 digest. Require corroborated full v1 identity before asking for pieces. */
+    suspend fun readPieceMap(hash: String, sessionVersion: String): QBittorrentPieceMap? = optionalRead {
+        if (sessionVersion != QBittorrentPieceMap.SUPPORTED_VERSION) return@optionalRead null
+        val exact = ClientHashes.requireHash(hash)
+        val reviewed = pieceMapIdentity(exact) ?: return@optionalRead null
+        val wire = request("GET", "torrents/pieceStates?hash=$exact",
+            maxResponseBytes = QBittorrentPieceMap.MAX_PIECE_RESPONSE)
+        val observed = QBittorrentPieceMap.decode(ExactRpcJson.arrayBody(wire), reviewed.pieces)
+        if (reviewed == pieceMapIdentity(exact)) observed else null
+    }
+
+    private suspend fun pieceMapIdentity(hash: String): PieceMapIdentity? {
+        val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
+        if (matches.length() != 1) return null
+        val row = matches.optJSONObject(0) ?: return null
+        if (row.opt("hash") != hash || row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "") return null
+        val registeredAt = row.exactFileInteger("added_on")?.takeIf { it > 0L } ?: return null
+        val state = row.opt("state") as? String ?: return null
+        if (stateOf(state) !in setOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING))
+            return null
+        val size = row.exactFileInteger("total_size")?.takeIf { it > 0L } ?: return null
+        val place = (row.opt("save_path") as? String)?.takeIf { it.startsWith("/") } ?: return null
+        val properties = ExactRpcJson.objectBody(request("GET", "torrents/properties?hash=$hash", maxResponseBytes = 32_768))
+        val checkedSize = properties.exactFileInteger("total_size")
+        val pieces = properties.exactFileInteger("pieces_num")?.takeIf { it in 1..QBittorrentPieceMap.MAX_PIECES.toLong() }
+            ?: return null
+        if (size != checkedSize) return null
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt())
+    }
+
     override suspend fun torrents(): List<ClientTorrent> = info(null)
 
     override suspend fun torrent(hash: String): ClientTorrent? {
