@@ -4,9 +4,9 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.os.Build
 import android.util.Base64
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -65,9 +65,9 @@ class InstalledAria2WaitingTest {
         rule.onNodeWithText("Native waiting position 1 of 3").assertDoesNotExist()
         rule.onNodeWithText("Positions are from the full waiting list, including other download types.").assertExists()
         positions.forEach { (hash, position) ->
-            val row = hasAnyDescendant(hasText("Reported BitTorrent info hash $hash")) and
-                !hasAnyDescendant(hasText("2 BitTorrent jobs"))
-            rule.onNode(hasText("Native waiting position $position of 3") and hasAnyAncestor(row)).assertExists()
+            rule.onNode(hasTestTag(ChunksSemantics.CONNECTION_INSPECTION_ROW) and
+                hasAnyDescendant(hasText("Reported BitTorrent info hash $hash")) and
+                hasAnyDescendant(hasText("Native waiting position $position of 3")), useUnmergedTree = true).assertExists()
         }
         action("Copy reported hash for queue-fixture-0.bin")
         val clipboard = context.getSystemService(ClipboardManager::class.java)
