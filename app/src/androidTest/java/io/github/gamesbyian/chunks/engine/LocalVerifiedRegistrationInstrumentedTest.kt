@@ -102,6 +102,115 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
     }
 
+    @Test fun checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            val wrong = ByteArray(fixture.bytes.size) { (fixture.bytes[it].toInt() xor 0xff).toByte() }
+            fixture.payload.writeBytes(wrong)
+            val canary = File(fixture.place, "unrelated.bin").apply { writeText("preserve this file") }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val v2 = requireNotNull(fixture.identity.v2)
+                val wrongIdentity = fixture.identity.copy(v2 = v2.dropLast(1) + (if (v2.endsWith('0')) '1' else '0'))
+                assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, wrongIdentity) is LocalAddResult.Refused)
+                assertTrue(engine.list().isEmpty())
+                val added = engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
+                    as LocalAddResult.AddedStopped
+                assertTrue(added.status.stopped)
+                assertTrue(added.status.nativeReviewToken.isNotBlank())
+                assertEquals(fixture.key, engine.list().single().infoHash)
+                assertEquals(listOf(fixture.key), engine.completeIdentityInventory())
+                assertEquals(fixture.place.absolutePath, engine.exactStatus(fixture.key)?.savePath)
+                fixture.store().use { committed ->
+                    assertEquals(fixture.identity, committed.boundIdentity(fixture.key))
+                    assertArrayEquals(fixture.metainfo, committed.retainedMetainfo(fixture.key))
+                    val resume = requireNotNull(committed.current(fixture.key))
+                    assertEquals(fixture.identity, LocalResumeIdentity.verifyInitialV2Snapshot(
+                        resume, fixture.metainfo, fixture.place))
+                }
+                assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(requireNotNull(engine.exactStatus(fixture.key)).stopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckStopped(fixture.key).outcome)
+                assertEquals(0, engine.status(fixture.key)?.progressPpm)
+            }
+            assertArrayEquals(wrong, fixture.payload.readBytes())
+            assertEquals("preserve this file", canary.readText())
+        }
+    }
+
+    @Test fun unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart() = withFixture { fixture ->
+        val canary = File(fixture.place, "unrelated.bin").apply { writeText("preserve this file") }
+        val competing = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            // Install the fault after the engine has validated the normal schema.
+            fixture.database().use { db ->
+                db.execSQL("CREATE TRIGGER refuse_definition BEFORE INSERT ON resume_metainfo " +
+                    "BEGIN SELECT RAISE(ABORT, 'controlled definition refusal'); END")
+            }
+            assertThrows(IOException::class.java) {
+                engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
+            }
+            assertTrue(engine.list().isEmpty())
+            assertNull(engine.status(fixture.key))
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+            assertNull(engine.completeIdentityInventory())
+            assertEquals(LocalCommandOutcome.UNCERTAIN, engine.resume(fixture.key).outcome)
+            assertFalse(engine.removeKeepingData(fixture.key))
+            assertEquals(0, engine.saveResumeData())
+            assertThrows(IOException::class.java) {
+                engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
+            }
+            val overlap = engine.addStoppedChecked(competing, fixture.place) as LocalAddResult.Refused
+            assertTrue(overlap.reason.contains("unconfirmed Local registration"))
+        }
+        fixture.database().use { it.execSQL("DROP TRIGGER refuse_definition") }
+        fixture.store().use { store ->
+            assertNull(store.current(fixture.key))
+            assertNull(store.retainedMetainfo(fixture.key))
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertNull(engine.exactStatus(fixture.key))
+            assertTrue(engine.list().isEmpty())
+            assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+            assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        assertEquals("preserve this file", canary.readText())
+    }
+
+    @Test fun changedCommittedDefinitionFailsReadbackAndStaysUnpublished() = withFixture(hybrid = true) { fixture ->
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            fixture.database().use { db ->
+                db.execSQL("CREATE TRIGGER alter_definition AFTER INSERT ON resume_metainfo " +
+                    "BEGIN UPDATE resume_metainfo SET definition=zeroblob(length(NEW.definition)) WHERE hash=NEW.hash; END")
+            }
+            assertThrows(IOException::class.java) {
+                engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
+            }
+            assertNull(engine.status(fixture.key))
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+        }
+        fixture.database().use { it.execSQL("DROP TRIGGER alter_definition") }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertTrue(engine.list().isEmpty())
+            assertTrue(engine.restoreProblems.isNotEmpty())
+            assertNull(engine.completeIdentityInventory())
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+            assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+    }
+
     @Test fun livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes() {
         for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
             val incorrect = ByteArray(fixture.bytes.size) { (fixture.bytes[it].toInt() xor 0xff).toByte() }
