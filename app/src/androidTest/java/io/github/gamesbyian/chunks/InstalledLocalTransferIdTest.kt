@@ -7,6 +7,9 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -47,7 +50,9 @@ class InstalledLocalTransferIdTest {
             fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
             fun await(label: String) = rule.waitUntil(25_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
             fun assertClipboard(expected: String) {
-                rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                rule.waitUntil(12_000) {
+                    activity.hasWindowFocus() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
+                }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
@@ -70,13 +75,14 @@ class InstalledLocalTransferIdTest {
             press("Show technical details")
             await("Local transfer ID: $localId")
             rule.onNode(hasText("Exact infohash: $localId")).assertDoesNotExist()
+            rule.waitUntil(12_000) { activity.hasWindowFocus() }
             press("Copy transfer information")
-            press("Copy Local transfer ID")
+            rule.onNodeWithText("Copy Local transfer ID").performClick()
             assertClipboard(localId)
             press("Check full infohashes")
             await("v2 infohash · $digest")
             rule.onNode(hasText("Copy v1 infohash")).assertDoesNotExist()
-            press("Copy v2 infohash")
+            rule.onNodeWithText("Copy v2 infohash").performScrollTo().performClick()
             assertClipboard(digest)
             assertEquals(listOf(localId), engine.completeIdentityInventory())
             assertEquals(registered.status.nativeReviewToken, engine.status(localId)?.nativeReviewToken)
