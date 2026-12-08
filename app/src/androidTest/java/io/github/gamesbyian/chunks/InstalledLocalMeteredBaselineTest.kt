@@ -84,7 +84,7 @@ class InstalledLocalMeteredBaselineTest {
             rule.runOnUiThread { LocalEngineService.start(activity) }
             rule.waitUntil(25_000) {
                 val usage = store.read().usage
-                usage?.counters?.keys == hashes.toSet() && usage.counters.values.all { it == 0L }
+                usage != null && usage.counters.keys == hashes.toSet() && usage.counters.values.all { it == 0L }
             }
 
             rule.waitUntil(30_000) {
