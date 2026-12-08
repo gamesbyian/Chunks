@@ -9,6 +9,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.json.JSONObject
@@ -42,13 +43,19 @@ internal fun activeLocalCalendarWindow(
 ): LocalCalendarWindow? {
     val date = now.atZone(zone).toLocalDate()
     return listOf(date.minusDays(1), date).mapNotNull { day ->
-        if (day.dayOfWeek !in days) return@mapNotNull null
-        // A time inside a spring gap moves forward by the gap's length.
-        val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
-        val lastDay = if (end < start) day.plusDays(1) else day
-        val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
-        if (now >= from && now < until) LocalCalendarWindow(from, until) else null
+        localCalendarWindowStartingOn(day, zone, days, start, end)?.takeIf { now >= it.start && now < it.end }
     }.maxByOrNull { it.end }
+}
+
+internal fun localCalendarWindowStartingOn(
+    day: LocalDate, zone: ZoneId, days: Set<DayOfWeek>, start: LocalTime, end: LocalTime
+): LocalCalendarWindow? {
+    if (day.dayOfWeek !in days) return null
+    // A time inside a spring gap moves forward by the gap's length.
+    val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
+    val lastDay = if (end < start) day.plusDays(1) else day
+    val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
+    return if (from < until) LocalCalendarWindow(from, until) else null
 }
 
 internal data class LocalSpeedCalendarState(

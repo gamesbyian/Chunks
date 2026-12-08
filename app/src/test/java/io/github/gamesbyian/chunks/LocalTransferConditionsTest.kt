@@ -97,6 +97,25 @@ class LocalTransferConditionsTest {
         assertFalse(overlap.allows(Instant.parse("2026-11-01T06:45:00Z")))
     }
 
+    @Test fun nextWindowBoundaryUsesTheActualGapAndBothOccurrencesOfTheOverlap() {
+        val zone = ZoneId.of("America/New_York")
+        val window = LocalActivityWindow(zone, setOf(DayOfWeek.SUNDAY), LocalTime.of(2, 15), LocalTime.of(2, 45))
+        fun assertBoundary(policy: LocalActivityWindow, current: String, next: String, opens: Boolean) {
+            val now = Instant.parse(current)
+            val boundary = requireNotNull(policy.nextBoundary(now))
+            assertEquals(LocalActivityWindow.Boundary(Instant.parse(next), opens), boundary)
+            assertEquals(!opens, policy.allows(boundary.at.minusNanos(1)))
+            assertEquals(opens, policy.allows(boundary.at))
+        }
+        assertBoundary(window, "2026-03-08T06:00:00Z", "2026-03-08T07:15:00Z", opens = true)
+        assertBoundary(window, "2026-03-08T07:15:00Z", "2026-03-08T07:45:00Z", opens = false)
+        val squeezed = window.copy(start = LocalTime.of(2, 45), end = LocalTime.of(3, 15))
+        assertBoundary(squeezed, "2026-03-08T06:00:00Z", "2026-03-15T06:45:00Z", opens = true)
+        val daily = window.copy(days = DayOfWeek.entries.toSet(), start = LocalTime.of(1, 45), end = LocalTime.of(1, 30))
+        assertBoundary(daily, "2026-11-01T05:00:00Z", "2026-11-02T06:30:00Z", opens = false)
+        assertBoundary(daily, "2026-11-02T06:30:00Z", "2026-11-02T06:45:00Z", opens = true)
+    }
+
     private fun job(hash: String, generation: String) = LocalTransferStatus(
         infoHash = hash, name = "Fixture", state = LocalTransferState.DOWNLOADING, stopped = false,
         progressPpm = 123, wantedBytes = 10_000, doneBytes = 50, payloadDownloadedBytes = 50,
