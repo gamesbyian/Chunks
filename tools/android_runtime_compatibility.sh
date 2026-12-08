@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run the same installed cases and APK bytes on disposable API 35 and 37 guests.
+# Run installed clipboard cases on a disposable API 29 guest at 200% text size.
 set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
-case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+case "$expected_api" in 29) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
 case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
@@ -26,6 +26,11 @@ revision="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' \
 printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s run=%s attempt=%s\n' \
     "$api" "$revision" "$source_sha" "$source_tree" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" \
     | tee "$out/installed-identity.txt"
+
+timeout 10s adb shell settings put system font_scale 2.0
+font_scale="$(timeout 10s adb shell settings get system font_scale | tr -d '\r\n')"
+[[ "$font_scale" == 2.0 ]]
+printf 'font_scale=%s\n' "$font_scale" | tee -a "$out/installed-identity.txt"
 
 install_and_verify() {
     local package="$1" apk="$2" reply path identity

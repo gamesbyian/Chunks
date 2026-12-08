@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Android API 29 large-text clipboard qualification
 
 on:
   pull_request:
@@ -82,10 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - api: '35'
-            image: '35'
-          - api: '37'
-            image: '37.0'
+          - api: '29'
+            image: '29'
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
@@ -93,7 +91,7 @@ jobs:
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Reuse the exact APK pair across both runtimes
+      - name: Reuse the exact APK pair
         uses: ./.github/actions/reuse-installed-apks
         with:
           run-id: ${{ github.run_id }}
