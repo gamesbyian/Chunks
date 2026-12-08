@@ -23,6 +23,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +50,24 @@ class InformationClipboardInstrumentedTest {
         }
         rule.onNodeWithText("Copy infohash").performClick()
         rule.runOnIdle { assertClipboard(hash) }
+    }
+
+    @Test fun effectiveClientLimitsCopyExactBytesPerSecond() {
+        rule.setContent {
+            ChunksTheme {
+                NativeBandwidthSettings("Fixture client", "qBittorrent", EnvironmentId("fixture"), editor = null) {
+                    BandwidthReading.Effective(EffectiveBandwidth(false, 1025L, 0L))
+                }
+            }
+        }
+        rule.waitUntil(5_000L) {
+            runCatching { rule.onNodeWithText("Copy exact bandwidth limits").fetchSemanticsNode() }.isSuccess
+        }
+        rule.onNodeWithText("Copy exact bandwidth limits").performClick()
+        rule.runOnIdle {
+            assertClipboard("Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
+                "Saved limits for the inactive mode are unavailable from this client.")
+        }
     }
 
     @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse(useSystemToolbar = true)
