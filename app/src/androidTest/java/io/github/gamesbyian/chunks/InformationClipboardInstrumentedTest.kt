@@ -1,11 +1,13 @@
 package io.github.gamesbyian.chunks
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -91,6 +93,20 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse("naïve", CopyAction.ACCESSIBILITY)
 
+    @Test fun androidAccessibilitySelectAllCopiesExactMultilineText() {
+        val text = "Before café 雪\nAfter naïve Ω"
+        rule.setContent {
+            ChunksTheme {
+                val clipboard = rememberInformationClipboard(text, sensitive = true) { true }
+                Column(Modifier.padding(48.dp)) { SelectableInformation(clipboard) { Text(text) } }
+            }
+        }
+        awaitClipboardFocus()
+        performAndroidAccessibilityAction("Select all text")
+        performAndroidAccessibilityAction("Copy selected text")
+        awaitClipboard(text)
+    }
+
     @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
 
     @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
@@ -159,9 +175,37 @@ class InformationClipboardInstrumentedTest {
         } else if (via == CopyAction.KEYBOARD) {
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         } else {
-            rule.runOnIdle { assertTrue(action!!.action()) }
+            performAndroidAccessibilityAction("Copy selected text")
         }
         awaitClipboard(expected)
+    }
+
+    private fun performAndroidAccessibilityAction(label: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val service = automation.serviceInfo
+        service.flags = service.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = service
+        val ownPackage = rule.activity.packageName
+
+        fun find(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo, Int>? {
+            node ?: return null
+            if (node.packageName?.toString() == ownPackage && node.isEnabled) {
+                node.actionList.firstOrNull { it.label?.toString() == label }?.let { return node to it.id }
+            }
+            repeat(node.childCount) { index ->
+                find(node.getChild(index))?.let { return it }
+            }
+            return null
+        }
+
+        var target: Pair<AccessibilityNodeInfo, Int>? = null
+        rule.waitUntil(10_000) {
+            target = find(automation.rootInActiveWindow)
+                ?: automation.windows.firstNotNullOfOrNull { find(it.root) }
+            target != null
+        }
+        val (node, actionId) = requireNotNull(target)
+        assertTrue("Android accessibility must dispatch the displayed action", node.performAction(actionId))
     }
 
     private fun longPressWord(node: SemanticsNodeInteraction, characterIndex: Int) {
