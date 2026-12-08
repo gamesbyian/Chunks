@@ -18,13 +18,17 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -183,6 +187,7 @@ class LocalNestedZipWitnessTest {
             try {
                 action("Inspect nested ZIPs")
                 action("Choose several verified nested files")
+                rule.onNodeWithText("Copy nested ZIP save receipt").assertDoesNotExist()
                 rule.onNodeWithText("Review selected nested files").assertIsNotEnabled()
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.0"))
                 rule.onNodeWithText("Review selected nested files").assertIsNotEnabled()
@@ -203,11 +208,34 @@ class LocalNestedZipWitnessTest {
                 }
                 val saved = rows()
                 assertEquals(2, saved.size)
-                listOf("${nonce}one-" to first, "${nonce}two-" to second).forEach { (prefix, value) ->
-                    val published = saved.entries.single { it.key.startsWith(prefix) && it.key.endsWith(".txt") }
-                    rule.onNodeWithText(published.key).assertExists()
-                    assertArrayEquals(value, resolver.openInputStream(published.value)?.use { it.readBytes() })
+                val expectedReceipt = buildList {
+                    add("Saved and verified 2 nested files. Original ZIP kept.")
+                    listOf("${nonce}one-" to first, "${nonce}two-" to second).forEach { (prefix, value) ->
+                        val published = saved.entries.single { it.key.startsWith(prefix) && it.key.endsWith(".txt") }
+                        val digest = MessageDigest.getInstance("SHA-256").digest(value).joinToString("") { "%02x".format(it) }
+                        val lines = listOf(published.key, "Verified size · ${value.size} bytes", "SHA-256 · $digest")
+                        lines.forEach { rule.onNodeWithText(it).assertExists() }
+                        addAll(lines)
+                        assertArrayEquals(value, resolver.openInputStream(published.value)?.use { it.readBytes() })
+                    }
+                }.joinToString("\n")
+                val instrument = InstrumentationRegistry.getInstrumentation()
+                val device = UiDevice.getInstance(instrument)
+                rule.waitUntil(15_000) {
+                    if (!rule.activity.hasWindowFocus() && listOf(
+                            "Pixel Launcher isn't responding", "Messages isn't responding"
+                        ).any { device.findObject(By.text(it)) != null }) {
+                        device.findObject(By.text("Wait"))?.click()
+                    }
+                    rule.activity.hasWindowFocus()
                 }
+                rule.onNodeWithText("Copy nested ZIP save receipt").performScrollTo().performClick()
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expectedReceipt }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                action("Close file selection")
+                rule.onNodeWithText("Copy nested ZIP save receipt").assertDoesNotExist()
+                assertEquals(expectedReceipt, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 assertEquals(earlier, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
                 assertTrue(LocalNestedZipPublication.saveSelection(context, uri, fingerprint, planned) {
                     false
