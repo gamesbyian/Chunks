@@ -75,7 +75,7 @@ case "$1" in
       [[ "$MOCK_NO_MARKER" != "$phase" ]] || exit 0
       case "$phase" in
         a) echo 'CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true' ;;
-        b) echo 'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true' ;;
+        b) echo 'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true' ;;
         *) exit 39 ;;
       esac
       exit 0
