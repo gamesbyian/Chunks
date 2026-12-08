@@ -14,7 +14,7 @@ mkdir classes dex
 "$jdk/bin/javac" --release 11 -cp "$jars/*" -d classes "$probe"
 "$jdk/bin/jar" -cf probe.jar -C classes .
 cat > rules.txt <<'RULES'
--keep class SevenZProbe { public static void main(java.lang.String[]); }
+-keep class io.github.gamesbyian.chunks.sevenzprobe.SevenZProbe { public static void main(java.lang.String[]); }
 # Android Class.getEnumConstants() invokes values() reflectively. SevenZMethod.byId uses it.
 -keepclassmembers enum org.apache.commons.compress.archivers.sevenz.SevenZMethod {
     public static org.apache.commons.compress.archivers.sevenz.SevenZMethod[] values();

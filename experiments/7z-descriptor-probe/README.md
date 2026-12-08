@@ -44,7 +44,7 @@ The three pinned Apache Commons jars carry separate Apache License 2.0 LICENSE a
 
 ## Android runtime witness
 
-The existing descriptor qualification workflow also runs the pinned Java decoder DEX on the disposable API 35 emulator. It compares the SHA-256 of 24,000 decoded bytes from three encrypted volumes, checks wrong-password, missing-volume, reordered-volume and output-limit refusals, and independently compares all inputs before and after. This shell test exercises Android runtime compatibility. An isolated app service, descriptor handoff, interactive password review and owned publication still need qualification.
+The existing descriptor qualification workflow also runs the pinned Java decoder DEX on the disposable API 35 emulator. It compares the SHA-256 of 24,000 decoded bytes from three encrypted volumes, checks wrong-password, missing-volume, reordered-volume and output-limit refusals, and independently compares all inputs before and after. This shell test exercises Android runtime compatibility. The isolated APK witness sends the fixture password and exactly three anonymous read-only descriptors over Binder to a non-exported isolated service. The parent checks the worker has a separate UID and process, verifies the digest and confirms the original descriptors retain their bytes. Wrong password, missing volumes and writable inputs must refuse. Interactive password review, cancellation, resource enforcement beyond bounded decoding and owned publication remain separate.
 
 ```sh
 bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk /path/to/Android/SDK /path/to/jars /tmp/sevenzip-commons.dex

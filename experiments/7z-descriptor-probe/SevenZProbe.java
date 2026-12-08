@@ -1,3 +1,5 @@
+package io.github.gamesbyian.chunks.sevenzprobe;
+
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
@@ -31,44 +33,52 @@ class SevenZProbe {
             throw new IllegalArgumentException("Pass archive, expected member, byte limit, and any following volumes");
         char[] password = System.getenv().getOrDefault("CHUNKS_7Z_FIXTURE_PASSWORD", "").toCharArray();
         try (var channel = openInput(args)) {
-            long inputBytes = channel.size();
-            var reader = SevenZFile.builder()
-                .setSeekableByteChannel(channel)
-                .setMaxMemoryLimitKiB(32 * 1024)
-                .setTryToRecoverBrokenArchives(false);
-            if (password.length != 0) reader.setPassword(password);
-            try (var archive = reader.get()) {
-                var entries = archive.getEntries().iterator();
-                if (!entries.hasNext()) throw new IOException("Archive is empty");
-                var entry = entries.next();
-                int attributes = entry.getWindowsAttributes();
-                int unixFileType = (attributes >>> 16) & 0170000;
-                long limit = Long.parseLong(args[2]);
-                if (entries.hasNext() || !entry.getName().equals(args[1]) ||
-                    entry.isDirectory() || !entry.hasStream() || !entry.getHasWindowsAttributes() ||
-                    (attributes & 0x8000) == 0 || unixFileType != 0100000 ||
-                    !entry.getHasCrc() || entry.getSize() < 1 || entry.getSize() > limit) {
-                    throw new IOException("Member is outside the verified regular-file subset");
-                }
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                byte[] buffer = new byte[8192];
-                long count = 0;
-                try (var input = archive.getInputStream(entry)) {
-                    int read;
-                    while ((read = input.read(buffer)) != -1) {
-                        count += read;
-                        if (count > limit) throw new IOException("Expanded byte limit");
-                        digest.update(buffer, 0, read);
-                    }
-                }
-                if (count != entry.getSize() || channel.size() != inputBytes)
-                    throw new IOException("Read size changed");
-                var hex = new StringBuilder();
-                for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
-                System.out.println(hex);
-            }
+            System.out.println(verifiedDigest(channel, args[1], Long.parseLong(args[2]), password));
         } finally {
             Arrays.fill(password, '\0');
+        }
+    }
+
+    static String verifiedDigest(SeekableByteChannel channel, String expected, long limit, char[] password) throws IOException {
+        long inputBytes = channel.size();
+        var reader = SevenZFile.builder()
+            .setSeekableByteChannel(channel)
+            .setMaxMemoryLimitKiB(32 * 1024)
+            .setTryToRecoverBrokenArchives(false);
+        if (password.length != 0) reader.setPassword(password);
+        try (var archive = reader.get()) {
+            var entries = archive.getEntries().iterator();
+            if (!entries.hasNext()) throw new IOException("Archive is empty");
+            var entry = entries.next();
+            int attributes = entry.getWindowsAttributes();
+            int unixFileType = (attributes >>> 16) & 0170000;
+            if (entries.hasNext() || !entry.getName().equals(expected) ||
+                entry.isDirectory() || !entry.hasStream() || !entry.getHasWindowsAttributes() ||
+                (attributes & 0x8000) == 0 || unixFileType != 0100000 ||
+                !entry.getHasCrc() || entry.getSize() < 1 || entry.getSize() > limit) {
+                throw new IOException("Member is outside the verified regular-file subset");
+            }
+            MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (java.security.NoSuchAlgorithmException unavailable) {
+                throw new IOException("SHA-256 unavailable", unavailable);
+            }
+            byte[] buffer = new byte[8192];
+            long count = 0;
+            try (var input = archive.getInputStream(entry)) {
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    count += read;
+                    if (count > limit) throw new IOException("Expanded byte limit");
+                    digest.update(buffer, 0, read);
+                }
+            }
+            if (count != entry.getSize() || channel.size() != inputBytes)
+                throw new IOException("Read size changed");
+            var hex = new StringBuilder();
+            for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
+            return hex.toString();
         }
     }
 

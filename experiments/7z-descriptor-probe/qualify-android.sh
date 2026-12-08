@@ -34,7 +34,7 @@ test "$(adb shell "cd '$android_dir' && sha256sum split.7z.*")" = "$before"
 probe() {
     local fixture_password=$1
     shift
-    timeout 35s adb shell "cd '$android_dir' && CHUNKS_7Z_FIXTURE_PASSWORD='$fixture_password' dalvikvm64 -Xmx96m -cp '$android_dir/probe.jar' SevenZProbe $*"
+    timeout 35s adb shell "cd '$android_dir' && CHUNKS_7Z_FIXTURE_PASSWORD='$fixture_password' dalvikvm64 -Xmx96m -cp '$android_dir/probe.jar' io.github.gamesbyian.chunks.sevenzprobe.SevenZProbe $*"
 }
 parts=(split.7z.002 split.7z.003)
 if ! actual=$(probe "$password" split.7z.001 split.bin 24000 "${parts[@]}"); then

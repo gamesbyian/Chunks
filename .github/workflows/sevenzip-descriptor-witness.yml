@@ -83,8 +83,9 @@ jobs:
           95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888  xz-1.10.jar
           EOF
           ) | tee -a sevenzip-receipt.txt
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-29" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-29" "platforms;android-35" "build-tools;36.0.0"
           bash experiments/7z-descriptor-probe/shrink-api29.sh "$JAVA_HOME" "$ANDROID_HOME" "$jars" "$RUNNER_TEMP/sevenzip-commons.dex" | tee -a sevenzip-receipt.txt
+          bash experiments/7z-descriptor-probe/build-isolated.sh "$RUNNER_TEMP/sevenzip-isolated" "$jars" "$(command -v 7z)" | tee -a sevenzip-receipt.txt
       - name: Enable KVM for disposable emulator
         run: |
           test -c /dev/kvm
@@ -99,7 +100,8 @@ jobs:
           disable-animations: true
           script: >-
             bash -o pipefail -c 'python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android 2>&1 | tee -a sevenzip-receipt.txt &&
-            bash experiments/7z-descriptor-probe/qualify-android.sh "$RUNNER_TEMP/sevenzip-commons.dex" "$(command -v 7z)" | tee -a sevenzip-receipt.txt'
+            bash experiments/7z-descriptor-probe/qualify-android.sh "$RUNNER_TEMP/sevenzip-commons.dex" "$(command -v 7z)" | tee -a sevenzip-receipt.txt &&
+            bash experiments/7z-descriptor-probe/run-isolated.sh "$RUNNER_TEMP/sevenzip-isolated" | tee -a sevenzip-receipt.txt'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
