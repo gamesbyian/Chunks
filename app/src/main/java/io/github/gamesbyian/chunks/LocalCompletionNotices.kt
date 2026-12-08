@@ -6,6 +6,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -59,14 +62,40 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         TARGET_LOST, CANCELLED
     }
 
-    data class Rule(val name: String, val requireCharging: Boolean = false, val requireUnmetered: Boolean = false) {
-        init { require(validName(name)) }
+    data class Rule(
+        val name: String,
+        val requireCharging: Boolean = false,
+        val requireUnmetered: Boolean = false,
+        val requireWifi: Boolean = false,
+        val match: Match = Match.ALL
+    ) {
+        init { require(validName(name) && (match == Match.ALL || hasConditions)) }
 
-        fun permits(readConditions: () -> DeviceTransferConditions): Boolean {
-            if (!requireCharging && !requireUnmetered) return true
-            val observed = readConditions()
-            return (!requireCharging || observed.charging == true) &&
-                (!requireUnmetered || observed.unmetered == true)
+        enum class Match(val label: String) { ALL("All conditions"), ANY("Any condition"), NONE("No conditions match") }
+        private val hasConditions get() = requireCharging || requireUnmetered || requireWifi
+
+        fun permits(readConditions: () -> DeviceTransferConditions): Boolean =
+            !hasConditions || evaluate(checks(readConditions())) == true
+
+        data class Check(val label: String, val confirmed: Boolean?)
+
+        fun checks(observed: DeviceTransferConditions): List<Check> = buildList {
+            if (requireCharging) add(Check("Charging", observed.charging))
+            if (requireUnmetered) add(Check("Unmetered connection", observed.unmetered))
+            if (requireWifi) add(Check("Wi-Fi", observed.wifi))
+        }
+
+        fun evaluate(checks: List<Check>): Boolean? = when (match) {
+            Match.ALL -> when {
+                checks.any { it.confirmed == false } -> false
+                checks.all { it.confirmed == true } -> true
+                else -> null
+            }
+            Match.ANY, Match.NONE -> when {
+                checks.any { it.confirmed == true } -> match == Match.ANY
+                checks.all { it.confirmed == false } -> match == Match.NONE
+                else -> null
+            }
         }
 
         companion object {
@@ -318,9 +347,11 @@ private data class CompletionReview(val wantedBytes: Long, val selectedFiles: Li
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LocalCompletionNoticePanel(
     shown: LocalTransferStatus,
     current: Boolean,
+    readDeviceConditions: (Context) -> DeviceTransferConditions = { DeviceTransferConditions.read(it) },
     readSelection: () -> LocalCompletionObservation?
 ) {
     val context = LocalContext.current.applicationContext
@@ -337,6 +368,13 @@ internal fun LocalCompletionNoticePanel(
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
+    var requireWifi by remember(view) { mutableStateOf(false) }
+    var match by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.Match.ALL) }
+    val selected = requireCharging || requireUnmetered || requireWifi
+    val effectiveMatch = if (selected) match else LocalCompletionWatches.Rule.Match.ALL
+    var checkedConditions by remember(view, review, requireCharging, requireUnmetered, requireWifi, effectiveMatch) {
+        mutableStateOf<List<String>?>(null)
+    }
     var notice by remember(view) { mutableStateOf<String?>(null) }
     val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
@@ -352,15 +390,22 @@ internal fun LocalCompletionNoticePanel(
     } else {
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
         if (canWatch) {
-            fun checkSelection(enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null) {
+            fun checkSelection(
+                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false
+            ) {
                 if (pending) return
                 pending = true
                 notice = null
+                checkedConditions = null
                 scope.launch {
                     try {
-                        val (allowed, selection) = withContext(Dispatchers.IO) {
+                        val (allowed, selection, checks) = withContext(Dispatchers.IO) {
                             val authorized = LocalCompletionNotices.allowed(context)
-                            authorized to if (authorized) readSelection() else null
+                            val selection = if (authorized) readSelection() else null
+                            val checks = if (checkOnly && selection != null && rule != null &&
+                                LocalCompletionWatches.key(selection.status) == key && CompletionReview.from(selection) == enable)
+                                rule.checks(readDeviceConditions(context)) else emptyList()
+                            Triple(authorized, selection, checks)
                         }
                         notice = when {
                             !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
@@ -381,6 +426,23 @@ internal fun LocalCompletionNoticePanel(
                             enable != review || CompletionReview.from(selection) != enable -> {
                                 review = null
                                 "The selected files changed. Review the download again."
+                            }
+                            checkOnly -> {
+                                val predicate = when (requireNotNull(rule).evaluate(checks)) {
+                                    true -> "Selected condition group confirmed now"
+                                    false -> "Selected condition group is unmet now"
+                                    null -> "Selected condition group is unknown now"
+                                }
+                                checkedConditions = listOf("Current check · ${selection.selectedFiles.size} reviewed files still selected",
+                                    predicate) +
+                                    checks.map { result ->
+                                        "${result.label} · " + when (result.confirmed) {
+                                            true -> "confirmed now"
+                                            false -> "unmet now"
+                                            null -> "Android status unknown"
+                                        }
+                                    }
+                                null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
                                 selection.status, selection.selectedFiles, rule) -> {
@@ -410,21 +472,50 @@ internal fun LocalCompletionNoticePanel(
                 }, enabled = !pending, singleLine = true, label = { Text("Rule name") })
                 Text("When the selected files are verified complete on this device")
                 Text("Only if the same ${openReview.selectedFiles.size} selected files are still wanted")
-                FilterChip(selected = requireCharging, onClick = { requireCharging = !requireCharging },
-                    enabled = !pending, label = { Text("Only while charging") },
-                    modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = requireUnmetered, onClick = { requireUnmetered = !requireUnmetered },
-                    enabled = !pending, label = { Text("Only on an unmetered connection") },
-                    modifier = Modifier.heightIn(min = 48.dp))
-                if (requireCharging || requireUnmetered) {
-                    Text("Android must confirm every selected condition when the files finish.")
+                val all = effectiveMatch == LocalCompletionWatches.Rule.Match.ALL
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = requireCharging, onClick = { requireCharging = !requireCharging },
+                        enabled = !pending, label = { Text(if (all) "Only while charging" else "Charging") },
+                        modifier = Modifier.heightIn(min = 48.dp))
+                    FilterChip(selected = requireUnmetered, onClick = { requireUnmetered = !requireUnmetered },
+                        enabled = !pending, label = { Text(if (all) "Only on an unmetered connection" else "Unmetered connection") },
+                        modifier = Modifier.heightIn(min = 48.dp))
+                    FilterChip(selected = requireWifi, onClick = { requireWifi = !requireWifi },
+                        enabled = !pending, label = { Text(if (all) "Only on Wi-Fi" else "Wi-Fi") },
+                        modifier = Modifier.heightIn(min = 48.dp))
+                }
+                if (selected) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LocalCompletionWatches.Rule.Match.entries.forEach { choice ->
+                            FilterChip(selected = effectiveMatch == choice, onClick = { match = choice },
+                                enabled = !pending, label = { Text(choice.label) },
+                                modifier = Modifier.heightIn(min = 48.dp))
+                        }
+                    }
+                    Text(when (effectiveMatch) {
+                        LocalCompletionWatches.Rule.Match.ALL -> "Android must confirm every selected condition when the files finish."
+                        LocalCompletionWatches.Rule.Match.ANY -> "Android must confirm at least one selected condition when the files finish."
+                        LocalCompletionWatches.Rule.Match.NONE -> "Android must report every selected condition as unmet when the files finish."
+                    })
                 }
                 Text("Then post one Android notification during this download session")
                 val label = name.trim()
+                fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch)
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    checkSelection(openReview, ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME), checkOnly = true)
+                }) { Text("Check current rule conditions") }
+                checkedConditions?.let { lines ->
+                    val clipboard = rememberInformationClipboard(lines, sensitive = true) {
+                        latestWatchable && latestView === view && checkedConditions === lines &&
+                            TransferPrivacyPolicyStore.revision == privacyRevision
+                    }
+                    SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
+                }
                 OutlinedButton(enabled = !pending && LocalCompletionWatches.Rule.validName(label),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
-                        checkSelection(openReview, LocalCompletionWatches.Rule(label, requireCharging, requireUnmetered))
+                        checkSelection(openReview, ruleWithName(label))
                     }) {
                     Text("Enable completion rule")
                 }
@@ -434,6 +525,8 @@ internal fun LocalCompletionNoticePanel(
                         name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                         requireCharging = false
                         requireUnmetered = false
+                        requireWifi = false
+                        match = LocalCompletionWatches.Rule.Match.ALL
                         notice = null
                     }) { Text("Close rule preview") }
             }
