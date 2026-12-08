@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Transmission adjacent queue review
 
 on:
   pull_request:
@@ -115,6 +115,47 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Start the signed loopback-only Transmission fixture
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh transmission-daemon
+          sudo systemctl stop transmission-daemon || true
+          if [[ -f /etc/apparmor.d/transmission ]]; then
+            sudo apparmor_parser -R /etc/apparmor.d/transmission || true
+          fi
+          dpkg-query -W transmission-daemon
+          fixture="$RUNNER_TEMP/chunks-reviewed-queue"
+          mkdir -p "$fixture"/{state,payload}
+          echo 'independent non-torrent payload' > "$fixture/payload/bystander"
+          sha256sum "$fixture/payload/bystander" > "$fixture/bystander.sha256"
+          export CHUNKS_TEST_QUEUE_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$CHUNKS_TEST_QUEUE_PASSWORD"
+          echo "CHUNKS_TEST_QUEUE_PASSWORD=$CHUNKS_TEST_QUEUE_PASSWORD" >> "$GITHUB_ENV"
+          python3 - "$fixture" <<'PY_FIXTURE'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1])
+          (root / "state/settings.json").write_text(json.dumps({
+              "rpc-enabled": True, "rpc-port": 19091, "rpc-bind-address": "127.0.0.1",
+              "rpc-authentication-required": True, "rpc-username": "chunks-fixture",
+              "rpc-password": os.environ["CHUNKS_TEST_QUEUE_PASSWORD"], "rpc-whitelist-enabled": True,
+              "rpc-whitelist": "127.0.0.1", "download-dir": str(root / "payload"),
+              "download-queue-enabled": True, "bind-address-ipv4": "127.0.0.1", "bind-address-ipv6": "::1",
+              "dht-enabled": False, "lpd-enabled": False, "pex-enabled": False, "port-forwarding-enabled": False,
+          }))
+          PY_FIXTURE
+          transmission-daemon -g "$fixture/state" -f > "$fixture/daemon.log" 2>&1 &
+          daemon=$!
+          echo "$daemon" > "$fixture/pid"
+          for attempt in {1..25}; do
+            kill -0 "$daemon"
+            http_status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}'               http://127.0.0.1:19091/transmission/rpc || true)"
+            if [[ "$http_status" == 401 ]]; then break; fi
+            sleep 0.4
+          done
+          test "$http_status" = 401
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -126,6 +167,12 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh
+      - name: Recheck the independent bystander and retire the fixture
+        if: always()
+        run: |
+          fixture="$RUNNER_TEMP/chunks-reviewed-queue"
+          if [[ -f "$fixture/bystander.sha256" ]]; then sha256sum --check "$fixture/bystander.sha256"; fi
+          if [[ -f "$fixture/pid" ]]; then kill "$(cat "$fixture/pid")" 2>/dev/null || true; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
