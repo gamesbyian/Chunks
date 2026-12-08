@@ -176,12 +176,22 @@ internal fun TransferShortcutControls(
 @Composable
 private fun ShortcutRows(rows: List<UnifiedTransferObservation>, label: (EnvironmentId) -> String,
                          busy: Boolean, onOpen: (UnifiedTransferKey) -> Unit) {
+    val byDisplay = rows.groupBy { it.displayName to label(it.key.environment) }
     rows.forEach { transfer ->
+        val name = transfer.displayName
+        val client = label(transfer.key.environment)
+        val sameDisplay = byDisplay.getValue(name to client)
         OutlinedButton(onClick = { onOpen(transfer.key) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Column {
-                Text(transfer.displayName)
-                Text(label(transfer.key.environment), style = MaterialTheme.typography.bodySmall)
+                Text(name)
+                Text(client, style = MaterialTheme.typography.bodySmall)
+                if (sameDisplay.size > 1) {
+                    Text("Info hash ${transfer.key.infoHash}", style = MaterialTheme.typography.bodySmall)
+                    if (sameDisplay.count { it.key.infoHash == transfer.key.infoHash } > 1) {
+                        Text("Connection ID ${transfer.key.environment.value}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }

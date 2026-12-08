@@ -130,4 +130,30 @@ class TransferShortcutsTest {
         waitText("Recent transfers cleared.")
         assertEquals(TransferShortcuts.Snapshot(listOf(remote, local)), store.read())
     }
+
+    @Test fun matchingLabelAndNameShowTheExactHashAndDisambiguateIdenticalHashesAcrossClients() {
+        val store = TransferShortcuts(context)
+        val sameName = UnifiedTransferKey.of(local.environment, "de".repeat(20))
+        val unique = UnifiedTransferKey.of(local.environment, "fa".repeat(20))
+        val transfers = listOf(row(local, "Repeated fixture"), row(sameName, "Repeated fixture"),
+            row(remote, "Repeated fixture"), row(unique, "Unique fixture"))
+        transfers.forEach { assertTrue(store.setPinned(it.key, true) { true }) }
+        var opened: UnifiedTransferKey? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TransferShortcutControls(resolve = { key -> transfers.singleOrNull { it.key == key } },
+                        label = { "Same client label" }, onOpen = { opened = it })
+                }
+            }
+        }
+        rule.onNodeWithText("Pinned and recent transfers").performClick()
+        val id = "Connection ID ${remote.environment.value}"
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(id).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Info hash ${unique.infoHash}").assertDoesNotExist()
+        rule.onNodeWithText("Info hash ${sameName.infoHash}").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(sameName, opened) }
+        rule.onNodeWithText(id).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(remote, opened) }
+    }
 }
