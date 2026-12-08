@@ -124,6 +124,7 @@ internal fun UnifiedTransferDetailPanel(
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
             TransferChangeRecordSection(detail, privateOwnerScope)
+            transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             TransferSwarmHealthSection(detail, copyOwner)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
             similar?.invoke(transfer)
