@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -212,7 +213,7 @@ private fun ClientInspectionResults(review: ClientInventoryReview, clipboard: In
     }
     review.rows.drop(page * pageSize).take(pageSize).forEach { row ->
         SelectableInformation(clipboard) {
-            Column {
+            Column(Modifier.testTag(ChunksSemantics.CONNECTION_INSPECTION_ROW)) {
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
                 Text("${row.identityLabel} ${row.reportedHash}", style = MaterialTheme.typography.bodySmall)
                 Text(row.bytes?.let { "$it bytes" } ?: "Size unavailable", style = MaterialTheme.typography.bodySmall)
