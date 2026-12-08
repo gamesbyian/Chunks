@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,9 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.LatestTrackerAnnounce
 import io.github.gamesbyian.chunks.model.TrackerFacts
@@ -33,14 +29,18 @@ import kotlinx.coroutines.withContext
  * person asks, off the main thread, through the same signed-in client. It sends no announce and changes nothing.
  */
 @Composable
-internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current: Boolean, client: TorrentClient) {
+internal fun RemoteTrackerStatusCheck(
+    hash: String, clientLabel: String, current: Boolean, client: TorrentClient, copyOwner: DetailCopyOwner? = null
+) {
     var request by remember(hash, client, current) { mutableIntStateOf(0) }
+    var observedRequest by remember(hash, client, current) { mutableIntStateOf(0) }
     var reading by remember(hash, client, current) { mutableStateOf(false) }
     var facts by remember(hash, client, current) { mutableStateOf<TrackerFacts?>(null) }
     var latest by remember(hash, client, current) { mutableStateOf<LatestTrackerAnnounce?>(null) }
     var problem by remember(hash, client, current) { mutableStateOf<String?>(null) }
-    LaunchedEffect(hash, client, current, request) {
-        if (!current || request == 0) return@LaunchedEffect
+    val requested = request
+    LaunchedEffect(hash, client, current, requested) {
+        if (!current || requested == 0) return@LaunchedEffect
         reading = true
         var failure: String? = null
         val read = withContext(Dispatchers.IO) {
@@ -58,6 +58,7 @@ internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current
             failure != null -> "Tracker results could not be read: $failure"
             else -> "$clientLabel does not report tracker results."
         }
+        observedRequest = requested
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -71,9 +72,9 @@ internal fun RemoteTrackerStatusCheck(hash: String, clientLabel: String, current
             else -> facts?.let { remoteTrackerLines(it, clientLabel) }
                 ?: latest?.let { latestTrackerLines(it, clientLabel) }.orEmpty()
         }
-        if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        val reviewed = current && !reading && requested == observedRequest && (facts != null || latest != null)
+        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy tracker check") {
+            request == requested && observedRequest == requested && !reading
         }
     }
 }

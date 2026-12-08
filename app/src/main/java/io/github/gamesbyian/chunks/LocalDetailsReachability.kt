@@ -89,7 +89,7 @@ internal fun LocalDetailsReachability(
 
 /** Use only after an exact successful review. Progress and raw errors have no copy authority. */
 @Composable
-private fun ReviewedDetailLines(
+internal fun ReviewedDetailLines(
     lines: List<String>, owner: DetailCopyOwner?, request: Int, action: String, current: () -> Boolean
 ) {
     if (lines.isEmpty()) return
