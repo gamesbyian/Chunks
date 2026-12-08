@@ -173,7 +173,7 @@ on:
       scope:
         description: Select installed debug journeys
         type: choice
-        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all, inspect-receipts]
+        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all, inspect-receipts, inspect-protocol-recovery]
         default: native
       receipt_run_id:
         description: Completed same-repository native run to inspect
@@ -204,7 +204,7 @@ concurrency:
 
 jobs:
   select:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'inspect-receipts'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -221,6 +221,7 @@ jobs:
       - name: Require reviewed cancellation inventory before expensive qualification
         run: time python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
       - name: Resolve complete PR file selection or conservatively select all
+        if: ${{ !startsWith(inputs.scope || '', 'inspect-') }}
         id: routes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -284,6 +285,53 @@ jobs:
           PY
           python3 tools/verify_native_add_shards.py --artifacts "$artifacts" \
             --shards 2 --sha "$INSPECT_COMMIT"
+
+  inspect-protocol-recovery:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'inspect-protocol-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      INSPECT_RUN: ${{ inputs.receipt_run_id }}
+      INSPECT_COMMIT: ${{ inputs.receipt_checkout }}
+      INSPECT_ATTEMPT: ${{ inputs.receipt_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the archived failed disposable protocol lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$INSPECT_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$INSPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$INSPECT_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and
+              .path == ".github/workflows/native-add-instrumentation.yml" and .status == "completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN/attempts/$INSPECT_ATTEMPT/jobs" |
+            jq -e '[.jobs[] | select(.name == "protocol / protocol-lane (transmission-rtorrent)" and .conclusion == "failure")] | length == 1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-protocol-lane-transmission-rtorrent-attempt-${{ inputs.receipt_attempt }}
+          run-id: ${{ inputs.receipt_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/archived-protocol-recovery
+      - name: Extract only fixed outcome markers and bounded project source frames
+        run: |
+          PYTHONPATH=tools python3 - "$RUNNER_TEMP/archived-protocol-recovery" "$INSPECT_COMMIT" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from parse_instrumentation_stream import failure_locations, interrupted_stream_witness
+
+          evidence = Path(sys.argv[1])
+          assert evidence.joinpath("source-sha").read_text().strip() == sys.argv[2]
+          raw = evidence.joinpath("process-death-phase2.txt").read_text(encoding="utf-8", errors="replace")
+          print("CHUNKS_ARCHIVED_RTORRENT: " + interrupted_stream_witness(raw))
+          stage = "INSTRUMENTATION_STATUS: chunks_stage=process-death-no-replay-no-start-original-unchanged"
+          print("CHUNKS_ARCHIVED_RTORRENT: postcondition_marker=" + str(stage in raw.splitlines()).lower())
+          for location in failure_locations(raw):
+              print("CHUNKS_ARCHIVED_RTORRENT_LOCATION: " + location)
+          PY
 
   build-once:
     needs: select
