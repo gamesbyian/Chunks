@@ -100,7 +100,8 @@ internal fun CopyDetailValue(owner: DetailCopyOwner?, label: String, value: Stri
 @Composable
 internal fun TransferDetailCopyMenu(owner: DetailCopyOwner, transfer: UnifiedTransferObservation) {
     val choices = buildList {
-        add("Copy infohash" to transfer.key.infoHash)
+        val idLabel = if (transfer.key.environment == EnvironmentSnapshots.LOCAL) "Copy Local transfer ID" else "Copy infohash"
+        add(idLabel to transfer.key.infoHash)
         add("Copy display name" to transfer.displayName)
         if (transfer.originalName != transfer.displayName) add("Copy original torrent name" to transfer.originalName)
         transfer.sizeBytes?.let {
