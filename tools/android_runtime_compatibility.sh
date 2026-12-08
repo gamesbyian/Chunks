@@ -53,6 +53,8 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
     'LocalZipArchiveReviewInstrumentedTest#copyUsesTheExactReviewedMemberSpellingAndRejectsARevokedReview'
+    'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
+    'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
