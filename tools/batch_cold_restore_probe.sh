@@ -74,6 +74,6 @@ run_phase a phaseA_publishOneThenPersistStoppedBatchBeforeForceStop \
   'CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true'
 # run_phase begins with a real am force-stop, without pm clear.
 run_phase b phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow \
-  'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true'
+  'CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true'
 adb shell am force-stop "$pkg"
 echo "CHUNKS_BATCH_COLD=PASS api=$api real_two_process_partial_and_readonly_recovery"

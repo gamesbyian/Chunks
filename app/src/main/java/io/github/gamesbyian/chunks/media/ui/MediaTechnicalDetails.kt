@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
 import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
+import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,6 +48,38 @@ private fun formatDuration(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
+
+private fun formatChapterTime(ms: Long): String =
+    formatDuration(ms) + if (ms % 1000 == 0L) "" else ".%03d".format(java.util.Locale.ROOT, ms % 1000)
+
+private fun colourLine(colour: VideoColourFacts): String = listOfNotNull(
+    colour.transfer?.let {
+        when (it) {
+            1 -> "BT.709 transfer"
+            16 -> "PQ transfer (SMPTE ST 2084)"
+            18 -> "HLG transfer (ARIB STD-B67)"
+            else -> "Transfer code $it"
+        }
+    },
+    colour.primaries?.let {
+        when (it) {
+            1 -> "BT.709 primaries"
+            9 -> "BT.2020 primaries"
+            else -> "Primaries code $it"
+        }
+    },
+    colour.matrix?.let {
+        when (it) {
+            0 -> "RGB identity matrix"
+            1 -> "BT.709 matrix"
+            9 -> "BT.2020 non-constant matrix"
+            10 -> "BT.2020 constant matrix"
+            else -> "Matrix code $it"
+        }
+    },
+    colour.range?.let { when (it) { 1 -> "Limited range"; 2 -> "Full range"; else -> "Matrix-defined range" } },
+    colour.bitsPerChannel?.let { "$it bits per channel" }
+).joinToString(" · ")
 
 private fun trackLine(t: MediaTrack): String {
     val lang = when (t.languageSource) {
@@ -71,6 +104,7 @@ internal fun MediaTechnicalDetails(
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
+    var chaptersExpanded by rememberSaveable(fileName) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media details", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
@@ -96,12 +130,31 @@ internal fun MediaTechnicalDetails(
                     info.tracks.forEachIndexed { i, t ->
                         val kind = when (t.kind) { TrackKind.VIDEO -> "Video"; TrackKind.AUDIO -> "Audio"; TrackKind.SUBTITLE -> "Subtitles"; TrackKind.OTHER -> "Other" }
                         SelectableDetailText(copyOwner, i to t) {
-                            Text("${i + 1}. $kind — ${trackLine(t)}", style = MaterialTheme.typography.bodySmall,
+                            val colour = t.colour?.let(::colourLine)?.takeIf(String::isNotEmpty)
+                            Text("${i + 1}. $kind — ${trackLine(t)}" + (colour?.let { "\n$it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ChunksColors.Text)
                         }
                     }
                     Text("How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded.",
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
+                }
+                if (info.chapters.isNotEmpty()) {
+                    TextButton(onClick = { chaptersExpanded = !chaptersExpanded },
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        val count = info.chapters.size
+                        Text(if (chaptersExpanded) "Hide chapters" else "Show " + count +
+                            if (count == 1) " chapter" else " chapters")
+                    }
+                    if (chaptersExpanded) info.chapters.forEachIndexed { index, chapter ->
+                        val timing = formatChapterTime(chapter.startMs) + (chapter.endMs?.let {
+                            " – " + formatChapterTime(it)
+                        } ?: "")
+                        SelectableDetailText(copyOwner, Triple(fileName, info, index)) {
+                            Text(timing + (chapter.title?.let { " · " + it } ?: ""),
+                                style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
+                        }
+                    }
                 }
             }
             state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)

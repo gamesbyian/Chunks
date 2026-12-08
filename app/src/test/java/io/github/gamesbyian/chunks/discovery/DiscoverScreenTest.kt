@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.app.NotificationManager
+import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -88,6 +90,7 @@ class DiscoverScreenTest {
             }
         }
         val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val persisted = FeedSubscriptionStore(context, Keys())
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
                 fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
@@ -104,9 +107,13 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
         rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
-        rule.onNodeWithTag("chunks.discover.save_feed").performClick()
-        // The store can hold the feed before the screen has recomposed with its row: wait for the row itself.
-        rule.waitUntil(5_000) { runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess }
+        rule.onNodeWithTag("chunks.discover.save_feed").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(15_000) { persisted.list().singleOrNull()?.host == "feeds.example" }
+        // Storage and the lazily rendered row commit separately.
+        rule.waitUntil(15_000) {
+            runCatching { list.performScrollToNode(hasTestTag("chunks.discover.refresh")) }.isSuccess
+        }
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
@@ -121,6 +128,18 @@ class DiscoverScreenTest {
         assertEquals(1, requests.size)
         list.performScrollToNode(hasTestTag("chunks.discover.count"))
         rule.onNodeWithText("2 items from your feeds").assertExists()
+        list.performScrollToNode(hasTestTag("chunks.discover.select_text"))
+        rule.onNodeWithTag("chunks.discover.select_text").assertHeightIsAtLeast(48.dp).performClick()
+        list.performScrollToNode(hasText("Distro 1.0"))
+        rule.onNodeWithTag("chunks.discover.review_add").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Copy full title for Distro 1.0").performClick()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        assertEquals("Distro 1.0", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        assertTrue(reviewed.isEmpty())
+        assertEquals(1, requests.size)
+        list.performScrollToNode(hasTestTag("chunks.discover.select_text"))
+        rule.onNodeWithTag("chunks.discover.select_text").performClick()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
         rule.waitForIdle()

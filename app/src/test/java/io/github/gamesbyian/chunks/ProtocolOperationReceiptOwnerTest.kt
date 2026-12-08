@@ -30,6 +30,19 @@ class ProtocolOperationReceiptOwnerTest {
         assertSame(next, owner.receipt(key)?.ticket)
     }
 
+    @Test fun anotherQueueMoveRequiresReconciliationOnTheSameProfile() {
+        val owner = ProtocolOperationReceiptOwner()
+        val first = requireNotNull(owner.begin(key, "g1", ProtocolOperationKind.QUEUE_ORDER))
+        val differentHash = key.copy(hash = "12".repeat(20))
+        assertNull(owner.begin(differentHash, "g1", ProtocolOperationKind.QUEUE_ORDER))
+        assertNotNull(owner.begin(sameHashOther, "g1", ProtocolOperationKind.QUEUE_ORDER))
+        assertTrue(owner.possibleWrite(first))
+        owner.cancel(first)
+        assertNull(owner.begin(differentHash, "g2", ProtocolOperationKind.QUEUE_ORDER))
+        assertTrue(owner.reconcile(first, present = true))
+        assertNotNull(owner.begin(differentHash, "g2", ProtocolOperationKind.QUEUE_ORDER))
+    }
+
     @Test fun unverifiedPayloadDeletionRetainsReceiptWithoutStoringServerResponse() {
         val owner = ProtocolOperationReceiptOwner()
         val ticket = requireNotNull(owner.begin(key, "generation-1", ProtocolOperationKind.REMOVE_DATA))

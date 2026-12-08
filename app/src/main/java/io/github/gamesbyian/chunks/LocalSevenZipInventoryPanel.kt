@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -75,7 +76,8 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
     var busy by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<LocalSevenZipInventory.Review?>(null) }
     var group by remember(infoHash, review) { mutableStateOf(0) }
-    var headers by remember(infoHash, review, group) { mutableStateOf<SevenZipVolumeReview.Header?>(null) }
+    var selection by remember(infoHash) { mutableStateOf(Any()) }
+    var headers by remember(infoHash, review, selection) { mutableStateOf<SevenZipVolumeReview.Header?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -107,16 +109,23 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             Text("No 7z archive names found.", style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        val clipboard = copyOwner?.let { owner ->
-            rememberInformationClipboard(listOf(owner.generation, current.token, candidate.path), sensitive = true) {
-                open && review === current && current.groups.getOrNull(group) === candidate && owner.current()
+        val reviewedSelection = selection
+        val archiveOwner = copyOwner?.let { owner ->
+            DetailCopyOwner(listOf(owner.generation, current.token, reviewedSelection)) {
+                open && review === current && selection === reviewedSelection && owner.current()
             }
         }
+        val clipboard = archiveOwner?.let { owner ->
+            rememberInformationClipboard(owner.generation, sensitive = true, authorized = owner.current)
+        }
+        val archiveName = Modifier.testTag("chunks.local.7z.selected-archive")
         if (clipboard != null) {
-            SelectableInformation(clipboard) { Text(candidate.path, style = MaterialTheme.typography.titleSmall) }
+            SelectableInformation(clipboard) {
+                Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
+            }
             OutlinedButton(onClick = { clipboard.copy(candidate.path) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
-        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall)
+        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
         Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to eight volumes."
             else if (!candidate.canInspect) "Header checks need wanted, verified files totalling at most 8 MiB."
             else "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s",
@@ -147,17 +156,23 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (headers == SevenZipVolumeReview.Header.CHECKED && copyOwner != null && clipboard != null) {
-            androidx.compose.runtime.key(current.token, candidate.path, copyOwner.generation) {
-                LocalSevenZipContentsPanel(current, candidate, engine, copyOwner, clipboard)
+        if (headers == SevenZipVolumeReview.Header.CHECKED && archiveOwner != null && clipboard != null) {
+            androidx.compose.runtime.key(archiveOwner.generation) {
+                LocalSevenZipContentsPanel(current, candidate, engine, archiveOwner, clipboard)
             }
         }
         if (current.groups.size > 1) {
             Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy && group > 0, onClick = { group-- },
+                OutlinedButton(enabled = !busy && group > 0, onClick = {
+                    selection = Any()
+                    group--
+                },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous archive") }
-                OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = { group++ },
+                OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = {
+                    selection = Any()
+                    group++
+                },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Next archive") }
             }
         }

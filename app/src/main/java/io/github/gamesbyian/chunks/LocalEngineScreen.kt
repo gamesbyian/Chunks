@@ -2614,7 +2614,7 @@ internal fun LocalEngineScreen(
                                         "Stopped on this device, but its recovery checkpoint could not be confirmed. " +
                                             "Keep Chunks open for the next save; downloaded files remain untouched."
                                     else serviceProblem
-                                LocalCommandOutcome.REFUSED ->
+                                LocalCommandOutcome.REFUSED -> outcome.refusalReason ?:
                                     "Start was refused: unreviewed destination files may be overwritten. Inspect the transfer's storage warning; no Start was issued."
                                 LocalCommandOutcome.UNCERTAIN -> {
                                     inventoryFrame = inventoryFrame.copy(stale = true)
@@ -2902,7 +2902,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
                     LocalOptionsShortcut.DISCOVER -> onDiscover != null
                     LocalOptionsShortcut.WATCHED_FOLDER -> onReviewFolderTorrent != null
-                    LocalOptionsShortcut.PRIVACY -> privacyControlsHosted
+                    LocalOptionsShortcut.PRIVACY, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> privacyControlsHosted
                     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
                     LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize != null
@@ -2942,6 +2942,10 @@ internal fun LocalEngineScreen(
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.watchedFolderRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.TRANSFER_CONDITIONS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.transferConditionsRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
@@ -2964,6 +2968,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.downloadReceiptsRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
@@ -3444,6 +3452,11 @@ internal fun LocalEngineScreen(
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
+        if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
+            DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
+        }
+        LocalTransferConditionOptions(Modifier.fillMaxWidth()
+            .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             LocalWatchedFolderPanel(
                 onReviewFolderTorrent,
@@ -3542,6 +3555,7 @@ internal fun LocalEngineScreen(
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Help and project information") }
             OfflineHelpPanel()
             WhatsNewPanel()
+            ProjectReleaseNotes()
             DiagnosticSummaryPanel()
         }
         } // full Options controls retained but visually hidden while searching
@@ -3708,7 +3722,9 @@ private class LocalScrollTargets {
     val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
+    val downloadReceiptsRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
+    val transferConditionsRequester = BringIntoViewRequester()
 }
 
 private class LocalToolReturnTargets {
