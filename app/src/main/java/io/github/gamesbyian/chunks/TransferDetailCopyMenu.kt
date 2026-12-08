@@ -89,6 +89,15 @@ internal fun SelectableDetailText(owner: DetailCopyOwner?, displayed: Any, conte
 }
 
 @Composable
+internal fun CopyDetailValue(owner: DetailCopyOwner?, label: String, value: String) {
+    if (owner == null) return
+    val clipboard = rememberInformationClipboard(owner.generation to value, sensitive = true, owner.current)
+    OutlinedButton(onClick = { clipboard.copy(value) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(label)
+    }
+}
+
+@Composable
 internal fun TransferDetailCopyMenu(owner: DetailCopyOwner, transfer: UnifiedTransferObservation) {
     val choices = buildList {
         add("Copy infohash" to transfer.key.infoHash)

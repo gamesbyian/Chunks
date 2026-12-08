@@ -18,10 +18,12 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 
 - Canonical Details uses native selection for names and the technical infohash. Its **Copy transfer information** menu copies the full displayed identities, reported save folder, exact rates and both displayed and exact sizes when present. The action requires a current observation and the active exact client and transfer.
 - Canonical Local and rTorrent Files and search across selected transfers have a temporary **Select text** mode, an exact-path Copy action, and a Done or Back exit. Row activation and file selection or priority controls within the panel disappear until exit. Page changes, stale evidence and owner changes discard the corresponding selection. Local copying is bound to the same native transfer generation that produced the file read.
+- Transmission, qBittorrent and Deluge file lists offer selectable pages and full-path copying from the current file read. The priority controls and their draft apply action are suspended during text selection.
+- Local checksum inspection offers selectable digests and whole-value copying for the selected algorithm. The UTF-8 preview can be selected or copied within its displayed limit. Completed Local media inspection offers selectable container and track facts.
 - Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
 - The Add magnet summary offers the exact infohash and selectable display name or validation error. Local Places offers the displayed location name. rTorrent Places offers the exact current browsed path. Connections setup export selects reviewed entries and copies the bounded sanitized setup through the shared clipboard.
 - Transfers has a temporary **Select transfer text** mode under **Filters and sort**. It suspends row activation and batch selection and offers full-name copying for the already authorized current row. Done or Back restores the ordinary list.
-- Remaining Files, Add and Places surfaces, other Connections screens, Notes, Options, Discovery, other errors and remaining clipboard writers still need coverage and the installed and physical acceptance below. The initial implementation adds no clipboard reading, transfer dispatch or cross-profile access.
+- Remaining Files, Add and Places surfaces, other Connections screens, Options, Discovery, other errors and eligible clipboard writers still need coverage and the installed and physical acceptance below.
 
 ### Private notes
 

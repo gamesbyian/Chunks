@@ -323,7 +323,7 @@ private fun LocalDetailsFiles(
         LocalArchiveInventoryPanel(infoHash, engine)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)
-        LocalFileInspectionPanel(infoHash, engine)
+        LocalFileInspectionPanel(infoHash, engine, fileCopyOwner)
     }
     // Same read-only file tools as the device screen's Files section.
     val shownFiles = files ?: return
@@ -333,7 +333,8 @@ private fun LocalDetailsFiles(
     val inspectable = remember(savePath, shownFiles) { LocalCompletedMediaFiles(savePath, shownFiles) }
     inspectable.primaryInspectable?.let { hint ->
         io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails(
-            fileName = hint.path.substringAfterLast('/'), open = { inspectable.open(hint) })
+            fileName = hint.path.substringAfterLast('/'), open = { inspectable.open(hint) },
+            copyOwner = fileCopyOwner)
     }
 }
 
