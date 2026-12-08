@@ -6,8 +6,12 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -25,10 +29,15 @@ class InstalledBiglyBtPieceInspectionTest {
         val password = Base64.decode(requireNotNull(args.getString("chunksBiglyBtTokenB64")), Base64.NO_WRAP)
             .toString(Charsets.UTF_8)
         val context = rule.activity.applicationContext
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val profiles = RememberedRemoteProtocolProfiles(context)
         val before = profiles.list().map { it.id }
         fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
         fun await(label: String) = rule.waitUntil(40_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
+        fun copy() {
+            rule.waitUntil(12_000) { device.currentPackageName == context.packageName }
+            rule.onNodeWithText("Copy displayed piece report").performScrollTo().performClick()
+        }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         press("Inspect an additional client")
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19096/transmission/rpc")
@@ -45,7 +54,7 @@ class InstalledBiglyBtPieceInspectionTest {
             Reported present within the first 2 positions · 1
         """.trimIndent()
         await(active)
-        press("Copy displayed piece report")
+        copy()
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == active }
         assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
@@ -58,7 +67,7 @@ class InstalledBiglyBtPieceInspectionTest {
             XMWebUI supplied no piece presence data for this job
         """.trimIndent()
         await(stopped)
-        press("Copy displayed piece report")
+        copy()
         rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == stopped }
         press("Close inspection")
         rule.waitUntil(12_000) { rule.onAllNodes(hasText("Copy displayed piece report")).fetchSemanticsNodes().isEmpty() }
