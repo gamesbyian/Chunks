@@ -565,8 +565,14 @@ internal fun LocalTransferCard(
                 finishInOrder = finishInOrder
             )
             if (filesShown && files != null) LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files)
-            if (filesShown && files != null) io.github.gamesbyian.chunks.media.ui.PlexNameCheck(
-                transfer.infoHash, remember(files) { files.map { it.path } })
+            if (filesShown && files != null) {
+                val namingCopy = if (stale || busy || transfer.nativeReviewToken.isBlank()) null else DetailCopyOwner(
+                    Triple(transfer.infoHash, transfer.nativeReviewToken, files)
+                ) { !stale && !busy && filesShown }
+                io.github.gamesbyian.chunks.media.ui.PlexNameCheck(
+                    transfer.infoHash, remember(files) { files.map { it.path } }, copyOwner = namingCopy
+                )
+            }
             // On-demand container/track facts for the main completed media file; nothing is read
             // until "Inspect media" is tapped, and only through the verified completed-file gate.
             if (filesShown && files != null) {
