@@ -133,6 +133,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disk-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh

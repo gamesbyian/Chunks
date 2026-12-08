@@ -44,7 +44,7 @@ printf 'CHUNKS_RUNTIME_PACKAGE_SERVICE: consecutive_ready=%s\n' "$ready"
 
 install_and_verify() {
     local package="$1" apk="$2" reply path identity status=0
-    reply="$(timeout --kill-after=5s 120s adb install --no-streaming "$apk" 2>&1)" || status=$?
+    reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || status=$?
     if (( status != 0 )); then
         local reason=unclassified
         case "$reply" in
@@ -52,9 +52,18 @@ install_and_verify() {
             *"INSTALL_FAILED_INVALID_APK"*) reason=invalid-apk ;;
             *"INSTALL_FAILED_UPDATE_INCOMPATIBLE"*) reason=package-conflict ;;
             *"device offline"*|*"no devices/emulators found"*) reason=adb-device ;;
-            *"Can't find service: package"*|*"Failure calling service package"*) reason=package-service ;;
+            *"Can't find service: package"*) reason=package-missing ;;
+            *"Failure calling service package"*"DeadObjectException"*) reason=package-binder-death ;;
+            *"Failure calling service package"*) reason=package-call-failed ;;
         esac
         printf 'CHUNKS_RUNTIME_INSTALL: package=%s adb_status=%s reason=%s\n' "$package" "$status" "$reason"
+        local framework_path
+        framework_path="$(timeout 5s adb shell cmd package path android 2>/dev/null | tr -d '\r')" || framework_path=
+        if [[ "$framework_path" == package:/system/framework/framework-res.apk ]]; then
+            echo 'CHUNKS_RUNTIME_INSTALL: package_manager_after_failure=available'
+        else
+            echo 'CHUNKS_RUNTIME_INSTALL: package_manager_after_failure=unavailable'
+        fi
         return 1
     fi
     [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
