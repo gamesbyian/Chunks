@@ -22,19 +22,25 @@ expected=$(sha256sum split.bin | cut -d' ' -f1)
 android_dir=$(adb shell 'mktemp -d /data/local/tmp/chunks-7z.XXXXXX')
 [[ "$android_dir" =~ ^/data/local/tmp/chunks-7z\.[[:alnum:]]+$ ]]
 test "$(adb shell getprop ro.build.version.sdk)" -ge 29
-adb push "$dex" "$android_dir/probe.dex" >/dev/null
+mkdir package
+cp "$dex" package/classes.dex
+jar -cf probe.jar -C package classes.dex
+adb push probe.jar "$android_dir/probe.jar" >/dev/null
 adb push split.7z.* "$android_dir/" >/dev/null
-adb shell "cd '$android_dir' && chmod 444 probe.dex split.7z.*"
+adb shell "cd '$android_dir' && chmod 444 probe.jar split.7z.*"
 before=$(sha256sum split.7z.*)
 test "$(adb shell "cd '$android_dir' && sha256sum split.7z.*")" = "$before"
 
 probe() {
     local fixture_password=$1
     shift
-    timeout 35s adb shell "cd '$android_dir' && CHUNKS_7Z_FIXTURE_PASSWORD='$fixture_password' CLASSPATH='$android_dir/probe.dex' app_process /system/bin SevenZProbe $*"
+    timeout 35s adb shell "cd '$android_dir' && CHUNKS_7Z_FIXTURE_PASSWORD='$fixture_password' dalvikvm64 -Xmx96m -cp '$android_dir/probe.jar' SevenZProbe $*"
 }
 parts=(split.7z.002 split.7z.003)
-actual=$(probe "$password" split.7z.001 split.bin 24000 "${parts[@]}")
+if ! actual=$(probe "$password" split.7z.001 split.bin 24000 "${parts[@]}"); then
+    adb logcat -d -t 240 -s AndroidRuntime:E art:E libc:F 2>/dev/null || true
+    exit 1
+fi
 test "$actual" = "$expected"
 
 refuse() {
