@@ -16,7 +16,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -26,7 +28,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import java.io.File
-import java.io.FileNotFoundException
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
@@ -109,7 +110,8 @@ class InstalledLocalDiagnosticsTest {
                 waitFor { leecher.status(exact)?.doneBytes == payload.size.toLong() }
                 assertArrayEquals(payload, File(downloadRoot, name).readBytes())
                 assertArrayEquals(payload, original.readBytes())
-                waitFor { visible("Downloaded 256 KiB (${payload.size} bytes)") && visible("Completed.") }
+                assertEquals(payload.size.toLong(), leecher.status(exact)?.payloadDownloadedBytes)
+                waitFor { visible("Downloaded 256.0 KiB (${payload.size} bytes)") && visible("Completed.") }
                 assertTrue((seeder.status(exact)?.payloadUploadedBytes ?: 0) >= payload.size)
                 activate("Review change report…")
                 val reportNode = hasText("Changes seen by Chunks", substring = true)
@@ -131,13 +133,16 @@ class InstalledLocalDiagnosticsTest {
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 waitFor { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
                 activate("Share change report")
                 var result: File? = null
                 waitFor {
                     result = exportFolder.listFiles().orEmpty().singleOrNull {
                         it.name !in originalExports && it.name.startsWith("transfer-changes-") && it.extension == "txt"
                     }?.takeIf { it.length() > 0 }
-                    result != null
+                    var focused = true
+                    scenario.onActivity { focused = it.hasWindowFocus() }
+                    result != null && !focused
                 }
                 val export = requireNotNull(result)
                 val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
@@ -146,7 +151,7 @@ class InstalledLocalDiagnosticsTest {
                 try {
                     context.contentResolver.openOutputStream(uri, "w")?.close()
                     fail("The diagnostic export accepted a write")
-                } catch (_: FileNotFoundException) { }
+                } catch (_: SecurityException) { }
                 assertEquals(expected, export.readText())
             }
         } finally {
