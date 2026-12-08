@@ -140,6 +140,9 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
         DownloadSignInEntry(r.optString("origin"), opened?.kind, opened?.name, r.optLong("expiresAt", 0L).takeIf { it > 0 }, opened != null)
     }
 
+    @Synchronized
+    fun hasUniqueOrigin(origin: String): Boolean = records().count { it.optString("origin") == origin } == 1
+
     /** Save or replace the sign-in for its site. False when it could not be sealed or saved; nothing changes then. */
     @Synchronized
     fun save(signIn: DownloadSignIn): Boolean {
@@ -173,6 +176,7 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
 
 internal interface DownloadSignInPort {
     fun entries(): List<DownloadSignInEntry>
+    fun hasUniqueOrigin(origin: String): Boolean
     fun save(signIn: DownloadSignIn): Boolean
     fun remove(origin: String): Boolean
 }
@@ -180,6 +184,7 @@ internal interface DownloadSignInPort {
 internal class StoreDownloadSignInPort(context: Context) : DownloadSignInPort {
     private val store = DownloadSignInStore(context)
     override fun entries() = store.entries()
+    override fun hasUniqueOrigin(origin: String) = store.hasUniqueOrigin(origin)
     override fun save(signIn: DownloadSignIn) = store.save(signIn)
     override fun remove(origin: String) = store.remove(origin)
 }
@@ -274,8 +279,7 @@ internal fun DownloadSignInOptions(
             if (origin != null && clipboard != null) {
                 androidx.compose.material3.TextButton(onClick = {
                     scope.launch {
-                        val saved = io(emptyList()) { port.entries() }
-                        if (saved.singleOrNull { it.origin == origin } == entry) clipboard.copy(origin)
+                        if (io(false) { port.hasUniqueOrigin(origin) }) clipboard.copy(origin)
                     }
                 }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)) {
                     androidx.compose.material3.Text("Copy site address for ${origin.removePrefix("https://")}")

@@ -40,8 +40,9 @@ class DownloadSignInsTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val torrent = TorrentLinkFixtures.singleFileV1("linux.iso", 1_048_576)
-    private val publicIp = InetAddress.getByName("207.241.224.2")
-    private val secret = "tok-SECRET-9f3"
+    // RFC 5737 documentation address. The request witnesses use a fake transport or stop before connecting.
+    private val publicIp = InetAddress.getByName("192.0.2.1")
+    private val secret = "offline-test-fixture-value"
 
     private class Keys : SealingKeys {
         var key: SecretKey? = SecretKeySpec(ByteArray(32) { (it * 11 + 1).toByte() }, "AES")
@@ -173,6 +174,7 @@ class DownloadSignInsTest {
     private class Port : DownloadSignInPort {
         val saved = LinkedHashMap<String, DownloadSignIn>()
         override fun entries() = saved.values.map { DownloadSignInEntry(it.origin, it.kind, it.name, it.expiresAt, true) }
+        override fun hasUniqueOrigin(origin: String) = saved.containsKey(origin)
         override fun save(signIn: DownloadSignIn): Boolean { saved[signIn.origin] = signIn; return true }
         override fun remove(origin: String) = saved.remove(origin) != null
     }
@@ -205,7 +207,9 @@ class DownloadSignInsTest {
             .fetchSemanticsNodes().isEmpty())
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.remove.tracker.example:8443").assertHeightIsAtLeast(48.dp).performClick()
         waitText("Removed the sign-in for tracker.example:8443.")
-        rule.onNodeWithText("Copy site address for tracker.example:8443").assertDoesNotExist()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Copy site address for tracker.example:8443").fetchSemanticsNodes().isEmpty()
+        }
         assertTrue(port.saved.isEmpty())
     }
 
