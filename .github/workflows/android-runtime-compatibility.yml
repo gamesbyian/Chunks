@@ -82,6 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - api: '29'
+            image: '29'
           - api: '35'
             image: '35'
           - api: '37'

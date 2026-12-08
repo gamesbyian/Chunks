@@ -1,14 +1,19 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -131,4 +136,137 @@ class LocalNestedZipWitnessTest {
             assertArrayEquals(deep, source.readBytes())
         }
     }
+    @Test fun savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt() {
+        val left = "different sibling bytes".toByteArray()
+        val right = "the explicitly chosen nested content".toByteArray()
+        val stem = "nested-" + UUID.randomUUID()
+        val leafName = "$stem.txt"
+        val original = zip("one.zip" to zip(leafName to left),
+            "folder/two.zip" to zip(leafName to right))
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = context.contentResolver
+        fun rows(): Set<Uri> = buildSet {
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+            resolver.query(downloads, columns, null, null, null)?.use {
+                while (it.moveToNext()) {
+                    if (it.getString(1)?.startsWith("$stem-") == true && it.getString(2) == context.packageName)
+                        add(ContentUris.withAppendedId(downloads, it.getLong(0)))
+                }
+            } ?: error("Owned Downloads could not be observed")
+        }
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
+        fun visible(text: String) =
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        val before = rows()
+        withDocument(original) { source, uri ->
+            try {
+                val fingerprint = requireNotNull(LocalZipDocumentInspector.inspect(context, uri).nestedFingerprint)
+                rule.setContent {
+                    ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalNestedZipReviewPanel(uri, fingerprint)
+                    } }
+                }
+                action("Inspect nested ZIPs")
+                rule.waitUntil(15_000) { visible("Nested ZIP integrity review complete.") }
+                assertEquals(before, rows())
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                rule.onNodeWithText("folder/two.zip › $leafName").assertExists()
+                assertEquals(before, rows())
+                action("Cancel")
+                assertEquals(before, rows())
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("Saved and verified:") }
+                val published = (rows() - before).single()
+                fun bytes() = resolver.openInputStream(published)?.use { it.readBytes() }
+                assertArrayEquals(right, bytes())
+                assertArrayEquals(original, source.readBytes())
+
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("This exact nested file was already saved") }
+                assertEquals(before + published, rows())
+
+                val replacement = zip("one.zip" to zip(leafName to byteArrayOf(42)),
+                    "folder/two.zip" to zip(leafName to right))
+                source.writeBytes(replacement)
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.0"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("The reviewed ZIP or nested file could not be confirmed") }
+                assertEquals(before + published, rows())
+                assertArrayEquals(right, bytes())
+                assertArrayEquals(replacement, source.readBytes())
+            } finally {
+                (rows() - before).forEach { resolver.delete(it, null, null) }
+            }
+        }
+    }
+
+    @Test fun exactUnicodeNestedSubtitleKeepsItsBytesAndCompatibleDownloadsName() {
+        val rawName = "Cafe\u0301-雪.vtt"
+        val payload = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nExact café 雪\n".toByteArray()
+        val original = zip("bundle.zip" to zip(rawName to payload))
+        val stem = "reviewed-nested-" + UUID.randomUUID()
+        val root = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = context.contentResolver
+        var published: Uri? = null
+        withDocument(original) { source, uri ->
+            try {
+                val exact = requireNotNull(LocalZipDocumentInspector.inspect(context, uri).nestedFingerprint)
+                rule.setContent {
+                    ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalNestedZipReviewPanel(uri, exact)
+                    } }
+                }
+                fun action(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
+                action("Inspect nested ZIPs")
+                rule.waitUntil(15_000) {
+                    rule.onAllNodesWithText("Nested ZIP integrity review complete.").fetchSemanticsNodes().isNotEmpty()
+                }
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.0"))
+                rule.onNodeWithText("bundle.zip › $rawName").assertExists()
+                val editor = hasSetTextAction() and hasText("Downloads file name")
+                LazyComposeActions.replaceText(rule, editor, "$stem.json")
+                rule.onNodeWithText("Save nested file to Downloads").assertIsNotEnabled()
+                LazyComposeActions.replaceText(rule, editor, "$stem.vtt")
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) {
+                    rule.onAllNodesWithText("Saved and verified: $stem-", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                val stored = rule.onAllNodesWithText("Saved and verified: $stem-", substring = true).fetchSemanticsNodes()
+                    .single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+                    .removePrefix("Saved and verified: ")
+                assertTrue(stored.endsWith(".vtt"))
+                resolver.query(root, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                    MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.SIZE),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(stored), null)?.use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(context.packageName, it.getString(1))
+                    assertEquals(if (Build.VERSION.SDK_INT == 29) "application/octet-stream" else "text/vtt",
+                        it.getString(2))
+                    assertEquals(payload.size.toLong(), it.getLong(3))
+                    published = ContentUris.withAppendedId(root, it.getLong(0))
+                    assertFalse(it.moveToNext())
+                }
+                val saved = requireNotNull(published)
+                assertArrayEquals(payload, resolver.openInputStream(saved)?.use { it.readBytes() })
+                assertArrayEquals(original, source.readBytes())
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) {
+                    rule.onAllNodesWithText("This exact nested file was already saved to Downloads/Chunks Exports.")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+            } finally {
+                published?.let { resolver.delete(it, null, null) }
+            }
+        }
+    }
+
 }
