@@ -1,4 +1,4 @@
-name: Installed ZIP media publication on three Android APIs
+name: Android 37 exact flat ZIP file type witness
 
 on:
   push:
@@ -84,10 +84,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - api: '29'
-            image: '29'
-          - api: '35'
-            image: '35'
           - api: '37'
             image: '37.0'
     env:

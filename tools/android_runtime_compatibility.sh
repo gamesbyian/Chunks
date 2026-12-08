@@ -125,6 +125,10 @@ for name in "${cases[@]}"; do
         timeout 10s adb logcat -d -s CHUNKS_NESTED_ZIP:I |
             grep -Eo 'phase=[A-Z_]+ mime=[a-z/-]+ exactName=(true|false) size=-?[0-9]+ pending=-?[0-9]+' || true
     fi
+    if [[ "$name" == LocalMultiZipMediaStoreExportInstrumentedTest\#* ]]; then
+        timeout 10s adb logcat -d -s CHUNKS_FLAT_ZIP:I |
+            grep -Eo '(mp4|mkv|srt|vtt)=(OK|[A-Za-z]+ phase=[A-Z_]+ [a-z,-]+ mime=[a-z/-]+ exactName=(true|false) size=-?[0-9]+ pending=-?[0-9]+)' || true
+    fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
         exit 1
