@@ -1429,7 +1429,7 @@ internal fun CombinedTransfersScreen(
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
                                 enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
-                                shareTag = null, explainFailure = null,
+                                shareTag = null, explainFailure = null, copyOwner = copyOwner,
                                 unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
                                     ".torrent definition for this transfer."
                             )
