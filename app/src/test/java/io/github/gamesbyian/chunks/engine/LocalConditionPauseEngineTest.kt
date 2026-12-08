@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.LocalTransferConditions
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +55,37 @@ class LocalConditionPauseEngineTest {
             assertArrayEquals(seedingBytes, seedingFile.readBytes())
             assertArrayEquals(stoppedBytes, stoppedFile.readBytes())
             println("CHUNKS_LOCAL_TRANSFER_CONDITIONS: exact_pause=1 recovery_starts=0 unchanged_payload_bytes=131072")
+        }
+    }
+
+    @Test fun changedConditionsRefuseNativeStartAndKeepTheExactLocalRegistration() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("condition-start")
+        val bytes = Random(29).nextBytes(64 * 1024)
+        val file = root.resolve("complete.bin").apply { writeBytes(bytes) }
+        val reason = "Waiting for the Local activity window."
+        var checkCount = 0
+        var blocked = false
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", startHold = {
+            if (++checkCount == 2 || blocked) reason else null
+        })).use { engine ->
+            engine.start()
+            val added = (engine.addStopped(metainfo(file), root) as LocalAddResult.AddedStopped).status
+            val refused = engine.resume(added.infoHash)
+            assertEquals(LocalCommandOutcome.REFUSED, refused.outcome)
+            assertEquals(reason, refused.refusalReason)
+            assertEquals(added.nativeReviewToken, refused.status?.nativeReviewToken)
+            assertTrue(engine.status(added.infoHash)?.stopped == true)
+            assertEquals(2, checkCount)
+            val hash = "abcdef1234".repeat(4)
+            blocked = true
+            assertEquals(LocalAddResult.Refused(reason), engine.addMagnet("magnet:?xt=urn:btih:$hash", root))
+            assertNull(engine.status(hash))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(added.infoHash).outcome)
+            blocked = false
+            assertTrue(engine.status(added.infoHash)?.stopped == true)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(added.infoHash).outcome)
+            assertArrayEquals(bytes, file.readBytes())
         }
     }
 

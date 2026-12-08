@@ -69,8 +69,8 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
         Text("Transfer conditions", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
         SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
-        Text("While Chunks monitors transfers, it can pause activity when network, power, or time requirements are unmet. " +
-            "Use Start to resume a paused transfer.", style = MaterialTheme.typography.bodySmall)
+        Text("Chunks checks these requirements before Starting or fetching new magnet metadata. While monitoring transfers, " +
+            "an unmet requirement can also pause activity. Use Start when requirements are met.", style = MaterialTheme.typography.bodySmall)
 
         if (savedConditions == null) {
             Text(if (attemptedRead) "Transfer conditions are unavailable." else "Reading transfer conditions…")

@@ -2614,7 +2614,7 @@ internal fun LocalEngineScreen(
                                         "Stopped on this device, but its recovery checkpoint could not be confirmed. " +
                                             "Keep Chunks open for the next save; downloaded files remain untouched."
                                     else serviceProblem
-                                LocalCommandOutcome.REFUSED ->
+                                LocalCommandOutcome.REFUSED -> outcome.refusalReason ?:
                                     "Start was refused: unreviewed destination files may be overwritten. Inspect the transfer's storage warning; no Start was issued."
                                 LocalCommandOutcome.UNCERTAIN -> {
                                     inventoryFrame = inventoryFrame.copy(stale = true)

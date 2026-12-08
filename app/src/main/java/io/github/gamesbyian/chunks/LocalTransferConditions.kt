@@ -183,7 +183,16 @@ internal class LocalConditionPauses {
     )
 }
 
-internal fun localConditionsPermitActivity(context: Context): Boolean? {
+private fun unmetLocalTransferConditions(context: Context): List<String>? {
     val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
-    return !saved.enabled || saved.unmet(DeviceTransferConditions.read(context)).isEmpty()
+    return if (saved.enabled) saved.unmet(DeviceTransferConditions.read(context)) else emptyList()
+}
+
+internal fun localConditionsPermitActivity(context: Context): Boolean? =
+    unmetLocalTransferConditions(context)?.isEmpty()
+
+internal fun localConditionStartHold(context: Context): String? {
+    val unmet = unmetLocalTransferConditions(context)
+        ?: return "Local transfer conditions could not be read. Open Transfer conditions before starting."
+    return unmet.takeIf { it.isNotEmpty() }?.joinToString(", ", "Waiting for ", ". Review Transfer conditions.")
 }
