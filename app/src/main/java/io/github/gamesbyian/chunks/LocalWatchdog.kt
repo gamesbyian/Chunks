@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.text.DateFormat
+import java.time.Instant
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -311,7 +312,8 @@ internal class StoreLocalWatchdogPort(private val context: Context) : LocalWatch
 @Composable
 internal fun LocalDetailsWatchdog(
     infoHash: String,
-    portFactory: (Context) -> LocalWatchdogPort = ::StoreLocalWatchdogPort
+    portFactory: (Context) -> LocalWatchdogPort = ::StoreLocalWatchdogPort,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
@@ -319,6 +321,7 @@ internal fun LocalDetailsWatchdog(
     var loaded by remember(infoHash) { mutableStateOf(false) }
     var watch by remember(infoHash) { mutableStateOf<LocalWatchdogPolicy.Watch?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var copying by remember(infoHash) { mutableStateOf(false) }
     var message by remember(infoHash) { mutableStateOf<String?>(null) }
     suspend fun read() = withContext(Dispatchers.IO) {
         try { port.watch(infoHash) }
@@ -354,8 +357,31 @@ internal fun LocalDetailsWatchdog(
             "confirmed.", style = MaterialTheme.typography.bodySmall)
         val w = watch
         if (loaded) {
-            if (w != null) Text(LocalWatchdog.describe(w), style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$WATCHDOG_TAG.state"))
+            if (w != null) {
+                val state = LocalWatchdog.describe(w)
+                val display: @Composable () -> Unit = {
+                    Text(state, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$WATCHDOG_TAG.state"))
+                }
+                if (copyOwner == null) display() else {
+                    val current = { !busy && watch == w && copyOwner.current() }
+                    val clipboard = rememberInformationClipboard(copyOwner.generation to w, sensitive = true, authorized = current)
+                    SelectableInformation(clipboard, display)
+                    OutlinedButton(onClick = {
+                        if (!copying && current()) {
+                            copying = true
+                            scope.launch {
+                                try {
+                                    if (read() == w && current()) clipboard.copy(watchdogReceipt(w, state))
+                                } finally {
+                                    copying = false
+                                }
+                            }
+                        }
+                    }, enabled = !busy && !copying, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Copy reviewed retry status")
+                    }
+                }
+            }
             val again = w?.ended != null
             if (w != null && !again) {
                 FilterChip(
@@ -401,5 +427,19 @@ internal fun LocalDetailsWatchdog(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$WATCHDOG_TAG.message")) }
     }
 }
+
+internal fun watchdogReceipt(watch: LocalWatchdogPolicy.Watch, displayedState: String): String = buildList {
+    add(displayedState)
+    add("Retries used · ${watch.attempts} of ${LocalWatchdogPolicy.MAX_ATTEMPTS}")
+    add("Network requirement · " + if (watch.unmeteredOnly) "Unmetered connection" else "Online connection")
+    add("End notice preference · " + if (watch.notifyWhenEnded) "On" else "Off")
+    watch.lastAttemptAt?.let { add("Last retry · ${Instant.ofEpochMilli(it)}") }
+    if (watch.waiting) {
+        val start = maxOf(requireNotNull(watch.failingSince), watch.lastAttemptAt ?: 0L)
+        runCatching { Math.addExact(start, LocalWatchdogPolicy.COOLDOWN_MS) }.getOrNull()?.let {
+            add("Earliest retry assessment · ${Instant.ofEpochMilli(it)}")
+        }
+    }
+}.joinToString("\n")
 
 internal const val WATCHDOG_TAG = "chunks.details.local.watchdog"

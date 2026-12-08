@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalWatchdogPolicy.Watch
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +20,17 @@ import org.junit.Test
 class LocalWatchdogTest {
     private val hash = "a".repeat(40)
     private val min = 60_000L
+
+    @Test fun reportUsesExactUtcTimesAndWithholdsADeadlineAfterTheWatchEnds() {
+        val last = Instant.parse("2026-12-08T12:12:34.567Z").toEpochMilli()
+        val watch = Watch(armed = true, attempts = 1, failingSince = last - min, lastAttemptAt = last,
+            unmeteredOnly = true, notifyWhenEnded = true)
+        assertEquals("Waiting for opportunity\nRetries used · 1 of 3\nNetwork requirement · Unmetered connection\n" +
+            "End notice preference · On\nLast retry · 2026-12-08T12:12:34.567Z\n" +
+            "Earliest retry assessment · 2026-12-08T12:22:34.567Z", watchdogReceipt(watch, "Waiting for opportunity"))
+        assertFalse(watchdogReceipt(watch.copy(ended = Ended.UNCERTAIN), "Unconfirmed").contains("Earliest"))
+        assertFalse(watchdogReceipt(watch.copy(pending = true), "Pending").contains("Earliest"))
+    }
 
     private fun status(stopped: Boolean, error: String? = null, retryable: Boolean = error != null, uploadOnly: Boolean = false) =
         LocalTransferStatus(infoHash = hash, name = "fixture", state = LocalTransferState.DOWNLOADING, stopped = stopped,
