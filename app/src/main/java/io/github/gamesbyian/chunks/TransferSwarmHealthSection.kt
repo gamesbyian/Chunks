@@ -43,13 +43,20 @@ internal fun swarmHealthLines(facts: SwarmHealthFacts, current: Boolean, observe
 }
 
 @Composable
-internal fun TransferSwarmHealthSection(detail: UnifiedTransferDetail) {
+internal fun TransferSwarmHealthSection(detail: UnifiedTransferDetail, copyOwner: DetailCopyOwner? = null) {
     val facts = detail.observation?.swarm ?: return
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Swarm health", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            swarmHealthLines(facts, detail.readState == TransferDetailReadState.CURRENT, detail.observedAtEpochMillis)
-                .forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            val current = detail.readState == TransferDetailReadState.CURRENT
+            val lines = swarmHealthLines(facts, current, detail.observedAtEpochMillis)
+            val owner = copyOwner.takeIf { current }
+            SelectableDetailText(owner, lines) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+            CopyDetailValue(owner, "Copy swarm summary", lines.joinToString("\n"))
         }
     }
 }
