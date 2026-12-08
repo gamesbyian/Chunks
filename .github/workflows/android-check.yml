@@ -24,6 +24,7 @@ jobs:
           RECEIPTS: ${{ runner.temp }}/c1-original-receipts
         run: |
           python3 - <<'PY'
+          import json
           import os
           from pathlib import Path
           import xml.etree.ElementTree as ET
@@ -32,7 +33,23 @@ jobs:
           for package in ("chunks-native-add-receipt-shard-0-attempt-1", "chunks-protocol-lane-local-document-attempt-1"):
               root = receipts / package
               paths = list(root.rglob("*.xml"))
-              assert paths, f"No JUnit receipt found for {package}"
+              if package == "chunks-native-add-receipt-shard-0-attempt-1":
+                  digest, = root.rglob("digest.json")
+                  data = json.loads(digest.read_text())
+                  print("Native receipt top-level keys:", sorted(data))
+                  def failed_cases(node):
+                      if isinstance(node, dict):
+                          if str(node.get("result", node.get("status", ""))).lower() in {"failure", "failed", "error"}:
+                              print({x: node[x] for x in ("case", "class", "classname", "method", "name", "status", "result")
+                                     if isinstance(node.get(x), str)})
+                          for item in node.values():
+                              failed_cases(item)
+                      if isinstance(node, list):
+                          for item in node:
+                              failed_cases(item)
+                  failed_cases(data)
+                  continue
+              print("Local-document receipt names:", [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()][:24])
               for path in sorted(paths):
                   for case in ET.parse(path).getroot().iter("testcase"):
                       for node in case:
@@ -41,5 +58,5 @@ jobs:
                               print(package, case.get("classname"), case.get("name"))
                               for line in (node.text or "").splitlines()[:9]:
                                   print(line[:250])
-          assert failures > 0, "Expected at least one failed test in the original run"
+          print("JUnit test failures:", failures)
           PY
