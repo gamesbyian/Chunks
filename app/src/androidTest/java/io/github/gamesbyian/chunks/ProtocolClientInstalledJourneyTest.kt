@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.os.Bundle
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.util.Base64
@@ -59,7 +60,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QueueField
-import io.github.gamesbyian.chunks.rpc.QueueOrderEdge
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
@@ -338,16 +339,31 @@ class ProtocolClientInstalledJourneyTest {
             LazyComposeActions.activateOnce(rule, target)
         }
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, address, user, pass, ::mappingStage)
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
             activate("Review queue order")
             activate("Move to front…")
+            var focused = false
+            waitFor("clipboard foreground focus") {
+                scenario.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            val clipboard = InstrumentationRegistry.getInstrumentation().targetContext
+                .getSystemService(ClipboardManager::class.java)
+            activate("Copy reviewed queue order")
+            val expected = "Full client queue · position 3 of 3. All transfers are stopped.\n" +
+                "Move this transfer from position 3 to 1. Other transfers keep their relative order."
+            waitFor("the exact sensitive review text") {
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
+            }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            mappingStage("reviewed-queue-clipboard-verified")
             assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
             activate("Confirm queue move")
-            val atFront = requireNotNull(before.move(exact, QueueOrderEdge.FRONT))
+            val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
             waitFor("confirmed front move") {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
             }
