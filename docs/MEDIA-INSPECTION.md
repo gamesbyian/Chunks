@@ -52,6 +52,6 @@ A media inspection is keyed by immutable **environment/profile + storage adapter
 
 ## Implementation/evidence status and related artifacts
 
-This is specification work. No new Android or server acceptance is asserted. Record independently verified parsers/format matrices, exact code SHA and device/host tier in [SPEC-COVERAGE](SPEC-COVERAGE.md) and [QUALITY-LEDGER](QUALITY-LEDGER.md).
+Local Files & priorities → Media details can inspect Matroska chapter entries in the readable headers. One ordinary chapter edition can report up to 64 exact millisecond boundaries and bounded text titles. External or ordered timelines, multiple editions and nested chapter layouts remain unavailable. Physical and remote chapter acceptance remains open. Record independently verified parsers/format matrices, exact code SHA and device/host tier in [SPEC-COVERAGE](SPEC-COVERAGE.md) and [QUALITY-LEDGER](QUALITY-LEDGER.md).
 
 [PRODUCT](PRODUCT.md) · [UX](UX.md) · [ARCHITECTURE](ARCHITECTURE.md) · [SECURITY](SECURITY.md) · [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md) · [PLEX-FILENAME-REPAIR](PLEX-FILENAME-REPAIR.md) · [TRANSFER-ARTWORK](TRANSFER-ARTWORK.md) · [WORK-QUEUE](WORK-QUEUE.md)

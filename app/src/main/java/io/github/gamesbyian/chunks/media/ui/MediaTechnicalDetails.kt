@@ -48,6 +48,9 @@ private fun formatDuration(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+private fun formatChapterTime(ms: Long): String =
+    formatDuration(ms) + if (ms % 1000 == 0L) "" else ".%03d".format(java.util.Locale.ROOT, ms % 1000)
+
 private fun trackLine(t: MediaTrack): String {
     val lang = when (t.languageSource) {
         FactSource.DETECTED -> t.language
@@ -71,6 +74,7 @@ internal fun MediaTechnicalDetails(
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
+    var chaptersExpanded by rememberSaveable(fileName) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media details", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
@@ -102,6 +106,23 @@ internal fun MediaTechnicalDetails(
                     }
                     Text("How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded.",
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
+                }
+                if (info.chapters.isNotEmpty()) {
+                    TextButton(onClick = { chaptersExpanded = !chaptersExpanded },
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        val count = info.chapters.size
+                        Text(if (chaptersExpanded) "Hide chapters" else "Show " + count +
+                            if (count == 1) " chapter" else " chapters")
+                    }
+                    if (chaptersExpanded) info.chapters.forEachIndexed { index, chapter ->
+                        val timing = formatChapterTime(chapter.startMs) + (chapter.endMs?.let {
+                            " – " + formatChapterTime(it)
+                        } ?: "")
+                        SelectableDetailText(copyOwner, Triple(fileName, info, index)) {
+                            Text(timing + (chapter.title?.let { " · " + it } ?: ""),
+                                style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
+                        }
+                    }
                 }
             }
             state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)

@@ -47,6 +47,19 @@ class MediaTechnicalDetailsTest {
         assertEquals(1, opens)
     }
 
+    @Test fun chapterTitlesAndMillisecondBoundariesAppearOnlyAfterExpanding() {
+        val chapters = javaClass.classLoader!!.getResource("media-fixtures/embedded/chapters.mkv")!!.readBytes()
+        rule.setContent { ChunksTheme { MediaTechnicalDetails("chapters.mkv", { ByteArrayMediaByteSource(chapters) }) } }
+        rule.onNodeWithText("Show 2 chapters").assertDoesNotExist()
+        rule.onNodeWithText("Inspect media").performClick()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Show 2 chapters").assertExists() }.isSuccess }
+        rule.onNodeWithText("Show 2 chapters").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("0:00 – 0:00.200 · Ouverture café").assertExists()
+        rule.onNodeWithText("0:00.200 – 0:00.450 · Second movement").assertExists()
+        rule.onNodeWithText("Hide chapters").performClick()
+        rule.onNodeWithText("0:00.200 – 0:00.450 · Second movement").assertDoesNotExist()
+    }
+
     @Test fun unreadableFileSaysUnavailable() {
         rule.setContent { ChunksTheme { MediaTechnicalDetails("x.bin", { ByteArrayMediaByteSource(ByteArray(100)) }) } }
         rule.onNodeWithText("Inspect media").performClick()
