@@ -184,7 +184,8 @@ internal class EngineLocalConnectionPort(private val context: Context) : LocalCo
 internal fun LocalConnectionPresetOptions(
     portFactory: (Context) -> LocalConnectionPort = ::EngineLocalConnectionPort,
     clock: () -> Long = System::currentTimeMillis,
-    sampleEveryMs: Long = 2_000
+    sampleEveryMs: Long = 2_000,
+    reviewVisible: () -> Boolean = { true }
 ) {
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
@@ -238,7 +239,7 @@ internal fun LocalConnectionPresetOptions(
         if (choice != null && current != null) {
             val line = "The engine now uses ${LocalConnectionTuning.describe(current)}."
             val report = "Saved preset · ${choice.first.label}\n$line"
-            val stillDisplayed = { !busy && saved == choice && limits == current }
+            val stillDisplayed = { reviewVisible() && !busy && saved == choice && limits == current }
             val clipboard = rememberInformationClipboard(choice to current, sensitive = true, authorized = stillDisplayed)
             SelectableInformation(clipboard) {
                 Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$CONNECTION_TAG.current"))
@@ -292,13 +293,13 @@ internal fun LocalConnectionPresetOptions(
             Text("Go back to ${previous.label}")
         }
         comparison?.let { shown ->
-            val clipboard = rememberInformationClipboard(shown, sensitive = true) { !busy && comparison == shown }
+            val clipboard = rememberInformationClipboard(shown, sensitive = true) { reviewVisible() && !busy && comparison == shown }
             SelectableInformation(clipboard) {
                 Text(shown, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$CONNECTION_TAG.compare"))
             }
         }
         message?.let { shown ->
-            val clipboard = rememberInformationClipboard(shown, sensitive = true) { !busy && message == shown }
+            val clipboard = rememberInformationClipboard(shown, sensitive = true) { reviewVisible() && !busy && message == shown }
             SelectableInformation(clipboard) {
                 Text(shown, style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$CONNECTION_TAG.message"))
