@@ -3548,6 +3548,7 @@ internal fun LocalEngineScreen(
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Help and project information") }
             OfflineHelpPanel()
             WhatsNewPanel()
+            ProjectReleaseNotes()
             DiagnosticSummaryPanel()
         }
         } // full Options controls retained but visually hidden while searching
