@@ -250,6 +250,11 @@ class MainActivity : ComponentActivity() {
             } catch (_: IllegalStateException) {
                 android.util.Log.w("ChunksHistory", "Saved observation expiry could not be confirmed")
             }
+            try {
+                TransferSpeedHistoryStore(applicationContext).pruneExpired()
+            } catch (_: IllegalStateException) {
+                android.util.Log.w("ChunksHistory", "Saved speed sample expiry could not be confirmed")
+            }
         }
     }
 
