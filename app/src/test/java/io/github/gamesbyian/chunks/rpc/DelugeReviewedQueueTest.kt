@@ -28,6 +28,8 @@ class DelugeReviewedQueueTest {
         var order = listOf(first, second, third)
         var oldNativeRepliesAfterAcknowledgement = 0
         var staleReadbacks = 0
+        var changeBystanderDuringMove = false
+        private var bystanderChanged = false
         private var nextOrder: List<String>? = null
         val writes = mutableListOf<Pair<String, String>>()
         var logins = 0
@@ -52,12 +54,14 @@ class DelugeReviewedQueueTest {
                     assertTrue(request.searchBounded)
                     val rows = order.mapIndexed { position, hash ->
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
-                        """"$hash":{"state":"Paused",$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":0}"""
+                        val completed = if (bystanderChanged && hash == first) 16_384 else 0
+                        """"$hash":{"state":"Paused",$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
                     }
                     nextOrder?.let {
                         staleReadbacks++
                         if (staleReadbacks >= oldNativeRepliesAfterAcknowledgement) {
                             order = it
+                            bystanderChanged = changeBystanderDuringMove
                             nextOrder = null
                         }
                     }
@@ -123,15 +127,21 @@ class DelugeReviewedQueueTest {
         assertEquals(listOf(first, third, second), wire.order)
     }
 
-    @Test fun changedRosterInsideAnIdentityBracketStaysUncertainWithoutRedispatch() = runBlocking {
-        val wire = Wire().apply { oldNativeRepliesAfterAcknowledgement = 1 }
-        val client = client(wire)
-        val before = client.queueRoster()
-        val outcome = withContext(ClientOperationWriteBoundary { }) {
-            client.moveInStoppedQueue(third, before, QueueOrderMove.EARLIER)
+    @Test fun identityBracketCanConfirmOnlyTheExactAuthorizedAsynchronousTransition() = runBlocking {
+        for (bystanderChanged in listOf(false, true)) {
+            val wire = Wire().apply {
+                oldNativeRepliesAfterAcknowledgement = 1
+                changeBystanderDuringMove = bystanderChanged
+            }
+            val client = client(wire)
+            val before = client.queueRoster()
+            val outcome = withContext(ClientOperationWriteBoundary { }) {
+                client.moveInStoppedQueue(third, before, QueueOrderMove.EARLIER)
+            }
+            if (bystanderChanged) assertTrue(outcome is ClientOperationOutcome.Uncertain)
+            else assertTrue(outcome is ClientOperationOutcome.Verified)
+            assertEquals(listOf("core.queue_up" to third), wire.writes)
         }
-        assertTrue(outcome is ClientOperationOutcome.Uncertain)
-        assertEquals(listOf("core.queue_up" to third), wire.writes)
     }
 
     @Test fun ambiguousIdentitySharedWebUiAndDuplicatePositionFieldsRefuseBeforeWrite() = runBlocking {
