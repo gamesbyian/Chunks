@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed aria2 inventory inspection
 
 on:
   pull_request:
@@ -104,17 +104,22 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Start disposable remote clients for the paired runtime test
-        if: env.CHUNKS_RUNTIME_SCOPE == 'remote'
+      - name: Provision and prepare an exact loopback aria2 inventory
         run: |
-          bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
-          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
-          sudo pkill -x transmission-da 2>/dev/null || true
-          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
-          if [ -f /etc/apparmor.d/transmission ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
-          fi
-          SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+          set -euo pipefail
+          bash tools/apt_install_retry.sh aria2
+          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-1build3'
+          fixture="$RUNNER_TEMP/chunks-aria2-inspection"
+          mkdir -m 700 "$fixture"
+          python3 experiments/remote-client-expansion/aria2_installed_inspection_fixture.py "$fixture" > "$fixture/daemon.log" 2>&1 &
+          pid=$!
+          printf '%s\n' "$pid" > "$fixture/pid"
+          for attempt in {1..40}; do
+            if test -s "$fixture/ready-port"; then break; fi
+            kill -0 "$pid"
+            sleep 0.3
+          done
+          test -s "$fixture/ready-port"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -126,6 +131,19 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh
+      - name: Verify both jobs waited unchanged and retire the loopback fixture
+        if: always()
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/chunks-aria2-inspection"
+          if [[ -f "$fixture/pid" ]]; then
+            kill -TERM "$(cat "$fixture/pid")" || true
+            for attempt in {1..30}; do
+              if test -s "$fixture/verified-stopped-bystanders"; then break; fi
+              sleep 0.4
+            done
+            grep -Fx verified "$fixture/verified-stopped-bystanders"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
