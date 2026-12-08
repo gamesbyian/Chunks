@@ -226,8 +226,9 @@ internal fun CreateTorrentScreen(
 
         result?.let { done ->
             Text("Torrent created", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} · info hash ${done.infoHashV1}",
+            Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())}",
                 style = MaterialTheme.typography.bodySmall)
+            Text("Info hash ${done.infoHashV1}", style = MaterialTheme.typography.bodySmall)
             if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                 style = MaterialTheme.typography.bodySmall)
             val seeded = seeding
