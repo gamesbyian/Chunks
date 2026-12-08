@@ -50,9 +50,10 @@ class InstalledSevenZipSaveTest {
                 ("fixture.7z.00" + (index + 1)) to Base64.decode(data, Base64.DEFAULT)
             }
         require(volumes.size == 3)
-        volumes.forEach { (name, bytes) -> File(source, name).writeBytes(bytes) }
+        val sourceFiles = volumes + ("other.7z" to byteArrayOf(7, 3, 11))
+        sourceFiles.forEach { (name, bytes) -> File(source, name).writeBytes(bytes) }
         val request = TorrentMetainfoBuilder.Request(
-            title, volumes.map { (name, bytes) ->
+            title, sourceFiles.map { (name, bytes) ->
                 TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }
             }, pieceLength = 16_384, private = true
         )
@@ -97,6 +98,20 @@ class InstalledSevenZipSaveTest {
             tap("Review save to Downloads")
             await("Save verified archive file")
             assertEquals(before, receipts())
+            tap("Next archive")
+            await("other.7z")
+            rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
+            assertEquals(before, receipts())
+            tap("Previous archive")
+            await("fixture.7z")
+            rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
+            tap("Check 7z headers")
+            await("Review 7z contents check")
+            tap("Review 7z contents check")
+            password("Archive password (optional)")
+            tap("Verify archive contents")
+            await("Verified payload.bin · 2300 bytes\nSHA-256 $digest")
+            tap("Review save to Downloads")
             password("Re-enter archive password if required")
             tap("Save verified archive file")
             await("Saved to Downloads / Chunks Exports", substring = true)
@@ -118,7 +133,7 @@ class InstalledSevenZipSaveTest {
             tap("Save verified archive file")
             await("This exact archive file was already saved.")
             assertEquals(before + name, receipts())
-            volumes.forEach { (volume, expected) -> assertArrayEquals(expected, File(source, volume).readBytes()) }
+            sourceFiles.forEach { (name, expected) -> assertArrayEquals(expected, File(source, name).readBytes()) }
             val after = requireNotNull(engine.status(hash))
             assertEquals(checkedToken, after.nativeReviewToken)
             assertTrue(after.stopped)

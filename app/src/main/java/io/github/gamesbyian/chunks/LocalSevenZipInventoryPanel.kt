@@ -75,7 +75,8 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
     var busy by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<LocalSevenZipInventory.Review?>(null) }
     var group by remember(infoHash, review) { mutableStateOf(0) }
-    var headers by remember(infoHash, review, group) { mutableStateOf<SevenZipVolumeReview.Header?>(null) }
+    var selection by remember(infoHash) { mutableStateOf(Any()) }
+    var headers by remember(infoHash, review, selection) { mutableStateOf<SevenZipVolumeReview.Header?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -107,10 +108,14 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             Text("No 7z archive names found.", style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        val clipboard = copyOwner?.let { owner ->
-            rememberInformationClipboard(listOf(owner.generation, current.token, candidate.path), sensitive = true) {
-                open && review === current && current.groups.getOrNull(group) === candidate && owner.current()
+        val reviewedSelection = selection
+        val archiveOwner = copyOwner?.let { owner ->
+            DetailCopyOwner(listOf(owner.generation, current.token, reviewedSelection)) {
+                open && review === current && selection === reviewedSelection && owner.current()
             }
+        }
+        val clipboard = archiveOwner?.let { owner ->
+            rememberInformationClipboard(owner.generation, sensitive = true, authorized = owner.current)
         }
         if (clipboard != null) {
             SelectableInformation(clipboard) { Text(candidate.path, style = MaterialTheme.typography.titleSmall) }
@@ -147,17 +152,23 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (headers == SevenZipVolumeReview.Header.CHECKED && copyOwner != null && clipboard != null) {
-            androidx.compose.runtime.key(current.token, candidate.path, copyOwner.generation) {
-                LocalSevenZipContentsPanel(current, candidate, engine, copyOwner, clipboard)
+        if (headers == SevenZipVolumeReview.Header.CHECKED && archiveOwner != null && clipboard != null) {
+            androidx.compose.runtime.key(archiveOwner.generation) {
+                LocalSevenZipContentsPanel(current, candidate, engine, archiveOwner, clipboard)
             }
         }
         if (current.groups.size > 1) {
             Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy && group > 0, onClick = { group-- },
+                OutlinedButton(enabled = !busy && group > 0, onClick = {
+                    selection = Any()
+                    group--
+                },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous archive") }
-                OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = { group++ },
+                OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = {
+                    selection = Any()
+                    group++
+                },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Next archive") }
             }
         }
