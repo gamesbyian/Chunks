@@ -36,7 +36,7 @@ internal object LocalSpaceGuardPolicy {
     fun incomplete(t: LocalTransferStatus) = t.metadataKnown && t.wantedBytes > 0 && t.doneBytes < t.wantedBytes
 
     /** Only a transfer actually downloading is held; a disk check or metadata fetch is left alone. */
-    private fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&
+    fun holdable(t: LocalTransferStatus) = !t.stopped && incomplete(t) &&
         t.state == io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING
 
     /**
@@ -119,8 +119,8 @@ internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
 }
 
 internal object LocalSpaceGuard {
-    interface Port {
-        fun pause(infoHash: String): LocalCommandOutcome
+    fun interface Port {
+        fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome
     }
 
     data class TickResult(val newlyHeld: Int, val freeBytes: Long?)
@@ -131,6 +131,15 @@ internal object LocalSpaceGuard {
         while (dir != null && !dir.exists()) dir = dir.parentFile
         dir?.let { StatFs(it.path).availableBytes }
     } catch (_: Exception) { null }
+
+    fun mayPause(
+        store: LocalSpaceGuardJournal, current: LocalTransferStatus, free: (String) -> Long? = ::freeBytes
+    ): Boolean {
+        val state = store.read()
+        return state.settings.enabled && state.marks[current.infoHash] == LocalSpaceGuardPolicy.Mark.ATTEMPT &&
+            LocalSpaceGuardPolicy.holdable(current) &&
+            free(current.savePath)?.let { it < state.settings.floorBytes } == true
+    }
 
     /** One step from the foreground-service poll lane, after a complete inventory read. */
     fun tick(
@@ -146,16 +155,21 @@ internal object LocalSpaceGuard {
         val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, cachedFree)
         val lowest = cache.values.filterNotNull().minOrNull()
         val marks = LinkedHashMap(plan.marks)
-        if (plan.hold.isEmpty()) {
+        val byHash = observed.groupBy { it.infoHash }
+        val targets = plan.hold.distinct().mapNotNull { hash ->
+            byHash[hash]?.singleOrNull()?.takeIf { it.nativeReviewToken.isNotBlank() }
+        }
+        if (targets.isEmpty()) {
             if (marks != state.marks || lowest != state.lastFreeBytes) store.writeMarks(marks.toMap(), lowest)
             return TickResult(0, lowest)
         }
-        plan.hold.forEach { marks[it] = LocalSpaceGuardPolicy.Mark.ATTEMPT }
+        targets.forEach { marks[it.infoHash] = LocalSpaceGuardPolicy.Mark.ATTEMPT }
         // Record every attempt before dispatching any Pause; if that fails, send nothing.
         if (!store.writeMarks(marks.toMap(), lowest)) return TickResult(0, lowest)
         var held = 0
-        plan.hold.forEach { hash ->
-            val outcome = try { port.pause(hash) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
+        targets.forEach { reviewed ->
+            val hash = reviewed.infoHash
+            val outcome = try { port.pause(reviewed) } catch (_: Exception) { LocalCommandOutcome.UNCERTAIN }
             when (outcome) {
                 LocalCommandOutcome.VERIFIED -> { marks[hash] = LocalSpaceGuardPolicy.Mark.HELD; held++ }
                 // Gone or refused: nothing was paused by us. Keep no hold record.
