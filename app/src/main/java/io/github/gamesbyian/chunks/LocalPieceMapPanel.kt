@@ -93,19 +93,20 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
             if (failed) Text("Current verified-piece information is unavailable or exceeds the 65,536-piece review limit.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             observed?.let { map ->
+                val selectedLayer = layer
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LocalPieceLayer.entries.forEach { choice ->
-                        FilterChip(selected = layer == choice, onClick = { layer = choice },
+                        FilterChip(selected = selectedLayer == choice, onClick = { layer = choice },
                             label = { Text(choice.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
-                val known = layer.count(map.ranges.first()) != null
-                Text(layer.detail, style = MaterialTheme.typography.bodySmall)
-                if (known) {
-                    val counted = map.ranges.sumOf { requireNotNull(layer.count(it)) }
-                    val summary = if (layer == LocalPieceLayer.VERIFIED)
+                val counts = map.ranges.mapNotNull(selectedLayer::count)
+                Text(selectedLayer.detail, style = MaterialTheme.typography.bodySmall)
+                if (counts.size == map.ranges.size) {
+                    val counted = counts.sum()
+                    val summary = if (selectedLayer == LocalPieceLayer.VERIFIED)
                         "$counted of ${map.totalPieces} pieces verified."
-                    else "${layer.label} in $counted of ${map.totalPieces} pieces."
+                    else "${selectedLayer.label} in $counted of ${map.totalPieces} pieces."
                     Text("At last review: $summary", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
                         " consecutive pieces. The highlighted share shows the exact count.",
@@ -120,25 +121,25 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                             val top = (index / 8) * height
                             val gap = minOf(width, height) * 0.12f
                             val cell = Size(width - gap, height - gap)
-                            val count = requireNotNull(layer.count(range))
+                            val count = counts[index]
                             drawRect(base, Offset(left, top), cell)
-                            if (count > 0) drawRect(layer.highlight, Offset(left, top),
+                            if (count > 0) drawRect(selectedLayer.highlight, Offset(left, top),
                                 Size(cell.width * count / range.count, cell.height))
                         }
                     }
                 } else {
-                    Text("${layer.label}: unknown for this observation.",
+                    Text("${selectedLayer.label}: unknown for this observation.",
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 val lastPage = (map.ranges.size - 1) / 8
                 map.ranges.drop(page * 8).take(8).forEach { range ->
                     val label = if (range.count == 1) "Piece " + (range.first + 1)
                         else "Pieces " + (range.first + 1) + "–" + (range.first + range.count)
-                    val measured = layer.count(range)
+                    val measured = selectedLayer.count(range)
                     val fact = when {
                         measured == null -> "unknown"
-                        layer == LocalPieceLayer.VERIFIED -> "$measured of ${range.count} verified"
-                        else -> "$measured of ${range.count} with ${layer.label.lowercase(java.util.Locale.ROOT)}"
+                        selectedLayer == LocalPieceLayer.VERIFIED -> "$measured of ${range.count} verified"
+                        else -> "$measured of ${range.count} with ${selectedLayer.label.lowercase(java.util.Locale.ROOT)}"
                     }
                     Text("$label: $fact", style = MaterialTheme.typography.bodySmall)
                 }
