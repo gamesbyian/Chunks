@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -50,12 +51,15 @@ class InformationClipboardInstrumentedTest {
         rule.runOnIdle { assertClipboard(hash) }
     }
 
-    @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse(useSystemToolbar = true)
+    @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
 
-    @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse(useSystemToolbar = false)
+    @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse("naïve", CopyAction.ACCESSIBILITY)
 
-    private fun copyProse(useSystemToolbar: Boolean) {
-        val expected = if (useSystemToolbar) "café" else "naïve"
+    @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
+
+    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR }
+
+    private fun copyProse(expected: String, via: CopyAction) {
         val text = "Before $expected after"
         rule.setContent {
             ChunksTheme {
@@ -91,7 +95,9 @@ class InformationClipboardInstrumentedTest {
         val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
             .firstOrNull { it.label == "Copy selected text" }
         assertNotNull("The installed long press must select the displayed word", action)
-        if (useSystemToolbar) {
+        if (via == CopyAction.VISIBLE) {
+            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
+        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
             val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
             val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
                 ?: device.findObject(By.desc(copyLabel))

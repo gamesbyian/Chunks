@@ -30,10 +30,11 @@ adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
 
 isolated_failed=0
-# Android's floating selection toolbar needs a fresh window and accessibility
-# session. Preserve one exact receipt alongside the broad suite, with no retry
-# or accessibility-action fallback for this physical toolbar case.
+# Require a real native substring gesture and the visible copy action on a clean
+# installed window. The separate paired runtime witness checks Android's floating
+# toolbar on both supported modern images.
 clipboard_case='io.github.gamesbyian.chunks.InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
+clipboard_toolbar='io.github.gamesbyian.chunks.InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
 if (( index == 0 )); then
   clipboard_raw="$RUNNER_TEMP/chunks-native-clipboard.txt"
   clipboard_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-native-clipboard.xml"
@@ -118,7 +119,7 @@ fi
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case" \
+  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case,$clipboard_toolbar" \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?
