@@ -1410,15 +1410,15 @@ internal fun CombinedTransfersScreen(
                         }
                         RemotePeerDirectionsCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.12: the same adapter, one read-only tracker read on request.
                         RemoteTrackerStatusCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                         RemoteSwarmHealthCheck(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            current = !operationsStale, client = peerClient)
+                            current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                         RemoteFilesOnThisDevice(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
