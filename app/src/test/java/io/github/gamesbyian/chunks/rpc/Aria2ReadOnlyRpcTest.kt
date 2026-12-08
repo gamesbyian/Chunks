@@ -34,11 +34,13 @@ class Aria2ReadOnlyRpcTest {
         private val other: JSONObject,
         private val authorizeAnonymous: Boolean = false,
         private val afterCount: String = "2",
-        private val otherFirst: Boolean = false
+        private val otherFirst: Boolean = false,
+        private val waitingReadback: List<JSONObject>? = null
     ) {
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
+        private var waitingReads = 0
         val wire = Aria2ReadOnlyRpc.Wire { _, bytes ->
             val request = JSONObject(bytes.decodeToString())
             val id = request.getString("id")
@@ -65,7 +67,8 @@ class Aria2ReadOnlyRpcTest {
                         assertEquals(0, params.getInt(1))
                         assertEquals(513, params.getInt(2))
                         assertFalse(params.getJSONArray(3).toString().contains("files"))
-                        JSONArray(if (otherFirst) listOf(other, torrent) else listOf(torrent, other))
+                        val first = if (otherFirst) listOf(other, torrent) else listOf(torrent, other)
+                        JSONArray(if (waitingReads++ == 0) first else waitingReadback ?: first)
                     }
                     else -> error("The reader issued a write")
                 }
@@ -89,7 +92,7 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(2, snapshot.waitingCount)
         assertEquals(1, torrent.waitingPosition)
         assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getGlobalStat",
-            "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped", "aria2.getGlobalStat"), fixture.methods)
+            "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped", "aria2.getGlobalStat", "aria2.tellWaiting"), fixture.methods)
     }
 
     @Test fun waitingPositionIncludesOtherDownloadsInNativeOrder(): Unit = runBlocking {
@@ -114,6 +117,18 @@ class Aria2ReadOnlyRpcTest {
                 Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect()
                 fail("Malformed, ambiguous or unauthorized inventory must not be published")
             } catch (_: IOException) { }
+        }
+    }
+
+    @Test fun rejectsSameCountReorderOrReplacementBeforeReportingPositions(): Unit = runBlocking {
+        val torrent = job(gid, "paused", true)
+        val ordinary = job("b123000000000001", "waiting", false)
+        val replacement = job(gid, "paused", true).put("infoHash", "cb".repeat(20))
+        for (readback in listOf(listOf(ordinary, torrent), listOf(replacement, ordinary))) {
+            val fixture = Fixture(torrent, ordinary, waitingReadback = readback)
+            val error = runCatching { Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect() }.exceptionOrNull()
+            assertTrue(error is IOException)
+            assertEquals(2, fixture.statsReads)
         }
     }
 

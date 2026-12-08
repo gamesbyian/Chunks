@@ -84,11 +84,21 @@ internal class Aria2ReadOnlyRpc(
 
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
-        val waiting = jobs(Method.WAITING, setOf(State.WAITING, State.PAUSED), 0, MAX_JOBS + 1, keys)
+        val waitingStates = setOf(State.WAITING, State.PAUSED)
+        val waiting = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
         val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys)
         val rows = active + waiting + stopped
         if (counts() != before || Counts(active.size, waiting.size, stopped.size) != before ||
             rows.map(Job::gid).toSet().size != rows.size) throw IOException("The aria2 inventory changed during the read")
+        // A count cannot detect a reorder or a same-count replacement. Confirm the native order
+        // and each GID's exact BitTorrent identity before attaching any position to a row.
+        if (waiting.isNotEmpty()) {
+            val confirmed = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
+            if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash) } !=
+                confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash) }) {
+                throw IOException("The aria2 waiting list changed during the read")
+            }
+        }
         val torrents = active.mapNotNull(Job::torrent) + waiting.mapIndexedNotNull { index, job ->
             job.torrent?.copy(waitingPosition = index + 1)
         } + stopped.mapNotNull(Job::torrent)
