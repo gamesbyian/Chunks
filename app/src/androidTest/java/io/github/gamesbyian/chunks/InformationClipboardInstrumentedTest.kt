@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +26,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 import kotlin.math.roundToInt
 
 /** Native clipboard and Android floating selection toolbar on a disposable test device. */
@@ -48,7 +50,11 @@ class InformationClipboardInstrumentedTest {
         rule.runOnIdle { assertClipboard(hash) }
     }
 
-    @Test fun ordinaryProseCopiesAnExactNativeSubstring() {
+    @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse(useSystemToolbar = true)
+
+    @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse(useSystemToolbar = false)
+
+    private fun copyProse(useSystemToolbar: Boolean) {
         val text = "Before café after"
         rule.setContent {
             ChunksTheme {
@@ -78,14 +84,24 @@ class InformationClipboardInstrumentedTest {
         // UiDevice steps hold a real press through the platform timeout and use the actual window.
         val steps = (ViewConfiguration.getLongPressTimeout() + 500) / 5
         assertTrue(device.swipe(x, y, x, y, steps))
-        val copy = device.wait(Until.findObject(By.text("Copy")), 3_000L)
-            ?: device.findObject(By.desc("Copy"))
-            ?: device.findObject(By.desc("More options"))?.let { overflow ->
-                overflow.click()
-                device.wait(Until.findObject(By.text("Copy")), 3_000L)
-            }
-        assertNotNull("Android should expose its selection Copy action", copy)
-        copy!!.click()
+        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
+            useUnmergedTree = true)
+        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .firstOrNull { it.label == "Copy selected text" }
+        assertNotNull("The installed long press must select the displayed word", action)
+        if (useSystemToolbar) {
+            val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
+            val copy = device.wait(Until.findObject(By.text(copyLabel)), 3_000L)
+                ?: device.findObject(By.desc(copyLabel))
+                ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+                    overflow.click()
+                    device.wait(Until.findObject(By.text(copyLabel)), 3_000L)
+                }
+            assertNotNull("Android should expose its selection Copy action", copy)
+            copy!!.click()
+        } else {
+            rule.runOnIdle { assertTrue(action!!.action()) }
+        }
         rule.runOnIdle { assertClipboard("café") }
     }
 
