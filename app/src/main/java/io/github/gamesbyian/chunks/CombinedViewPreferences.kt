@@ -3,10 +3,14 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.TransferRowField
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Remembers the combined Transfers view (scope, filter, sort, direction, grouping)
@@ -25,7 +29,68 @@ internal class CombinedViewPreferences(context: Context) {
     fun save(query: UnifiedTransferQuery): Boolean =
         preferences.edit().putString("view", encode(query)).commit()
 
+    data class Named(val name: String, val query: UnifiedTransferQuery)
+
+    /** Null distinguishes an unreadable catalog from a fresh empty one. */
+    fun namedViews(): List<Named>? = try {
+        val raw = preferences.getString(NAMED_VIEWS, null)
+        if (raw == null) emptyList() else decodeNamed(raw)
+    } catch (_: ClassCastException) {
+        null
+    }
+
+    fun saveNamed(label: String, query: UnifiedTransferQuery): Boolean = synchronized(namedLock) {
+        val name = label.trim()
+        if (!validName(name)) return false
+        val current = namedViews() ?: return false
+        if (current.size >= MAX_NAMED_VIEWS || current.any { it.name.equals(name, ignoreCase = true) }) return false
+        val encoded = encode(query)
+        val reviewed = decodeExact(encoded) ?: return false
+        writeNamed(current + Named(name, reviewed))
+    }
+
+    fun removeNamed(expected: Named): Boolean = synchronized(namedLock) {
+        val current = namedViews() ?: return false
+        if (expected !in current) return false
+        writeNamed(current - expected)
+    }
+
+    private fun writeNamed(views: List<Named>): Boolean {
+        val array = JSONArray()
+        views.forEach { array.put(JSONObject().put("name", it.name).put("view", encode(it.query))) }
+        val encoded = array.toString()
+        return encoded.length <= MAX_NAMED_CHARS && preferences.edit().putString(NAMED_VIEWS, encoded).commit()
+    }
+
     companion object {
+        const val MAX_NAMED_VIEWS = 12
+        const val MAX_NAME_LENGTH = 48
+        private const val NAMED_VIEWS = "named-views-v1"
+        private const val MAX_NAMED_CHARS = 192_000
+        private val namedLock = Any()
+
+        fun validName(name: String): Boolean =
+            name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name.none(Char::isISOControl)
+
+        private fun decodeNamed(raw: String): List<Named>? {
+            if (raw.length > MAX_NAMED_CHARS) return null
+            return try {
+                val rows = JSONArray(raw)
+                if (rows.length() > MAX_NAMED_VIEWS) return null
+                val views = ArrayList<Named>()
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: return null
+                    val name = row.opt("name") as? String ?: return null
+                    val query = decodeExact(row.opt("view") as? String) ?: return null
+                    if (!validName(name) || views.any { it.name.equals(name, ignoreCase = true) }) return null
+                    views += Named(name, query)
+                }
+                views
+            } catch (_: org.json.JSONException) {
+                null
+            }
+        }
+
         /** A saved scope, search or filter may hide every result without hiding the recovery. */
         fun narrowingActive(query: UnifiedTransferQuery): Boolean =
             query.search.isNotBlank() || query.filter != UnifiedTransferFilter.ALL ||
@@ -55,33 +120,47 @@ internal class CombinedViewPreferences(context: Context) {
                 is EnvironmentViewScope.Only ->
                     if (s.ids.isEmpty()) "-" else s.ids.map { it.value }.sorted().joinToString(",")
             }
-            return listOf(scope, query.sortKey.name, query.direction.name,
-                if (query.groupByEnvironment) "1" else "0", query.filter.name).joinToString(";")
+            val base = listOf(scope, query.sortKey.name, query.direction.name,
+                if (query.groupByEnvironment) "1" else "0", query.filter.name)
+            val presentation = query.rowPresentation
+            val extras = if (presentation == TransferRowPresentation()) emptyList() else listOf(
+                if (presentation.textOnly) "1" else "0",
+                TransferRowField.entries.filter { it in presentation.fields }.joinToString(",") { it.name }
+            )
+            return (base + extras).joinToString(";")
         }
 
         /** Anything malformed restores the default view rather than a guessed scope. */
-        fun decode(raw: String?): UnifiedTransferQuery {
-            val parts = raw?.split(';')?.takeIf { it.size == 4 || it.size == 5 }
-                ?: return UnifiedTransferQuery()
+        fun decode(raw: String?): UnifiedTransferQuery = decodeExact(raw) ?: UnifiedTransferQuery()
+
+        private fun decodeExact(raw: String?): UnifiedTransferQuery? {
+            val parts = raw?.split(';')?.takeIf { it.size in setOf(4, 5, 7) }
+                ?: return null
             val scope = if (parts[0] == "*") EnvironmentViewScope.All
             else if (parts[0] == "-") EnvironmentViewScope.Only(emptySet()) else {
                 val raw = parts[0].split(',')
                 // One unreadable ID means the saved subset is not what was chosen: use the default.
                 if (raw.isEmpty() || raw.any { !TransferListSortStore.validEnvironment(it) } ||
-                    raw.toSet().size != raw.size) return UnifiedTransferQuery()
+                    raw.toSet().size != raw.size) return null
                 val ids = raw.map(::EnvironmentId).toSet()
                 EnvironmentViewScope.Only(ids)
             }
-            val key = UnifiedSortKey.entries.firstOrNull { it.name == parts[1] } ?: return UnifiedTransferQuery()
+            val key = UnifiedSortKey.entries.firstOrNull { it.name == parts[1] } ?: return null
             val direction = UnifiedSortDirection.entries.firstOrNull { it.name == parts[2] }
-                ?: return UnifiedTransferQuery()
-            if (parts[3] != "0" && parts[3] != "1") return UnifiedTransferQuery()
+                ?: return null
+            if (parts[3] != "0" && parts[3] != "1") return null
             // Older four-field preferences had no filter; keep their scope and sort intact.
             val filter = if (parts.size == 4) UnifiedTransferFilter.ALL else
                 UnifiedTransferFilter.entries.firstOrNull { it.name == parts[4] }
-                    ?: return UnifiedTransferQuery()
+                    ?: return null
+            // Ignore unreadable presentation extras without widening the user's saved client scope.
+            val fields = parts.getOrNull(6)?.split(',').orEmpty().toSet()
+            val presentation = TransferRowPresentation(
+                textOnly = parts.getOrNull(5) == "1",
+                fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields }
+            )
             return UnifiedTransferQuery(scope = scope, sortKey = key, direction = direction,
-                groupByEnvironment = parts[3] == "1", filter = filter)
+                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation)
         }
     }
 }

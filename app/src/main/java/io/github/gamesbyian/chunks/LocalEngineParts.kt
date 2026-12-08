@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.os.StatFs
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -633,6 +634,7 @@ internal fun LocalFileSelection(
     finishInOrder: (@Composable (List<LocalTransferFile>) -> Unit)? = null,
     /** F03.14 boundary-piece notes by native file index; null shows none. */
     sharedPieces: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null,
+    copyOwner: DetailCopyOwner? = null,
     onFileWanted: (Int, Boolean) -> Unit
 ) {
     if (files == null) {
@@ -670,6 +672,9 @@ internal fun LocalFileSelection(
     var pendingEpisodeFocus by remember(transferKey, reviewFingerprint) {
         mutableStateOf(false)
     }
+    var selectingText by remember(transferKey, copyOwner?.generation, fileSearch, page, reviewFingerprint) {
+        mutableStateOf(false)
+    }
     val focusPlan = remember(files) { LocalEpisodeFocusPlanner.plan(files) }
 
     Text("Untick a file to skip downloading it. Already downloaded parts are kept.",
@@ -677,7 +682,7 @@ internal fun LocalFileSelection(
     if (files.isNotEmpty()) {
         ClearableTransferSearchField(
             value = fileSearch,
-            onValueChange = { fileSearch = it; requestedPage = 0 },
+            onValueChange = { selectingText = false; fileSearch = it; requestedPage = 0 },
             label = "Search this transfer's files"
         )
         Text(if (searchResult == null) "Searching file paths…" else
@@ -688,6 +693,28 @@ internal fun LocalFileSelection(
         if (searchResult?.isEmpty() == true) Text(
             "No files match this search. Clear it to see the full list.",
             style = MaterialTheme.typography.bodySmall)
+    }
+    if (copyOwner != null && pageFiles.isNotEmpty()) {
+        BackHandler(enabled = selectingText) { selectingText = false }
+        OutlinedButton(onClick = {
+            if (selectingText) selectingText = false
+            else if (copyOwner.current()) {
+                pendingBatch = null
+                priorityEditorIndex = null
+                pendingEpisodeFocus = false
+                selectingText = true
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp).semantics {
+            stateDescription = if (selectingText) "Selecting file text" else "File list"
+        }) { Text(if (selectingText) "Done selecting text" else "Select text") }
+        if (selectingText) {
+            LocalFilePageNavigation(page, pageCount, matchedIndices.size, busy) {
+                selectingText = false
+                requestedPage = it
+            }
+            LocalFileTextRows(pageFiles, copyOwner) { selectingText }
+            return
+        }
     }
     // Ordered completion always reads the complete exact transfer, not the visible search subset.
     finishInOrder?.invoke(files)
@@ -723,18 +750,7 @@ internal fun LocalFileSelection(
         }
     }
 
-    if (pageCount > 1) {
-        Text("Files page " + (page + 1) + " of " + pageCount + " (" +
-            matchedIndices.size + " matching files)",
-            style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { requestedPage = page - 1 }, enabled = !busy && page > 0,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous page") }
-            OutlinedButton(onClick = { requestedPage = page + 1 },
-                enabled = !busy && page + 1 < pageCount,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next page") }
-        }
-    }
+    LocalFilePageNavigation(page, pageCount, matchedIndices.size, busy) { requestedPage = it }
     if (onBatchFileWanted != null && pageFiles.isNotEmpty()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { pendingBatch = true }, enabled = !busy,
@@ -836,6 +852,40 @@ internal fun LocalFileSelection(
     }
 }
 
+@Composable
+private fun LocalFilePageNavigation(page: Int, pageCount: Int, matches: Int, busy: Boolean, onPage: (Int) -> Unit) {
+    if (pageCount <= 1) return
+    Text("Files page ${page + 1} of $pageCount ($matches matching files)",
+        style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onPage(page - 1) }, enabled = !busy && page > 0,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous page") }
+        OutlinedButton(onClick = { onPage(page + 1) }, enabled = !busy && page + 1 < pageCount,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next page") }
+    }
+}
+
+@Composable
+private fun LocalFileTextRows(files: List<LocalTransferFile>, owner: DetailCopyOwner, selecting: () -> Boolean) {
+    files.forEach { file ->
+        val clipboard = rememberInformationClipboard(
+            generation = owner.generation to file, sensitive = true,
+            authorized = { selecting() && owner.current() }
+        )
+        SelectableInformation(clipboard) {
+            Column {
+                Text(file.path, style = MaterialTheme.typography.bodyMedium)
+                Text("${Units.bytes(file.sizeBytes)} · ${file.sizeBytes} bytes" +
+                    if (file.wanted) "" else " · skipped", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedButton(onClick = { clipboard.copy(file.path) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("local-file-copy-${file.index}")) {
+            Text("Copy full file path")
+        }
+    }
+}
+
 /** KiB/s text to bytes per second; blank or 0 is unlimited, anything else invalid is null. */
 internal fun parseSpeedLimit(text: String): Int? {
     val trimmed = text.trim()
@@ -867,7 +917,7 @@ internal fun LocalSpeedLimits() {
     val downloadLimit = parseSpeedLimit(download)
     val uploadLimit = parseSpeedLimit(upload)
     Text("Speed limits", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-    Text(speedLimitSummary(saved), style = MaterialTheme.typography.bodyMedium)
+    Text("Normal limits: ${speedLimitSummary(saved).removePrefix("Now: ")}", style = MaterialTheme.typography.bodyMedium)
     SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
     Text("In KiB per second; leave blank for unlimited. Devices on your own network are not limited.",
         style = MaterialTheme.typography.bodySmall)
@@ -896,7 +946,7 @@ internal fun LocalSpeedLimits() {
                     }
                     if (confirmed) saved = wanted
                     result = if (confirmed)
-                        "Speed limits verified (if the engine is running) and saved on this device."
+                        "Normal limits saved. The calendar can use different limits during its window."
                     else
                         "Speed limits were not saved. The engine did not confirm them, or local storage could not commit. Live limits may be uncertain."
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -928,7 +978,7 @@ internal fun LocalSpeedLimits() {
                         download = ""
                         upload = ""
                     }
-                    result = if (confirmed) "Speed limits reset to unlimited on this device."
+                    result = if (confirmed) "Normal limits reset to unlimited on this device."
                     else "Speed limits were not reset. The engine did not confirm, or local storage could not commit. Live limits may be uncertain."
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
@@ -943,6 +993,7 @@ internal fun LocalSpeedLimits() {
         Text("Reset to unlimited (default)")
     }
     result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    LocalSpeedCalendarSettings()
 }
 
 /**

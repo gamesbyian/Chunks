@@ -97,6 +97,45 @@ class LocalWatchdogTest {
         assertFalse(recovered.saved.getValue(hash).pending)
     }
 
+    @Test fun aRevokedWatchCannotBeDispatchedOrResurrectedDuringAnotherRetry() {
+        val other = "b".repeat(40)
+        val added = "c".repeat(40)
+        val due = Watch(armed = true, failingSince = 0, failedStopped = true)
+        val journal = Journal(linkedMapOf(hash to due, other to due))
+        val sent = ArrayList<String>()
+        LocalWatchdog.tick(journal, { exact ->
+            sent += exact
+            if (exact == hash) {
+                assertTrue(LocalWatchdog.unwatch(journal, other))
+                assertTrue(LocalWatchdog.unwatch(journal, hash))
+                assertTrue(LocalWatchdog.watch(journal, added))
+            }
+            LocalCommandOutcome.VERIFIED
+        }, listOf(failed, failed.copy(infoHash = other)), 11 * min, true)
+        assertEquals(listOf(hash), sent)
+        assertEquals(mapOf(added to Watch()), journal.saved)
+    }
+
+    @Test fun unmeteredWatchWaitsWithoutSpendingAnAttemptAndRechecksAtDispatch() {
+        val due = Watch(armed = true, failingSince = 0, failedStopped = true, unmeteredOnly = true)
+        val journal = Journal(mapOf(hash to due))
+        var sent = 0
+        val port = LocalWatchdog.Port { sent++; LocalCommandOutcome.VERIFIED }
+        val held = LocalWatchdog.tick(journal, port, listOf(failed), 11 * min, true) { false }
+        assertEquals(1, held.waiting)
+        assertEquals(due, journal.saved[hash])
+        assertTrue(journal.writes.isEmpty())
+
+        var reads = 0
+        LocalWatchdog.tick(journal, port, listOf(failed), 12 * min, true) { ++reads == 1 }
+        assertEquals("an unmetered connection lost during journaling must not start", 0, sent)
+        assertEquals(due, journal.saved[hash])
+
+        LocalWatchdog.tick(journal, port, listOf(failed), 13 * min, true) { true }
+        assertEquals(1, sent)
+        assertEquals(true, journal.saved[hash]?.unmeteredOnly)
+    }
+
     @Test fun attemptsAreCappedThenResetAfterAStableHour() {
         val journal = Journal(mapOf(hash to Watch(armed = true)))
         var now = 0L

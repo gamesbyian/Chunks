@@ -160,17 +160,20 @@ internal sealed class MagnetDraftCheck {
 internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Modifier) {
     when (check) {
         MagnetDraftCheck.Empty -> Unit
-        is MagnetDraftCheck.Problem -> Text(
-            check.message,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
-        )
+        is MagnetDraftCheck.Problem -> {
+            val clipboard = rememberInformationClipboard(check, sensitive = false) { true }
+            SelectableInformation(clipboard) {
+                Text(check.message, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
         is MagnetDraftCheck.Valid -> Column(modifier.fillMaxWidth()) {
-            Text(
-                "Magnet for: " + (check.displayName ?: "name arrives with the torrent's metadata"),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            val clipboard = rememberInformationClipboard(check, sensitive = true) { true }
+            SelectableInformation(clipboard) {
+                Text("Magnet for: " + (check.displayName ?: "name arrives with the torrent's metadata"),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             Text(
                 "Hash " + MagnetDraftCheck.shortHash(check.infoHash) + " · " + when (check.trackerCount) {
                     0 -> "no trackers listed"
@@ -179,6 +182,10 @@ internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Mo
                 },
                 style = MaterialTheme.typography.bodySmall
             )
+            TextButton(
+                onClick = { clipboard.copy(check.infoHash) },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Copy infohash") }
             if (check.convertedFromBase32) Text(
                 "This link's base32 hash is the same torrent as the standard hash shown; " +
                     "Chunks adds it in the standard form.",

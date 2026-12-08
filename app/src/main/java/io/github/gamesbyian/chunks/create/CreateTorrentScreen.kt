@@ -352,7 +352,7 @@ internal fun seedCopyOnLocal(
         ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
     val root = io.github.gamesbyian.chunks.LocalDownloadPlaces.materialize(place)
         ?: return CreateSeedCopy.Outcome.Refused("${place.title} could not be prepared for writing. Nothing was copied.")
-    val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context) }
+    val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context, requireSpeedReadback = true) }
         catch (_: Exception) { return CreateSeedCopy.Outcome.Refused("The local engine could not start. Nothing was copied.") }
     val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled)
     if (outcome is CreateSeedCopy.Outcome.Seeding) {
