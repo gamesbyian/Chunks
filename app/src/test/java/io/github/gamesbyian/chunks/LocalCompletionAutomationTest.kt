@@ -109,6 +109,20 @@ class LocalCompletionAutomationTest {
         assertFalse(all.permits { bothFalse })
     }
 
+    @Test fun batteryThresholdUsesAnExactAndroidReadingAndNeverAssumesAnUnknownValue() {
+        val rule = LocalCompletionWatches.Rule("Battery", minimumBatteryPercent = 50)
+        fun battery(percent: Int?) = DeviceTransferConditions(null, null, null, percent)
+        assertEquals(LocalCompletionWatches.Rule.Check("Battery at 50% or higher", false, "49%"),
+            rule.checks(battery(49)).single())
+        assertFalse(rule.permits { battery(49) })
+        assertTrue(rule.permits { battery(50) })
+        assertFalse(rule.permits { battery(null) })
+        val none = rule.copy(match = LocalCompletionWatches.Rule.Match.NONE)
+        assertTrue(none.permits { battery(49) })
+        assertFalse(none.permits { battery(null) })
+        assertTrue(runCatching { rule.copy(minimumBatteryPercent = 101) }.isFailure)
+    }
+
     @Test fun anonymousRulesAndTerminalHistoryStayBoundedAndCancelTheExactGeneration() {
         val watches = LocalCompletionWatches(capacity = 2)
         val first = row("first")
