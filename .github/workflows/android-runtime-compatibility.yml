@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed clipboard compatibility at standard and large text
 
 on:
   pull_request:
@@ -82,18 +82,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - api: '29'
+            image: '29'
+            font_scale: '1.0'
+          - api: '29'
+            image: '29'
+            font_scale: '2.0'
           - api: '35'
             image: '35'
+            font_scale: '1.0'
           - api: '37'
             image: '37.0'
+            font_scale: '1.0'
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
+      CHUNKS_FONT_SCALE: ${{ matrix.font_scale }}
       CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Reuse the exact APK pair across both runtimes
+      - name: Reuse the exact APK pair
         uses: ./.github/actions/reuse-installed-apks
         with:
           run-id: ${{ github.run_id }}
@@ -129,7 +138,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-runtime-api${{ matrix.api }}-attempt-${{ github.run_attempt }}
+          name: chunks-runtime-api${{ matrix.api }}-text${{ matrix.font_scale }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-runtime-compatibility/
           if-no-files-found: warn
           retention-days: 14
