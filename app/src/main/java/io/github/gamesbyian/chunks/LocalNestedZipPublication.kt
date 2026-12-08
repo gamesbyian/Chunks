@@ -72,7 +72,9 @@ internal object LocalNestedZipPublication {
     fun saveSelection(
         context: Context, source: Uri, reviewedSha256: String, selection: List<SelectedOutput>, cancelled: () -> Boolean
     ): BatchResult {
-        if (cancelled() || !sha256.matches(reviewedSha256) ||
+        val stoppedBeforeSave = "Save stopped before creating any Downloads files."
+        if (cancelled()) return BatchResult(stoppedBeforeSave)
+        if (!sha256.matches(reviewedSha256) ||
             !validSelection(selection, LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES.toLong())) {
             return BatchResult("Review two to eight exact nested files and their distinct Downloads names.")
         }
@@ -81,12 +83,13 @@ internal object LocalNestedZipPublication {
         if (operations.any { !Files.notExists(root.resolve("$it.log"), LinkOption.NOFOLLOW_LINKS) }) {
             return BatchResult("A selected file has an earlier Downloads operation. Review its receipt before choosing a new set.")
         }
-        val payloads = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES).use { stage ->
+        val payloads = LocalZipDocumentInspector.stage(context, source, LocalNestedZipReview.MAX_ROOT_BYTES, cancelled).use { stage ->
             val file = stage.file ?: return@use null
             if (stage.sha256 != reviewedSha256 || cancelled()) return@use null
             LocalNestedZipReview.readSelection(file, context.cacheDir, selection.map { it.source }, cancelled)
-        } ?: return BatchResult("The reviewed ZIP or selected files could not be confirmed. Review the source again.")
-        if (cancelled()) return BatchResult("Save cancelled before creating any Downloads files.")
+        }
+        if (cancelled()) return BatchResult(stoppedBeforeSave)
+        if (payloads == null) return BatchResult("The reviewed ZIP or selected files could not be confirmed. Review the source again.")
 
         val batch = try {
             OwnedMediaStoreZipBatchJournal.begin(context, selection.map { it.name })
@@ -98,7 +101,8 @@ internal object LocalNestedZipPublication {
             for ((index, output) in selection.withIndex()) {
                 if (cancelled()) {
                     val recorded = runCatching { journal.stopped(index) }.isSuccess
-                    val message = if (recorded) "Stopped after ${receipts.size} verified Downloads files."
+                    val files = if (receipts.size == 1) "file" else "files"
+                    val message = if (recorded) "Stopped after ${receipts.size} verified Downloads $files."
                         else "The save stopped. Check Downloads exports for the operation records."
                     return BatchResult(message, receipts.toList())
                 }

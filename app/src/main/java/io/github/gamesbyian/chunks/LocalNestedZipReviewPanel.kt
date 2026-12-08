@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun inspectNestedLocalZip(context: Context, uri: Uri, expectedSha256: String): LocalNestedZipReview.Report? =
     LocalZipDocumentInspector.stage(context, uri, LocalNestedZipReview.MAX_ROOT_BYTES).use { stage ->
@@ -108,6 +109,8 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
             var outputName by remember { mutableStateOf("") }
             var saved by remember { mutableStateOf<String?>(null) }
             var batchOpen by remember { mutableStateOf(false) }
+            var batchCancellation by remember { mutableStateOf<AtomicBoolean?>(null) }
+            var batchStopping by remember { mutableStateOf(false) }
             if (!batchOpen) {
                 OutlinedButton(onClick = { choosing = !choosing }, enabled = !saving && selected == null,
                     modifier = action) { Text(if (choosing) "Hide nested files" else "Choose a verified nested file") }
@@ -116,19 +119,31 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                 if (batchOpen) {
                     LocalNestedZipSetPicker(report, saving, currentReview, onClose = { batchOpen = false }) save@ { selection, done ->
                         if (saving || !batchOpen || !currentReview()) return@save
+                        val stop = AtomicBoolean()
+                        batchCancellation = stop
+                        batchStopping = false
                         saving = true
                         scope.launch {
                             try {
                                 val outcome = runInterruptible(Dispatchers.IO) {
                                     LocalNestedZipPublication.saveSelection(context, uri, expectedSha256, selection) {
-                                        Thread.currentThread().isInterrupted
+                                        stop.get() || Thread.currentThread().isInterrupted
                                     }
                                 }
                                 done(outcome)
                             } finally {
+                                batchCancellation = null
+                                batchStopping = false
                                 saving = false
                             }
                         }
+                    }
+                    val stop = batchCancellation
+                    if (stop != null) {
+                        Text(if (batchStopping) "Stopping the save…" else "Saving reviewed files…",
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        OutlinedButton(onClick = { stop.set(true); batchStopping = true }, enabled = !batchStopping,
+                            modifier = action) { Text("Stop saving files") }
                     }
                 } else {
                     OutlinedButton(onClick = { batchOpen = true; saved = null }, enabled = !saving,
