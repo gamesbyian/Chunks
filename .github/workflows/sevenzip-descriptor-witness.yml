@@ -9,6 +9,7 @@ on:
       - "tools/sevenzip_descriptor_witness.*"
       - "tools/build_sevenzip_descriptor_witness.sh"
       - "tools/rar_unrar_witness.py"
+      - "experiments/7z-descriptor-probe/**"
   workflow_dispatch:
 
 permissions:
@@ -61,6 +62,30 @@ jobs:
             "$bin/llvm-readelf" -h "$RUNNER_TEMP/sevenzip-$target" | tee -a sevenzip-receipt.txt
             sha256sum "$RUNNER_TEMP/sevenzip-$target" | tee -a sevenzip-receipt.txt
           done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify pinned Java decoder inputs and shrink the Android witness
+        run: |
+          set -euo pipefail
+          jars="$RUNNER_TEMP/7zip-verified-jars"
+          mkdir "$jars"
+          curl --fail --silent --show-error --retry 3 --output "$jars/commons-compress-1.28.0.jar" https://repo.maven.apache.org/maven2/org/apache/commons/commons-compress/1.28.0/commons-compress-1.28.0.jar
+          curl --fail --silent --show-error --retry 3 --output "$jars/commons-io-2.20.0.jar" https://repo.maven.apache.org/maven2/commons-io/commons-io/2.20.0/commons-io-2.20.0.jar
+          curl --fail --silent --show-error --retry 3 --output "$jars/commons-lang3-3.18.0.jar" https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar
+          curl --fail --silent --show-error --retry 3 --output "$jars/xz-1.10.jar" https://repo.maven.apache.org/maven2/org/tukaani/xz/1.10/xz-1.10.jar
+          (cd "$jars"
+          sha256sum -c <<'EOF'
+          e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca  commons-compress-1.28.0.jar
+          df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72  commons-io-2.20.0.jar
+          4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720  commons-lang3-3.18.0.jar
+          95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888  xz-1.10.jar
+          EOF
+          ) | tee -a sevenzip-receipt.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-29" "platforms;android-35" "build-tools;36.0.0"
+          bash experiments/7z-descriptor-probe/shrink-api29.sh "$JAVA_HOME" "$ANDROID_HOME" "$jars" "$RUNNER_TEMP/sevenzip-commons.dex" | tee -a sevenzip-receipt.txt
+          bash experiments/7z-descriptor-probe/build-isolated.sh "$RUNNER_TEMP/sevenzip-isolated" "$jars" "$(command -v 7z)" | tee -a sevenzip-receipt.txt
       - name: Enable KVM for disposable emulator
         run: |
           test -c /dev/kvm
@@ -73,7 +98,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash -o pipefail -c 'python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android 2>&1 | tee -a sevenzip-receipt.txt'
+          script: >-
+            bash -o pipefail -c 'python3 tools/sevenzip_descriptor_witness.py "$RUNNER_TEMP/sevenzip-x86_64-linux-android" "$RUNNER_TEMP/sevenzip-fixtures" --android 2>&1 | tee -a sevenzip-receipt.txt &&
+            bash experiments/7z-descriptor-probe/qualify-android.sh "$RUNNER_TEMP/sevenzip-commons.dex" "$(command -v 7z)" | tee -a sevenzip-receipt.txt &&
+            bash experiments/7z-descriptor-probe/run-isolated.sh "$RUNNER_TEMP/sevenzip-isolated" | tee -a sevenzip-receipt.txt'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
