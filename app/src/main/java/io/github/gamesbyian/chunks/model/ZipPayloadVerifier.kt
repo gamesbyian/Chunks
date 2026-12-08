@@ -25,7 +25,8 @@ object ZipPayloadVerifier {
     fun verify(
         stagedZip: File,
         limits: ZipPreflightLimits = ZipPreflightLimits(),
-        maxExpandedBytes: Long = DEFAULT_MAX_EXPANDED_BYTES
+        maxExpandedBytes: Long = DEFAULT_MAX_EXPANDED_BYTES,
+        cancelled: () -> Boolean = { false }
     ): ZipPayloadVerification {
         require(maxExpandedBytes in 1..MAX_ACCEPTED_EXPANDED_BYTES) {
             "Invalid streamed verification byte budget"
@@ -56,7 +57,7 @@ object ZipPayloadVerifier {
                     val crc = CRC32()
                     zip.getInputStream(entry).use { stream ->
                         while (true) {
-                            if (Thread.currentThread().isInterrupted)
+                            if (cancelled() || Thread.currentThread().isInterrupted)
                                 return@verification blocked("ZIP verification was interrupted")
                             val count = stream.read(buffer)
                             if (count < 0) break

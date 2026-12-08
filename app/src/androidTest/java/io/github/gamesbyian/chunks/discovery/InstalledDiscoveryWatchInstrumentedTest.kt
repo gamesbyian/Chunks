@@ -86,8 +86,12 @@ class InstalledDiscoveryWatchInstrumentedTest {
             assertTrue("Android did not start the Discovery check", device.executeShellCommand(command).contains("Running job"))
         }
 
+        fun stage(label: String) = android.util.Log.i("ChunksDiscoveryWitness",
+            "CHUNKS_SAFE_DIAG discovery-watch stage=$label")
+
         var source: FeedSubscription? = null
         try {
+            stage("entry")
             assertTrue(gate.setEnabled(false))
             assertTrue(settings.setSettings(DiscoveryWatchStore.Settings()))
             DiscoveryWatch.sync(context)
@@ -101,6 +105,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
             }
             assertTrue("Fixture subscription must be sealed", saved is FeedSubscriptionStore.Saved.Persisted)
             val feed = requireNotNull(source)
+            stage("fixture")
             DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(fixture) {
                 if (it == host) listOf(ip) else throw UnknownHostException()
             }
@@ -117,6 +122,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 assertEquals(0, requests.get())
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
                 rule.waitUntil(10_000) { pendingJob() != null }
+                stage("opt-in")
 
                 runCheck()
                 rule.waitUntil(15_000) { settings.states()[feed.id]?.known == emptyList<String>() }
@@ -127,6 +133,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         "cmd jobscheduler get-job-state -u current ${context.packageName} ${DiscoveryWatch.JOB_ID}")
                     Regex("\\bactive\\b").find(state) == null
                 }
+                stage("baseline")
                 val baseline = settings.states()
                 val due = baseline.getValue(feed.id).copy(nextDueMillis = 0L)
                 assertTrue(settings.write(baseline + (feed.id to due), settings.lastCheckMillis))
@@ -134,6 +141,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 runCheck()
                 rule.waitUntil(15_000) { notification() != null }
                 val posted = requireNotNull(notification())
+                stage("new-item")
                 assertEquals(DiscoveryWatch.CHANNEL_ID, posted.channelId)
                 assertEquals(Notification.VISIBILITY_PRIVATE, posted.visibility)
                 assertEquals("New items in your feeds", posted.extras.getString(Notification.EXTRA_TITLE))
@@ -150,10 +158,12 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     assertNull(add.session.attemptedTicket)
                 }
                 assertNull(LocalEngineHolder.current()?.status(hash))
+                stage("privacy")
 
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.enabled"))
                 rule.waitUntil(10_000) { !gate.enabled && pendingJob() == null }
                 assertEquals(2, requests.get())
+                stage("revoked")
             }
         } finally {
             gate.setEnabled(false)
