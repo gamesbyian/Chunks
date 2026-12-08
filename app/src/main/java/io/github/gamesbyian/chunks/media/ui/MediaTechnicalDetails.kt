@@ -34,6 +34,7 @@ import io.github.gamesbyian.chunks.DetailCopyOwner
 import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
@@ -42,6 +43,8 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
+import io.github.gamesbyian.chunks.model.MediaNameInterpreter
+import io.github.gamesbyian.chunks.model.MediaNameSpanKind
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.MathContext
@@ -154,7 +157,8 @@ internal fun LocalMediaInspectionPicker(
                 Text(exact.path, style = MaterialTheme.typography.bodyMedium)
             }
             MediaTechnicalDetails(exact.path.substringAfterLast('/'),
-                open = { source.open(exact) }, copyOwner = copyOwner, readAllowed = currentReadAllowed)
+                open = { source.open(exact) }, copyOwner = copyOwner, readAllowed = currentReadAllowed,
+                relativePathForNaming = exact.path)
         }
     }
 }
@@ -185,7 +189,7 @@ private fun displayedChapter(chapter: MediaChapter): String {
 @Composable
 internal fun MediaTechnicalDetails(
     fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
-    copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }
+    copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }, relativePathForNaming: String? = null
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
@@ -263,6 +267,11 @@ internal fun MediaTechnicalDetails(
                         }
                     }
                 }
+                if (copyOwner != null && relativePathForNaming != null && info.video.isNotEmpty()) {
+                    MediaFilenameReview(relativePathForNaming, info, copyOwner) {
+                        currentReadAllowed() && state.info === info
+                    }
+                }
             }
             state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             else -> Text("Reads only this file's container headers, on this device.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
@@ -289,4 +298,59 @@ internal fun MediaTechnicalDetails(
             }
         }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
     }
+}
+
+@Composable
+private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: DetailCopyOwner, authorized: () -> Boolean) {
+    val current by rememberUpdatedState(authorized)
+    val scope = rememberCoroutineScope()
+    var report by remember(path, info, owner.generation) { mutableStateOf<String?>(null) }
+    var checking by remember(path, info, owner.generation) { mutableStateOf(false) }
+    val snapshot = report
+    if (snapshot != null && owner.current() && current()) {
+        val clipboard = rememberInformationClipboard(owner.generation to snapshot, sensitive = true) {
+            report === snapshot && owner.current() && current()
+        }
+        SelectableInformation(clipboard) { Text(snapshot) }
+        OutlinedButton(onClick = { clipboard.copy(snapshot) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy media filename review")
+        }
+        OutlinedButton(onClick = { report = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Close filename review")
+        }
+    } else {
+        OutlinedButton(onClick = {
+            if (checking || !owner.current() || !current()) return@OutlinedButton
+            checking = true
+            scope.launch {
+                try {
+                    val observed = withContext(Dispatchers.Default) { mediaFilenameReviewText(path, info) }
+                    if (owner.current() && current()) report = observed
+                } finally {
+                    checking = false
+                }
+            }
+        }, enabled = !checking && path.length <= 4096 && owner.current() && current(),
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (checking) "Reviewing file name…" else "Review this file name for Plex")
+        }
+    }
+}
+
+internal fun mediaFilenameReviewText(path: String, info: MediaTechnicalInfo): String {
+    val finding = PlexNameAnalyzer.analyze(path)
+    val tags = MediaNameInterpreter.interpret(path).spans.filter { it.kind == MediaNameSpanKind.RELEASE_TECHNICAL }
+    return buildList {
+        add("File name · ${finding.raw}")
+        if (tags.isNotEmpty()) add("Filename tags · " + tags.joinToString(", ") { it.literal })
+        info.video.take(4).forEachIndexed { index, track ->
+            val dimensions = if (track.width != null && track.height != null) "${track.width}×${track.height}" else null
+            val facts = listOfNotNull(track.codec, dimensions)
+            if (facts.isNotEmpty()) add("Video ${index + 1} header · " + facts.joinToString(" · "))
+        }
+        if (info.partial) add("Only readable headers were inspected.")
+        add(finding.bucket.label)
+        if (finding.changed) add("Suggested file name · ${finding.proposed}")
+        addAll(finding.reasons.map { it.message })
+    }.joinToString("\n")
 }
