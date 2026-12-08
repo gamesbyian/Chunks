@@ -132,11 +132,14 @@ internal fun LocalPeerBlocklistOptions(
             style = MaterialTheme.typography.bodySmall)
         val active = current
         if (loaded && active != null) {
-            Text("Using ${active.name}: ${active.ranges} ranges" +
+            val summary = "Using ${active.name}: ${active.ranges} ranges" +
                 (if (active.v4Addresses > 0) ", about ${active.v4Addresses} IPv4 addresses" else "") +
                 ". Chosen ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(active.importedAtMillis))}. " +
-                "SHA-256 ${active.sourceSha256.take(16)}…", style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("$TAG.current"))
+                "SHA-256 ${active.sourceSha256.take(16)}…"
+            Column(Modifier.testTag("$TAG.current")) {
+                CopyableClientSettingValues(active, displayed = listOf(summary), complete = listOf(active.sourceSha256),
+                    copyLabel = "Copy saved blocklist SHA-256", current = { !busy && !damaged && current === active })
+            }
             OutlinedButton(onClick = { run { describe(port.remove(), "The blocklist is no longer used.",
                 "The blocklist was forgotten, but the engine did not confirm it. It stops applying when the engine restarts.") } },
                 enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.remove")) {
@@ -167,6 +170,9 @@ internal fun LocalPeerBlocklistOptions(
                 if (p.coversPrivate) Text("This list includes private or local network addresses, so peers on your " +
                     "own network may be refused too.", style = MaterialTheme.typography.bodyMedium,
                     color = ChunksColors.Yellow, modifier = Modifier.testTag("$TAG.private"))
+                CopyableClientSettingValues(ready, displayed = listOf("SHA-256 ${p.sourceSha256.take(16)}…"),
+                    complete = listOf(p.sourceSha256), copyLabel = "Copy reviewed blocklist SHA-256",
+                    current = { !busy && review === ready })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         review = null
