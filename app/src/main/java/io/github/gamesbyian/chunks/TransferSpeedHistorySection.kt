@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,7 @@ import io.github.gamesbyian.chunks.model.TransferSpeedHistories
 import io.github.gamesbyian.chunks.model.TransferSpeedHistory
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
 import io.github.gamesbyian.chunks.model.Units
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +197,12 @@ internal fun TransferSpeedHistorySection(
                 Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
             }
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (active && !writing && authorized() && detail.readState == TransferDetailReadState.CURRENT &&
+                samples.isNotEmpty()) {
+                key(detail.key, generation, interval, saved?.generation) {
+                    ReviewedSpeedSamples(samples, ::authorized)
+                }
+            }
             if (loaded && active && authorized()) {
                 val touchTarget = Modifier.heightIn(min = 48.dp)
                 if (saved == null) {
@@ -221,6 +229,49 @@ internal fun TransferSpeedHistorySection(
                 }
             }
             notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        }
+    }
+}
+
+internal fun exactSpeedSampleText(samples: List<SpeedSample>): String = samples.joinToString("\n") { sample ->
+    fun rate(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "Unreported"
+    listOfNotNull(Instant.ofEpochMilli(sample.atEpochMillis).toString(),
+        "Download: " + rate(sample.downloadBytesPerSecond), "Upload: " + rate(sample.uploadBytesPerSecond),
+        "Gap before this sample".takeIf { sample.startsAfterGap }).joinToString(" · ")
+}
+
+@Composable
+private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> Boolean) {
+    val available by rememberUpdatedState(samples)
+    val permitted by rememberUpdatedState(authorized)
+    var selected by remember { mutableStateOf<List<SpeedSample>?>(null) }
+    var page by remember { mutableIntStateOf(0) }
+    val current = selected?.takeIf { permitted() && available.containsAll(it) }
+    val target = Modifier.heightIn(min = 48.dp)
+
+    OutlinedButton(onClick = {
+        if (!permitted()) return@OutlinedButton
+        selected = if (current == null) available.toList() else null
+        page = 0
+    }, modifier = target) {
+        Text(if (current == null) "Review exact speed samples" else "Hide exact speed samples")
+    }
+    if (current == null) return
+    val pageSize = 8
+    val first = page * pageSize
+    val shown = current.drop(first).take(pageSize)
+    val report = exactSpeedSampleText(shown)
+    val owner = DetailCopyOwner(current to page) {
+        permitted() && selected === current && page * pageSize == first && available.containsAll(current)
+    }
+    Text("Samples ${first + 1}–${first + shown.size} of ${current.size}", style = MaterialTheme.typography.bodySmall)
+    SelectableDetailText(owner, report) { Text(report, style = MaterialTheme.typography.bodySmall) }
+    CopyDetailValue(owner, "Copy displayed speed samples", report)
+    if (current.size > pageSize) {
+        ResponsiveActionGroup(maxColumns = 2) { modifier ->
+            OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = modifier) { Text("Previous samples") }
+            OutlinedButton(onClick = { page++ }, enabled = first + pageSize < current.size,
+                modifier = modifier) { Text("Next samples") }
         }
     }
 }
