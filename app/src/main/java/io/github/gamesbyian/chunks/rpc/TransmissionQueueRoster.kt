@@ -3,8 +3,11 @@ package io.github.gamesbyian.chunks.rpc
 import java.io.IOException
 import org.json.JSONArray
 
-internal enum class TransmissionQueueEdge(val method: String) {
-    FRONT("queue-move-top"), BACK("queue-move-bottom")
+internal enum class TransmissionQueueMove(val method: String) {
+    FRONT("queue-move-top"),
+    EARLIER("queue-move-up"),
+    LATER("queue-move-down"),
+    BACK("queue-move-bottom")
 }
 
 /** One bounded, complete, ordered observation from a single authenticated client. */
@@ -18,17 +21,22 @@ internal data class TransmissionQueueRoster private constructor(private val rows
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 
-    fun move(hash: String, edge: TransmissionQueueEdge): TransmissionQueueRoster? {
+    fun move(hash: String, move: TransmissionQueueMove): TransmissionQueueRoster? {
         val current = position(hash) ?: return null
-        if (!allStopped || current == targetPosition(edge)) return null
-        val selected = rows[current - 1]
-        val others = rows - selected
-        return TransmissionQueueRoster(
-            if (edge == TransmissionQueueEdge.FRONT) listOf(selected) + others else others + selected
-        )
+        val target = targetPosition(current, move)
+        if (!allStopped || current == target) return null
+        val reordered = rows.toMutableList()
+        val selected = reordered.removeAt(current - 1)
+        reordered.add(target - 1, selected)
+        return TransmissionQueueRoster(reordered.toList())
     }
 
-    fun targetPosition(edge: TransmissionQueueEdge) = if (edge == TransmissionQueueEdge.FRONT) 1 else size
+    fun targetPosition(current: Int, move: TransmissionQueueMove): Int = when (move) {
+        TransmissionQueueMove.FRONT -> 1
+        TransmissionQueueMove.EARLIER -> maxOf(1, current - 1)
+        TransmissionQueueMove.LATER -> minOf(size, current + 1)
+        TransmissionQueueMove.BACK -> size
+    }
 
     companion object {
         const val MAX_ROWS = 512

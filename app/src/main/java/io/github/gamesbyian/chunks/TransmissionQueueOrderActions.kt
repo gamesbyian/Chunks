@@ -18,7 +18,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueEdge
+import io.github.gamesbyian.chunks.rpc.TransmissionQueueMove
 import io.github.gamesbyian.chunks.rpc.TransmissionQueueRoster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -30,13 +30,13 @@ internal fun TransmissionQueueOrderActions(
     generation: String,
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
-    apply: (TransmissionQueueRoster, TransmissionQueueEdge) -> Unit
+    apply: (TransmissionQueueRoster, TransmissionQueueMove) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
     var queue by remember { mutableStateOf<TransmissionQueueRoster?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var edge by remember { mutableStateOf<TransmissionQueueEdge?>(null) }
+    var chosenMove by remember { mutableStateOf<TransmissionQueueMove?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
 
@@ -44,7 +44,7 @@ internal fun TransmissionQueueOrderActions(
         if (!currentOwner() || checking) return@OutlinedButton
         checking = true
         queue = null
-        edge = null
+        chosenMove = null
         status = null
         scope.launch {
             try {
@@ -78,24 +78,29 @@ internal fun TransmissionQueueOrderActions(
     if (enabled && reviewed != null && position != null) {
         Text("Full client queue · position $position of ${reviewed.size}. All transfers are stopped.",
             style = MaterialTheme.typography.bodySmall)
-        val target = edge
+        val target = chosenMove
         if (target == null) {
-            TransmissionQueueEdge.entries.forEach { choice ->
-                if (reviewed.targetPosition(choice) != position) {
-                    OutlinedButton(modifier = touch, onClick = { edge = choice }) {
-                        Text(if (choice == TransmissionQueueEdge.FRONT) "Move to front…" else "Move to back…")
+            TransmissionQueueMove.entries.forEach { choice ->
+                if (reviewed.targetPosition(position, choice) != position) {
+                    OutlinedButton(modifier = touch, onClick = { chosenMove = choice }) {
+                        Text(when (choice) {
+                            TransmissionQueueMove.FRONT -> "Move to front…"
+                            TransmissionQueueMove.EARLIER -> "Move one position earlier…"
+                            TransmissionQueueMove.LATER -> "Move one position later…"
+                            TransmissionQueueMove.BACK -> "Move to back…"
+                        })
                     }
                 }
             }
         } else {
-            Text("Move this transfer from position $position to ${reviewed.targetPosition(target)}. " +
+            Text("Move this transfer from position $position to ${reviewed.targetPosition(position, target)}. " +
                 "Other transfers keep their relative order.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(modifier = touch, onClick = {
                 queue = null
-                edge = null
+                chosenMove = null
                 if (currentOwner()) apply(reviewed, target)
             }) { Text("Confirm queue move") }
         }
-        OutlinedButton(modifier = touch, onClick = { queue = null; edge = null }) { Text("Cancel queue review") }
+        OutlinedButton(modifier = touch, onClick = { queue = null; chosenMove = null }) { Text("Cancel queue review") }
     }
 }

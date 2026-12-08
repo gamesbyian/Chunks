@@ -317,10 +317,10 @@ internal class TransmissionClient(
     suspend fun moveInStoppedQueue(
         hash: String,
         reviewed: TransmissionQueueRoster,
-        edge: TransmissionQueueEdge
+        move: TransmissionQueueMove
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
-        val expected = reviewed.move(exact, edge)
+        val expected = reviewed.move(exact, move)
             ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
@@ -329,7 +329,7 @@ internal class TransmissionClient(
             val current = queueRoster()
             if (current != reviewed)
                 return ClientOperationOutcome.Refused(exact, "The queue changed. Review it again")
-            call(edge.method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true,
+            call(move.method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true,
                 beforeWrite = {
                     if (!dispatched) {
                         boundary.beforeWrite()

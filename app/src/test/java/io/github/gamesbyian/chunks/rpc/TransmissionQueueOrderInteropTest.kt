@@ -42,16 +42,26 @@ class TransmissionQueueOrderInteropTest {
         var written = 0
         val boundary = ClientOperationWriteBoundary { written++ }
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, reviewed, TransmissionQueueEdge.FRONT)
+            client.moveInStoppedQueue(selected, reviewed, TransmissionQueueMove.FRONT)
         } is ClientOperationOutcome.Verified)
         val front = client.queueRoster()
         assertEquals(listOf(2, 3, 1), hashes.map(front::position))
         assertTrue(front.allStopped)
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, front, TransmissionQueueEdge.BACK)
+            client.moveInStoppedQueue(selected, front, TransmissionQueueMove.BACK)
         } is ClientOperationOutcome.Verified)
         assertEquals(reviewed, client.queueRoster())
-        assertEquals(2, written)
-        println("CHUNKS_TRANSMISSION_QUEUE: two reviewed moves with matching full readback and stopped bystanders")
+        assertTrue(withContext(boundary) {
+            client.moveInStoppedQueue(selected, reviewed, TransmissionQueueMove.EARLIER)
+        } is ClientOperationOutcome.Verified)
+        val earlier = client.queueRoster()
+        assertEquals(listOf(1, 3, 2), hashes.map(earlier::position))
+        assertTrue(earlier.allStopped)
+        assertTrue(withContext(boundary) {
+            client.moveInStoppedQueue(selected, earlier, TransmissionQueueMove.LATER)
+        } is ClientOperationOutcome.Verified)
+        assertEquals(reviewed, client.queueRoster())
+        assertEquals(4, written)
+        println("CHUNKS_TRANSMISSION_QUEUE: four exact reviewed moves, complete stopped roster and bystanders verified")
     }
 }
