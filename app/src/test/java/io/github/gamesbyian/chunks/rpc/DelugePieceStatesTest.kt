@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -51,7 +52,8 @@ class DelugePieceStatesTest {
         assertEquals(listOf("core.get_torrent_status", "core.get_magnet_uri", "core.get_torrent_status", "core.get_torrent_status"),
             valid.calls.filter { it.startsWith("core.") })
         val changedHost = Wire(hostChanged = true)
-        assertNull(client(changedHost).readPieceMap(hash, DelugePieceStates.VERSION))
+        val interrupted = runCatching { client(changedHost).readPieceMap(hash, DelugePieceStates.VERSION) }
+        assertTrue(interrupted.exceptionOrNull() is IOException)
         val changedRegistration = Wire(registrationChanged = true)
         assertNull(client(changedRegistration).readPieceMap(hash, DelugePieceStates.VERSION))
         val hybrid = Wire(hybrid = true)
