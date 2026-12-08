@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -131,4 +133,68 @@ class LocalNestedZipWitnessTest {
             assertArrayEquals(deep, source.readBytes())
         }
     }
+    @Test fun savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt() {
+        val left = "different sibling bytes".toByteArray()
+        val right = "the explicitly chosen nested content".toByteArray()
+        val original = zip("one.zip" to zip("matching.txt" to left),
+            "folder/two.zip" to zip("matching.txt" to right))
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = context.contentResolver
+        fun rows(): Set<Uri> = buildSet {
+            resolver.query(downloads, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
+                while (it.moveToNext()) add(ContentUris.withAppendedId(downloads, it.getLong(0)))
+            } ?: error("Owned Downloads could not be observed")
+        }
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
+        fun visible(text: String) =
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        val before = rows()
+        withDocument(original) { source, uri ->
+            try {
+                val fingerprint = requireNotNull(LocalZipDocumentInspector.inspect(context, uri).nestedFingerprint)
+                rule.setContent {
+                    ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalNestedZipReviewPanel(uri, fingerprint)
+                    } }
+                }
+                action("Inspect nested ZIPs")
+                rule.waitUntil(15_000) { visible("Nested ZIP integrity review complete.") }
+                assertEquals(before, rows())
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                rule.onNodeWithText("folder/two.zip › matching.txt").assertExists()
+                assertEquals(before, rows())
+                action("Cancel")
+                assertEquals(before, rows())
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("Saved and verified:") }
+                val published = (rows() - before).single()
+                fun bytes() = resolver.openInputStream(published)?.use { it.readBytes() }
+                assertArrayEquals(right, bytes())
+                assertArrayEquals(original, source.readBytes())
+
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.1"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("This exact nested file was already saved") }
+                assertEquals(before + published, rows())
+
+                val replacement = zip("one.zip" to zip("matching.txt" to byteArrayOf(42)),
+                    "folder/two.zip" to zip("matching.txt" to right))
+                source.writeBytes(replacement)
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.0"))
+                action("Save nested file to Downloads")
+                rule.waitUntil(20_000) { visible("The reviewed ZIP or nested file could not be confirmed") }
+                assertEquals(before + published, rows())
+                assertArrayEquals(right, bytes())
+                assertArrayEquals(replacement, source.readBytes())
+            } finally {
+                (rows() - before).forEach { resolver.delete(it, null, null) }
+            }
+        }
+    }
+
 }
