@@ -68,6 +68,24 @@ internal object DownloadsPublicationHistory {
         }
     }
 
+    fun checkedText(row: Row, checked: OwnedMediaStorePublicationJournal.Assessment): String? {
+        val evidence = row.recorded ?: return null
+        if (row.operationId != checked.operationId || evidence.operationId != row.operationId) return null
+        return listOf("Downloads export receipt", "Operation ID: ${row.operationId}",
+            "Recorded name: ${evidence.requestedName}", "Recorded size: ${evidence.expectedSize} bytes",
+            "Recorded SHA-256: ${evidence.expectedSha256}", "Current check: " + statusText(checked.verdict))
+            .joinToString("\n")
+    }
+
+    fun statusText(verdict: OwnedMediaStorePublicationJournal.Verdict): String = when (verdict) {
+        OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ->
+            "The published Downloads file matches the verified bytes."
+        OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING ->
+            "The verified file is still pending in Downloads."
+        OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION ->
+            "The current Downloads file could not be confirmed."
+    }
+
     private fun modified(path: Path): Long = try {
         Files.getLastModifiedTime(path, NOFOLLOW_LINKS).toMillis()
     } catch (_: IOException) {
@@ -148,15 +166,23 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                         Text("Check export " + (evidence?.requestedName ?: row.operationId))
                     }
                     val status = checked?.takeIf { it.operationId == row.operationId }
-                    if (status != null) Text(when (status.verdict) {
-                        OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ->
-                            "The published Downloads file matches the verified bytes."
-                        OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING ->
-                            "The verified file is still pending in Downloads."
-                        OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION ->
-                            "The current Downloads file could not be confirmed."
-                    }, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (status != null) {
+                        val receipt = DownloadsPublicationHistory.checkedText(row, status)
+                        val checkedOwner = DetailCopyOwner(owner.generation to status) {
+                            owner.current() && checked === status
+                        }
+                        if (receipt == null) {
+                            Text(DownloadsPublicationHistory.statusText(status.verdict),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        } else {
+                            SelectableDetailText(checkedOwner, receipt) {
+                                Text(receipt, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            }
+                            CopyDetailValue(checkedOwner, "Copy checked export receipt", receipt)
+                        }
+                    }
                 }
             }
         }
