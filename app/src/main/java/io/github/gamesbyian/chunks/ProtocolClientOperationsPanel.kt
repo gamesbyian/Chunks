@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.DELUGE_REVIEWED_QUEUE_VERSION
+import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -47,6 +49,8 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -342,8 +346,9 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
-    val caps = session?.capabilities.orEmpty()
-    val enabled = current && !busy && !latched && session != null
+    val activeSession = session
+    val caps = activeSession?.capabilities.orEmpty()
+    val enabled = current && !busy && !latched && activeSession != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
         Text(if (moveOnly) "Copy or move from $clientLabel" else "Controls on $clientLabel",
@@ -374,11 +379,17 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && transmission != null && session != null) {
-            TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
-            TransmissionQueueOrderActions(transmission, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
-                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
-                    transmission.moveInStoppedQueue(hash, reviewed, edge)
+        if (!moveOnly && current && activeSession != null) {
+            if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+            val queueClient = operations.client as? ReviewedQueueClient
+            val queueSupported = transmission != null ||
+                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION) ||
+                (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION)
+            if (queueClient != null && queueSupported) {
+                ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
+                    run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                        queueClient.moveInStoppedQueue(hash, reviewed, edge)
+                    }
                 }
             }
         }
