@@ -28,7 +28,8 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         val place: String,
         val stagedPath: String? = null,
         val completedBytes: Long? = null,
-        val totalBytes: Long? = null
+        val totalBytes: Long? = null,
+        val nativeGeneration: String? = null
     )
 
     val size get() = rows.size
@@ -54,9 +55,30 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         return copy(rows = reordered.toList())
     }
 
+    data class LocalRow(
+        val position: Int,
+        val hash: String,
+        val generation: String,
+        val state: String,
+        val place: String,
+        val completedBytes: Long
+    )
+
     companion object {
         const val MAX_ROWS = 512
         const val MAX_DELUGE_ROWS = 16
+
+        fun local(owner: Any, jobs: List<LocalRow>): ReviewedQueueRoster {
+            if (jobs.size > MAX_ROWS) throw IOException("This device's queue exceeds the review limit")
+            val ordered = jobs.sortedBy(LocalRow::position)
+            if (ordered.indices.any { ordered[it].position != it } ||
+                ordered.map { it.hash }.toSet().size != ordered.size)
+                throw IOException("This device could not confirm the complete native queue order")
+            return ReviewedQueueRoster(owner, ordered.map { job ->
+                Row(job.hash, 0, job.state, true, job.place, completedBytes = job.completedBytes,
+                    nativeGeneration = job.generation)
+            })
+        }
 
         fun transmission(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
             val ids = HashSet<Long>()

@@ -31,6 +31,7 @@ internal fun ReviewedQueueOrderActions(
     generation: String,
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
+    mayCopy: () -> Boolean = { true },
     apply: (ReviewedQueueRoster, QueueOrderMove) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
@@ -85,7 +86,7 @@ internal fun ReviewedQueueOrderActions(
                 "Other transfers keep their relative order."
         }
         val clipboard = rememberInformationClipboard(Triple(reviewed, position, target), sensitive = true) {
-            currentOwner() && queue === reviewed && chosenMove == target
+            currentOwner() && mayCopy() && queue === reviewed && chosenMove == target
         }
         SelectableInformation(clipboard) {
             Column {

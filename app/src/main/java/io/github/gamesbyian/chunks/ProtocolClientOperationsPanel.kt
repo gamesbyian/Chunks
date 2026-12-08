@@ -118,6 +118,8 @@ internal fun ProtocolClientOperationsPanel(
     moveConnections: Map<String, Any> = moveTargets.associate { it.id to it.connectionWitness },
     /** The rTorrent Details surface already owns its verified lifecycle/file controls. */
     moveOnly: Boolean = false,
+    /** Local native registration that owns the queue review and its visible result. */
+    localQueueGeneration: String? = null,
     /** The client-reported original name, for a trackerless magnet when the client exports no definition. */
     transferName: String? = null,
     /** Smart Routing's advisory Move suggestion (target id to "why"); never acts by itself. */
@@ -170,6 +172,9 @@ internal fun ProtocolClientOperationsPanel(
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var busy by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     var notice by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<String?>(null) }
+    var localQueueNotice by remember(hash, sourceClientId, sourceGeneration, localQueueGeneration) {
+        mutableStateOf<String?>(null)
+    }
     val latched = retained?.blocksWrites == true
     var removeReview by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<ProtocolRemoveReview?>(null) }
     var deleteData by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
@@ -253,6 +258,13 @@ internal fun ProtocolClientOperationsPanel(
             notice = "A previous request needs checking before another command."
             return
         }
+        val localQueueCommand = kind == ProtocolOperationKind.QUEUE_ORDER && localQueueGeneration != null
+        fun showResult(text: String) {
+            if (localQueueCommand) {
+                notice = null
+                localQueueNotice = text
+            } else notice = text
+        }
         inFlightReceipt.set(ticket)
         val policyEpoch = TransferPrivacyPolicyStore.revision
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
@@ -264,7 +276,7 @@ internal fun ProtocolClientOperationsPanel(
                 lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
         }
         busy = true
-        notice = "$action…"
+        showResult("$action…")
         // Start the structured body before returning from the click, so even
         // cancellation before its first suspension settles the acquired lease.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -277,7 +289,7 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
-                notice = ProtocolOperationText.describe(action, outcome, clientLabel)
+                showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -299,6 +311,7 @@ internal fun ProtocolClientOperationsPanel(
                 }) {
                     ProtocolReceiptCheck.RELEASED -> {
                         notice = null
+                        localQueueNotice = null
                         onChanged()
                     }
                     ProtocolReceiptCheck.READ_FAILED ->
@@ -349,9 +362,10 @@ internal fun ProtocolClientOperationsPanel(
     val activeSession = session
     val caps = activeSession?.capabilities.orEmpty()
     val enabled = current && !busy && !latched && activeSession != null
+    val queueOnDevice = localQueueGeneration != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
-        Text(if (moveOnly) "Copy or move from $clientLabel" else "Controls on $clientLabel",
+        Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
             style = MaterialTheme.typography.titleSmall)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
         if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
@@ -379,17 +393,23 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && activeSession != null) {
-            if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
-            val queueClient = operations.client as? ReviewedQueueClient
-            val queueSupported = transmission != null ||
+        if (!moveOnly && current && activeSession != null && transmission != null)
+            TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+        val queueClient = operations.client as? ReviewedQueueClient
+        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient && observedStarted == false else
+            !moveOnly && activeSession != null && (transmission != null ||
                 (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION) ||
-                (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION)
-            if (queueClient != null && queueSupported) {
-                ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
-                    run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
-                        queueClient.moveInStoppedQueue(hash, reviewed, edge)
-                    }
+                (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION))
+        if (current && queueClient != null && queueSupported) {
+            if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
+                style = MaterialTheme.typography.bodySmall)
+            val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
+            ReviewedQueueOrderActions(queueClient, hash, localQueueGeneration ?: sourceGeneration, queueEnabled,
+                isOwnerCurrent, mayCopy = {
+                    !queueOnDevice || !LocalMutationFence.revision.blocksMutations()
+                }) { reviewed, edge ->
+                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                    queueClient.moveInStoppedQueue(hash, reviewed, edge)
                 }
             }
         }
@@ -750,7 +770,7 @@ internal fun ProtocolClientOperationsPanel(
                 tag = ChunksSemantics.PROTOCOL_METAINFO_SHARE)
         }
         val operationStatus = if (retained?.phase == ProtocolOperationReceiptOwner.Phase.POLICY_RUNNING)
-            retained.description() else notice ?: retained?.description()
+            retained.description() else notice ?: localQueueNotice ?: retained?.description()
         operationStatus?.let {
             Text(it, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }

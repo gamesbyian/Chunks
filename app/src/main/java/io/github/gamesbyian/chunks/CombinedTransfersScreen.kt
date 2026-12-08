@@ -1158,6 +1158,11 @@ internal fun CombinedTransfersScreen(
         val localMoveSession = localSource != null && localPrivacy.mayShow
         val localMoveReadable = localMoveSession &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
+        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
+            focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+            localFrame.entries.singleOrNull { it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) }
+                ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
+        } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
         val serverMoveReadable = serverMoveSession &&
             sourcesByEnvironment[focusedKey.environment]?.canClaimCompleteLiveInventory == true
@@ -1320,6 +1325,7 @@ internal fun CombinedTransfersScreen(
             localOperations = if (focusedKey.environment == EnvironmentSnapshots.LOCAL &&
                 localPrivacy?.mayShow != false &&
                 (details.readState == TransferDetailReadState.CURRENT || (moveReceipt != null && localMoveSession) ||
+                    localQueueRegistration != null ||
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1335,8 +1341,10 @@ internal fun CombinedTransfersScreen(
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
-                    if ((localMoveReadable && current && outbound.isNotEmpty()) ||
-                        (moveReceipt != null && localMoveSession)) {
+                    // A queue command temporarily invalidates inventory. Keep its exact-session
+                    // host and registration-scoped result across that refresh, even after settlement.
+                    if (localQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
+                        (localMoveReadable && current && outbound.isNotEmpty())) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
                             clientLabel = "this device",
@@ -1348,6 +1356,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            localQueueGeneration = localQueueRegistration,
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
