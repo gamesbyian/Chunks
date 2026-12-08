@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -98,11 +99,13 @@ class InstalledSevenZipSaveTest {
             tap("Review save to Downloads")
             await("Save verified archive file")
             assertEquals(before, receipts())
-            tap("Next archive")
+            LazyComposeActions.activateOnce(rule, hasText("Next archive") and hasClickAction())
+            await("Archive 2 of 2")
             await("other.7z")
             rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
             assertEquals(before, receipts())
-            tap("Previous archive")
+            LazyComposeActions.activateOnce(rule, hasText("Previous archive") and hasClickAction())
+            await("Archive 1 of 2")
             await("fixture.7z")
             rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
             tap("Check 7z headers")
