@@ -58,6 +58,7 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(

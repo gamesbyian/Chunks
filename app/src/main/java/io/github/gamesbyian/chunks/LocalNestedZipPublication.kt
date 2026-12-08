@@ -47,8 +47,7 @@ internal object LocalNestedZipPublication {
 
     private fun previousOutcome(context: Context, operation: String): String {
         val previous = OwnedMediaStorePublicationJournal.assess(context, operation)
-        return if (previous.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED ||
-            previous.verdict == OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED) {
+        return if (previous.verdict == OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED) {
             "This exact nested file was already saved to Downloads/Chunks Exports."
         } else {
             "The save could not be confirmed. Check Downloads exports for the saved operation before taking further action."
