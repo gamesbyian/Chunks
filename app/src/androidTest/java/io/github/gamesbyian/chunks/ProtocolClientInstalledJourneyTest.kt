@@ -60,7 +60,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QueueField
-import io.github.gamesbyian.chunks.rpc.QueueOrderEdge
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
@@ -363,7 +363,7 @@ class ProtocolClientInstalledJourneyTest {
             mappingStage("reviewed-queue-clipboard-verified")
             assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
             activate("Confirm queue move")
-            val atFront = requireNotNull(before.move(exact, QueueOrderEdge.FRONT))
+            val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
             waitFor("confirmed front move") {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
             }
