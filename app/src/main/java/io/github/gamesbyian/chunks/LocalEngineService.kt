@@ -309,6 +309,7 @@ class LocalEngineService : Service() {
         } catch (_: Exception) {}
         // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
         var retriesWaiting = 0
+        var inventoryForService = observed
         if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
                 val result = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
@@ -321,10 +322,14 @@ class LocalEngineService : Service() {
                     LocalWatchdog.unmetered(this)
                 }
                 retriesWaiting = result.waiting
+                if (result.started > 0) {
+                    // The pre-retry inventory showed the target stopped. Use a new read to decide service lifetime.
+                    inventoryForService = runCatching { LocalEngineHolder.current()?.list() }.getOrNull()
+                }
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }
         } catch (_: Exception) {}
-        val poll = LocalServicePoll.classify(observed, retriesWaiting)
+        val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting)
         handler.post {
             if (stopping) return@post
             when (poll) {

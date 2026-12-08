@@ -205,8 +205,7 @@ class LocalWatchdogTest {
         }
         assertEquals(3, sent)
         LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(running), now, true)
-        LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(failed), now + min, true)
-        val result = LocalWatchdog.tick(journal, { _, _ -> sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now + 30 * min, true)
+        val result = LocalWatchdog.tick(journal, { _, _ -> sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now + min, true)
         assertEquals("capped", 3, sent)
         assertEquals(Ended.GAVE_UP, journal.saved.getValue(hash).ended)
         assertEquals(0, result.waiting)
