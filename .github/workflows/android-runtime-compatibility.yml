@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Local SOCKS5 route and fallback refusal
 
 on:
   pull_request:
