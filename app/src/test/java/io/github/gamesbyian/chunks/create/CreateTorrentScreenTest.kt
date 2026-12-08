@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.create
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -8,11 +11,15 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTheme
 import androidx.compose.material3.Surface
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,13 +39,13 @@ class CreateTorrentScreenTest {
         TorrentMetainfoBuilder.Entry(listOf("Episode $n.mkv"), bytes.size.toLong()) { ByteArrayInputStream(bytes) }
     })
 
-    private fun screen(source: CreateTorrentSource) = rule.setContent {
+    private fun screen(source: CreateTorrentSource, isCurrent: () -> Boolean = { true }) = rule.setContent {
         ChunksTheme {
             Surface(color = ChunksColors.Background) {
                 // Robolectric's ShadowLinux fstat(fd) does not model descriptor
                 // identity. This UI fixture supplies a read-only Place preview;
                 // production fd capability is exercised by Android instrumentation.
-                CreateTorrentScreen(onBack = {}, initialSource = source,
+                CreateTorrentScreen(onBack = {}, initialSource = source, isSourceCurrent = isCurrent,
                     seedCopyReview = { _, result, request ->
                         makeSeedCopyReview(result, request, "Synthetic local folder", 1L shl 30, dhtOff = true)
                     })
@@ -52,7 +59,9 @@ class CreateTorrentScreenTest {
     }
 
     @Test fun publicTorrentOffersSaveShareAndCopyWithAnHonestSeedingNote() {
-        screen(source("Season"))
+        val picked = source("Café  Season")
+        val current = AtomicBoolean(true)
+        screen(picked, current::get)
         rule.onNodeWithText("7 files", substring = true).assertIsDisplayed()
         rule.onNodeWithText("and 2 more").assertExists()
         rule.onNodeWithText("What recipients will see").assertExists()
@@ -64,7 +73,20 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Share or save .torrent file").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Share magnet link").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
-        rule.onNodeWithText("Magnet link copied.").assertExists()
+        val built = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(picked.name, picked.entries,
+            listOf(listOf("udp://tracker.example:6969/announce"))))
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle {
+            assertEquals(built.magnet, clipboard.primaryClip?.getItemAt(0)?.text)
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
+        rule.onNodeWithText("Copy created info hash").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(built.infoHashV1, clipboard.primaryClip?.getItemAt(0)?.text)
+            current.set(false)
+        }
+        rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(built.infoHashV1, clipboard.primaryClip?.getItemAt(0)?.text) }
         rule.onRoot().captureRoboImage("build/chunks-visual/create-result.png")
     }
 

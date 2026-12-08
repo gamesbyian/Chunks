@@ -1,0 +1,203 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+internal data class LocalTransferConditions(
+    val requireWifi: Boolean = false,
+    val requireUnmetered: Boolean = false,
+    val requireCharging: Boolean = false,
+    val minimumBatteryPercent: Int? = null,
+    val activityWindow: LocalActivityWindow? = null
+) {
+    init { require(minimumBatteryPercent == null || minimumBatteryPercent in 1..100) }
+
+    val enabled get() = requireWifi || requireUnmetered || requireCharging || minimumBatteryPercent != null ||
+        activityWindow != null
+
+    fun unmet(observed: DeviceTransferConditions, now: Instant = Instant.now()): List<String> = buildList {
+        if (requireWifi && observed.wifi != true) add("Wi-Fi")
+        if (requireUnmetered && observed.unmetered != true) add("an unmetered connection")
+        if (requireCharging && observed.charging != true) add("charging")
+        if (minimumBatteryPercent != null &&
+            (observed.batteryPercent == null || observed.batteryPercent < minimumBatteryPercent)) {
+            add("battery at $minimumBatteryPercent% or higher")
+        }
+        if (activityWindow != null && !activityWindow.allows(now)) add("the Local activity window")
+    }
+}
+
+internal data class LocalActivityWindow(
+    val zone: ZoneId,
+    val days: Set<DayOfWeek>,
+    val start: LocalTime,
+    val end: LocalTime
+) {
+    init {
+        require(days.isNotEmpty() && start != end && start.second == 0 && end.second == 0 &&
+            start.nano == 0 && end.nano == 0)
+    }
+
+    fun allows(now: Instant): Boolean = activeLocalCalendarWindow(now, zone, days, start, end) != null
+}
+
+internal data class DeviceTransferConditions(
+    val wifi: Boolean?,
+    val unmetered: Boolean?,
+    val charging: Boolean?,
+    val batteryPercent: Int?
+) {
+    companion object {
+        /** Android's default route and battery observations. Called from an IO or service lane. */
+        fun read(context: Context): DeviceTransferConditions {
+            val capabilities = runCatching {
+                val connectivity = context.getSystemService(ConnectivityManager::class.java)
+                connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+            }.getOrNull()
+            val battery = runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+            val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val percent = if (level != null && scale != null && scale > 0 && level in 0..scale)
+                (level * 100L / scale).toInt() else null
+            val charging = when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
+                BatteryManager.BATTERY_STATUS_CHARGING -> true
+                BatteryManager.BATTERY_STATUS_FULL ->
+                    battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
+                BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+                else -> null
+            }
+            return DeviceTransferConditions(
+                wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                charging = charging,
+                batteryPercent = percent
+            )
+        }
+    }
+}
+
+internal class LocalTransferConditionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("chunks_local_transfer_conditions_v1", Context.MODE_PRIVATE)
+
+    fun read(): LocalTransferConditions {
+        val saved = prefs.all
+        val window = if (windowKeys.any(saved::containsKey)) {
+            val days = saved.getValue("windowDays") as Int
+            require(days in 1..127)
+            LocalActivityWindow(ZoneId.of(saved.getValue("windowZone") as String),
+                DayOfWeek.entries.filter { days and (1 shl it.ordinal) != 0 }.toSet(),
+                LocalTime.parse(saved.getValue("windowStart") as String),
+                LocalTime.parse(saved.getValue("windowEnd") as String))
+        } else null
+        return LocalTransferConditions(
+            requireWifi = (saved["wifi"] ?: false) as Boolean,
+            requireUnmetered = (saved["unmetered"] ?: false) as Boolean,
+            requireCharging = (saved["charging"] ?: false) as Boolean,
+            minimumBatteryPercent = saved["minimumBattery"] as Int?,
+            activityWindow = window
+        )
+    }
+
+    fun save(reviewed: LocalTransferConditions, proposed: LocalTransferConditions): Boolean = synchronized(lock) {
+        if (read() != reviewed) return@synchronized false
+        val edit = prefs.edit()
+            .putBoolean("wifi", proposed.requireWifi)
+            .putBoolean("unmetered", proposed.requireUnmetered)
+            .putBoolean("charging", proposed.requireCharging)
+        if (proposed.minimumBatteryPercent == null) edit.remove("minimumBattery")
+        else edit.putInt("minimumBattery", proposed.minimumBatteryPercent)
+        val window = proposed.activityWindow
+        if (window == null) windowKeys.forEach { edit.remove(it) } else {
+            edit.putInt("windowDays", window.days.sumOf { 1 shl it.ordinal })
+                .putString("windowZone", window.zone.id)
+                .putString("windowStart", window.start.toString())
+                .putString("windowEnd", window.end.toString())
+        }
+        edit.commit() && read() == proposed
+    }
+
+    private companion object {
+        val lock = Any()
+        val windowKeys = setOf("windowDays", "windowZone", "windowStart", "windowEnd")
+    }
+}
+
+/** One Pause attempt per exact native job while a condition is unmet. This owner never starts a job. */
+internal class LocalConditionPauses {
+    data class Receipt(val confirmed: Int, val uncertain: Int)
+
+    private data class Job(val hash: String, val nativeGeneration: String)
+    private val attempted = mutableSetOf<Job>()
+
+    @Synchronized
+    fun observe(
+        observed: List<LocalTransferStatus>,
+        mayRun: () -> Boolean?,
+        fresh: (String) -> LocalTransferStatus?,
+        pause: (LocalTransferStatus) -> LocalCommandOutcome
+    ): Receipt {
+        when (mayRun()) {
+            true -> { attempted.clear(); return Receipt(0, 0) }
+            null -> return Receipt(0, 0)
+            false -> Unit
+        }
+        attempted.retainAll(observed.map { Job(it.infoHash, it.nativeReviewToken) }.toSet())
+        var checkedAtFence = 0
+        var confirmed = 0
+        var uncertain = 0
+        for (row in observed) {
+            val job = Job(row.infoHash, row.nativeReviewToken)
+            if (job.nativeGeneration.isBlank() || job in attempted || !row.canPauseForConditions()) continue
+            val current = fresh(job.hash) ?: continue
+            if (current.nativeReviewToken != job.nativeGeneration || current.infoHash != job.hash ||
+                !current.canPauseForConditions()) continue
+            if (mayRun() != false) break
+            when (pause(current)) {
+                LocalCommandOutcome.VERIFIED -> {
+                    attempted += job
+                    confirmed++
+                }
+                LocalCommandOutcome.UNCERTAIN -> {
+                    attempted += job
+                    uncertain++
+                }
+                LocalCommandOutcome.REFUSED, LocalCommandOutcome.NOT_FOUND -> Unit
+            }
+            checkedAtFence++
+            if (checkedAtFence == 4) break
+        }
+        return Receipt(confirmed, uncertain)
+    }
+}
+
+internal fun LocalTransferStatus.canPauseForConditions(): Boolean = !stopped && !stopsAfterCheck && state in setOf(
+    LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA,
+    LocalTransferState.SEEDING, LocalTransferState.FINISHED
+)
+
+private fun unmetLocalTransferConditions(context: Context): List<String>? {
+    val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
+    return if (saved.enabled) saved.unmet(DeviceTransferConditions.read(context)) else emptyList()
+}
+
+internal fun localConditionsPermitActivity(context: Context): Boolean? =
+    unmetLocalTransferConditions(context)?.isEmpty()
+
+internal fun localConditionStartHold(context: Context): String? {
+    val unmet = unmetLocalTransferConditions(context)
+        ?: return "Local transfer conditions could not be read. Open Transfer conditions before starting."
+    return unmet.takeIf { it.isNotEmpty() }?.joinToString(", ", "Waiting for ", ". Review Transfer conditions.")
+}
