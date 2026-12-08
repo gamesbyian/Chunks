@@ -49,7 +49,7 @@ Use one capability-qualified adapter architecture, stable exact profile/principa
 | BiglyBT | First cohort | Headless JVM and RPC plugin; probe Transmission compatibility and differences, do not assume interchangeable wire contracts |
 | aria2 | First cohort | Pinned Linux daemon JSON-RPC; verify torrent-specific lifecycle, GID versus infohash, pause and data-removal semantics |
 | BitComet | First cohort | Investigate official Linux console/container and authenticated remote API; verify licensing, unattended install and real read/write semantics |
-| µTorrent Classic | Next cohort | Authorized Windows runner, WebUI, unattended provisioning and supported versions |
+| µTorrent Classic | Next cohort | Official Windows Classic 3.6.0 build 47390 package resolves through the vendor and has a pinned RainCo HK Limited signature. Windows verification runs without executing or distributing the installer. Unattended offline provisioning, license constraints, WebUI and client version/capabilities remain to be established. |
 | Synology Download Station | Next cohort, hardware-dependent | Official API and genuine authorized DSM/virtual DSM fixture or volunteer; mocks do not qualify |
 | Vuze | Conditional | Maintained compatible headless RPC, licensing and overlap with BiglyBT |
 | µTorrent Web | Investigate separately | Authorized Windows fixture; supported API and authentication, no assumption of Classic compatibility |
