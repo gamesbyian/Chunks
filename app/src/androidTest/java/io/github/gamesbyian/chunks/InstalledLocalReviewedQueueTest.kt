@@ -4,10 +4,12 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,6 +73,16 @@ class InstalledLocalReviewedQueueTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(launch).use {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+                val fullInventory = hasText("3 transfers", substring = true)
+                rule.waitUntil(30_000) {
+                    // The adopted Compose dispatcher drives the 1-second Local observation tick.
+                    // Advancing it still requires a real JNI roster and the canonical UI count.
+                    rule.mainClock.advanceTimeBy(1_200)
+                    runCatching {
+                        rule.onNode(hasScrollToIndexAction()).performScrollToNode(fullInventory)
+                        rule.onAllNodes(fullInventory).fetchSemanticsNodes().isNotEmpty()
+                    }.getOrDefault(false)
+                }
                 LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.TRANSFERS_SEARCH), selected,
                     useUnmergedTree = true)
                 val rowDetails = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$selected")
@@ -99,6 +111,7 @@ class InstalledLocalReviewedQueueTest {
                     assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
                     action("Confirm queue move")
                     rule.waitUntil(20_000) {
+                        rule.mainClock.advanceTimeBy(1_200)
                         val visible = rule.onAllNodesWithText("Change queue order: confirmed on this device.")
                             .fetchSemanticsNodes().isNotEmpty()
                         visible && engine.reviewedNativeQueue() == expected
