@@ -308,7 +308,7 @@ class ProtocolClientInstalledJourneyTest {
             "Piece 3 · 1 verified · 0 downloading · 0 known available · 0 missing with no known source").joinToString("\n")
         fun action(text: String) = LazyComposeActions.activateOnce(rule, hasClickAction() and hasText(text))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            connect(RemoteBackendKind.DELUGE, endpoint, "", password)
+            connect(RemoteBackendKind.DELUGE, endpoint, "", password, recordStage = {})
             val profiles = RememberedRemoteProtocolProfiles(context)
             waitFor("the exact Deluge client is connected") {
                 profiles.list().any { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }
