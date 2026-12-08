@@ -58,6 +58,12 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
 )
+if [[ "$scope" == smoke ]]; then
+    cases=(
+        'InformationClipboardInstrumentedTest#displayedMagnetCopyUsesTheExactHashAndSensitiveFlag'
+        'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
+    )
+fi
 if [[ "$scope" == storage ]]; then
     cases+=(
         'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
