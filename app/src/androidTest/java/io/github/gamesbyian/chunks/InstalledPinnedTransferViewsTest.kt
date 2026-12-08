@@ -116,7 +116,14 @@ class InstalledPinnedTransferViewsTest {
                 // An active search is transient and must never be restored with a named view.
                 LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.TRANSFERS_SEARCH), "absent-fixture",
                     useUnmergedTree = true)
-                rule.waitUntil(10_000) { contains("No transfers to show in this view.") }
+                val noMatches = hasText("No transfers to show in this view.", substring = true)
+                rule.waitUntil(20_000) {
+                    rule.mainClock.advanceTimeBy(1_200)
+                    runCatching {
+                        rule.onNode(hasScrollToIndexAction()).performScrollToNode(noMatches)
+                        rule.onAllNodes(noMatches).fetchSemanticsNodes().size == 1
+                    }.getOrDefault(false)
+                }
                 openViews()
                 action("Use pinned $name")
                 revealCount()
