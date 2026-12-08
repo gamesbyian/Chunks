@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.StatFs
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -99,6 +100,7 @@ internal fun LocalStoragePanel(
     }
     var capMessage by remember(context, downloadRoot) { mutableStateOf<String?>(null) }
     var advancedStorageOpen by rememberSaveable { mutableStateOf(false) }
+    var storageReviewOpen by remember { mutableStateOf(false) }
     var newNotice by remember(context, downloadRoot) { mutableStateOf<StorageWarning?>(null) }
     var folderUsage by remember(context, readFolder) { mutableStateOf<LocalFolderInventory?>(null) }
     var allocationUsage by remember(context, readAllocated) { mutableStateOf<LocalAllocatedInventory?>(null) }
@@ -183,7 +185,7 @@ internal fun LocalStoragePanel(
                 "This is separate from filesystem block allocation and cannot authorize deletion.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
-                onClick = { advancedStorageOpen = !advancedStorageOpen },
+                onClick = { storageReviewOpen = false; advancedStorageOpen = !advancedStorageOpen },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics {
                         stateDescription = if (advancedStorageOpen) "Expanded" else "Collapsed"
@@ -226,6 +228,7 @@ internal fun LocalStoragePanel(
                 onClick = {
                     val chosen = capCandidate
                     if (chosen != null && capStore.set(downloadRoot, chosen)) {
+                        storageReviewOpen = false
                         savedCap = chosen
                         capMessage = "Advisory limit saved on this device. Downloading and sharing continue unchanged."
                     } else capMessage = "Could not save that limit. Nothing changed."
@@ -237,6 +240,7 @@ internal fun LocalStoragePanel(
                 OutlinedButton(
                     onClick = {
                         if (capStore.set(downloadRoot, null)) {
+                            storageReviewOpen = false
                             savedCap = null
                             capDraft = ""
                             newNotice = null
@@ -285,6 +289,7 @@ internal fun LocalStoragePanel(
             Text("These limits are warnings only. Chunks won't stop downloads or delete files. Remote storage is shown only when the remote client reports it.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
+                storageReviewOpen = false
                 snapshot = reader(context)
                 scope.launch { folderUsage = surveyFolder() }
                 scope.launch { allocationUsage = surveyAllocation() }
@@ -292,9 +297,66 @@ internal fun LocalStoragePanel(
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Refresh local space")
             }
+            BackHandler(storageReviewOpen) { storageReviewOpen = false }
+            if (storageReviewOpen) {
+                val observedSpace = snapshot
+                val observedFolder = folderUsage
+                val expanded = advancedStorageOpen
+                val observedAllocation = allocationUsage.takeIf { expanded }
+                val advisoryBytes = savedCap
+                val report = storageReadingReport(observedSpace, observedFolder, observedAllocation, expanded,
+                    advisoryBytes, assessment.remainingWithinCapBytes)
+                val clipboard = rememberInformationClipboard(report, sensitive = true) {
+                    storageReviewOpen && snapshot === observedSpace && folderUsage === observedFolder &&
+                        advancedStorageOpen == expanded && (!expanded || allocationUsage === observedAllocation) &&
+                        savedCap == advisoryBytes
+                }
+                SelectableInformation(clipboard) { Text(report) }
+                OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Copy exact storage readings")
+                }
+                OutlinedButton(onClick = { storageReviewOpen = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Done reviewing storage readings")
+                }
+            } else {
+                OutlinedButton(onClick = { storageReviewOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Review exact storage readings")
+                }
+            }
         }
     }
 }
+
+private fun storageReadingReport(
+    device: DeviceSpaceSnapshot, folder: LocalFolderInventory?, allocated: LocalAllocatedInventory?,
+    showAllocated: Boolean, advisoryBytes: Long?, logicalHeadroom: Long?
+): String = buildList {
+    add("Local device storage readings")
+    val capacity = device.totalBytes
+    val available = device.availableBytes
+    if (capacity != null && available != null && available in 0..capacity) {
+        add("Device app volume capacity · $capacity bytes")
+        add("Device app volume available · $available bytes")
+    } else add("Device app volume capacity unavailable")
+    add(when (device.status) {
+        DeviceSpaceStatus.LOW_WARNING_ACTIVE -> "Android low storage warning · Active"
+        DeviceSpaceStatus.NO_WARNING_DETECTED -> "Android low storage warning · None reported"
+        DeviceSpaceStatus.UNKNOWN -> "Android low storage warning · Unavailable"
+    })
+    if (folder?.complete == true && folder.logicalBytes != null) {
+        add("Chunks download-folder logical bytes · ${folder.logicalBytes} bytes")
+        add("Counted regular files · ${folder.regularFiles}")
+    } else add("Complete Chunks download-folder size unavailable")
+    if (showAllocated) {
+        if (allocated?.complete == true && allocated.allocatedBytes != null) {
+            add("Observed Chunks download-folder allocation · ${allocated.allocatedBytes} bytes")
+            add("Unique files in the block survey · ${allocated.uniqueInodes}")
+            if (allocated.externalHardlinkPossible) add("Links outside the surveyed folder are possible")
+        } else add("Complete Chunks download-folder block survey unavailable")
+    }
+    advisoryBytes?.let { add("Current download-folder advisory limit · $it bytes") }
+    logicalHeadroom?.let { add("Logical headroom within the advisory limit · $it bytes") }
+}.joinToString("\n")
 
 /** Chunky two-part volume bar (occupied vs free) in the design sheet's style. */
 @Composable

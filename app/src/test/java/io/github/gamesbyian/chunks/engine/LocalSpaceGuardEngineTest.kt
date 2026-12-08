@@ -72,11 +72,12 @@ class LocalSpaceGuardEngineTest {
         wait(30_000) { device.status(downloading)?.state == LocalTransferState.DOWNLOADING }
 
         val pauses = ArrayList<String>()
-        val port = object : LocalSpaceGuard.Port {
-            override fun pause(infoHash: String): LocalCommandOutcome { pauses += infoHash; return device.pause(infoHash).outcome }
-        }
         var free = 10L * LocalSpaceGuardPolicy.GIB
         val journal = MemoryJournal(LocalSpaceGuardPolicy.Settings(enabled = true, floorBytes = 2 * LocalSpaceGuardPolicy.GIB))
+        val port = LocalSpaceGuard.Port { reviewed ->
+            pauses += reviewed.infoHash
+            device.pauseIfMatching(reviewed) { LocalSpaceGuard.mayPause(journal, it) { free } }.outcome
+        }
 
         // Plenty of space: nothing happens.
         assertEquals(0, LocalSpaceGuard.tick(journal, port, device.list()) { free }.newlyHeld)
@@ -123,6 +124,44 @@ class LocalSpaceGuardEngineTest {
         println("CHUNKS_LOCAL_SPACE_GUARD: held=1 seeded_bytes=${peer.status(complete)?.doneBytes} pauses=${pauses.size}")
     }
 
+    @Test fun recoveredSpaceAndAReplacementGenerationDeclineTheJournaledPause() {
+        val device = engine()
+        val torrent = torrentOf(temp.newFolder("source"), "generation", 256 * 1024, 51)
+        val place = temp.newFolder("target")
+        val original = (device.addStopped(torrent, place) as LocalAddResult.AddedStopped).status
+        val hash = original.infoHash
+        device.resume(hash)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.DOWNLOADING }
+        val budget = MemoryJournal(LocalSpaceGuardPolicy.Settings(enabled = true))
+        val recovered = LocalSpaceGuard.Port { reviewed ->
+            assertEquals(Mark.ATTEMPT, budget.marks[hash])
+            device.pauseIfMatching(reviewed) {
+                LocalSpaceGuard.mayPause(budget, it) { 10L * LocalSpaceGuardPolicy.GIB }
+            }.outcome
+        }
+        assertEquals(0, LocalSpaceGuard.tick(budget, recovered, device.list()) { 0L }.newlyHeld)
+        assertTrue(budget.marks.isEmpty())
+        assertFalse(device.status(hash)!!.stopped)
+
+        val replaced = LocalSpaceGuard.Port { reviewed ->
+            assertEquals(original.nativeReviewToken, reviewed.nativeReviewToken)
+            assertTrue(device.removeKeepingData(hash))
+            val deadline = System.nanoTime() + 5_000_000_000L
+            var added = device.addStopped(torrent, place)
+            while (added is LocalAddResult.Refused && System.nanoTime() < deadline) {
+                Thread.sleep(30)
+                added = device.addStopped(torrent, place)
+            }
+            val replacement = (added as LocalAddResult.AddedStopped).status
+            assertTrue(replacement.nativeReviewToken != reviewed.nativeReviewToken)
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            device.pauseIfMatching(reviewed) { error("A replacement never reaches the storage check") }.outcome
+        }
+        assertEquals(0, LocalSpaceGuard.tick(budget, replaced, device.list()) { 0L }.newlyHeld)
+        assertTrue(budget.marks.isEmpty())
+        assertFalse(device.status(hash)!!.stopped)
+    }
+
     @Test fun offUnknownSpaceOrAnUnsavableMarkPausesNothing() {
         val device = engine()
         val t = torrentOf(temp.newFolder("src"), "x", 256 * 1024, 3)
@@ -131,7 +170,7 @@ class LocalSpaceGuardEngineTest {
         wait(30_000) { device.status(hash)?.state == LocalTransferState.DOWNLOADING }
         val pauses = ArrayList<String>()
         val port = object : LocalSpaceGuard.Port {
-            override fun pause(infoHash: String): LocalCommandOutcome { pauses += infoHash; return device.pause(infoHash).outcome }
+            override fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome { pauses += reviewed.infoHash; return device.pauseIfMatching(reviewed) { true }.outcome }
         }
         val off = MemoryJournal(LocalSpaceGuardPolicy.Settings(enabled = false))
         LocalSpaceGuard.tick(off, port, device.list()) { 0L }
@@ -144,7 +183,7 @@ class LocalSpaceGuardEngineTest {
         // An uncertain pause is recorded and never sent again.
         val uncertain = MemoryJournal(LocalSpaceGuardPolicy.Settings(enabled = true))
         val flaky = object : LocalSpaceGuard.Port {
-            override fun pause(infoHash: String): LocalCommandOutcome { pauses += infoHash; return LocalCommandOutcome.UNCERTAIN }
+            override fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome { pauses += reviewed.infoHash; return LocalCommandOutcome.UNCERTAIN }
         }
         LocalSpaceGuard.tick(uncertain, flaky, device.list()) { 0L }
         assertEquals(Mark.ATTEMPT, uncertain.marks[hash])

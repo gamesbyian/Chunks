@@ -3082,7 +3082,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
-            DownloadSignInOptions()
+            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
@@ -3445,8 +3445,16 @@ internal fun LocalEngineScreen(
         )
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
-        LocalSpaceGuardOptions()
-        LocalDataBudgetOptions()
+        if (localOptionsSearch.isBlank()) {
+            var storageOpen by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { storageOpen = !storageOpen },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (storageOpen) "Hide local device storage" else "Check local device storage")
+            }
+            if (storageOpen) LocalStoragePanel()
+        }
+        LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {

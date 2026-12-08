@@ -1,11 +1,17 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.Modifier
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,8 +52,8 @@ class LocalSpaceGuardOptionsTest {
             "c".repeat(40) to LocalSpaceGuardPolicy.Mark.OVERRIDE), 512L * 1024 * 1024)
         rule.setContent { LocalSpaceGuardOptions() }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
-        rule.onNodeWithText("2 downloads are paused for low storage (512 MiB free at last check)", substring = true).assertExists()
-        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithText("1 download is paused for low storage (512 MiB free at last check)", substring = true).assertExists()
+        rule.onNodeWithText("1 low-storage pause request is unconfirmed", substring = true).assertExists()
         rule.onNodeWithTag("chunks.options.space_guard").assertIsOff().performClick()
         rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enabled }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }
@@ -56,5 +62,31 @@ class LocalSpaceGuardOptionsTest {
         assertEquals("Chunks never resumes by itself",
             "1 download was paused because only 1.5 GiB is free. Completed transfers keep sharing. Free some space, then resume them in Transfers.",
             LocalSpaceGuardText.notice(1, 1536L * 1024 * 1024))
+    }
+
+    @Test fun reviewedReportKeepsExactRecordedBytesAndSeparatesUnconfirmedPauses() {
+        val store = LocalSpaceGuardStore(context)
+        assertTrue(store.setSettings(LocalSpaceGuardPolicy.Settings(enabled = true)))
+        val pendingHash = "a".repeat(40)
+        val saved = mapOf(pendingHash to LocalSpaceGuardPolicy.Mark.ATTEMPT)
+        assertTrue(store.writeMarks(saved, 512L * 1024 * 1024 + 7))
+        rule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) { LocalSpaceGuardOptions() }
+        }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Review low-storage report").assertExists() }.isSuccess }
+        rule.onNodeWithText("Review low-storage report").performScrollTo().performClick()
+        val report = """
+            Local low-storage protection
+            Saved protection · On
+            Saved free-space floor · 2147483648 bytes
+            Lowest recorded free space among checked locations · 536870919 bytes
+            Confirmed low-storage holds · 0
+            Unconfirmed pause requests · 1
+            Recorded Resume overrides · 0
+        """.trimIndent()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
+        assertEquals(saved, store.read().marks)
+        rule.onNodeWithText("Done reviewing storage").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
     }
 }
