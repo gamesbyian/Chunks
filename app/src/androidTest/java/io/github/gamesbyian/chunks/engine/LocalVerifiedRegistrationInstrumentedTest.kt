@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.InfoHash
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
@@ -43,8 +44,10 @@ class LocalVerifiedRegistrationInstrumentedTest {
         )
 
         fun snapshot(configure: AddTorrentParams.() -> Unit = {}): ByteArray {
+            val info = TorrentInfo(metainfo)
             val params = AddTorrentParams().apply {
-                setTorrentInfo(TorrentInfo(metainfo))
+                setTorrentInfo(info)
+                setInfoHashes(info.infoHashes())
                 setSavePath(place.absolutePath)
                 setFlags(TorrentFlags.PAUSED)
                 configure()
@@ -90,8 +93,15 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
     }
 
-    @Test fun refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration() = withFixture { fixture ->
+    @Test fun refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration() = withFixture(hybrid = true) { fixture ->
         val snapshot = fixture.snapshot()
+        val header = "10:info-hash232:"
+        val serialized = snapshot.toString(Charsets.ISO_8859_1)
+        val headerAt = serialized.indexOf(header)
+        check(headerAt >= 0 && headerAt == serialized.lastIndexOf(header))
+        val missingV2Header = snapshot.copyOfRange(0, headerAt) +
+            snapshot.copyOfRange(headerAt + header.length + 32, snapshot.size)
+        val unboundHeader = fixture.snapshot { setInfoHashes(InfoHash()) }
         val running = fixture.snapshot { setFlags(torrent_flags_t()) }
         val autoManaged = fixture.snapshot { setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.AUTO_MANAGED)) }
         val seeding = fixture.snapshot { setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.SEED_MODE)) }
@@ -109,7 +119,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         val differentDefinition = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
             .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
         fixture.store().use { store ->
-            for (rejected in listOf(running, autoManaged, seeding, claimed, aliased)) {
+            for (rejected in listOf(missingV2Header, unboundHeader, running, autoManaged, seeding, claimed, aliased)) {
                 assertFalse(store.registerVerifiedV2(fixture.key, rejected, fixture.metainfo, fixture.place))
             }
             assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, wrongPlace))
