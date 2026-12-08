@@ -67,13 +67,16 @@ prefix = r"(?:androidx?|java|kotlinx?|(?:org\.)?junit|io\.github\.gamesbyian\.ch
 name = prefix + r"(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){1,16}"
 exception = re.compile(r"^(?:INSTRUMENTATION_STATUS: stack=|Caused by: )(" + name + r")(?:[:\s]|$)")
 frame = re.compile(r"\s*at (" + name + r"\([A-Za-z0-9_$]{1,100}\.(?:java|kt):[0-9]{1,6}\))\s*")
-exceptions, locations = [], []
+exceptions, locations, linkage = [], [], []
+missing = re.compile(r'(?:Failed resolution of: |Didn.t find class ")([A-Za-z0-9_./;$]+)')
 for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
     if match := exception.match(line):
         exceptions.append(match[1])
     if match := frame.fullmatch(line):
         locations.append(match[1])
-for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
+    if match := missing.search(line):
+        linkage.append(match[1])
+for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(linkage))[:6] + list(dict.fromkeys(locations))[:16]:
     print("CHUNKS_RUNTIME_FAILURE", value)
 PY
 }
