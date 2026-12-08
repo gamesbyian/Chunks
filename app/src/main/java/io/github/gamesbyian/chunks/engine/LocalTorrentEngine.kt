@@ -327,6 +327,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // prove post-Start/Stop or process-restart ownership.
     private data class CheckedFirstStart(val saveDirectory: File, val paths: List<String>)
     private val checkedFirstStarts = ConcurrentHashMap<String, CheckedFirstStart>()
+    // Guarded by the engine monitor. The native session owns these paused
+    // registrations, but commands and ordinary checkpoints only see handles.
+    private val pendingVerifiedAdds = HashMap<String, CheckedFirstStart>()
     // One implicit stopped-payload check per native Add. The async check may
     // finish before the next UI/worker observation, so native PAUSED/CHECKING
     // flags alone cannot distinguish a new request from a duplicate.
@@ -1222,13 +1225,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         torrentBytes: ByteArray,
         saveDirectory: File,
         peers: List<InetSocketAddress> = emptyList()
+    ): LocalAddResult = addStoppedChecked(torrentBytes, saveDirectory, peers, null)
+
+    /** Checked registration for a reviewed full BEP 52 identity. */
+    @Synchronized
+    internal fun addStoppedChecked(
+        torrentBytes: ByteArray,
+        saveDirectory: File,
+        reviewedIdentity: TorrentIdentity,
+        peers: List<InetSocketAddress> = emptyList()
+    ): LocalAddResult = addStoppedChecked(torrentBytes, saveDirectory, peers, reviewedIdentity)
+
+    private fun addStoppedChecked(
+        torrentBytes: ByteArray,
+        saveDirectory: File,
+        peers: List<InetSocketAddress>,
+        reviewedIdentity: TorrentIdentity?
     ): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
             return LocalAddResult.Refused("Choose an existing folder for this download")
-        val info = try { TorrentInfo.bdecode(torrentBytes) } catch (_: Exception) { null }
+        val bytes = if (reviewedIdentity == null) torrentBytes else {
+            if (reviewedIdentity.v2 == null || torrentBytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
+                return LocalAddResult.Refused("A reviewed v2 or hybrid torrent definition is required")
+            if (reviewedIdentity.legacyLocator() in pendingVerifiedAdds)
+                throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+            if (resumeEvents !is LocalResumeDatabase)
+                return LocalAddResult.Refused("Verified resume storage is unavailable")
+            torrentBytes.copyOf()
+        }
+        val info = try { TorrentInfo.bdecode(bytes) } catch (_: Exception) { null }
         if (info?.isValid != true)
             return LocalAddResult.Refused("Torrent metadata is invalid")
+        if (reviewedIdentity != null && LocalResumeIdentity.verifyV2Definition(bytes, info)?.identity != reviewedIdentity)
+            return LocalAddResult.Refused("The torrent definition differs from the reviewed identity or files")
         val paths = try {
             val files = info.files()
             val count = files.numFiles()
@@ -1249,8 +1279,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     survey.problem + ". Nothing added.")
         }
         val key = identity(info)
+        if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         if (handles.containsKey(key) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
+        if (reviewedIdentity != null || pendingVerifiedAdds.isNotEmpty()) {
+            val selected = when (val backing = LocalPayloadCollisionSurvey.ownership(saveDirectory, paths,
+                requireSingleLinks = reviewedIdentity != null)) {
+                is LocalPayloadCollisionSurvey.Ownership.Known -> backing.keys
+                is LocalPayloadCollisionSurvey.Ownership.Unknown -> return LocalAddResult.Refused(backing.problem)
+            }
+            val problem = if (reviewedIdentity != null) competingBackingProblem(key, selected)
+                else pendingVerifiedBackingProblem(key, selected)
+            if (problem != null) return LocalAddResult.Refused(problem)
+        }
         // Production .torrent Add reserves file paths BEFORE calling
         // addStopped(). Drain the exact old native tombstone here or its
         // surviving checked reservation would always reject same-hash re-Add,
@@ -1267,13 +1308,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val admission = CheckedFirstStart(saveDirectory, paths)
         checkedFirstStarts[key] = admission
         try {
-            val added = addStopped(torrentBytes, saveDirectory, peers)
+            val added = addStopped(info, bytes, saveDirectory, peers, reviewedIdentity)
             if (added !is LocalAddResult.AddedStopped && !handles.containsKey(key)) {
                 checkedFirstStarts.remove(key, admission)
                 checkedPayloadReservations.release(key)
             }
             return added
         } catch (failure: Exception) {
+            if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
             // A failed resume write can leave a real native handle registered.
             // Retain BOTH fences unless the native job is definitely absent.
             if (!handles.containsKey(key)) {
@@ -1297,6 +1339,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalAddResult.Refused("Torrent metadata is invalid")
         }
         if (!info.isValid) return LocalAddResult.Refused("Torrent metadata is invalid")
+        // The unchecked seed-copy entry point does not survey competing Place
+        // claims. It cannot run while a verified registration is unresolved.
+        if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
+        return addStopped(info, torrentBytes, saveDirectory, peers, null)
+    }
+
+    private fun addStopped(
+        info: TorrentInfo, torrentBytes: ByteArray, saveDirectory: File, peers: List<InetSocketAddress>,
+        reviewedIdentity: TorrentIdentity?
+    ): LocalAddResult {
         val hash = identity(info)
         if (handles.containsKey(hash) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
@@ -1309,6 +1361,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
                 "The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and restart the app's engine before re-adding. No files were deleted.")
+        val verifiedStore = reviewedIdentity?.let { checkNotNull(resumeEvents as? LocalResumeDatabase) }
 
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
@@ -1333,10 +1386,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
         val error = error_code()
+        if (verifiedStore != null) pendingVerifiedAdds[hash] = checkNotNull(checkedFirstStarts[hash])
         val raw = session.swig().add_torrent(params.swig(), error)
-        if (error.value() != 0 || !raw.is_valid)
+        val nativeError = error.value() != 0
+        if (nativeError || !raw.is_valid) {
+            if (verifiedStore != null) {
+                if (!nativeError || raw.is_valid) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+                pendingVerifiedAdds.remove(hash)
+            }
             return LocalAddResult.Refused("The local engine refused this torrent: " + error.message())
+        }
         val handle = TorrentHandle(raw)
+        if (reviewedIdentity != null && verifiedStore != null) {
+            return persistVerifiedAdd(hash, handle, reviewedIdentity, torrentBytes, verifiedStore)
+        }
         nativeReviewTokens[hash] = mintReviewToken()
         handles[hash] = handle
         // The asynchronous SAVE_RESUME_DATA callback writes immutable resume
@@ -1357,6 +1420,35 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalAddResult.AddedStopped(status)
     }
 
+    private fun persistVerifiedAdd(
+        key: String, handle: TorrentHandle, reviewed: TorrentIdentity, original: ByteArray, store: LocalResumeDatabase
+    ): LocalAddResult.AddedStopped {
+        val admission = checkNotNull(pendingVerifiedAdds[key])
+        val status = checkNotNull(snapshot(key, handle))
+        if (!status.stopped) handle.pause()
+        check(status.stopped && status.metadataKnown && status.savePath == admission.saveDirectory.absolutePath)
+        check(handle.torrentFile()?.let(LocalResumeIdentity::read) == reviewed)
+        check(checkedPayloadReservations.matches(key, admission.saveDirectory, admission.paths))
+        check(LocalPayloadCollisionSurvey.ownership(admission.saveDirectory, admission.paths,
+            requireSingleLinks = true) is LocalPayloadCollisionSurvey.Ownership.Known)
+
+        val params = handle.swig().get_resume_data(TorrentHandle.SAVE_INFO_DICT)
+        val resume = try {
+            val buffer = libtorrent.write_resume_data_buf_ex(params)
+            try {
+                check(buffer.size in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES)
+                Vectors.byte_vector2bytes(buffer)
+            } finally { buffer.delete() }
+        } finally { params.delete() }
+        check(store.registerVerifiedV2(key, resume, original, admission.saveDirectory))
+
+        val token = mintReviewToken()
+        nativeReviewTokens[key] = token
+        handles[key] = handle
+        pendingVerifiedAdds.remove(key)
+        return LocalAddResult.AddedStopped(status.copy(nativeReviewToken = token))
+    }
+
     /**
      * Add a v1 magnet link. libtorrent cannot fetch metadata while paused (and
      * stop_when_ready pauses a magnet at once), so the transfer runs in upload
@@ -1374,6 +1466,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
             return LocalAddResult.Refused("Choose an existing folder for this download")
         val hash = magnetIdentity(magnet) ?: return LocalAddResult.Refused("Use a magnet link with exactly one v1 info hash")
+        if (hash in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+        if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
         if (handles.containsKey(hash)) return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
@@ -1884,6 +1978,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         require(readbackTimeoutMs in 0..60_000)
         val key = normal(infoHash)
         synchronized(this) {
+            if (key in pendingVerifiedAdds) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && it.isValid }
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
@@ -2922,6 +3017,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Called under the engine monitor for reviewed payload mutations. */
     private fun competingBackingProblem(key: String, selected: Set<String>): String? {
+        pendingVerifiedBackingProblem(key, selected)?.let { return it }
         // Other registered native jobs could reference the same backing
         // namespace through an OS-managed root alias or case/Unicode alias.
         // An unreadable competing inventory is not proof of disjointness.
@@ -2943,6 +3039,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: return "Other transfer backing paths unavailable"
             if (otherKeys.any { it in selected })
                 return "Payload shared by another transfer"
+        }
+        return null
+    }
+
+    private fun pendingVerifiedBackingProblem(key: String, selected: Set<String>): String? {
+        for ((otherKey, admission) in pendingVerifiedAdds) {
+            if (otherKey == key) continue
+            val reserved = LocalPayloadCollisionSurvey.ownershipKeys(admission.saveDirectory, admission.paths)
+                ?: return VERIFIED_ADD_UNCERTAIN
+            if (reserved.any { it in selected }) return "Download paths are held by an unconfirmed Local registration"
         }
         return null
     }
@@ -3010,6 +3116,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun exactStatus(infoHash: String): LocalTransferStatus? {
         if (!started) throw java.io.IOException("The local engine is not running")
         val key = normal(infoHash)
+        if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         val handle = synchronized(handles) { handles[key] } ?: return null
         val row = snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
         val info = handle.torrentFile()
@@ -3432,6 +3539,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         restoredNativeJobs.clear()
         checkedStartProblems.clear()
         session.stop()
+        pendingVerifiedAdds.clear()
         resumeEvents?.close()
         resumeEvents = null
         retiredThisSession.clear()
@@ -3702,6 +3810,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
         const val PREVIEW_DEADLINE_STEP_MS = 250

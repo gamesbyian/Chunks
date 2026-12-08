@@ -32,7 +32,7 @@ internal class LocalResumeDatabase private constructor(
     companion object {
         internal const val DIRECTORY = "resume-database-v1"
         internal const val DATABASE = "state.sqlite"
-        private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+        internal const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
         private const val APPLICATION_ID = 0x43484b53
         private const val IDENTITY_SCHEMA_VERSION = 2
         private const val METAINFO_SCHEMA_VERSION = 3
@@ -292,6 +292,30 @@ internal class LocalResumeDatabase private constructor(
         transact(key, previous) {
             write(database, record)
             insertMetainfo(key, identity, original)
+        }
+        // Observe both committed rows together. Compare the BLOBs in SQLite
+        // so the initial resume does not need another large cursor window.
+        try {
+            val matches = database.compileStatement(
+                "SELECT count(*) FROM resumes JOIN resume_metainfo USING(hash) " +
+                    "WHERE hash=? AND phase='SAVED' AND revision=? " +
+                    "AND resumes.identity=? AND payload=? AND resumes.digest=? " +
+                    "AND resume_metainfo.identity=? AND definition=? AND resume_metainfo.digest=?"
+            ).use { statement ->
+                statement.bindString(1, key)
+                statement.bindLong(2, record.revision)
+                statement.bindString(3, identity.encode())
+                statement.bindBlob(4, resume)
+                statement.bindString(5, digest(resume))
+                statement.bindString(6, identity.encode())
+                statement.bindBlob(7, original)
+                statement.bindString(8, digest(original))
+                statement.simpleQueryForLong() == 1L
+            }
+            if (!matches) throw IOException("Verified registration readback differs")
+        } catch (failure: Exception) {
+            uncertain = true
+            throw IOException("Resume transaction outcome requires reopening", failure)
         }
         states[key] = record
         return true
