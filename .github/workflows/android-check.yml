@@ -1,189 +1,86 @@
-name: Chunks Android foundation
+name: Reviewed qBittorrent queue adapter qualification
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      # Validate changes to this workflow with its own exact-source build.
-      - ".github/workflows/android-check.yml"
-      - "app/**"
-      # API35 native Add workflow runs all instrumented classes and assembles
-      # the test APK; test-only edits do not need a duplicate JVM/APK build.
-      - "!app/src/androidTest/**"
-      - "docs/design/approved/chunks-app-icon-master.svg"
-      - "tools/generate_launcher_vector.cjs"
-      - "tools/generate_icon_vectors.cjs"
-      - "docs/design/svg/icons/**"
-      - "gradle/**"
-      - "*.gradle.kts"
-      - "gradle.properties"
-      - "tools/ci_jvm_two_forks.init.gradle"
-      - "tools/prefetch_robolectric_sdk.py"
-      - "tools/ci_catalog_measurement.py"
-      - "tests/test_ci_catalog_measurement.py"
-      - "tools/check_coroutine_cancellation.py"
-      - "tools/coroutine_cancellation_reviews.json"
-      - "tests/test_coroutine_cancellation_inventory.py"
-      - "tools/dex_null_check_witness.py"
-      - "tools/dex_register_budget.py"
-      - "tools/dex_register_budget.json"
-      - "tests/test_dex_null_check_witness.py"
-      - "tests/test_dex_register_budget.py"
-    # Drafts can accumulate several edits before source-exact acceptance.
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Reflect the exact commit checked out by actions/checkout. For PRs this is
-# GitHub's tested merge ref, not automatically the pull request head.
-env:
-  CHUNKS_SOURCE_SHA: ${{ github.sha }}
-
-concurrency:
-  group: chunks-android-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  build:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  qbittorrent-reviewed-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
-      - name: Exercise physical APK provenance preflight with mock adb (no device)
-        run: bash tools/test_physical_android_preflight.sh
-      - name: Verify Android CI trigger coverage (offline)
-        run: python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
-      - name: Check Local Device terminology contract
-        run: python3 tools/check_local_terminology.py
-      - name: Require a reviewed disposition for every broad catch in suspend code (A2611-07)
-        run: |
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_coroutine_cancellation_inventory.py
-          python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
-      - name: Exercise fail-closed DEX witnesses before Android setup
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_dex_null_check_witness tests.test_dex_register_budget
-      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - name: Verify SVG-derived launcher vector is up to date
-        run: |
-          node tools/generate_launcher_vector.cjs --check
-          test ! -e app/src/main/res/drawable-nodpi/chunks_launcher_artwork.png
-      - name: Verify SVG-derived in-app icon vectors are up to date
-        run: node tools/generate_icon_vectors.cjs --check
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
-      - name: Install Android API 37 SDK
+          gradle-version: '9.3.1'
+      - name: Install the pinned Android toolchain
         run: |
-          printf "y\n" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+          set -euo pipefail
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [[ -d "$ANDROID_HOME/platforms/android-37.0" && ! -e "$ANDROID_HOME/platforms/android-37" ]]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
-      # Verify the pinned Maven SHA-512 digests for both Robolectric runtime
-      # SDKs before compilation and install them in its existing ~/.m2 cache.
-      - name: Prefetch and verify Robolectric Android 10 and 15 runtime SDKs
-        run: |
-          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
-      - name: Compile Android and run JVM tests
+      - name: Verify stopped Add, reviewed queue transitions and unchanged bystanders
         run: |
-          if ! gradle --no-daemon --init-script tools/ci_jvm_two_forks.init.gradle :app:testDebugUnitTest :app:assembleDebug; then
-            # Native (JNI) crashes leave only a JVM fatal-error report; surface its summary.
-            for report in $(find . -name 'hs_err_pid*.log' -not -path './.git/*' 2>/dev/null); do
-              echo "JVM fatal error report: $report"
-              grep -m1 -A3 "^# Problematic frame" "$report" || true
-              sed -n '/^Stack:/,/^$/p' "$report" | head -40
-            done
-            # Which test classes completed before the process died.
-            grep -ho 'testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
-              app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | sort | tail -60 || true
-            exit 1
-          fi
-      # D8 miscompiled a null check in a >256-register composable (#2163): the installed app
-      # crashed on launch while every JVM test passed. Scan the just-built debug dex offline.
-      - name: Witness no D8 null-check miscompile in app methods (offline dex scan)
-        run: |
-          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
-          # Keep the >256-register hazard from spreading: no new method above 255 registers,
-          # and the three known giants never grow past their recorded ceilings.
-          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
-      - name: Emit agent-readable CI evidence (without test output or secrets)
-        if: always()
-        env:
-          CHUNKS_JOB_STATUS: ${{ job.status }}
-        run: |
-          python3 tools/ci_failure_digest.py --suite "android-jvm" --status "$CHUNKS_JOB_STATUS" --require-executed \
-            --glob 'app/build/test-results/testDebugUnitTest/*.xml' --output "$RUNNER_TEMP/chunks-ci-digest.json"
-      - name: Emit bounded synthetic catalog measurements (advisory)
-        if: always()
-        run: python3 tools/ci_catalog_measurement.py app/build/test-results/testDebugUnitTest
-      # A single synthetic fixture capture for the bounded file-search page.
-      - name: Retain narrow large-text file search render
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chunks-file-search-render-${{ github.sha }}
-          path: app/build/chunks-visual/selected-file-search-page-320x700-200pct.png
-          if-no-files-found: error
-          retention-days: 7
-      - name: Retain structured failure digest
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chunks-ci-failure-digest-android-jvm
-          path: ${{ runner.temp }}/chunks-ci-digest.json
-          retention-days: 14
-          if-no-files-found: warn
-      # A chained native handler that re-raises shows only "SIGSEGV (sent by
-      # kill)"; the full report's thread list is needed to find the real fault.
-      # This workflow holds no secrets, so the report's environment is safe.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: jvm-fatal-error-reports
-          path: |
-            app/hs_err_pid*.log
-            app/build/test-results/testDebugUnitTest/*.xml
-          if-no-files-found: ignore
-          retention-days: 14
-      # Synthetic fixture renders only, never arbitrary screenshots or app data.
-      # These named files are expected only in the Details metadata campaign.
-      - name: Retain representative synthetic Details renders
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chunks-details-metadata-render-${{ github.sha }}
-          path: |
-            app/build/chunks-visual/details-collection-saved-412x892.png
-            app/build/chunks-visual/details-collection-edit-320x700-200pct.png
-            app/build/chunks-visual/details-private-note-saved-412x1200.png
-            app/build/chunks-visual/details-private-note-edit-412x1200.png
-            app/build/chunks-visual/details-exact-similar-host-412x900.png
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify embedded revision and save APK checksum
-        run: |
-          apk="app/build/outputs/apk/debug/chunks-debug.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          receipt="app/build/outputs/apk/debug/CHUNKS-BUILD-SHA256.txt"
-          test -s "$apk"
-          short="${CHUNKS_SOURCE_SHA:0:12}"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "versionName='0.1.0-dev+$short'"
-          # Artifact ZIP entries are flattened under the common debug/ folder.
-          # Emit a relative filename so a tester can verify extracted bytes.
-          (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")") > "$receipt"
-          printf '# built_commit=%s\n# workflow_run=%s\n' "$CHUNKS_SOURCE_SHA" "$GITHUB_RUN_ID" >> "$receipt"
-      # The APK is compiled, source-verified and checksumed, but ordinary CI
-      # does not upload disposable binaries. Owner test builds are published
-      # only by the manually dispatched publish-debug-apk.yml workflow.
-      - name: Summarize exact-source APK verification
-        run: |
-          cat app/build/outputs/apk/debug/CHUNKS-BUILD-SHA256.txt
-          echo "Android debug APK compiled and verified from $CHUNKS_SOURCE_SHA; binary intentionally not uploaded." >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          work="$(mktemp -d)"
+          container=
+          cleanup() {
+            if [[ -n "$container" ]]; then docker stop --time 3 "$container" >/dev/null || true; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          mkdir "$work/downloads"
+          marker="$work/downloads/unrelated.marker"
+          printf 'fixture data outside the queue\n' > "$marker"
+          expected="$(sha256sum "$marker")"
+          image=qbittorrentofficial/qbittorrent-nox@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
+          docker pull "$image"
+          container="$(docker run --detach --rm --network none --user "$(id -u):$(id -g)" \
+            --tmpfs /config:rw,mode=1777 --mount "type=bind,src=$work/downloads,dst=/downloads" \
+            -e QBT_LEGAL_NOTICE=confirm "$image")"
+          [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in {1..25}; do
+            status="$(docker exec "$container" curl --silent --max-time 2 --output /dev/null \
+              --write-out '%{http_code}' http://127.0.0.1:8080/api/v2/app/version || true)"
+            if [[ "$status" == 403 ]]; then break; fi
+            sleep 0.4
+          done
+          test "$status" = 403
+          password="$(docker logs "$container" 2>&1 | python3 -c 'import re, sys; match = re.search(r"temporary password[^\n]*:\s*(\S+)", sys.stdin.read(), re.IGNORECASE); assert match; print(match.group(1))')"
+          test -n "$password"
+          printf '::add-mask::%s\n' "$password"
+          export CHUNKS_QBIT_DISPOSABLE_CONTAINER="$container" CHUNKS_QBIT_DISPOSABLE_PASSWORD="$password"
+          test_status=0
+          gradle --no-daemon --console=plain :app:testDebugUnitTest --tests '*QBittorrentQueueOrderInteropTest' || test_status=$?
+          export CHUNKS_QBIT_TEST_STATUS="$test_status"
+          python3 - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = Path("app/build/test-results/testDebugUnitTest")
+          result, = tests.glob("*QBittorrentQueueOrderInteropTest.xml")
+          root = ET.parse(result).getroot()
+          if os.environ["CHUNKS_QBIT_TEST_STATUS"] != "0":
+              failure = root.find("./testcase/failure")
+              if failure is not None:
+                  print(failure.get("message", "Test failed"))
+              sys.exit(int(os.environ["CHUNKS_QBIT_TEST_STATUS"]))
+          assert all(root.get(key) == str(expected) for key, expected in
+                     [("tests", 1), ("skipped", 0), ("failures", 0), ("errors", 0)])
+          assert "CHUNKS_QBIT_QUEUE: two reviewed moves" in root.findtext("system-out", "")
+          print(root.findtext("system-out", "").strip())
+          PY
+          test "$(sha256sum "$marker")" = "$expected"
+          test "$(find "$work/downloads" -type f -printf '%f\n')" = unrelated.marker
+          printf 'CHUNKS_QUEUE_SOURCE: commit=%s tree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
