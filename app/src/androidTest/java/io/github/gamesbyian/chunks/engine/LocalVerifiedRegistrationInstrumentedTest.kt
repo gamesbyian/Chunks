@@ -1,0 +1,175 @@
+package io.github.gamesbyian.chunks.engine
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.InfoHash
+import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.bitfield
+import org.libtorrent4j.swig.torrent_flags_t
+
+@RunWith(AndroidJUnit4::class)
+class LocalVerifiedRegistrationInstrumentedTest {
+    private class Fixture(private val root: File, hybrid: Boolean) {
+        val state = File(root, "state").apply { check(mkdir()) }
+        val place = File(root, "approved-place").apply { check(mkdir()) }
+        val bytes = ByteArray(32_769) { (it % 251).toByte() }
+        val payload = File(place, "payload.bin").apply { writeBytes(bytes) }
+        val metainfo = TorrentBuilder().path(payload).pieceSize(16_384).apply {
+            if (!hybrid) flags(TorrentBuilder.V2_ONLY)
+        }.generate().entry().bencode()
+        val identity = TorrentMetainfoReader.inspectV2(metainfo).identity
+        val key = identity.legacyLocator()
+
+        fun store() = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state))
+
+        fun database() = SQLiteDatabase.openDatabase(
+            File(File(state, LocalResumeDatabase.DIRECTORY), LocalResumeDatabase.DATABASE).absolutePath,
+            null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        )
+
+        fun snapshot(configure: AddTorrentParams.() -> Unit = {}): ByteArray {
+            val info = TorrentInfo(metainfo)
+            val params = AddTorrentParams().apply {
+                setTorrentInfo(info)
+                setInfoHashes(info.infoHashes())
+                setSavePath(place.absolutePath)
+                setFlags(TorrentFlags.PAUSED)
+                configure()
+            }
+            return AddTorrentParams.writeResumeDataBuf(params)
+        }
+    }
+
+    private fun withFixture(hybrid: Boolean = false, block: (Fixture) -> Unit) {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath()
+        val root = Files.createTempDirectory(cache, "chunks-verified-registration-").toFile()
+        try { block(Fixture(root, hybrid)) } finally { root.deleteRecursively() }
+    }
+
+    @Test fun pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            assertEquals(hybrid, fixture.identity.v1 != null)
+            val snapshot = fixture.snapshot()
+            fixture.store().use { store ->
+                assertTrue(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+                assertFalse(store.canRegister(fixture.key))
+            }
+            fixture.store().use { store ->
+                assertArrayEquals(snapshot, store.current(fixture.key))
+                assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+                assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+            }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val restored = requireNotNull(engine.status(fixture.key))
+                assertTrue(restored.stopped)
+                assertEquals(fixture.place.canonicalPath, File(restored.savePath).canonicalPath)
+                val recheck = engine.recheckStopped(fixture.key)
+                assertEquals(LocalCommandOutcome.VERIFIED, recheck.outcome)
+                assertEquals(1_000_000, recheck.status?.progressPpm)
+            }
+            fixture.store().use { store ->
+                assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+                assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+            }
+            assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        }
+    }
+
+    @Test fun refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration() = withFixture(hybrid = true) { fixture ->
+        val snapshot = fixture.snapshot()
+        val header = "10:info-hash232:"
+        val serialized = snapshot.toString(Charsets.ISO_8859_1)
+        val headerAt = serialized.indexOf(header)
+        check(headerAt >= 0 && headerAt == serialized.lastIndexOf(header))
+        val missingV2Header = snapshot.copyOfRange(0, headerAt) +
+            snapshot.copyOfRange(headerAt + header.length + 32, snapshot.size)
+        val unboundHeader = fixture.snapshot { setInfoHashes(InfoHash()) }
+        val running = fixture.snapshot { setFlags(torrent_flags_t()) }
+        val autoManaged = fixture.snapshot { setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.AUTO_MANAGED)) }
+        val seeding = fixture.snapshot { setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.SEED_MODE)) }
+        val claimed = fixture.snapshot {
+            val completed = bitfield(3, false)
+            try {
+                completed.set_bit(0)
+                swig().set_have_pieces(completed)
+            } finally { completed.delete() }
+        }
+        val aliased = fixture.snapshot {
+            swig().set_renamed_files(org.libtorrent4j.swig.int_string_map().apply { put(0, "other.bin") })
+        }
+        val wrongPlace = File(fixture.place.parentFile, "different-place").apply { check(mkdir()) }
+        val differentDefinition = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
+            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        fixture.store().use { store ->
+            for (rejected in listOf(missingV2Header, unboundHeader, running, autoManaged, seeding, claimed, aliased)) {
+                assertFalse(store.registerVerifiedV2(fixture.key, rejected, fixture.metainfo, fixture.place))
+            }
+            assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, wrongPlace))
+            assertFalse(store.registerVerifiedV2(fixture.key, snapshot, differentDefinition, fixture.place))
+            assertNull(store.current(fixture.key))
+            assertNull(store.retainedMetainfo(fixture.key))
+            assertNull(store.boundIdentity(fixture.key))
+
+            assertTrue(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+            assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+            store.removeIntent(fixture.key)
+            assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+            assertTrue(store.restorable().isEmpty())
+            store.removeCommit(fixture.key)
+            assertTrue(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        assertTrue(wrongPlace.list().isNullOrEmpty())
+    }
+
+    @Test fun definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt() = withFixture { fixture ->
+        val snapshot = fixture.snapshot()
+        fixture.store().use { store ->
+            fixture.database().use { db ->
+                // Abort only the second write, after the resume row was prepared.
+                db.execSQL("CREATE TRIGGER refuse_definition BEFORE INSERT ON resume_metainfo " +
+                    "BEGIN SELECT RAISE(ABORT, 'controlled definition refusal'); END")
+            }
+            assertThrows(IOException::class.java) {
+                store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place)
+            }
+            assertThrows(IOException::class.java) { store.canRegister(fixture.key) }
+        }
+        fixture.database().use { db -> db.execSQL("DROP TRIGGER refuse_definition") }
+        fixture.store().use { stale ->
+            assertTrue(stale.canRegister(fixture.key))
+            assertTrue(stale.restorable().isEmpty())
+            assertNull(stale.boundIdentity(fixture.key))
+            assertNull(stale.retainedMetainfo(fixture.key))
+            fixture.store().use { current ->
+                assertTrue(current.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
+            }
+            assertThrows(IOException::class.java) {
+                stale.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place)
+            }
+        }
+        fixture.store().use { store ->
+            assertArrayEquals(snapshot, store.current(fixture.key))
+            assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+            assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+        }
+    }
+}
