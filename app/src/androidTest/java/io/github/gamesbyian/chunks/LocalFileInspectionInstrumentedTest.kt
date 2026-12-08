@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -260,11 +263,13 @@ class LocalFileInspectionInstrumentedTest {
             assertEquals(0L, progress)
 
             val port = EngineLocalDetailsPort(local)
+            val permitted = mutableStateOf(true)
             compose.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     ChunksTheme {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
-                            LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
+                            LocalDetailsOperations(hash, current = permitted.value, stale = false,
+                                copyOwner = DetailCopyOwner(hash to review.nativeToken) { permitted.value }, engine = { port })
                         }
                     }
                 }
@@ -286,6 +291,18 @@ class LocalFileInspectionInstrumentedTest {
             compose.waitUntil(45_000) { compose.onAllNodes(hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Release/first.bin — Matches supplied checksum").assertExists()
             compose.onNodeWithText("Release/second file.bin — Differs from supplied checksum").assertExists()
+            val copy = hasText("Copy displayed manifest rows") and hasClickAction()
+            val expected = listOf("GNU SHA-256 · 3 rows · 2 exact eligible files", summary,
+                "The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces.",
+                "Manifest rows 1–3 of 3", "Release/first.bin — Matches supplied checksum",
+                "Release/second file.bin — Differs from supplied checksum", "second file.bin — No exact eligible file")
+                .joinToString("\n")
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            LazyComposeActions.activateOnce(compose, copy)
+            compose.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            compose.runOnIdle { permitted.value = false }
+            compose.onNode(copy).assertDoesNotExist()
             assertEquals(initialGrants, grants())
             assertEquals(text, document.readText())
             assertArrayEquals(first, firstFile.readBytes())
