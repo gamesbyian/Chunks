@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -34,6 +36,27 @@ internal object LocalSevenZipInventory {
         val groups = SevenZipVolumeReview.groups(inventory.files) ?: return null
         val status = inventory.status
         return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups)
+    }
+
+    fun verifyContents(
+        context: Context, engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group,
+        password: CharArray, authorized: () -> Boolean
+    ): LocalArchiveOutputManifest.Member? {
+        fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
+        fun current(): Boolean {
+            if (cancelled()) return false
+            val after = review(engine, reviewed.hash) ?: return false
+            return after.token == reviewed.token && after.place == reviewed.place && candidate in after.groups
+        }
+        if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
+        val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
+            reviewed.place, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return null
+        return staged.use {
+            val verified = it.withReadOnlyVolumes { volumes ->
+                LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
+            }
+            verified?.takeIf { current() }
+        }
     }
 
     fun inspect(engine: LocalTorrentEngine, review: Review, candidate: SevenZipVolumeReview.Group): SevenZipVolumeReview.Header {
@@ -121,6 +144,11 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             if (clipboard == null) Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             else SelectableInformation(clipboard) {
                 Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+        if (headers == SevenZipVolumeReview.Header.CHECKED && copyOwner != null && clipboard != null) {
+            androidx.compose.runtime.key(current.token, candidate.path, copyOwner.generation) {
+                LocalSevenZipContentsPanel(current, candidate, engine, copyOwner, clipboard)
             }
         }
         if (current.groups.size > 1) {

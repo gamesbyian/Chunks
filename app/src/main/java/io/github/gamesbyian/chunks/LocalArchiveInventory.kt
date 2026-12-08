@@ -94,6 +94,14 @@ internal object LocalArchiveInventory {
         LocalArchiveByteSnapshot.capture(plan, source, cancelled)
     }
 
+    fun stageVerifiedSmallGroup(
+        engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+        selected: List<LocalTransferFile>, privateCache: File, cancelled: () -> Boolean, current: () -> Boolean
+    ): LocalArchiveDiskStage? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveDiskStage::close, cancelled, current) { plan, source ->
+        LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
+    }
+
     private fun <T : Any> captureVerifiedGroup(
         engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
         selected: List<LocalTransferFile>, budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,
