@@ -46,6 +46,7 @@ import kotlinx.coroutines.withContext
 internal interface LocalDetailsPort {
     fun status(infoHash: String): LocalTransferStatus?
     fun files(infoHash: String): List<LocalTransferFile>?
+    fun fileCopyGeneration(infoHash: String): String? = null
     fun setFileWanted(infoHash: String, index: Int, wanted: Boolean): LocalCommandOutcome
     fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int): LocalFileBatchOutcome
     fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean): LocalFileBatchOutcome
@@ -90,6 +91,7 @@ internal interface LocalDetailsPort {
 internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : LocalDetailsPort {
     override fun status(infoHash: String) = engine.status(infoHash)
     override fun files(infoHash: String) = engine.files(infoHash)
+    override fun fileCopyGeneration(infoHash: String) = engine.fileCopyGeneration(infoHash)
     override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
         engine.setFileWanted(infoHash, index, wanted)
     override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
@@ -199,6 +201,7 @@ internal fun LocalDetailsOperations(
     current: Boolean,
     /** The canonical list is out of date. The shared local lock is observed here too. */
     stale: Boolean,
+    copyOwner: DetailCopyOwner? = null,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
 ) {
     val lockHeld by LocalMutationFence.revision.blockingState
@@ -220,7 +223,7 @@ internal fun LocalDetailsOperations(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (current) {
-            LocalDetailsFiles(infoHash, locked, engine, ::change)
+            LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             LocalDetailsReachability(infoHash, engine)
             LocalDetailsPeers(infoHash)
@@ -242,6 +245,7 @@ private fun LocalDetailsFiles(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
+    copyOwner: DetailCopyOwner?,
     change: ((LocalDetailsPort) -> String?) -> Unit
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
@@ -249,17 +253,32 @@ private fun LocalDetailsFiles(
     var shared by remember(infoHash) { mutableStateOf<Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>?>(null) }
     var readProblem by remember(infoHash) { mutableStateOf<String?>(null) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
+    val fence = LocalMutationFence.revision
+    val readScope = copyOwner?.let { it.generation to fence.snapshot() }
+    var readOwner by remember(infoHash, readScope, revision, expanded) {
+        mutableStateOf<DetailCopyOwner?>(null)
+    }
     // Reading writes nothing, so it is not gated on the write lock: the list stays
     // visible while a change settles and reads back after each settled change.
-    LaunchedEffect(infoHash, expanded, revision) {
+    LaunchedEffect(infoHash, expanded, revision, readScope) {
         if (!expanded) { files = null; readProblem = null; return@LaunchedEffect }
         val port = withContext(Dispatchers.IO) { engine() }
         if (port == null) { readProblem = LocalDetailsRuns.ENGINE_UNAVAILABLE; return@LaunchedEffect }
-        val read = withContext(Dispatchers.IO) { runCatching { port.files(infoHash) }.getOrNull() }
+        val (read, nativeGeneration) = withContext(Dispatchers.IO) {
+            val generation = readScope?.let { port.fileCopyGeneration(infoHash) }
+            val rows = runCatching { port.files(infoHash) }.getOrNull()
+            rows to generation?.takeIf { rows != null && port.fileCopyGeneration(infoHash) == it }
+        }
         // An explanation only; a failed read shows no notes rather than a guess.
         shared = if (read == null) null else withContext(Dispatchers.IO) { runCatching { port.sharedPieces(infoHash) }.getOrNull() }
         files = read
         readProblem = if (read == null) "This transfer's files could not be read yet." else null
+        if (nativeGeneration != null && readScope != null) {
+            readOwner = DetailCopyOwner(readScope to nativeGeneration) {
+                fence.isCurrent(readScope.second) && !fence.blocksMutations() &&
+                    port.fileCopyGeneration(infoHash) == nativeGeneration
+            }
+        }
     }
     OutlinedButton(onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -270,8 +289,17 @@ private fun LocalDetailsFiles(
     if (!expanded) return
     readProblem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (readProblem != null && files == null) return
+    val displayedRows = files
+    val fileCopyOwner = if (locked || readProblem != null || copyOwner == null) null else
+        readOwner?.let { observed ->
+            DetailCopyOwner(observed.generation) {
+                expanded && files === displayedRows && readProblem == null &&
+                    observed.current() && copyOwner.current()
+            }
+        }
     LocalFileSelection(
-        files, locked, transferKey = infoHash, sharedPieces = shared,
+        displayedRows, locked, transferKey = infoHash, sharedPieces = shared,
+        copyOwner = fileCopyOwner,
         onBatchFileWanted = { reviewed, want ->
             change { localFileBatchFeedback(it.setFilesWantedBatch(infoHash, reviewed, want)) }
         },
