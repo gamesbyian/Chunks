@@ -242,6 +242,11 @@ enum class LocalTrackerRepairOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
 enum class LocalDeleteDataDispatch { REQUESTED, REFUSED, UNCERTAIN, NOT_FOUND }
 enum class LocalDeleteDataReadback { ABSENT, STILL_PRESENT, UNAVAILABLE, NATIVE_FAILED }
 
+internal sealed interface LocalDeleteDataPreview {
+    data class Reviewed(val fileCount: Int) : LocalDeleteDataPreview
+    data class Blocked(val reason: String) : LocalDeleteDataPreview
+}
+
 data class LocalDeleteDataReceipt(
     val dispatch: LocalDeleteDataDispatch,
     val targets: List<File> = emptyList(),
@@ -2821,51 +2826,74 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
     ): LocalDeleteDataReceipt {
+        return when (val prepared = prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken)) {
+            is DeletePreparation.Blocked -> LocalDeleteDataReceipt(prepared.dispatch, reason = prepared.reason)
+            is DeletePreparation.Ready -> {
+                val completion = AtomicReference<Boolean?>(null)
+                if (pendingNativeDeletions.putIfAbsent(prepared.key, completion) != null)
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
+                val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
+                if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
+                    pendingNativeDeletions.remove(prepared.key, completion)
+                LocalDeleteDataReceipt(dispatch, prepared.targets, nativeCompletion = completion)
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
+        when (val result = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+            is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size)
+            is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
+        }
+
+    private sealed interface DeletePreparation {
+        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
+        data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
+            DeletePreparation
+    }
+
+    /** Read-only admission shared by the preview and the fresh dispatch check, under the engine monitor. */
+    private fun prepareDelete(infoHash: String, expectedName: String, expectedSavePath: String,
+        expectedReviewToken: String): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Invalid reviewed identity")
+            return DeletePreparation.Blocked("Invalid reviewed identity")
         val key = normal(infoHash)
         // v2-only alert IDs are not yet correlated to a stable exact hash.
         if (key.length != 40)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Only exact v1 deletion alerts are supported")
-        val handle = handles[key] ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.NOT_FOUND)
+            return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+        val handle = handles[key] ?: return DeletePreparation.Blocked("The transfer was not found", LocalDeleteDataDispatch.NOT_FOUND)
+        if (pendingNativeDeletions.containsKey(key))
+            return DeletePreparation.Blocked("A prior deletion is still unresolved")
         if (checkedPayloadReservations.isRebinding(key))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The transfer has an unconfirmed folder change")
+            return DeletePreparation.Blocked("The transfer has an unconfirmed folder change")
         val current = try { snapshot(key, handle) } catch (_: Exception) { null }
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Native identity unavailable")
+            ?: return DeletePreparation.Blocked("Native identity unavailable")
         if (current.infoHash != key || current.name != expectedName ||
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Review is stale")
+            return DeletePreparation.Blocked("Review is stale")
         val storage = try { handle.torrentFile()?.files() } catch (_: Exception) { null }
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload metadata unavailable")
+            ?: return DeletePreparation.Blocked("Payload metadata unavailable")
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsupported file count")
+            return DeletePreparation.Blocked("Unsupported file count")
         val relatives = try {
             (0 until storage.numFiles()).asSequence().filterNot { storage.padFileAt(it) }
                 .map { storage.filePath(it) }.toList()
         } catch (_: Exception) {
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload file list unavailable")
+            return DeletePreparation.Blocked("Payload file list unavailable")
         }
-        if (relatives.isEmpty())
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "No payload files")
+        if (relatives.isEmpty()) return DeletePreparation.Blocked("No payload files")
         val root = File(expectedSavePath)
-        val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, relatives)
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsafe payload path")
-        if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload reserved by a pending folder change")
-        competingBackingProblem(key, selected)?.let {
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = it)
+        val selected = when (val observation = LocalPayloadCollisionSurvey.ownership(root, relatives, requireSingleLinks = true)) {
+            is LocalPayloadCollisionSurvey.Ownership.Known -> observation.keys
+            is LocalPayloadCollisionSurvey.Ownership.Unknown -> return DeletePreparation.Blocked(observation.problem)
         }
-        val targets = relatives.map { File(root, it) }
-        val completion = AtomicReference<Boolean?>(null)
-        if (pendingNativeDeletions.putIfAbsent(key, completion) != null)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED,
-                reason = "A prior deletion is still unresolved")
-        val dispatch = retireNativeTransfer(key, handle, deletePayload = true)
-        if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
-            pendingNativeDeletions.remove(key, completion)
-        return LocalDeleteDataReceipt(dispatch, targets, nativeCompletion = completion)
+        if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
+            return DeletePreparation.Blocked("Payload reserved by a pending folder change")
+        competingBackingProblem(key, selected)?.let { return DeletePreparation.Blocked(it) }
+        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) })
     }
 
     /** Called under the engine monitor for reviewed payload mutations. */

@@ -9,6 +9,9 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.NewRemoteReadOnlyCapabilities
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.SlowDownloadDiagnosis
+import io.github.gamesbyian.chunks.model.TransferDetailReadState
+import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.IOException
@@ -136,6 +139,36 @@ class CombinedReadOnlyProtocolSourcesTest {
         assertFalse(CombinedProtocolRefreshPolicy.due(failed, 10L, 299_999L))
         assertTrue(CombinedProtocolRefreshPolicy.due(failed, 10L, 300_010L))
         assertTrue(CombinedProtocolRefreshPolicy.due(fresh, 500L, 10L))
+    }
+
+    @Test fun activeDetailsDiagnosisCanSpanTheTypedRefreshButDiscardsFailedAgedOrRevokedReads() {
+        val account = profile()
+        val key = UnifiedTransferKey.of(account.environment, hash)
+        val first = CombinedReadOnlyProtocolListing(accepted().snapshot, witness = account.identityWitness)
+        val nextAt = startedAt + 65_000L
+        fun detail(listing: CombinedReadOnlyProtocolListing, at: Long, unlocked: Boolean = true,
+                   owner: CombinedReadOnlyProtocolProfile = account) = UnifiedTransferDetails.resolve(key,
+            listOf(CombinedProtocolRefreshPolicy.project(owner, listing, unlocked, at)), null, at)
+
+        val baseline = SlowDownloadDiagnosis.watchDetail(emptyList(), detail(first, startedAt))
+        assertEquals(1, baseline.size)
+        assertTrue(CombinedProtocolRefreshPolicy.due(first, startedAt, nextAt))
+        val pending = detail(first.copy(loading = true), nextAt)
+        assertEquals(TransferDetailReadState.STALE, pending.readState)
+        assertNull(SlowDownloadDiagnosis.sample(pending))
+        assertEquals(baseline, SlowDownloadDiagnosis.watchDetail(baseline, pending))
+
+        val current = first.copy(snapshot = accepted(observedAt = nextAt).snapshot)
+        assertTrue(SlowDownloadDiagnosis.enoughWatched(SlowDownloadDiagnosis.watchDetail(baseline, detail(current, nextAt)),
+            SlowDownloadDiagnosis.Window.SIXTY_SECONDS))
+        for (interrupted in listOf(detail(first.copy(failed = true), nextAt), detail(first, nextAt, unlocked = false),
+            detail(first, nextAt, owner = account.copy(verifiedAtMillis = nextAt)))) {
+            assertTrue(SlowDownloadDiagnosis.watchDetail(baseline, interrupted).isEmpty())
+        }
+        val missedAt = startedAt + 125_000L
+        val missed = first.copy(snapshot = accepted(observedAt = missedAt).snapshot)
+        assertEquals(listOf(missedAt), SlowDownloadDiagnosis.watchDetail(baseline, detail(missed, missedAt))
+            .map { it.atEpochMillis })
     }
 
     @Test fun duplicateHashesAcrossDifferentEnvironmentIdsAreIndependent() {

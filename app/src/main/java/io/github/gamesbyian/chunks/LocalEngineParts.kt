@@ -74,6 +74,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
 import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
@@ -308,6 +309,7 @@ internal fun LocalTransferCard(
     onToggle: () -> Unit,
     onRemove: () -> Unit,
     onRemoveData: (() -> Unit)? = null,
+    previewRemoveData: (suspend (LocalTransferStatus) -> LocalDeleteDataPreview)? = null,
     files: List<LocalTransferFile>? = null,
     filesShown: Boolean = false,
     onShowFiles: () -> Unit = {},
@@ -574,6 +576,17 @@ internal fun LocalTransferCard(
                 }
             }
             if (confirmRemove) {
+                var preview by remember { mutableStateOf<LocalDeleteDataPreview?>(null) }
+                LaunchedEffect(onRemoveData != null, previewRemoveData != null) {
+                    preview = try {
+                        previewRemoveData?.invoke(transfer)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
+                    }
+                }
+                val canRemoveData = !busy && onRemoveData != null && preview is LocalDeleteDataPreview.Reviewed
                 Text("Remove from this device: " + transfer.name,
                     style = MaterialTheme.typography.titleSmall)
                 Text("Infohash: " + transfer.infoHash, style = MaterialTheme.typography.bodySmall)
@@ -588,18 +601,17 @@ internal fun LocalTransferCard(
                 )
                 OutlinedButton(
                     onClick = {
-                        if (onRemoveData != null) {
+                        if (canRemoveData) {
                             confirmRemove = false
-                            onRemoveData()
+                            onRemoveData?.invoke()
                         }
                     },
-                    enabled = !busy && onRemoveData != null,
+                    enabled = canRemoveData,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text(if (onRemoveData == null) "Remove transfer and data (unavailable)"
+                ) { Text(if (!canRemoveData) "Remove transfer and data (unavailable)"
                     else "Remove transfer and data") }
-                Text(if (onRemoveData == null)
-                    "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. Keeping data remains available."
-                    else "This removes the transfer and deletes its exact torrent files in this folder, including matching files that were already there before Add. Unrelated files are kept. This cannot be undone. The result is independently checked; an interrupted or partial cleanup will not be described as successful.",
+                Text(if (onRemoveData != null && previewRemoveData != null && preview == null)
+                    "Checking payload backing…" else localDeleteBackingText(preview),
                     style = MaterialTheme.typography.bodySmall)
             }
         }

@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 /**
  * The client's alternative-speed schedule: while [enabled], the client switches between its normal
  * and alternative limits by clock. The window ([fromMinute], [toMinute], minutes after midnight in
- * the client's own time zone) and [days] are shown only; only the switch is edited here.
+ * the client's own time zone) and [days] are read back from the client.
  */
 internal data class NativeSchedule(val enabled: Boolean, val fromMinute: Int, val toMinute: Int, val days: Days) {
     sealed interface Days {
@@ -53,6 +53,8 @@ internal class ClientScheduleEditor(
     readbackAttempts: Int = 6,
     readbackDelayMillis: Long = 500
 ) {
+    val supportsCustomDaySets: Boolean get() = client.kind == TorrentClientKind.TRANSMISSION
+
     private val edit = ClientSettingEdit(object : ClientSettingFamily<NativeSchedule, ScheduleField, ScheduleTarget> {
         override suspend fun read() = client.nativeSchedule()
         override suspend fun write(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) =

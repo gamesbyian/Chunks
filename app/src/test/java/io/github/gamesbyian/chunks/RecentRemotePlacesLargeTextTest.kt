@@ -36,14 +36,14 @@ class RecentRemotePlacesLargeTextTest {
         "/storage/downloads/season-$it/long-but-readable-folder"
     }
 
-    private fun show(enabled: Boolean, choices: MutableList<String>) {
+    private fun show(enabled: Boolean, choices: MutableList<String>, clear: (suspend () -> Boolean)? = null) {
         rule.setContent {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) {
                 ChunksTheme { Surface {
                     LazyColumn(Modifier.fillMaxWidth()) {
                         item {
-                            RecentRemotePlaces(paths, enabled) { choices.add(it) }
+                            RecentRemotePlaces(paths, enabled, onClear = clear) { choices.add(it) }
                         }
                     }
                 } }
@@ -72,5 +72,22 @@ class RecentRemotePlacesLargeTextTest {
         show(false, selected)
         rule.onNodeWithContentDescription("Use recent remote folder: " + paths.first()).assertExists()
         assertEquals(0, selected.size)
+    }
+
+    @Test fun clearingRecentFoldersRequiresConfirmationAndDoesNotPickADestination() {
+        val selected = mutableListOf<String>()
+        var cleared = 0
+        show(true, selected) { cleared++; true }
+        val review = rule.onNodeWithText("Review clearing recent folders")
+        review.performScrollTo().performClick()
+        assertEquals(0, cleared)
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(0, cleared)
+        review.performScrollTo().performClick()
+        rule.onNodeWithText("Clear recent folders").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(1, cleared)
+            assertTrue(selected.isEmpty())
+        }
     }
 }

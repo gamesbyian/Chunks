@@ -7,7 +7,10 @@ source "$(dirname "$0")/instrumentation_result.sh"
 # Each installed invocation has its own deadline; a silent adb bridge must not consume
 # the entire hosted job. Timeout is a failure and existing receipt assertions remain.
 api="${1:-}"
-[[ "$api" == 29 || "$api" == 35 ]] || { echo "CHUNKS_RESUME_DEATH: invalid-api" >&2; exit 64; }
+case "$api" in
+  29|35|37) ;;
+  *) echo "CHUNKS_RESUME_DEATH: invalid-api" >&2; exit 64 ;;
+esac
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]] || {
   echo "CHUNKS_RESUME_DEATH: physical device refused" >&2; exit 1; }
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')" == "$api" ]] || {

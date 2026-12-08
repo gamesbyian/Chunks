@@ -9,6 +9,12 @@ on:
       - 'tools/android_runtime_compatibility.init.gradle'
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Paired runtime journeys'
+        type: choice
+        options: [smoke, storage, remote, resume-death]
+        default: smoke
 
 permissions:
   contents: read
@@ -83,6 +89,8 @@ jobs:
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
+      CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
+      CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - name: Reuse the exact APK pair across both runtimes
@@ -96,6 +104,17 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
+      - name: Start disposable remote clients for the paired runtime test
+        if: env.CHUNKS_RUNTIME_SCOPE == 'remote'
+        run: |
+          bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
+          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
+          sudo pkill -x transmission-da 2>/dev/null || true
+          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
+          if [ -f /etc/apparmor.d/transmission ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
+          fi
+          SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:

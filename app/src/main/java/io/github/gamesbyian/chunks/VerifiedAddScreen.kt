@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
@@ -89,6 +91,7 @@ internal fun VerifiedAddScreen(
     /** Parent's fresh inventory and write-admission readiness; rechecked atomically on click. */
     mutationReady: Boolean = true,
     recentPlaces: List<String> = emptyList(),
+    onClearRecentPlaces: (suspend () -> Boolean)? = null,
     /** The person's saved default Add folder for this exact account, if any. */
     savedDefaultPlace: String? = null,
     /** Saves (or with null clears) that per-account default. False when it could not be saved. */
@@ -797,7 +800,7 @@ internal fun VerifiedAddScreen(
                 }
                 if (showFolderShortcuts) {
                     if (recentPlaces.isNotEmpty()) {
-                        RecentRemotePlaces(recentPlaces, enabled = !submitting) { parent ->
+                        RecentRemotePlaces(recentPlaces, enabled = !submitting, onClear = onClearRecentPlaces) { parent ->
                             onDestination(parent)
                             awaitingConfirmation = false
                             showFolderShortcuts = false
@@ -1377,6 +1380,7 @@ internal fun trackerlessWarning(isFile: Boolean): String =
 internal fun RecentRemotePlaces(
     paths: List<String>,
     enabled: Boolean,
+    onClear: (suspend () -> Boolean)? = null,
     onChoose: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1401,7 +1405,37 @@ internal fun RecentRemotePlaces(
         Text("These folders may have changed on the remote client. Chunks checks the " +
             "chosen folder again before reporting Add as verified.",
             style = MaterialTheme.typography.bodySmall)
+        if (onClear != null) ClearRecentRemotePlaces(enabled, onClear)
     }
+}
+
+@Composable
+private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    if (confirm) {
+        Text("Clear the recent folder suggestions saved by Chunks for this client?",
+            style = MaterialTheme.typography.bodySmall)
+        LocalTransferConfirmationActions(confirmLabel = "Clear recent folders", cancelLabel = "Cancel",
+            enabled = enabled && !clearing, onCancel = { confirm = false }, onConfirm = {
+                clearing = true
+                scope.launch {
+                    try {
+                        failed = !onClear()
+                        confirm = false
+                    } finally {
+                        clearing = false
+                    }
+                }
+            })
+    } else {
+        TextButton(onClick = { confirm = true; failed = false }, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review clearing recent folders") }
+    }
+    if (failed) Text("Could not clear recent folders. Reopen this client's Add before trying again.",
+        color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 
