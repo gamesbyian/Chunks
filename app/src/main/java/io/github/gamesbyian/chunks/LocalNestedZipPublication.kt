@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
@@ -38,11 +38,9 @@ internal object LocalNestedZipPublication {
                     digest(payload), exactOperationId = operation, cancelled = cancelled)
             }
             "Saved and verified: ${receipt.publishedName}"
-        } catch (_: IOException) {
-            previousOutcome(context, operation)
-        } catch (_: SecurityException) {
-            previousOutcome(context, operation)
-        } catch (_: IllegalStateException) {
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
             previousOutcome(context, operation)
         }
     }

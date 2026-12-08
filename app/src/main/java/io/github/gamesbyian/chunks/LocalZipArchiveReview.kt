@@ -197,7 +197,7 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
         }
         Text("Local ZIP review", style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold)
-        Text("Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes before offering a bounded, single-file new-Downloads extraction when supported. General ZIP folder extraction and selected destinations remain unavailable. Your selected ZIP is never changed or deleted.")
+        Text("Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes. Review supported files before saving new copies to Downloads/Chunks Exports. The original ZIP is kept.")
         LocalZipInterruptedExtractions()
         // Android document providers disagree on ZIP MIME types. Show all
         // openable documents, then trust ONLY our actual ZIP validation.
