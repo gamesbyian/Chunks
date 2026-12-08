@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
+import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,6 +36,25 @@ class MediaTrackInspectorTest {
             info.chapters)
         assertEquals(2, info.subtitles.size)
         assertTrue(inspect("tracks.mkv").chapters.isEmpty())
+    }
+
+    @Test fun matroskaColourReportsObservedPqAndBt2020WithoutGuessingBitDepth() {
+        // A synthetic HEVC Main 10 stream, remuxed so ffprobe also sees explicit container colour.
+        val info = inspect("pq-colour.mkv")
+        assertEquals(VideoColourFacts(matrix = 9, bitsPerChannel = null, range = 1, transfer = 16,
+            primaries = 9), info.video.single().colour)
+        assertNull(inspect("tracks.mkv").video.single().colour?.transfer)
+    }
+
+    @Test fun duplicateMatroskaTransferCodeIsWithheld() {
+        val fixture = bytes("pq-colour.mkv")
+        val primaries = fixture.indices.single { it + 3 < fixture.size &&
+            fixture[it] == 0x55.toByte() && fixture[it + 1] == 0xBB.toByte() &&
+            fixture[it + 2] == 0x81.toByte() && fixture[it + 3] == 9.toByte() }
+        fixture[primaries + 1] = 0xBA.toByte()
+        val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
+        assertTrue(info.partial)
+        assertNull(info.video.single().colour)
     }
 
     @Test fun mp4TracksWithIsoLanguage() {

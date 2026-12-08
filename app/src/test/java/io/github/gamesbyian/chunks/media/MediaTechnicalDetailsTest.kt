@@ -60,6 +60,18 @@ class MediaTechnicalDetailsTest {
         rule.onNodeWithText("0:00.200 – 0:00.450 · Second movement").assertDoesNotExist()
     }
 
+    @Test fun colourFactsAppearInTheSelectedFilesTrackDetails() {
+        val pq = javaClass.classLoader!!.getResource("media-fixtures/embedded/pq-colour.mkv")!!.readBytes()
+        rule.setContent { ChunksTheme { MediaTechnicalDetails("pq-colour.mkv", { ByteArrayMediaByteSource(pq) }) } }
+        rule.onNodeWithText("PQ transfer", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Inspect media").performClick()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Show 1 tracks").assertExists() }.isSuccess }
+        rule.onNodeWithText("Show 1 tracks").performClick()
+        rule.onNodeWithText("PQ transfer (SMPTE ST 2084)", substring = true).assertExists()
+        rule.onNodeWithText("BT.2020 primaries", substring = true).assertExists()
+        rule.onNodeWithText("bits per channel", substring = true).assertDoesNotExist()
+    }
+
     @Test fun unreadableFileSaysUnavailable() {
         rule.setContent { ChunksTheme { MediaTechnicalDetails("x.bin", { ByteArrayMediaByteSource(ByteArray(100)) }) } }
         rule.onNodeWithText("Inspect media").performClick()
