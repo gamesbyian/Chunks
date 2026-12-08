@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,16 +63,32 @@ internal object LocalSpaceGuardText {
         } else null
         return listOfNotNull(heldText, pendingText).joinToString(" ").takeIf(String::isNotEmpty)
     }
+
+    fun report(state: LocalSpaceGuardStore.State): String = buildList {
+        add("Local low-storage protection")
+        add("Saved protection · ${if (state.settings.enabled) "On" else "Off"}")
+        add("Saved free-space floor · ${state.settings.floorBytes} bytes")
+        add(state.lastFreeBytes?.let { "Lowest recorded free space among checked locations · $it bytes" }
+            ?: "No free-space reading is recorded")
+        add("Confirmed low-storage holds · ${state.held - state.unconfirmed}")
+        add("Unconfirmed pause requests · ${state.unconfirmed}")
+        add("Recorded Resume overrides · ${state.marks.size - state.held}")
+    }.joinToString("\n")
 }
 
 /** Options → Downloads & storage: the opt-in low-storage hold and what it currently holds. */
 @Composable
-internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> LocalSpaceGuardStore = ::LocalSpaceGuardStore) {
+internal fun LocalSpaceGuardOptions(
+    storeFactory: (android.content.Context) -> LocalSpaceGuardStore = ::LocalSpaceGuardStore,
+    reviewVisible: () -> Boolean = { true }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalSpaceGuardStore?>(null) }
     var state by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
+    var reading by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
@@ -79,6 +97,7 @@ internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> L
     }
     fun save(next: LocalSpaceGuardPolicy.Settings) {
         val s = store ?: return
+        review = null
         scope.launch {
             val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
             state = withContext(Dispatchers.IO) { s.read() }
@@ -111,6 +130,51 @@ internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> L
         current?.let(LocalSpaceGuardText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.options.space_guard.status"))
+        }
+        val snapshot = review
+        val stillAuthorized = {
+            snapshot != null && review === snapshot && state?.settings == snapshot.settings && reviewVisible()
+        }
+        val open = stillAuthorized()
+        BackHandler(open) { review = null }
+        LaunchedEffect(snapshot, open) { if (!open && review === snapshot) review = null }
+        if (snapshot != null && open) {
+            val report = LocalSpaceGuardText.report(snapshot)
+            val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = stillAuthorized)
+            SelectableInformation(clipboard) { Text(report) }
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (reading || !stillAuthorized()) return@OutlinedButton
+                reading = true
+                scope.launch {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { journal.read() }
+                        if (saved.settings != snapshot.settings) review = null
+                        if (stillAuthorized()) clipboard.copy(report)
+                    } finally {
+                        reading = false
+                    }
+                }
+            }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded storage report") }
+            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Done reviewing storage")
+            }
+        } else if (current != null && reviewVisible()) {
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (reading || !reviewVisible()) return@OutlinedButton
+                reading = true
+                scope.launch {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { journal.read() }
+                        if (reviewVisible() && saved.settings == state?.settings) review = saved
+                    } finally {
+                        reading = false
+                    }
+                }
+            }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Review low-storage report")
+            }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }

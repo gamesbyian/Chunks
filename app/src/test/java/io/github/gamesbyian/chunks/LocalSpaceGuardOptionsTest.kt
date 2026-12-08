@@ -57,4 +57,28 @@ class LocalSpaceGuardOptionsTest {
             "1 download was paused because only 1.5 GiB is free. Completed transfers keep sharing. Free some space, then resume them in Transfers.",
             LocalSpaceGuardText.notice(1, 1536L * 1024 * 1024))
     }
+
+    @Test fun reviewedReportKeepsExactRecordedBytesAndSeparatesUnconfirmedPauses() {
+        val store = LocalSpaceGuardStore(context)
+        assertTrue(store.setSettings(LocalSpaceGuardPolicy.Settings(enabled = true)))
+        val pendingHash = "a".repeat(40)
+        val saved = mapOf(pendingHash to LocalSpaceGuardPolicy.Mark.ATTEMPT)
+        assertTrue(store.writeMarks(saved, 512L * 1024 * 1024 + 7))
+        rule.setContent { LocalSpaceGuardOptions() }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Review low-storage report").assertExists() }.isSuccess }
+        rule.onNodeWithText("Review low-storage report").performClick()
+        val report = """
+            Local low-storage protection
+            Saved protection · On
+            Saved free-space floor · 2147483648 bytes
+            Lowest recorded free space among checked locations · 536870919 bytes
+            Confirmed low-storage holds · 0
+            Unconfirmed pause requests · 1
+            Recorded Resume overrides · 0
+        """.trimIndent()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
+        assertEquals(saved, store.read().marks)
+        rule.onNodeWithText("Done reviewing storage").performClick()
+        rule.onNodeWithText(report).assertDoesNotExist()
+    }
 }
