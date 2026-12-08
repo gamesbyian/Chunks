@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +44,7 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
     var active by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<LocalNestedZipReview.Report?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val action = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(
         onClick = {
@@ -70,6 +72,7 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                 }
             }
         },
+        enabled = !saving,
         modifier = action
     ) { Text(if (active == null) "Inspect nested ZIPs" else "Cancel nested ZIP review") }
     status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -78,7 +81,7 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
         val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = currentReview)
         SelectableInformation(clipboard) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Read-only review. Keep the original archive for seeding or later extraction.",
+                Text("Keep the original archive for seeding or later extraction.",
                     style = MaterialTheme.typography.bodySmall)
                 report.levels.forEach { level ->
                     val name = if (level.path.isEmpty()) "Outer ZIP" else level.path.joinToString(" › ")
@@ -92,5 +95,50 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
         }
         ArchivePathCopy(report.levels.mapNotNull { it.path.lastOrNull() }.distinct(), "Copy path in parent ZIP…",
             "chunks.nested-zip.copy-member", clipboard, currentReview)
+        if (report.choices.isNotEmpty()) key(report) {
+            var choosing by remember { mutableStateOf(false) }
+            var selected by remember { mutableStateOf<LocalNestedZipReview.FileChoice?>(null) }
+            var saved by remember { mutableStateOf<String?>(null) }
+            OutlinedButton(onClick = { choosing = !choosing }, enabled = !saving && selected == null,
+                modifier = action) { Text(if (choosing) "Hide nested files" else "Choose a verified nested file") }
+            if (choosing) report.choices.forEachIndexed { index, choice ->
+                OutlinedButton(onClick = { selected = choice; choosing = false; saved = null },
+                    modifier = action.testTag("chunks.nested-zip.save-member.$index")) {
+                    Column {
+                        Text(choice.name)
+                        choice.archives.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+            selected?.let { choice ->
+                Text("Save one new file in Downloads/Chunks Exports. The original ZIP is kept.")
+                SelectableInformation(clipboard) {
+                    Text(choice.archives.joinToString(" › ") + " › " + choice.name)
+                    Text(Units.bytes(choice.bytes))
+                }
+                LocalTransferConfirmationActions(
+                    confirmLabel = "Save nested file to Downloads", cancelLabel = "Cancel",
+                    enabled = !saving && currentReview(), onCancel = { selected = null },
+                    onConfirm = {
+                        if (!saving && currentReview()) {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    saved = runInterruptible(Dispatchers.IO) {
+                                        LocalNestedZipPublication.save(context, uri, expectedSha256, choice) {
+                                            Thread.currentThread().isInterrupted
+                                        }
+                                    }
+                                    selected = null
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+            saved?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        }
     }
 }
