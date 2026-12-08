@@ -30,6 +30,31 @@ class MediaTrackInspectorTest {
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
     }
 
+    @Test fun matroskaReportsOnlyTheVideosDeclaredFrameDuration() {
+        val tracks = inspect("tracks.mkv")
+        assertEquals(100_000_000L, tracks.video.single().defaultFrameDurationNs)
+        assertTrue(tracks.audio.all { it.defaultFrameDurationNs == null })
+        assertTrue(tracks.subtitles.all { it.defaultFrameDurationNs == null })
+        assertEquals(200_000_000L, inspect("pq-colour.mkv").video.single().defaultFrameDurationNs)
+        assertNull(inspect("tracks.mp4").video.single().defaultFrameDurationNs)
+    }
+
+    @Test fun absentOrZeroMatroskaDefaultDurationDoesNotInventVideoTiming() {
+        val file = bytes("tracks.mkv")
+        val element = byteArrayOf(0x23, 0xe3.toByte(), 0x83.toByte(), 0x84.toByte(), 0x05, 0xf5.toByte(), 0xe1.toByte(), 0x00)
+        val video = file.indices.single { at -> at + element.size <= file.size &&
+            element.indices.all { file[at + it] == element[it] } }
+        val absent = file.copyOf().apply { this[video + 2] = 0x84.toByte() }
+        val zero = file.copyOf().apply { fill(0, video + 4, video + element.size) }
+        val absentInfo = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(absent)))
+        assertTrue(!absentInfo.partial)
+        assertNull(absentInfo.video.single().defaultFrameDurationNs)
+        val invalidInfo = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(zero)))
+        assertTrue(invalidInfo.partial)
+        assertNull(invalidInfo.video.single().defaultFrameDurationNs)
+        assertEquals("H.264", invalidInfo.video.single().codec)
+    }
+
     @Test fun reportsRealMatroskaChapterBoundariesAndUnicodeTitles() {
         // ffprobe reports 0–200 ms and 200–450 ms for this ffmpeg remux of the synthetic track fixture.
         val info = inspect("chapters.mkv")

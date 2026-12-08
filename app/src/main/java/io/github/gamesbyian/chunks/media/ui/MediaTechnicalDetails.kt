@@ -41,6 +41,9 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
 import java.io.IOException
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,8 +95,13 @@ private fun trackLine(t: MediaTrack): String {
         FactSource.MISSING -> "language unknown"
     }
     val channels = when (t.channels) { null -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${t.channels} channels" }
+    val timing = t.defaultFrameDurationNs?.let { duration ->
+        val rate = BigDecimal.valueOf(1_000_000_000).divide(BigDecimal.valueOf(duration),
+            MathContext(5, RoundingMode.HALF_UP)).stripTrailingZeros().toPlainString()
+        "$rate fps nominal ($duration ns per frame from header)"
+    }
     return listOfNotNull(t.codec ?: "unknown codec", if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
-        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, lang, t.name?.let { "“$it”" },
+        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing, lang, t.name?.let { "“$it”" },
         "default".takeIf { t.isDefault == true },
         "forced subtitle flag".takeIf { t.forcedSubtitle == true },
         "hearing-impaired subtitle flag".takeIf { t.hearingImpairedSubtitle == true })
