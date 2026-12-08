@@ -7,16 +7,23 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
@@ -32,8 +39,8 @@ internal class InformationClipboard(
         attached = false
     }
 
-    fun copy(text: CharSequence) {
-        if (!attached || text.isEmpty() || !authorized()) return
+    fun copy(text: CharSequence): Boolean {
+        if (!attached || text.isEmpty() || !authorized()) return false
         val copied = try {
             nativeClipboard.setPrimaryClip(plainTextClip(text, sensitive))
             true
@@ -43,6 +50,7 @@ internal class InformationClipboard(
         if (!copied || Build.VERSION.SDK_INT < 33) {
             Toast.makeText(context, if (copied) "Copied" else "Couldn't copy text", Toast.LENGTH_SHORT).show()
         }
+        return copied
     }
 
     override val nativeClipboard: ClipboardManager
@@ -93,8 +101,28 @@ internal fun rememberInformationClipboard(
 @Composable
 internal fun SelectableInformation(clipboard: InformationClipboard, content: @Composable () -> Unit) {
     androidx.compose.runtime.key(clipboard) {
+        // Keep selection in the open generation only, outside saved instance state.
+        val selection = remember { SelectionState() }
+        val accessible = Modifier.filterTextContextMenuComponents { item ->
+            item.key === TextContextMenuKeys.CopyKey || item.key === TextContextMenuKeys.SelectAllKey
+        }.semantics {
+            customActions = buildList {
+                add(CustomAccessibilityAction("Select all text") {
+                    selection.selectAll()
+                    true
+                })
+                if (selection.selectedTexts.isNotEmpty()) {
+                    add(CustomAccessibilityAction("Copy selected text") {
+                        val text = selection.selectedTexts.joinToString("\n") { it.text }
+                        clipboard.copy(text).also { copied ->
+                            if (copied) selection.clear()
+                        }
+                    })
+                }
+            }
+        }
         CompositionLocalProvider(LocalClipboard provides clipboard) {
-            SelectionContainer(content = content)
+            SelectionContainer(state = selection, modifier = accessible, content = content)
         }
     }
 }
