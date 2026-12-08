@@ -173,8 +173,21 @@ on:
       scope:
         description: Select installed debug journeys
         type: choice
-        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all]
+        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all, inspect-receipts]
         default: native
+      receipt_run_id:
+        description: Completed same-repository native run to inspect
+        type: string
+        required: false
+      receipt_checkout:
+        description: Actual checkout commit written in the preserved shard digests
+        type: string
+        required: false
+      receipt_attempt:
+        description: Native workflow attempt that produced the inspected artifacts
+        type: string
+        required: false
+        default: '1'
 
 permissions:
   contents: read
@@ -191,7 +204,7 @@ concurrency:
 
 jobs:
   select:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'inspect-receipts'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -215,6 +228,62 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
           python3 tools/ci_shared_debug_routes.py
+
+  inspect-native-receipts:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'inspect-receipts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      INSPECT_RUN: ${{ inputs.receipt_run_id }}
+      INSPECT_COMMIT: ${{ inputs.receipt_checkout }}
+      INSPECT_ATTEMPT: ${{ inputs.receipt_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the archived workflow and completed shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$INSPECT_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$INSPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$INSPECT_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and
+              .path == ".github/workflows/native-add-instrumentation.yml" and .status == "completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN/attempts/$INSPECT_ATTEMPT/jobs" |
+            jq -e '[.jobs[] | select(.name | test("^add-review-device-test \\([01]\\)$")) |
+              select(.conclusion == "success") | .name] | unique | length == 2'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunks-native-add-*-attempt-${{ inputs.receipt_attempt }}
+          run-id: ${{ inputs.receipt_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/archived-native-receipts
+      - name: Inspect preserved evidence without building or qualifying a new candidate
+        run: |
+          artifacts="$RUNNER_TEMP/archived-native-receipts"
+          python3 tools/select_native_add_attempts.py --artifacts "$artifacts" \
+            --shards 2 --sha "$INSPECT_COMMIT" --shards-result success
+          PYTHONPATH=tools python3 - "$artifacts" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+          from verify_native_add_shards import (
+              DEDICATED_WORKFLOW_OPT_IN_IDS, HTTPS_LOCAL_ID, INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS,
+          )
+
+          root = Path(sys.argv[1])
+          known = DEDICATED_WORKFLOW_OPT_IN_IDS | INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS | {HTTPS_LOCAL_ID}
+          for shard in range(2):
+              data = json.loads((root / f"chunks-native-add-receipt-shard-{shard}" / "digest.json").read_text())
+              for case in data["test_cases"]:
+                  identity = case["id_sha256"]
+                  if case["outcome"] == "skipped" and identity not in known and re.fullmatch(r"[a-f0-9]{64}", identity):
+                      print(f"CHUNKS_ARCHIVED_SKIP shard={shard} id={identity}")
+          PY
+          python3 tools/verify_native_add_shards.py --artifacts "$artifacts" \
+            --shards 2 --sha "$INSPECT_COMMIT"
 
   build-once:
     needs: select

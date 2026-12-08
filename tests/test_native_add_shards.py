@@ -395,7 +395,7 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", source)
         self.assertIn("workflow_dispatch:", source)
         self.assertIn(
-            "if: github.event_name != 'pull_request' || !github.event.pull_request.draft",
+            "if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'inspect-receipts'",
             source,
         )
         self.assertIn(
@@ -408,6 +408,10 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertIn("verify_native_add_shards.py", source)
         self.assertIn("if-no-files-found: error", source)
         self.assertNotIn("continue-on-error: true", source)
+        self.assertIn(
+            "inspect-native-receipts:\n    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'inspect-receipts'",
+            source,
+        )
 
     def test_build_once_preserves_full_installed_android_shard_coverage(self):
         workflow = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()

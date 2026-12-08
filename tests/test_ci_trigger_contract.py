@@ -449,8 +449,9 @@ class AndroidCiTriggerContract(unittest.TestCase):
         api29 = (ROOT / ".github/workflows/android10-downloads-instrumentation.yml").read_text()
         for source in (foundation, caller):
             self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", source)
-            self.assertIn("if: github.event_name != 'pull_request' || !github.event.pull_request.draft", source)
             self.assertIn("cancel-in-progress: true", source)
+        self.assertIn("if: github.event_name != 'pull_request' || !github.event.pull_request.draft", foundation)
+        self.assertIn("if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'inspect-receipts'", caller)
         self.assertIn(":app:testDebugUnitTest :app:assembleDebug", foundation)
         self.assertIn("app/**", foundation)
         self.assertIn("app/src/main/AndroidManifest.xml", pull_request_paths(shared_route_source("api29")))
@@ -467,7 +468,7 @@ class AndroidCiTriggerContract(unittest.TestCase):
     def test_disposable_installed_workflows_defer_draft_but_resume_on_ready(self):
         caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", caller)
-        self.assertIn("if: github.event_name != 'pull_request' || !github.event.pull_request.draft", caller)
+        self.assertIn("if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'inspect-receipts'", caller)
         for lane, filename, job, script in (
             ("remove", "installed-remote-delete-data.yml", "remote-delete-data",
              "tools/installed_remote_delete_data.sh"),
