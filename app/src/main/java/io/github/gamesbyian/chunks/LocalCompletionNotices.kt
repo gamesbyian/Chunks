@@ -120,6 +120,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null)
+    data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long)
 
     private data class Watch(
         val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule
@@ -164,6 +165,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val current = watches.entries.firstOrNull { it.value.id == id && it.value.outcome == Outcome.WATCHING }
         if (current != null) cancel(current.key)
     }
+
+    @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
+        .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
+        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
 
     @Synchronized fun clearHistory() {
         terminal.clear()

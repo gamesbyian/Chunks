@@ -56,6 +56,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     var reading by remember(context) { mutableStateOf(true) }
     var clearing by remember(context) { mutableStateOf(false) }
     var error by remember(context) { mutableStateOf<String?>(null) }
+    var ruleReview by remember { mutableStateOf<LocalCompletionWatches.ActiveReview?>(null) }
     LaunchedEffect(context, revision) {
         history = withContext(Dispatchers.IO) { LocalCompletionNotices.readHistory(context) }
         reading = false
@@ -65,6 +66,11 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     if (active.isEmpty()) Text("No active completion rules.")
     active.forEach { rule ->
         Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
+        OutlinedButton(onClick = {
+            if (LocalCompletionNotices.activityVisible(context)) {
+                ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review rule ${rule.id}") }
         OutlinedButton(
             onClick = {
                 if (LocalCompletionNotices.activityVisible(context)) {
@@ -74,6 +80,17 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             },
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text("Turn off rule ${rule.id}") }
+    }
+    val reviewed = ruleReview
+    val reviewedActive = reviewed != null && active.any { it.id == reviewed.id }
+    LaunchedEffect(reviewed, reviewedActive) {
+        if (!reviewedActive && ruleReview === reviewed) ruleReview = null
+    }
+    if (reviewed != null && reviewedActive) {
+        ActiveCompletionRuleDetails(reviewed, isCurrent = {
+            ruleReview === reviewed && LocalCompletionNotices.activityVisible(context) &&
+                LocalCompletionNotices.watches.reviewRule(reviewed.id) == reviewed
+        }) { ruleReview = null }
     }
 
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -107,6 +124,40 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         },
         modifier = Modifier.heightIn(min = 48.dp)
     ) { Text("Clear rule history") }
+}
+
+@Composable
+private fun ActiveCompletionRuleDetails(
+    reviewed: LocalCompletionWatches.ActiveReview,
+    isCurrent: () -> Boolean,
+    close: () -> Unit
+) {
+    val report = remember(reviewed) {
+        val rule = reviewed.rule
+        val conditions = rule.checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
+        buildList {
+            add(rule.name)
+            add("Scope · This device, current download session")
+            add("When · The selected files are verified complete")
+            add("Selection · ${reviewed.selectedFiles} files · ${reviewed.selectedBytes} bytes")
+            if (conditions.isEmpty()) add("Only if · No extra conditions")
+            else {
+                add("Only if · ${rule.match.label}")
+                addAll(conditions)
+            }
+            add("Then · Post one Android notification")
+        }.joinToString("\n")
+    }
+    val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Active completion rule") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectableInformation(clipboard) { Text(report) } } },
+        confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Copy active rule")
+        } },
+        dismissButton = { OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") } }
+    )
 }
 
 @Composable
