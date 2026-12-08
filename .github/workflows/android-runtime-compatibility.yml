@@ -1,4 +1,4 @@
-name: Installed qBittorrent piece observation
+name: Installed remote piece observations
 
 on:
   pull_request:
@@ -155,6 +155,27 @@ jobs:
             experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py register "$fixture"
           printf 'CHUNKS_TEST_QUEUE_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
           printf 'CHUNKS_TEST_PIECE_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
+      - name: Start the pinned loopback Transmission fixture
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh transmission-daemon
+          test "$(dpkg-query -W -f='${Version}' transmission-daemon)" = 4.0.5-1ubuntu0.1
+          sudo systemctl stop transmission-daemon 2>/dev/null || true
+          umask 077
+          fixture="$RUNNER_TEMP/chunks-transmission-piece-map"
+          mkdir "$fixture"
+          password="$(python3 -c 'import secrets; print(secrets.token_hex(20))')"
+          printf '::add-mask::%s\n' "$password"
+          printf '::add-mask::%s\n' "$(printf %s "$password" | base64 -w 0)"
+          nohup env CHUNKS_TEST_TRANSMISSION_PASSWORD="$password" PYTHONPATH=tools/interop python3 \
+            experiments/remote-client-expansion/transmission/piece_map_fixture.py "$fixture" > "$fixture/result.log" 2>&1 &
+          for attempt in {1..50}; do
+            if [[ -f "$fixture/ready" ]]; then break; fi
+            sleep 0.5
+          done
+          test -f "$fixture/ready"
+          printf 'CHUNKS_TEST_TRANSMISSION_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+          printf 'CHUNKS_TEST_TRANSMISSION_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -169,6 +190,20 @@ jobs:
       - name: Recheck the exact native state and source bytes
         if: always() && env.CHUNKS_TEST_PIECE_HASH != ''
         run: PYTHONPATH=tools/interop python3 experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py check "$RUNNER_TEMP/chunks-reviewed-queue"
+      - name: Finish Transmission and verify its original registration and bytes
+        if: always()
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/chunks-transmission-piece-map"
+          if [[ -d "$fixture" ]]; then touch "$fixture/finish"; fi
+          if [[ -f "$fixture/ready" ]]; then
+            for attempt in {1..30}; do
+              if [[ -f "$fixture/verified" ]]; then break; fi
+              sleep 0.3
+            done
+            test -f "$fixture/verified"
+            grep -Fx 'CHUNKS_TRANSMISSION_PIECES: exact stopped v1; 3 pieces, 0xA0, 18384 valid bytes; original preserved' "$fixture/result.log"
+          fi
       - name: Recheck the independent bystander and retire the fixture
         if: always()
         run: |

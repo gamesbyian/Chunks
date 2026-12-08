@@ -52,6 +52,7 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
+timeout 20s adb reverse tcp:19092 tcp:19092 >/dev/null
 b64() { printf '%s' "$1" | base64 -w 0; }
 protocol_args=(
     -e chunks_protocol_piece_map "${CHUNKS_TEST_PIECE_HASH:?}"
@@ -61,6 +62,7 @@ protocol_args=(
 )
 cases=(
     'ProtocolClientInstalledJourneyTest#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport'
+    'ProtocolClientInstalledJourneyTest#transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece'
 )
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
@@ -93,6 +95,15 @@ for name in "${cases[@]}"; do
     fi
     case_name="$pkg.$name"
     method="${name#*#}"
+    if [[ "$method" == transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        protocol_args=(
+            -e chunks_protocol_transmission_pieces "${CHUNKS_TEST_TRANSMISSION_HASH:?}"
+            -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19092/transmission/rpc)"
+            -e chunks_protocol_user_b64 "$(b64 chunks-fixture)"
+            -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_TRANSMISSION_PASSWORD:?}")"
+        )
+    fi
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
