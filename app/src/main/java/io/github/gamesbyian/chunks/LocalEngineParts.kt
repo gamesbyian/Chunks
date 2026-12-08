@@ -917,7 +917,7 @@ internal fun LocalSpeedLimits() {
     val downloadLimit = parseSpeedLimit(download)
     val uploadLimit = parseSpeedLimit(upload)
     Text("Speed limits", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-    Text(speedLimitSummary(saved), style = MaterialTheme.typography.bodyMedium)
+    Text("Normal limits: ${speedLimitSummary(saved).removePrefix("Now: ")}", style = MaterialTheme.typography.bodyMedium)
     SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
     Text("In KiB per second; leave blank for unlimited. Devices on your own network are not limited.",
         style = MaterialTheme.typography.bodySmall)
@@ -946,7 +946,7 @@ internal fun LocalSpeedLimits() {
                     }
                     if (confirmed) saved = wanted
                     result = if (confirmed)
-                        "Speed limits verified (if the engine is running) and saved on this device."
+                        "Normal limits saved. The calendar can use different limits during its window."
                     else
                         "Speed limits were not saved. The engine did not confirm them, or local storage could not commit. Live limits may be uncertain."
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -978,7 +978,7 @@ internal fun LocalSpeedLimits() {
                         download = ""
                         upload = ""
                     }
-                    result = if (confirmed) "Speed limits reset to unlimited on this device."
+                    result = if (confirmed) "Normal limits reset to unlimited on this device."
                     else "Speed limits were not reset. The engine did not confirm, or local storage could not commit. Live limits may be uncertain."
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
@@ -993,6 +993,7 @@ internal fun LocalSpeedLimits() {
         Text("Reset to unlimited (default)")
     }
     result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    LocalSpeedCalendarSettings()
 }
 
 /**

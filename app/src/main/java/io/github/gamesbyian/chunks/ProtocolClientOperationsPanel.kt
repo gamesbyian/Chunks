@@ -47,6 +47,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -371,6 +372,15 @@ internal fun ProtocolClientOperationsPanel(
                             else "Refresh the transfer list on $clientLabel; read only"
                     }
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
+        }
+        val transmission = operations.client as? TransmissionClient
+        if (!moveOnly && current && transmission != null && session != null) {
+            TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+            TransmissionQueueOrderActions(transmission, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
+                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                    transmission.moveInStoppedQueue(hash, reviewed, edge)
+                }
+            }
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps) {

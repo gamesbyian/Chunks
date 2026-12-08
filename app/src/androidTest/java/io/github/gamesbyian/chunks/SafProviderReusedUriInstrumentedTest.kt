@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ComponentName
 import android.provider.DocumentsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +25,10 @@ class SafProviderReusedUriInstrumentedTest {
         DocumentsContract.getTreeDocumentId(tree))
 
     @Before fun setup() {
+        val provider = context.packageManager.getProviderInfo(ComponentName(context,
+            ReusedUriDocumentsProvider::class.java), 0)
+        assertEquals("The debug fixture must not host queries in the Local engine process",
+            "${context.packageName}:reused_uri_fixture", provider.processName)
         val dir = ReusedUriDocumentsProvider.baseDir(context)
         dir.deleteRecursively()
         dir.mkdirs()
