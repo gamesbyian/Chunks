@@ -75,6 +75,7 @@ cases=(
 )
 if [[ "$scope" == archive-family ]]; then
     cases+=(
+        'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
         'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
         'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
         'LocalNestedZipWitnessTest#reviewedNestedSetPublishesOnlyExplicitFilesAndRefusesReplay'

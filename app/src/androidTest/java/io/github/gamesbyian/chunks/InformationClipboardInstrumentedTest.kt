@@ -126,6 +126,9 @@ class InformationClipboardInstrumentedTest {
         rule.runOnIdle {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
         }
+        // The sentinel itself can open Android's clipboard preview. Verify
+        // the app is foreground again before selecting and typing the real shortcut.
+        awaitClipboardFocus()
         val node = rule.onNodeWithTag("editable-fixture")
         val start = text.indexOf("café")
         longPressWord(node, start + 1)
@@ -136,6 +139,7 @@ class InformationClipboardInstrumentedTest {
             assertNotNull("The editable field should expose the Android Copy action", copy)
             copy!!.click()
         } else {
+            awaitClipboardFocus()
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         }
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
