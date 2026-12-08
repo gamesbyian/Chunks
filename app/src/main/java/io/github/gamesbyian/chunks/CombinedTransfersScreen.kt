@@ -1772,7 +1772,7 @@ internal fun CombinedTransfersScreen(
                         filtersActive = query.filter != UnifiedTransferFilter.ALL ||
                             query.sortKey != UnifiedSortKey.NAME ||
                             query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                            query.groupByEnvironment,
+                            query.groupingEnabled,
                         onFilters = {
                             disclosures.showingViewOptions = !disclosures.showingViewOptions
                             if (!disclosures.showingViewOptions) disclosures.showingSortOptions = false
@@ -1860,7 +1860,7 @@ internal fun CombinedTransfersScreen(
                 val name = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
                 Text((if (disclosures.showingSortOptions) "Hide" else "Change") + " sort & grouping · " +
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
-                    (if (query.groupByEnvironment) " · By client" else " · Together"))
+                    " · " + combinedGroupingLabel(query))
             }
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
@@ -1898,18 +1898,7 @@ internal fun CombinedTransfersScreen(
                     val current = query
                     update(current.copy(direction = TransferSortOrdering.reversed(current.direction)))
                 })
-            // Stacked so the label can wrap at 320dp and 200% text without pushing the switch off-screen.
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Group by client", style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f))
-                Switch(checked = query.groupByEnvironment,
-                    onCheckedChange = { update(query.copy(groupByEnvironment = it)) },
-                    // The Switch itself, not only its enclosing Row, must have
-                    // an accessible 48dp semantics/touch surface at large text.
-                    modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Group by client" })
-            }
+            CombinedGroupingControls(query, ::update)
         }
         // Batch controls appear immediately upon request, ahead of rows only
         // for that explicit task. They never consume the initial first fold.
@@ -2071,26 +2060,7 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
-        if (query.groupByEnvironment) {
-            result.groups.forEach { group ->
-                item(key = "header-" + group.source.environment.value) {
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EnvironmentDot(hueFor(group.source.environment))
-                        Text(labels[group.source.environment].orEmpty() + " · " + group.transfers.size +
-                            " shown", style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics { heading() })
-                    }
-                }
-                items(group.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                    showTransferRow(row)
-                }
-            }
-        } else {
-            items(result.transfers, key = { "row-" + it.key.environment.value + it.key.infoHash }) { row ->
-                showTransferRow(row)
-            }
-        }
+        combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow)
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.

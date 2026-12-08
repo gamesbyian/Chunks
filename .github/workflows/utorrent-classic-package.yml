@@ -1,0 +1,52 @@
+name: Official µTorrent Classic package provenance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/utorrent-classic-package.yml"
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-utorrent-classic-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  official-windows-package:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the version-pinned publisher signature and package bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $commit = git rev-parse HEAD
+          $tree = git rev-parse "HEAD^{tree}"
+          if ($commit -ne $env:GITHUB_SHA) { throw "Unexpected GitHub source" }
+          $sha = "b1646a1a4880c319856801b2799b0b2bfed256c7e18de3daed182261e696f44e"
+          $signerSha = "27d44ef186aa6d22c34457bf815c6fad756446f2b8145725838102b79b3d9074"
+          $url = "https://releases.bt.co/v2/utclassic/3.6.0/47390/windows-installer/official/$sha/utorrent_installer.exe"
+          $path = Join-Path $env:RUNNER_TEMP ("chunks-utclassic-" + [Guid]::NewGuid() + ".exe")
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $path -TimeoutSec 75 -MaximumRedirection 0
+            if ((Get-Item -LiteralPath $path).Length -ne 4177768) { throw "Unexpected package size" }
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $sha) { throw "Unexpected package digest" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if ($signature.Status -ne "Valid") { throw ("Authenticode status " + $signature.Status) }
+            $signer = $signature.SignerCertificate
+            $actualSignerSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($signer.RawData))
+            if ($actualSignerSha -ne $signerSha) { throw "Unexpected publisher certificate" }
+            if ($signature.TimeStamperCertificate -eq $null) { throw "Timestamp certificate missing" }
+            Write-Output "CHUNKS_UTORRENT_PACKAGE: classic=3.6.0 build=47390 bytes=4177768 windows_signature=valid publisher=RainCo-HK-Limited executed=false"
+            Write-Output "CHUNKS_UTORRENT_SOURCE: commit=$commit tree=$tree"
+          } finally {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+          }

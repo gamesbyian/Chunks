@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -51,7 +52,28 @@ internal fun CombinedRowPresentationControls(
                 )
             }
         }
+        Text("Row spacing", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            TransferRowDensity.entries.forEach { density ->
+                FilterChip(
+                    selected = presentation.density == density,
+                    onClick = { if (presentation.density != density) onChange(presentation.copy(density = density)) },
+                    label = { Text(density.label()) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
+        }
     }
+}
+
+private fun TransferRowDensity.label() = when (this) {
+    TransferRowDensity.COMPACT -> "Compact rows"
+    TransferRowDensity.STANDARD -> "Standard rows"
+    TransferRowDensity.ROOMY -> "Roomy rows"
 }
 
 @Composable
