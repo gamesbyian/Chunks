@@ -90,6 +90,8 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
         # Run only with the two pinned manager fixtures in the paired Android scope.
         ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
         ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
+        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
+        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
         ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
         # The stopped roster mutation is authorized only in the pinned paired qBittorrent scope.
         ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),

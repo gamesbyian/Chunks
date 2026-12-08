@@ -882,6 +882,9 @@ internal fun ConnectionScreen(
         }
         } // Explicit Add/Edit connection form.
         item { MediaManagerConnectionPanel() }
+        if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
+            AdditionalClientInspection()
+        }
         // Offline tools need no connection: keep them reachable from the roster itself
         // (zero profiles included), not only after starting "+ Add connection".
         item {
