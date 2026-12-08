@@ -66,7 +66,7 @@ class InstalledLocalConnectionLimitsCopyTest {
                 assertEquals(LocalConnectionPreset.MORE.limits, engine.connectionLimits())
                 LazyComposeActions.activateOnce(rule, hasTestTag("$CONNECTION_TAG.revert"))
                 rule.waitUntil(15_000) { engine.connectionLimits() == LocalConnectionPreset.STANDARD.limits }
-                assertTrue(engine.completeIdentityInventory().isEmpty())
+                assertTrue(requireNotNull(engine.completeIdentityInventory()).isEmpty())
             }
         } finally {
             engine.setConnectionLimits(originalLimits)
