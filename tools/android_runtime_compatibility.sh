@@ -63,6 +63,7 @@ if [[ "$scope" == smoke ]]; then
         'InformationClipboardInstrumentedTest#displayedMagnetCopyUsesTheExactHashAndSensitiveFlag'
         'InformationClipboardInstrumentedTest#accessibleSelectionCopyWritesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
+        'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
     )
 fi
 if [[ "$scope" == storage ]]; then
