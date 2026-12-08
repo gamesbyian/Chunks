@@ -155,10 +155,10 @@ class Daemon:
         require(opened == gid, "aria2 did not retain the requested GID")
 
 
-def make_fixture(tracker_port):
+def make_fixture(tracker_port, name=NAME):
     payload = b"".join(hashlib.sha256(f"chunks-public-test-{i}".encode()).digest() for i in range(4096))
     info = {
-        "length": len(payload), "name": NAME, "piece length": PIECE_LENGTH, "private": 1,
+        "length": len(payload), "name": name, "piece length": PIECE_LENGTH, "private": 1,
         "pieces": b"".join(hashlib.sha1(payload[i:i + PIECE_LENGTH]).digest()
                           for i in range(0, len(payload), PIECE_LENGTH)),
     }
@@ -183,6 +183,64 @@ def refused(action, message, description):
         require(failure.code == 1 and str(failure) == message, "Unexpected fixture RPC refusal")
         return
     raise RuntimeError(description)
+
+
+def qualify_paused_queue(binary, version, root, tracker_port):
+    """Prove all four native changes and account for a non-torrent waiting entry."""
+    with Daemon(binary, root / "waiting-roster", version) as daemon:
+        sentinel = daemon.root / "preserve-this-file"
+        sentinel.write_bytes(b"independent queue sentinel")
+        # The URI is never opened. This demonstrates that native positions also count
+        # non-torrent entries, which must not disappear from a reviewed roster.
+        regular = "a123000000000020"
+        opened = daemon.rpc("addUri", [f"http://{LOOPBACK}:{tracker_port}/never-open"], {
+            "gid": regular, "pause": "true",
+        })
+        require(opened == regular, "Unexpected non-torrent GID")
+        expected_hashes = {}
+        torrent_gids = ["a123000000000021", "a123000000000022", "a123000000000023"]
+        for index, gid in enumerate(torrent_gids):
+            _, metainfo, infohash = make_fixture(tracker_port, f"queue-fixture-{index}.bin")
+            daemon.add(metainfo, gid, paused=True)
+            expected_hashes[gid] = infohash
+        first, second, selected = torrent_gids
+
+        def paused_rows(order):
+            rows = daemon.rpc("tellWaiting", 0, 5, STATUS_KEYS)
+            require([row["gid"] for row in rows] == order, "Unexpected complete native waiting order")
+            require(daemon.rpc("tellActive", STATUS_KEYS) == [], "A queue move started a transfer")
+            require(daemon.rpc("tellStopped", 0, 5, STATUS_KEYS) == [], "A queue move retired a transfer")
+            for row in rows:
+                gid = row["gid"]
+                require(row == daemon.status(gid), "Independent native GID readback disagrees")
+                require(row["status"] == "paused" and row["completedLength"] == "0" and row["uploadLength"] == "0",
+                        "A queue move changed paused state or payload accounting")
+                require(row.get("infoHash") == expected_hashes.get(gid), "Exact queue member identity changed")
+            return {row["gid"]: row for row in rows}
+
+        original = [regular, first, second, selected]
+        initial = paused_rows(original)
+        refused(lambda: daemon.rpc("changePosition", selected, 0, "POS_SET", token="wrong"),
+                "Unauthorized", "The daemon admitted an unauthenticated queue change")
+        require(paused_rows(original) == initial, "Unauthenticated queue command changed the roster")
+        for offset, how, position, order in [
+            (0, "POS_SET", 0, [selected, regular, first, second]),
+            (1, "POS_CUR", 1, [regular, selected, first, second]),
+            (-1, "POS_CUR", 0, [selected, regular, first, second]),
+            (3, "POS_SET", 3, original),
+        ]:
+            require(daemon.rpc("changePosition", selected, offset, how) == position,
+                    "Daemon acknowledged a different queue position")
+            require(paused_rows(order) == initial, "Queue change modified a native member outside of order")
+
+        require(sentinel.read_bytes() == b"independent queue sentinel", "A queue change touched bystander bytes")
+        require(not any(daemon.root.glob("queue-fixture-*.bin")), "A queue change created torrent payload")
+        require(not (daemon.root / "never-open").exists(), "A queue change wrote a non-torrent payload")
+        print("CHUNKS_ARIA2_QUEUE " + json.dumps({
+            "version": version, "native_moves": ["front", "later", "earlier", "back"],
+            "stopped_torrents": len(torrent_gids), "non_torrent_bystanders": 1,
+            "verified": ["full_waiting_order", "exact_infohash", "paused_state", "no_payload", "auth"],
+        }, sort_keys=True))
 
 
 def qualify(binary, version):
@@ -249,6 +307,7 @@ def qualify(binary, version):
             "verified": ["auth", "account_isolation", "stopped_add", "download", "seed",
                          "pause", "paused_restart", "session_only_remove"],
         }, sort_keys=True))
+        qualify_paused_queue(binary, version, root, tracker.server_port)
 
 
 if __name__ == "__main__":
