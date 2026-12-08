@@ -4,7 +4,7 @@ set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
-case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+case "$expected_api" in 29|35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
 case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
@@ -51,37 +51,28 @@ fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
+[[ "$scope" == smoke ]]
+scale="${CHUNKS_FONT_SCALE:?}"
+case "$scale" in 1.0|2.0) ;; *) exit 2 ;; esac
+timeout 15s adb shell settings put system font_scale "$scale"
+[[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == "$scale" ]]
+printf 'font_scale=%s\n' "$scale" | tee -a "$out/installed-identity.txt"
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
+    'InformationClipboardInstrumentedTest#accessibleSelectionCopyWritesAnExactNativeSubstring'
+    'InformationClipboardInstrumentedTest#androidAccessibilitySelectAllCopiesExactMultilineText'
+    'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
 )
-if [[ "$scope" == storage ]]; then
+if [[ "$api" != 29 ]]; then
     cases+=(
-        'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
-        'LocalPublicDownloadsPlaceInstrumentedTest#nativeEngineWritesResumesAndSeedsFromPublicChunksDownloads'
-        'LocalPublicDownloadsPlaceInstrumentedTest#twoCheckedHashesCannotReserveOneEmptyPublicDownloadsBackingPath'
-        'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
-        'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
-        'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
-        'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
+        'InstalledLocalNetworkCopyTest#optionsCopiesTheExactSavedProxyAndBlocklistWithoutStartingTheEngine'
+        'LocalAddDestinationContinuityInstrumentedTest#pinAndRecentReopenOnlyTheExactVerifiedDeviceLocation'
+        'InstalledOfflineAboutTest#offlineHelpReleaseNotesAndTheReviewedDiagnosticCopyWorkFromOptions'
+        'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
+        'InstalledLocalStartConditionsTest#canonicalDetailsChecksRealDeviceFactsWithoutStartingTheExactJob'
     )
 fi
-if [[ "$scope" == e1-registration ]]; then
-    cases+=(
-        'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
-        'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
-    )
-fi
+
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
@@ -111,12 +102,21 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    if [[ "$name" == InstalledOfflineAboutTest* || "$name" == InstalledLocalStartConditionsTest* ]]; then
+        timeout 15s adb shell cmd connectivity airplane-mode enable
+        [[ "$(timeout 15s adb shell settings get global airplane_mode_on | tr -d '\r\n')" == 1 ]]
+    fi
+    if [[ "$name" == InstalledLocalStartConditionsTest* ]]; then
+        timeout 15s adb shell cmd battery unplug
+        timeout 15s adb shell cmd battery set level 42
+        timeout 15s adb shell cmd battery set status 3
+    fi
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e chunksNetworkOptionCopy authorized -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
