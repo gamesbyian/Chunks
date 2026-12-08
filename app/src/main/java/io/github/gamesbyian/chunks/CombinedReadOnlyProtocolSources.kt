@@ -106,7 +106,8 @@ internal data class CombinedReadOnlyProtocolListing(
     val snapshot: EnvironmentTransferSnapshot? = null,
     val loading: Boolean = false,
     val failed: Boolean = false,
-    val witness: String
+    val witness: String,
+    val pendingAuthorization: Pair<Int, Int>? = null
 )
 
 internal data class CombinedProtocolSources(
@@ -165,6 +166,7 @@ internal fun rememberCombinedProtocolSources(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policyEpoch = TransferPrivacyPolicyStore.revision
     val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
+    val authorization = policyEpoch to lifecycleEpoch
     val identities = profiles.map { it.id to it.identityWitness }
     val profileMap = remember(identities) {
         val byId = profiles.associateBy { it.environment }
@@ -186,19 +188,26 @@ internal fun rememberCombinedProtocolSources(
         // Do not keep credentials, transfer names or a future read's callback
         // after a privacy lock, profile removal or credential replacement.
         listings = listings.filter { (id, value) -> active[id] == value.witness }
+            .mapValues { (id, listing) ->
+                if (listing.loading && listing.pendingAuthorization != authorization) {
+                    attempts.remove(SavedProfileAutoRead.Key(id, listing.witness))
+                    listing.copy(loading = false, failed = true, pendingAuthorization = null)
+                } else listing
+            }
     }
+
+    fun authorizationCurrent() = policyEpoch == TransferPrivacyPolicyStore.revision &&
+        lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
 
     fun refresh(id: EnvironmentId) {
         val profile = currentProfiles.value[id] ?: return
         val witness = profile.identityWitness
-        if (currentActive.value[id] != witness || listings[id]?.loading == true) return
-        val epochPolicy = policyEpoch
-        val epochLifecycle = lifecycleEpoch
+        if (!authorizationCurrent() || currentActive.value[id] != witness || listings[id]?.loading == true) return
         val ticket = fence.begin(SavedListingResponseFence.Source(id, witness))
         attempts[SavedProfileAutoRead.Key(id, witness)] = SystemClock.elapsedRealtime()
         val old = listings[id]?.takeIf { it.witness == witness }
             ?: CombinedReadOnlyProtocolListing(witness = witness)
-        listings = listings + (id to old.copy(loading = true, failed = false))
+        listings = listings + (id to old.copy(loading = true, failed = false, pendingAuthorization = authorization))
         scope.launch {
             val result = try {
                 val accepted = withTimeout(45_000) {
@@ -212,9 +221,7 @@ internal fun rememberCombinedProtocolSources(
             } catch (_: Exception) {
                 old.copy(loading = false, failed = true)
             }
-            if (epochPolicy == TransferPrivacyPolicyStore.revision &&
-                epochLifecycle == TransferPrivacyRuntime.lifecycleRevision &&
-                fence.accepts(ticket, currentActive.value)) {
+            if (authorizationCurrent() && fence.accepts(ticket, currentActive.value)) {
                 listings = listings + (id to result)
             }
         }
@@ -241,9 +248,7 @@ internal fun rememberCombinedProtocolSources(
 
     val sources = profiles.map { profile ->
         val id = profile.environment
-        val unlocked = id in privacyAllowed && active[id] == profile.identityWitness &&
-            policyEpoch == TransferPrivacyPolicyStore.revision &&
-            lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+        val unlocked = id in privacyAllowed && active[id] == profile.identityWitness && authorizationCurrent()
         // An accepted read can be newer than the catalog's last scheduler tick.
         CombinedProtocolRefreshPolicy.project(profile, listings[id], unlocked,
             maxOf(nowMillis, System.currentTimeMillis()), refreshMode ?: RemoteInventoryRefresh.MANUAL)
