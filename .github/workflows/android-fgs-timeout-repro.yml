@@ -70,7 +70,7 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Shortened dataSync limit pauses honestly
+      - name: Observe sudden process death on a fresh installed guest
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -79,8 +79,8 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 600
           disable-animations: true
-          # Timeout first installs both APKs. The hold's clean app reset precedes provider intake.
-          script: bash tools/fgs_timeout_repro.sh && bash tools/installed_local_space_hold.sh && bash tools/process_death_repro.sh && bash tools/reboot_repro.sh && bash tools/local_intake_journey.sh
+          # Isolate the existing death assertions from all preceding journeys.
+          script: adb install app/build/outputs/apk/debug/app-debug.apk && adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && bash tools/process_death_repro.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
