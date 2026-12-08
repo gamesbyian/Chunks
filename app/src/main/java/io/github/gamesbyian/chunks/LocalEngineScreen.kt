@@ -3454,6 +3454,14 @@ internal fun LocalEngineScreen(
         )
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
+        if (localOptionsSearch.isBlank()) {
+            var storageOpen by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { storageOpen = !storageOpen },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (storageOpen) "Hide local device storage" else "Check local device storage")
+            }
+            if (storageOpen) LocalStoragePanel()
+        }
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
