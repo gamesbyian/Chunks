@@ -87,6 +87,11 @@ class LocalWatchdogEngineTest {
         val stale = failed.copy(nativeReviewToken = failed.nativeReviewToken + ":retired")
         assertEquals(LocalCommandOutcome.REFUSED,
             device.resumeAfterWatchdogError(stale, readbackTimeoutMs = 0) { error("Stale command reached dispatch") }?.outcome)
+        val differentPlace = failed.copy(savePath = folder.resolveSibling("retired-place").path)
+        assertEquals(LocalCommandOutcome.REFUSED,
+            device.resumeAfterWatchdogError(differentPlace, readbackTimeoutMs = 0) {
+                error("A different saved Place reached dispatch")
+            }?.outcome)
         assertEquals(null, device.resumeAfterWatchdogError(failed, readbackTimeoutMs = 0) { false })
         assertTrue(device.status(hash)?.retryableError == true)
         assertTrue(device.status(hash)?.stopped == true)

@@ -1287,6 +1287,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val key = identity(info)
         if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+        // A refused cold definition cannot prove its backing is disjoint from
+        // a new hash. The native inventory has no handle for that durable row.
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         if (handles.containsKey(key) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
         if (reviewedIdentity != null || pendingVerifiedAdds.isNotEmpty()) {
@@ -1349,6 +1352,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // The unchecked seed-copy entry point does not survey competing Place
         // claims. It cannot run while a verified registration is unresolved.
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         return addStopped(info, torrentBytes, saveDirectory, peers, null)
     }
 
@@ -1475,6 +1479,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val hash = magnetIdentity(magnet) ?: return LocalAddResult.Refused("Use a magnet link with exactly one v1 info hash")
         if (hash in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         if (handles.containsKey(hash)) return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
@@ -1549,7 +1554,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             conditionsPermit().also { admitted = it; deferred = !it }
         })
         if (deferred) return null
-        return if (admitted && result.status?.nativeReviewToken != review.nativeReviewToken)
+        val observed = result.status
+        return if (admitted && (observed == null || observed.nativeReviewToken != review.nativeReviewToken ||
+                observed.savePath != review.savePath))
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
@@ -1559,6 +1566,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalCommandResult =
         command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = startHold) { handle ->
             val key = normal(infoHash)
+            if (unresolvedVerifiedRestores.isNotEmpty()) {
+                checkedStartProblems[key] = UNRESOLVED_VERIFIED_BACKING
+                return@command false
+            }
             if (review != null) {
                 val current = snapshot(key, handle) ?: return@command false
                 if (current.nativeReviewToken != review.nativeReviewToken || current.savePath != review.savePath ||
@@ -1741,6 +1752,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val layout = try { stoppedJobLayout(key) } catch (_: Exception) { null }
                 ?: return ForeignPartialAddPlan.Adoption.Refused("The transfer is not stopped with known files")
             val (folder, paths) = layout
+            if (unresolvedVerifiedRestores.isNotEmpty())
+                return ForeignPartialAddPlan.Adoption.Refused(UNRESOLVED_VERIFIED_BACKING)
             val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed)
             if (adoption is ForeignPartialAddPlan.Adoption.Renamed) {
                 val queued = try { handles[key]?.forceRecheck(); handles[key] != null } catch (_: Exception) { false }
@@ -2516,6 +2529,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     /** Reject unsupported native path targets before priority-driven writes. */
     private fun checkedPriorityMutationProblem(key: String, handle: TorrentHandle): String? {
+        if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         if (checkedPayloadReservations.isRebinding(key)) return "The transfer has an unconfirmed folder change"
         if (!checkedPayloadReservations.hasReservation(key) ||
             checkedFirstStarts.containsKey(key)) return null
@@ -3096,6 +3110,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Called under the engine monitor for reviewed payload mutations. */
     private fun competingBackingProblem(key: String, selected: Set<String>): String? {
+        if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         pendingVerifiedBackingProblem(key, selected)?.let { return it }
         // Other registered native jobs could reference the same backing
         // namespace through an OS-managed root alias or case/Unicode alias.
@@ -3894,6 +3909,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val UNRESOLVED_VERIFIED_BACKING =
+            "A saved Local torrent could not be verified. Its download files are still reserved."
         const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
