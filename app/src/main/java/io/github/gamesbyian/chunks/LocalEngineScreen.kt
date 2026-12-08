@@ -2942,6 +2942,10 @@ internal fun LocalEngineScreen(
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.watchedFolderRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.TRANSFER_CONDITIONS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.transferConditionsRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
@@ -3444,6 +3448,8 @@ internal fun LocalEngineScreen(
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions()
         LocalDataBudgetOptions()
+        LocalTransferConditionOptions(Modifier.fillMaxWidth()
+            .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             LocalWatchedFolderPanel(
                 onReviewFolderTorrent,
@@ -3709,6 +3715,7 @@ private class LocalScrollTargets {
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
+    val transferConditionsRequester = BringIntoViewRequester()
 }
 
 private class LocalToolReturnTargets {

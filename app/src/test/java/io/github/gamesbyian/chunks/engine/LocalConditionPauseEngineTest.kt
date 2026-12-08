@@ -1,0 +1,62 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.DeviceTransferConditions
+import io.github.gamesbyian.chunks.LocalConditionPauses
+import io.github.gamesbyian.chunks.LocalTransferConditions
+import kotlin.random.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+class LocalConditionPauseEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun currentPowerConditionPausesExactNativeJobAndRecoveryKeepsBothFiles() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("condition-pause")
+        val seedingBytes = Random(15).nextBytes(64 * 1024)
+        val stoppedBytes = Random(16).nextBytes(64 * 1024)
+        val seedingFile = root.resolve("active.bin").apply { writeBytes(seedingBytes) }
+        val stoppedFile = root.resolve("stopped.bin").apply { writeBytes(stoppedBytes) }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val active = (engine.addStopped(metainfo(seedingFile), root) as LocalAddResult.AddedStopped).status
+            val stopped = (engine.addStopped(metainfo(stoppedFile), root) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(active.infoHash).outcome)
+            val deadline = System.nanoTime() + 12_000_000_000L
+            while (engine.status(active.infoHash)?.state != LocalTransferState.SEEDING && System.nanoTime() < deadline) {
+                Thread.sleep(50)
+            }
+            assertEquals(LocalTransferState.SEEDING, engine.status(active.infoHash)?.state)
+            val policy = LocalTransferConditions(requireCharging = true, minimumBatteryPercent = 25)
+            var current = DeviceTransferConditions(wifi = true, unmetered = true, charging = false, batteryPercent = 20)
+            val owner = LocalConditionPauses()
+            val sends = mutableListOf<String>()
+            fun tick() = owner.observe(engine.list(), { policy.unmet(current).isEmpty() }, engine::status) { exact ->
+                sends += exact.nativeReviewToken
+                val reply = engine.pause(exact.infoHash)
+                assertEquals(exact.nativeReviewToken, reply.status?.nativeReviewToken)
+                reply.outcome
+            }
+
+            assertEquals(LocalConditionPauses.Receipt(1, 0), tick())
+            assertEquals(listOf(active.nativeReviewToken), sends)
+            assertTrue(engine.status(active.infoHash)?.stopped == true)
+            assertTrue(engine.status(stopped.infoHash)?.stopped == true)
+            current = current.copy(charging = true, batteryPercent = 60)
+            assertEquals(LocalConditionPauses.Receipt(0, 0), tick())
+            assertTrue(engine.status(active.infoHash)?.stopped == true)
+            assertTrue(engine.status(stopped.infoHash)?.stopped == true)
+            assertArrayEquals(seedingBytes, seedingFile.readBytes())
+            assertArrayEquals(stoppedBytes, stoppedFile.readBytes())
+            println("CHUNKS_LOCAL_TRANSFER_CONDITIONS: exact_pause=1 recovery_starts=0 unchanged_payload_bytes=131072")
+        }
+    }
+
+    private fun metainfo(file: java.io.File): ByteArray =
+        TorrentBuilder().path(file).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+}
