@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -69,6 +69,13 @@ if [[ "$scope" == storage ]]; then
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
+    )
+fi
+if [[ "$scope" == e1-registration ]]; then
+    cases+=(
+        'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
     )
 fi
 record_platform_failure() {
