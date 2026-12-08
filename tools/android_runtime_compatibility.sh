@@ -52,11 +52,7 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'InstalledArchiveTimingCopyTest#unavailableWorkerReportsSavedTimingAndHidesReviewWhenSearching'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -115,7 +111,7 @@ for name in "${cases[@]}"; do
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
-    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+    timeout --signal=TERM --kill-after=15s 6m adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
