@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run the same installed cases and APK bytes on disposable API 35 and 37 guests.
+# Run the same installed cases and APK bytes on disposable API 29, 35 and 37 guests.
 set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
-case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
+case "$expected_api" in 29|35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
 case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
@@ -52,11 +52,8 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'LocalNestedZipWitnessTest#reviewedNestedSetPublishesOnlyExplicitFilesAndRefusesReplay'
+    'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -162,5 +159,8 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     fi
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
+fi
+if (( failed == 0 )); then
+    bash tools/batch_cold_restore_probe.sh "$api" | tee "$out/nested-cold-recovery.txt"
 fi
 exit "$failed"

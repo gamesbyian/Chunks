@@ -4,7 +4,7 @@
 set -euo pipefail
 # Bound every Android instrumentation phase independently; timeouts are failures.
 api="$1"
-[[ "$api" == 29 || "$api" == 35 ]] || {
+[[ "$api" == 29 || "$api" == 35 || "$api" == 37 ]] || {
   echo 'CHUNKS_BATCH_COLD: unsupported SDK request' >&2; exit 1;
 }
 # Refuse contradictory device selectors before any app/process/logcat mutation.
