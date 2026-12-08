@@ -95,7 +95,12 @@ class LocalNestedZipWitnessTest {
             val review = requireNotNull(inspectNestedLocalZip(context, uri, fingerprint))
             assertFalse(review.complete)
             assertEquals(listOf("child.zip"), review.levels.last().path)
-            assertTrue(review.levels.last().problem.orEmpty().contains("unsafe"))
+            // Android can reject the traversal during ZIP indexing, before the
+            // shared Chunks path preflight can emit its more specific reason.
+            assertTrue(review.levels.last().problem in setOf(
+                "ZIP entry has an unsafe, absolute, ambiguous or excessively deep path",
+                "ZIP central directory is invalid or could not be read"
+            ))
             assertNull(review.levels.last().streamedBytes)
             assertArrayEquals(invalid, source.readBytes())
         }
