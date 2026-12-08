@@ -43,11 +43,14 @@ import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
+import io.github.gamesbyian.chunks.media.MediaFileHint
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -138,31 +141,33 @@ internal fun LocalMediaInspectionPicker(
     if (options.isEmpty()) return
     val currentReadAllowed by rememberUpdatedState(readAllowed)
     var choosing by remember(source) { mutableStateOf(false) }
+    var comparing by remember(source) { mutableStateOf(false) }
     var selected by remember(source) { mutableStateOf(options.singleOrNull()) }
     var page by remember(source) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (options.size > 1) {
+            OutlinedButton(onClick = {
+                choosing = false
+                comparing = !comparing
+            }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (comparing) "Done comparing media files" else "Compare two media files")
+            }
+            if (comparing) {
+                if (currentReadAllowed()) key(source, copyOwner?.generation) {
+                    LocalMediaComparison(source, options, copyOwner, currentReadAllowed)
+                }
+                return@Column
+            }
             OutlinedButton(onClick = { choosing = !choosing }, enabled = currentReadAllowed(),
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (choosing) "Hide media files" else "Choose file for media details")
             }
             if (choosing) {
-                val pageCount = (options.size + MEDIA_PICKER_PAGE_SIZE - 1) / MEDIA_PICKER_PAGE_SIZE
-                Text("Media files ${page + 1} of $pageCount")
-                options.drop(page * MEDIA_PICKER_PAGE_SIZE).take(MEDIA_PICKER_PAGE_SIZE).forEach { hint ->
-                    OutlinedButton(onClick = {
-                        if (currentReadAllowed()) {
-                            selected = hint
-                            choosing = false
-                        }
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(hint.path) }
-                }
-                if (pageCount > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Previous media files")
+                MediaFileChoices(options, page, onPage = { page = it }, canChoose = { currentReadAllowed() }) { hint ->
+                    if (currentReadAllowed()) {
+                        selected = hint
+                        choosing = false
                     }
-                    TextButton(onClick = { page++ }, enabled = page + 1 < pageCount,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next media files") }
                 }
             }
         }
@@ -177,8 +182,48 @@ internal fun LocalMediaInspectionPicker(
     }
 }
 
+@Composable
+internal fun MediaFileChoices(
+    options: List<MediaFileHint>, page: Int, onPage: (Int) -> Unit, labelFor: (MediaFileHint) -> String = { it.path },
+    canChoose: (MediaFileHint) -> Boolean, onChoose: (MediaFileHint) -> Unit
+) {
+    val pageCount = (options.size + MEDIA_PICKER_PAGE_SIZE - 1) / MEDIA_PICKER_PAGE_SIZE
+    Text("Media files ${page + 1} of $pageCount")
+    options.drop(page * MEDIA_PICKER_PAGE_SIZE).take(MEDIA_PICKER_PAGE_SIZE).forEach { hint ->
+        OutlinedButton(onClick = { onChoose(hint) }, enabled = canChoose(hint),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(labelFor(hint))
+        }
+    }
+    if (pageCount > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Previous media files")
+        }
+        TextButton(onClick = { onPage(page + 1) }, enabled = page + 1 < pageCount,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next media files") }
+    }
+}
+
+internal suspend fun inspectReviewedMedia(readAllowed: () -> Boolean, open: () -> MediaByteSource?): MediaTechnicalInfo? =
+    withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext()[Job]
+        fun allowed() = job?.isActive != false && readAllowed()
+        if (!allowed()) return@withContext null
+        val reviewed = try { open() }
+        catch (_: IOException) { null }
+        catch (_: SecurityException) { null }
+        if (reviewed == null) return@withContext null
+        MediaTrackInspector.inspect(object : MediaByteSource {
+            override val size = reviewed.size
+            override fun read(offset: Long, length: Int): ByteArray {
+                check(allowed()) { "Media review expired" }
+                return reviewed.read(offset, length)
+            }
+        }).takeIf { allowed() }
+    }
+
 private const val MEDIA_PICKER_PAGE_SIZE = 12
-private const val MAX_REPORT_TRACKS = 24
+internal const val MAX_REPORT_TRACKS = 24
 
 private fun displayedTrack(index: Int, track: MediaTrack): String {
     val kind = when (track.kind) {
@@ -289,20 +334,7 @@ internal fun MediaTechnicalDetails(
             if (!currentReadAllowed()) return@OutlinedButton
             state = MediaInspectionState(running = true)
             scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    if (!currentReadAllowed()) return@withContext null
-                    val reviewed = try { open() }
-                    catch (_: IOException) { null }
-                    catch (_: SecurityException) { null }
-                    if (reviewed == null) return@withContext null
-                    MediaTrackInspector.inspect(object : MediaByteSource {
-                        override val size = reviewed.size
-                        override fun read(offset: Long, length: Int): ByteArray {
-                            check(currentReadAllowed()) { "Media review expired" }
-                            return reviewed.read(offset, length)
-                        }
-                    })
-                }
+                val result = inspectReviewedMedia(currentReadAllowed, open)
                 state = MediaInspectionState(info = result.takeIf { currentReadAllowed() }, attempted = true)
             }
         }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
