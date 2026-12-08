@@ -35,7 +35,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
+internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVisible: () -> Boolean = { true }) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
     var values by remember { mutableStateOf<LocalArchiveAutomaticSettings.Values?>(null) }
@@ -44,6 +44,8 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
     var failed by remember { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val visible = reviewVisible()
+    LaunchedEffect(visible) { if (!visible) reviewing = false }
     LaunchedEffect(settings) {
         withContext(Dispatchers.IO) { LocalRarAndroidWorker.packaged(app) to settings.read() }.let {
             available = it.first
@@ -68,7 +70,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
         val selected = values ?: return@Column
         val packaged = available ?: return@Column
         val editable = packaged && !saving && !reviewing
-        BackHandler(reviewing) { reviewing = false }
+        BackHandler(reviewing && visible) { reviewing = false }
         ArchiveSwitch("Auto-extract archives", selected.enabled, editable) { save(selected.copy(enabled = it)) }
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
@@ -80,7 +82,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier) {
         if (reviewing) {
             val report = archiveTimingReport(selected, packaged)
             val clipboard = rememberInformationClipboard(report, sensitive = true) {
-                reviewing && !saving && !failed && values == selected && settings.read() == selected
+                reviewVisible() && reviewing && !saving && !failed && values == selected && settings.read() == selected
             }
             SelectableInformation(clipboard) { Text(report) }
             OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -2986,7 +2986,8 @@ internal fun LocalEngineScreen(
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
         if (optionsCategory == OptionsCategory.DOWNLOADS)
-            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester))
+            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
+                reviewVisible = { localOptionsSearch.isBlank() })
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
