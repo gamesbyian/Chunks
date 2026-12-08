@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.ContentValues
 import android.content.ClipboardManager
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +17,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import java.io.ByteArrayOutputStream
@@ -125,17 +129,32 @@ class LocalZipArchiveReviewInstrumentedTest {
             val current = mutableStateOf(true)
             rule.setContent { MaterialTheme { LocalZipReviewResults(inspected) { current.value } } }
             val system = rule.activity.getSystemService(ClipboardManager::class.java)
-            rule.waitUntil(10_000) { rule.runOnIdle { rule.activity.hasWindowFocus() } }
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+            var recoveredSystemAnr = false
+            var nextProbe = 0L
+            fun awaitFocus() {
+                rule.waitUntil(15_000) {
+                    val focused = rule.activity.hasWindowFocus()
+                    val now = SystemClock.elapsedRealtime()
+                    if (!focused && !recoveredSystemAnr && now >= nextProbe) {
+                        nextProbe = now + 500L
+                        recoveredSystemAnr = dismissExactUnrelatedSystemAnr(device)
+                    }
+                    focused
+                }
+            }
+            awaitFocus()
             system.setPrimaryClip(android.content.ClipData.newPlainText("Test", "unrelated clipboard"))
             rule.onNodeWithText("Copy reviewed member path…").performClick()
             rule.runOnIdle { current.value = false }
             rule.onNodeWithTag("chunks.zip.copy-member.0").performClick()
-            rule.waitUntil(10_000) { rule.runOnIdle { rule.activity.hasWindowFocus() } }
+            awaitFocus()
             assertEquals("unrelated clipboard", system.primaryClip?.getItemAt(0)?.text?.toString())
             rule.runOnIdle { current.value = true }
             rule.onNodeWithText("Copy reviewed member path…").performClick()
             rule.onNodeWithTag("chunks.zip.copy-member.0").performClick()
-            rule.waitUntil(10_000) { rule.runOnIdle { rule.activity.hasWindowFocus() } }
+            awaitFocus()
             assertEquals(exact, system.primaryClip?.getItemAt(0)?.text?.toString())
             assertTrue(system.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             assertArrayEquals(bytes, context.contentResolver.openInputStream(uri)?.use { it.readBytes() })
