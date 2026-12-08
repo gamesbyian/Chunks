@@ -274,6 +274,29 @@ internal class LocalResumeDatabase private constructor(
         healthy(); return states[key]?.identity
     }
 
+    /** Save a new stopped v2 registration and its original definition together. */
+    @Synchronized fun registerVerifiedV2(
+        key: String, snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File
+    ): Boolean {
+        if (!canRegister(key) || snapshot.size !in 1..MAX_PAYLOAD_BYTES ||
+            metainfo.size !in 1..TorrentMetainfoReader.MAX_BYTES) return false
+        val resume = snapshot.copyOf()
+        val original = metainfo.copyOf()
+        val identity = LocalResumeIdentity.verifyInitialV2Snapshot(resume, original, reviewedPlace) ?: return false
+        if (identity.legacyLocator() != key) return false
+
+        val previous = states[key]?.revision
+        if (previous == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
+        val record = LocalResumeSnapshot(key, "SAVED", resume, "$key.resume-database",
+            revision = (previous ?: 0L) + 1, identity = identity)
+        transact(key, previous) {
+            write(database, record)
+            insertMetainfo(key, identity, original)
+        }
+        states[key] = record
+        return true
+    }
+
     /** A separate bounded read avoids loading the definitions for every cold resume at once. */
     @Synchronized fun retainedMetainfo(key: String): ByteArray? {
         healthy()
@@ -323,13 +346,15 @@ internal class LocalResumeDatabase private constructor(
                 statement.bindString(3, key)
                 if (statement.executeUpdateDelete() != 1) throw IOException("Resume identity binding was not recorded")
             }
-            if (verifiedMetainfo != null) {
-                database.execSQL("INSERT INTO resume_metainfo (hash,identity,definition,digest) VALUES (?,?,?,?)",
-                    arrayOf(key, identity.encode(), verifiedMetainfo, digest(verifiedMetainfo)))
-            }
+            if (verifiedMetainfo != null) insertMetainfo(key, identity, verifiedMetainfo)
         }
         states[key] = next
         return true
+    }
+
+    private fun insertMetainfo(key: String, identity: TorrentIdentity, definition: ByteArray) {
+        database.execSQL("INSERT INTO resume_metainfo (hash,identity,definition,digest) VALUES (?,?,?,?)",
+            arrayOf(key, identity.encode(), definition, digest(definition)))
     }
 
     private fun commit(key: String, phase: String, bytes: ByteArray?) {
