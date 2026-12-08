@@ -50,7 +50,7 @@ internal enum class RemoteInventoryRefresh(val persisted: String, val label: Str
     }
 }
 
-private class RemoteInventoryRefreshStore(context: Context) {
+internal class RemoteInventoryRefreshStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("remote_inventory_refresh_v1", Context.MODE_PRIVATE)
 
     fun read(): RemoteInventoryRefresh = synchronized(lock) {
