@@ -49,7 +49,11 @@ internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (L
  * Saving those observations across app starts is an independent, device-local opt-in.
  */
 @Composable
-internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerScope: String? = null) {
+internal fun TransferChangeRecordSection(
+    detail: UnifiedTransferDetail,
+    ownerScope: String? = null,
+    copyOwner: DetailCopyOwner? = null
+) {
     val context = LocalContext.current
     val store = remember(context) { TransferObservationHistoryStore(context) }
     val coroutineScope = rememberCoroutineScope()
@@ -106,15 +110,20 @@ internal fun TransferChangeRecordSection(detail: UnifiedTransferDetail, ownerSco
             Text("Observed during current reads in Details. Changes between reads can be missed and their cause is unknown.",
                 style = MaterialTheme.typography.bodySmall)
             val saved = history
-            if (saved == null) {
-                changeRecordLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            } else {
+            val visibleChanges = if (saved == null) changeRecordLines(snapshot) else {
                 Text("Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change.",
                     style = MaterialTheme.typography.bodySmall)
-                if (saved.changes.isEmpty()) Text("No saved observations yet.")
-                saved.changes.asReversed().forEach {
-                    Text("${outcomeTime(it.atEpochMillis)}: ${it.text}.", style = MaterialTheme.typography.bodyMedium)
-                }
+                if (saved.changes.isEmpty()) listOf("No saved observations yet.")
+                else saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+            }
+            SelectableDetailText(copyOwner, visibleChanges) {
+                Column { visibleChanges.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) } }
+            }
+            if (copyOwner != null && !writing && prompt == null && (ownerScope == null || loaded)) {
+                val changes = saved?.changes ?: snapshot.changes
+                val report = reviewedChangeReport(changes, saved != null, if (saved == null) snapshot.dropped else 0)
+                if (report != null) ReviewedTransferChangeReport(report, copyOwner,
+                    historyGeneration = saved?.generation) { !writing && prompt == null && history == saved }
             }
             if (loaded && ownerScope != null) {
                 if (saved == null) {
