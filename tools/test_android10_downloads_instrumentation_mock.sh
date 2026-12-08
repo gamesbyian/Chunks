@@ -120,7 +120,7 @@ case "$1" in
             ;;
           *LocalResumeEventStoreInstrumentedTest*)
             [[ "$MOCK_EVENT_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (11 tests)\n'
+            printf 'OK (%s tests)\n' "${MOCK_EVENT_TEST_COUNT:-13}"
             ;;
           *RemoteBoundedReadsInstrumentedTest*)
             [[ "$MOCK_BOUNDED_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
@@ -264,6 +264,12 @@ for mode in CRASH FAILURE; do
 done
 grep -F 'terminator=rejected process_crash=true' "$temp/journal-CRASH.log"
 grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest.fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal(ExclusiveFsyncJournalInstrumentedTest.kt:42)' "$temp/journal-FAILURE.log"
+: > "$MOCK_DIR/instruments"
+if MOCK_EVENT_TEST_COUNT=11 bash "$root/android10_downloads_instrumentation.sh" > "$temp/stale-resume-events.log" 2>&1; then
+  echo 'Immutable resume receipt missing the two identity and metainfo cases was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 6 ]]
 export MOCK_EVENT_SKIP=1
 : > "$MOCK_DIR/instruments"
 if bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-resume-events.log" 2>&1; then
@@ -294,4 +300,4 @@ fi
 [[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
 grep -Fxq 'CHUNKS_API29_PAYLOAD_STAGE external-read-granted' "$temp/timeout-payload.log"
 ! grep -Fq 'secret-fixture-sentinel' "$temp/timeout-payload.log"
-echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+3+2+2+11+2+5 cases passed; stale install, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'
+echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+3+2+2+13+2+5 cases passed; stale install or resume count, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'

@@ -4,11 +4,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalResumeDatabase
 import io.github.gamesbyian.chunks.engine.LocalResumeDirectoryInventory
+import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Random
@@ -20,7 +23,11 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
 
 /**
  * The Android libtorrent4j native library inside the app process on an emulator:
@@ -156,6 +163,76 @@ class LocalTorrentEngineInstrumentedTest {
         assertTrue(leecher.removeKeepingData(leech.infoHash))
         waitForVerifiedReadback(File(destination, "Chunks device fixture/payload.bin"),
             payload, "after-session-only-removal")
+    }
+
+    @Test fun androidNativeV2PeerTransfersExactFilesAndRestoresStopped() = verifyBep52Peer(hybrid = false)
+
+    @Test fun androidNativeHybridPeerTransfersExactFilesAndRestoresStopped() = verifyBep52Peer(hybrid = true)
+
+    private fun verifyBep52Peer(hybrid: Boolean) {
+        val seed = File(work, "seed/fixture").apply { check(mkdirs()) }
+        val first = "abc".toByteArray()
+        val second = ByteArray(65_537) { (it % 251).toByte() }
+        File(seed, "a.bin").writeBytes(first)
+        File(seed, "b.bin").writeBytes(second)
+        val builder = TorrentBuilder().path(seed).pieceSize(32_768)
+        if (!hybrid) builder.flags(TorrentBuilder.V2_ONLY)
+        val metainfo = builder.generate().entry().bencode()
+        val definition = TorrentMetainfoReader.inspectV2(metainfo)
+        assertEquals(hybrid, definition.identity.v1 != null)
+        val key = definition.identity.legacyLocator()
+        val seeder = engine()
+        val added = seeder.addStopped(metainfo, requireNotNull(seed.parentFile)) as LocalAddResult.AddedStopped
+        assertEquals(key, added.status.infoHash)
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(key).outcome)
+        waitFor { seeder.status(key)?.state == LocalTransferState.SEEDING }
+
+        val place = File(work, "destination").apply { check(mkdir()) }
+        val state = File(work, "state").apply { check(mkdir()) }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
+            stateDirectory = state, diskIoMode = io.github.gamesbyian.chunks.engine.LocalDiskIoMode.POSIX)
+        LocalTorrentEngine(config).use { leecher ->
+            leecher.start()
+            val peer = InetSocketAddress("127.0.0.1", seeder.listenPort())
+            val received = leecher.addStopped(metainfo, place, listOf(peer)) as LocalAddResult.AddedStopped
+            assertEquals(key, received.status.infoHash)
+            assertTrue(received.status.stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(key).outcome)
+            waitFor { leecher.status(key)?.progressPpm == 1_000_000 }
+            assertTrue(leecher.flushCompletedForLibraryRead(key, 20_000L))
+            assertArrayEquals(first, File(place, "fixture/a.bin").readBytes())
+            assertArrayEquals(second, File(place, "fixture/b.bin").readBytes())
+            waitFor { (seeder.status(key)?.payloadUploadedBytes ?: 0) >= first.size + second.size }
+            assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(key).outcome)
+            assertTrue(leecher.saveResumeDataFor(key, 10_000L))
+        }
+        val snapshot = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state)).use {
+            requireNotNull(it.current(key))
+        }
+        val error = error_code()
+        val params = AddTorrentParams(libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(snapshot), error))
+        assertEquals(0, error.value())
+        val restoredDefinition = LocalResumeIdentity.verifyV2Definition(metainfo, requireNotNull(params.torrentInfo))
+        assertEquals(definition.identity, restoredDefinition?.identity)
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            assertTrue(cold.status(key)?.stopped == true)
+            val checked = cold.recheckStopped(key)
+            assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
+            assertEquals(1_000_000, checked.status?.progressPpm)
+            cold.exportTorrentFile(key)?.let { exported ->
+                assertEquals(definition.identity, TorrentMetainfoReader.inspectV2(exported).identity)
+            }
+            if (!hybrid) {
+                val review = requireNotNull(cold.status(key))
+                val removal = cold.removeWithDataIfMatching(key, review.name, review.savePath,
+                    requireNotNull(review.nativeReviewToken))
+                assertEquals(LocalDeleteDataDispatch.REFUSED, removal.dispatch)
+                assertTrue(cold.status(key)?.stopped == true)
+            }
+            assertArrayEquals(first, File(place, "fixture/a.bin").readBytes())
+            assertArrayEquals(second, File(place, "fixture/b.bin").readBytes())
+        }
     }
 
     @Test fun nativePieceMapShowsVerifiedPositionsAndRefusesWrongRegistration() {
