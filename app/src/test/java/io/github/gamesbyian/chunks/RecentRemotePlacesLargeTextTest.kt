@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Surface
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -72,6 +74,32 @@ class RecentRemotePlacesLargeTextTest {
         show(false, selected)
         rule.onNodeWithContentDescription("Use recent remote folder: " + paths.first()).assertExists()
         assertEquals(0, selected.size)
+    }
+
+    @Test fun folderTextModeCopiesTheExactPathAndSuspendsChoiceAndClearing() {
+        val path = "/storage/Chünks café/  long  reviewed  folder"
+        val chosen = mutableListOf<String>()
+        var cleared = 0
+        rule.setContent {
+            ChunksTheme { Surface {
+                val owner = RemoteAddPlaceCopyOwner("fixture connection") { true }
+                RemoteAddFolderText(listOf(path), listOf(path), owner, available = true) {
+                    RecentRemotePlaces(listOf(path), true, onClear = { cleared++; true }) { chosen.add(it) }
+                }
+            } }
+        }
+        rule.onNodeWithText("Select folder text").performClick()
+        rule.onNodeWithContentDescription("Use recent remote folder: $path").assertDoesNotExist()
+        rule.onNodeWithText("Review clearing recent folders").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Copy folder path: $path").performClick()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        assertEquals(path, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        rule.onNodeWithText("Done selecting folders").performClick()
+        rule.onNodeWithContentDescription("Use recent remote folder: $path").assertExists()
+        assertTrue(chosen.isEmpty())
+        assertEquals(0, cleared)
     }
 
     @Test fun clearingRecentFoldersRequiresConfirmationAndDoesNotPickADestination() {

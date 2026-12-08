@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
@@ -120,21 +121,27 @@ internal class CombinedViewPreferences(context: Context) {
                 is EnvironmentViewScope.Only ->
                     if (s.ids.isEmpty()) "-" else s.ids.map { it.value }.sorted().joinToString(",")
             }
-            val base = listOf(scope, query.sortKey.name, query.direction.name,
-                if (query.groupByEnvironment) "1" else "0", query.filter.name)
+            val grouping = when {
+                query.groupByStatus -> "2"
+                query.groupByEnvironment -> "1"
+                else -> "0"
+            }
+            val base = listOf(scope, query.sortKey.name, query.direction.name, grouping, query.filter.name)
             val presentation = query.rowPresentation
             val extras = if (presentation == TransferRowPresentation()) emptyList() else listOf(
                 if (presentation.textOnly) "1" else "0",
                 TransferRowField.entries.filter { it in presentation.fields }.joinToString(",") { it.name }
             )
-            return (base + extras).joinToString(";")
+            val density = presentation.density
+            return (if (density == TransferRowDensity.STANDARD) base + extras else base + extras + density.name)
+                .joinToString(";")
         }
 
         /** Anything malformed restores the default view rather than a guessed scope. */
         fun decode(raw: String?): UnifiedTransferQuery = decodeExact(raw) ?: UnifiedTransferQuery()
 
         private fun decodeExact(raw: String?): UnifiedTransferQuery? {
-            val parts = raw?.split(';')?.takeIf { it.size in setOf(4, 5, 7) }
+            val parts = raw?.split(';')?.takeIf { it.size in setOf(4, 5, 7, 8) }
                 ?: return null
             val scope = if (parts[0] == "*") EnvironmentViewScope.All
             else if (parts[0] == "-") EnvironmentViewScope.Only(emptySet()) else {
@@ -148,19 +155,23 @@ internal class CombinedViewPreferences(context: Context) {
             val key = UnifiedSortKey.entries.firstOrNull { it.name == parts[1] } ?: return null
             val direction = UnifiedSortDirection.entries.firstOrNull { it.name == parts[2] }
                 ?: return null
-            if (parts[3] != "0" && parts[3] != "1") return null
+            if (parts[3] !in setOf("0", "1", "2") || (parts.size == 4 && parts[3] == "2")) return null
             // Older four-field preferences had no filter; keep their scope and sort intact.
             val filter = if (parts.size == 4) UnifiedTransferFilter.ALL else
                 UnifiedTransferFilter.entries.firstOrNull { it.name == parts[4] }
                     ?: return null
             // Ignore unreadable presentation extras without widening the user's saved client scope.
             val fields = parts.getOrNull(6)?.split(',').orEmpty().toSet()
+            val density = TransferRowDensity.entries.firstOrNull { it.name == parts.getOrNull(7) }
+                ?: TransferRowDensity.STANDARD
             val presentation = TransferRowPresentation(
                 textOnly = parts.getOrNull(5) == "1",
-                fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields }
+                fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields },
+                density = density
             )
             return UnifiedTransferQuery(scope = scope, sortKey = key, direction = direction,
-                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation)
+                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation,
+                groupByStatus = parts[3] == "2")
         }
     }
 }
