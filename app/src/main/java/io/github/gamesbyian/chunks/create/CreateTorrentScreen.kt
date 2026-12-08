@@ -204,7 +204,7 @@ internal fun CreateTorrentScreen(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
                         alignFiles = it
-                        result = null
+                        created = null
                         seedReview = null
                     }), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = alignFiles, enabled = !busy, onCheckedChange = null)
@@ -242,7 +242,6 @@ internal fun CreateTorrentScreen(
                                 isCancelled = signal::get)
                         }
                         if (currentBuild()) created = CreatedTorrentReview(picked, metainfo, request)
-
                     } catch (failure: kotlinx.coroutines.CancellationException) {
                         throw failure
                     } catch (_: TorrentMetainfoBuilder.Cancelled) {
