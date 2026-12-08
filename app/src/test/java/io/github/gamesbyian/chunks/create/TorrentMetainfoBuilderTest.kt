@@ -67,6 +67,42 @@ class TorrentMetainfoBuilderTest {
         } finally { engine.close() }
     }
 
+    @Test fun alignedMetainfoDeclaresUniquePaddingAndRealFileOffsets() {
+        DesktopLibtorrent.ensureLoaded()
+        val sizes = listOf(7, 0, 7, 11, 0)
+        val entries = sizes.mapIndexed { index, size ->
+            Entry(listOf("sample-$index"), size.toLong()) { ByteArrayInputStream(ByteArray(size) { index.toByte() }) }
+        }
+        val set = TorrentMetainfoBuilder.build(Request("Aligned", entries, alignFiles = true))
+        val storage = TorrentInfo.bdecode(set.torrent).files()
+        val payload = (0 until storage.numFiles()).filterNot(storage::padFileAt)
+        val padding = (0 until storage.numFiles()).filter(storage::padFileAt)
+        assertEquals(sizes.map(Int::toLong), payload.map(storage::fileSize))
+        assertEquals(listOf(0L, 16384L, 32768L), payload.filter { storage.fileSize(it) > 0 }.map(storage::fileOffset))
+        assertEquals(listOf(16377L, 16377L), padding.map(storage::fileSize))
+        assertEquals(2, padding.map(storage::filePath).toSet().size)
+        assertEquals(3, set.pieceCount)
+        assertEquals(25L, set.totalBytes)
+        assertEquals(32754L, set.paddingBytes)
+        assertEquals(32779L, TorrentMetainfoReader.preview(set.torrent).sizeBytes)
+        assertTrue(set.magnet!!.endsWith("&xl=32779"))
+        assertEquals(set.infoHashV1, TorrentMetainfoReader.preview(set.torrent).infoHashV1)
+    }
+
+    @Test fun alignmentRefusesAReservedPathAndDoesNotChangeSingleFileCreation() {
+        val bytes = byteArrayOf(1, 2, 3)
+        val file = Entry(listOf("data"), 3L) { ByteArrayInputStream(bytes) }
+        val plain = TorrentMetainfoBuilder.build(Request("data", listOf(file)))
+        assertArrayEquals(plain.torrent, TorrentMetainfoBuilder.build(Request("data", listOf(file), alignFiles = true)).torrent)
+        val reserved = Entry(listOf(".Pad", "existing"), 3L) { ByteArrayInputStream(bytes) }
+        try {
+            TorrentMetainfoBuilder.build(Request("data", listOf(file, reserved), alignFiles = true))
+            fail("Case-insensitive padding path collision must be refused")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains(".pad"))
+        }
+    }
+
     @Test fun singleFileTrackersPrivacyAndMagnet() {
         val bytes = ByteArray(40_000) { it.toByte() }
         fun request(private: Boolean) = Request("clip one.mp4",

@@ -206,7 +206,7 @@ internal object CreateSeedCopy {
         }
         val rebuilt = try {
             TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(request.name, copies, request.trackerTiers,
-                request.private, expected.pieceLength, request.comment, request.creationDate))
+                request.private, expected.pieceLength, request.comment, request.creationDate, alignFiles = request.alignFiles))
         } catch (e: Exception) { null }
         if (rebuilt?.infoHashV1 != expected.infoHashV1) return Outcome.Refused(
             "The files changed after the torrent was created, so the copy does not match it. " +
