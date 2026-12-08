@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/aria2-interop-probe.yml"
-      - "tools/interop/aria2_torrent_fixture.py"
+      - "experiments/remote-client-expansion/aria2_torrent_fixture.py"
       - "tools/interop/loopback_tracker.py"
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
@@ -31,4 +31,4 @@ jobs:
       - name: Verify authenticated lifecycle and actual peer bytes
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 tools/interop/aria2_torrent_fixture.py --aria2 /usr/bin/aria2c --version 1.37.0
+          python3 experiments/remote-client-expansion/aria2_torrent_fixture.py --aria2 /usr/bin/aria2c --version 1.37.0

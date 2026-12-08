@@ -11,12 +11,14 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "interop"))
 from loopback_tracker import Handler, bencode
 
 
