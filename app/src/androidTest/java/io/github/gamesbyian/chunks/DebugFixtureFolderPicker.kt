@@ -222,8 +222,10 @@ internal class DebugFixtureFolderPicker(
             null -> "unavailable"
             else -> "other"
         }
+        val reportedSurface = if (diagnostic == "aligned-create" ||
+            surface in setOf("documents-ui", "launcher", "chunks")) surface else "other"
         val launcherAnr = device.findObject(By.text("Pixel Launcher isn't responding")) != null
-        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG ${diagnostic}-picker stage=$stage surface=$surface " +
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG ${diagnostic}-picker stage=$stage surface=$reportedSurface " +
             "launcherAnr=$launcherAnr waitClicked=$launcherWaitClicked")
     }
 }
