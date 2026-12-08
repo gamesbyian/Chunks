@@ -23,7 +23,8 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 - Reviewed diagnostics, bundled help and fixed rTorrent file-read errors support native selection. The diagnostic summary retains its reviewed full-copy action. File and transfer copies use Android's sensitive clipboard metadata.
 - The Add magnet summary offers the exact infohash and selectable display name or validation error. Local Places offers the displayed location name. rTorrent Places offers the exact current browsed path. Connections setup export selects reviewed entries and copies the bounded sanitized setup through the shared clipboard.
 - Transfers has a temporary **Select transfer text** mode under **Filters and sort**. It suspends row activation and batch selection and offers full-name copying for the already authorized current row. Done or Back restores the ordinary list.
-- Remaining Files, Add and Places surfaces, other Connections screens, Options, Discovery, other errors and eligible clipboard writers still need coverage and the installed and physical acceptance below.
+- Enabled Discovery offers **Select result text** in Results. Titles, visible facts, safe source hosts and result-specific messages can be selected, and each result offers **Copy full title**. Add review is suspended until Done or Back. Copies require the current enabled Discovery session and source, carry sensitive clipboard metadata, and make no feed or tracker requests.
+- Remaining Files, Add and Places surfaces, other Connections screens, Options, other Discovery screens and errors and eligible clipboard writers still need coverage and the installed and physical acceptance below.
 
 ### Private notes
 
