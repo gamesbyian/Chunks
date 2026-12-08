@@ -107,8 +107,11 @@ def qualify(root, stack):
     assert rpc.call("auth.change_password", "deluge", (web_key := secrets.token_hex(18))) is True
     rpc = Rpc()
     assert rpc.call("auth.login", web_key) is True
-    methods = rpc.call("web.connect", HOST)
-    assert "core.queue_top" in methods and "core.queue_bottom" in methods
+    status = wait(lambda: rpc.call("web.get_host_status", HOST),
+                  lambda observed: isinstance(observed, list) and observed[:2] in ([HOST, "Online"], [HOST, "Connected"]))
+    assert status[2].startswith("2.2.0"), "Unexpected Deluge daemon version"
+    methods = rpc.call("daemon.get_method_list") if status[1] == "Connected" else rpc.call("web.connect", HOST)
+    assert isinstance(methods, list) and "core.queue_top" in methods and "core.queue_bottom" in methods
 
     fields = ["name", "state", "queue", "download_location", "total_done", "time_added"]
     def roster():
