@@ -55,9 +55,9 @@ timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
 b64() { printf '%s' "$1" | base64 -w 0; }
 protocol_args=(
     -e chunks_protocol_queue authorized
-    -e chunks_protocol_kind_b64 "$(b64 TRANSMISSION)"
-    -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/transmission/rpc)"
-    -e chunks_protocol_user_b64 "$(b64 chunks-fixture)"
+    -e chunks_protocol_kind_b64 "$(b64 QBITTORRENT)"
+    -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/)"
+    -e chunks_protocol_user_b64 "$(b64 admin)"
     -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_QUEUE_PASSWORD:?}")"
 )
 cases=(

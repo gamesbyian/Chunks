@@ -58,8 +58,9 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueOrderEdge
-import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -300,13 +301,20 @@ class ProtocolClientInstalledJourneyTest {
         val address = decoded("chunks_protocol_url_b64")
         val user = decoded("chunks_protocol_user_b64")
         val pass = decoded("chunks_protocol_pass_b64")
-        val direct = RemoteTorrentClients.create(kind, RemoteCredentials(address, user, pass), null)
-        val queue = direct as ReviewedQueueClient
+        require(kind == RemoteBackendKind.QBITTORRENT)
+        val queue = QBittorrentClient(RemoteCredentials(address, user, pass))
+        runBlocking {
+            val current = requireNotNull(queue.nativeQueue())
+            if (current.queueing != true) {
+                queue.setNativeQueue(current, QueueField.QUEUEING,
+                    QueueTarget.Switch(true))
+            }
+        }
         assertEquals("The fixture daemon starts with an empty queue", 0, runBlocking { queue.queueRoster().size })
         val fixtures = (1..3).map { fixture("reviewed-queue-$it") }
         runBlocking {
             fixtures.forEach { source ->
-                direct.add(ClientAddRequest(ClientAddSource.TorrentFile(source.torrent), null, startNow = false))
+                queue.add(ClientAddRequest(ClientAddSource.TorrentFile(source.torrent), "/downloads", startNow = false))
             }
         }
         val before = runBlocking {
