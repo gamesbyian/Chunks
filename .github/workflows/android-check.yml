@@ -36,7 +36,7 @@ jobs:
               if package == "chunks-native-add-receipt-shard-0-attempt-1":
                   digest, = root.rglob("digest.json")
                   data = json.loads(digest.read_text())
-                  print("Native receipt top-level keys:", sorted(data))
+                  print("Native failed cases:", data.get("failed_cases"))
                   def failed_cases(node):
                       if isinstance(node, dict):
                           if str(node.get("result", node.get("status", ""))).lower() in {"failure", "failed", "error"}:
@@ -49,7 +49,12 @@ jobs:
                               failed_cases(item)
                   failed_cases(data)
                   continue
-              print("Local-document receipt names:", [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()][:24])
+              for name in ("document-first-failure.txt", "document-preflight-diagnostic.txt", "local-add-death-boundary.txt"):
+                  document = next(root.rglob(name), None)
+                  if document:
+                      print(name)
+                      for line in document.read_text(errors="replace").splitlines()[:22]:
+                          print(line[:250])
               for path in sorted(paths):
                   for case in ET.parse(path).getroot().iter("testcase"):
                       for node in case:
