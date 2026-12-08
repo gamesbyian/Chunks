@@ -46,7 +46,7 @@ internal object LocalSevenZipInventory {
 }
 
 @Composable
-internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?, copyOwner: DetailCopyOwner?) {
     var open by remember(infoHash) { mutableStateOf(false) }
     var busy by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<LocalSevenZipInventory.Review?>(null) }
@@ -83,7 +83,16 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             Text("No 7z archive names found.", style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        Text(candidate.path, style = MaterialTheme.typography.titleSmall)
+        val clipboard = copyOwner?.let { owner ->
+            rememberInformationClipboard(listOf(owner.generation, current.token, candidate.path), sensitive = true) {
+                open && review === current && current.groups.getOrNull(group) === candidate && owner.current()
+            }
+        }
+        if (clipboard != null) {
+            SelectableInformation(clipboard) { Text(candidate.path, style = MaterialTheme.typography.titleSmall) }
+            OutlinedButton(onClick = { clipboard.copy(candidate.path) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
+        } else Text(candidate.path, style = MaterialTheme.typography.titleSmall)
         Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to eight volumes."
             else if (!candidate.canInspect) "Header checks need wanted, verified files totalling at most 8 MiB."
             else "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s",
@@ -108,7 +117,12 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             SevenZipVolumeReview.Header.UNAVAILABLE -> "The exact source bytes or a supported header could not be confirmed."
             null -> null
         }
-        status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        status?.let {
+            if (clipboard == null) Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            else SelectableInformation(clipboard) {
+                Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
         if (current.groups.size > 1) {
             Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

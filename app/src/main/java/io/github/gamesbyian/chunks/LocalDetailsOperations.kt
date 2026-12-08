@@ -330,7 +330,7 @@ private fun LocalDetailsFiles(
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         LocalArchiveInventoryPanel(infoHash, engine)
-        LocalSevenZipInventoryPanel(infoHash, engine)
+        LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)
         LocalFileInspectionPanel(infoHash, engine, fileCopyOwner)
