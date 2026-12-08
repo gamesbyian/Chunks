@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.net.URI
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
@@ -35,7 +36,15 @@ class TransmissionQueueOrderInteropTest {
             client.add(ClientAddRequest(source, directory = null, startNow = false))
             source.infoHash
         }
-        val reviewed = client.queueRoster()
+        var reviewed = client.queueRoster()
+        // A stopped Add may briefly report native hash checking before settling.
+        repeat(20) {
+            if (!reviewed.allStopped) {
+                delay(100)
+                reviewed = client.queueRoster()
+            }
+        }
+        assertEquals(3, reviewed.size)
         assertTrue(reviewed.allStopped)
         val selected = hashes.last()
         assertEquals(3, reviewed.position(selected))
