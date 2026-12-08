@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,6 +44,7 @@ internal fun CombinedNamedViewControls(
     var loading by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf<CombinedViewPreferences.NamedCatalog?>(null) }
+    var reviewedView by remember { mutableStateOf<CombinedViewPreferences.Named?>(null) }
     val currentScopeAvailable by rememberUpdatedState(scopeAvailable)
     val currentOnUse by rememberUpdatedState(onUse)
     var status by remember { mutableStateOf<String?>(null) }
@@ -88,7 +91,7 @@ internal fun CombinedNamedViewControls(
         }
     }
 
-    OutlinedButton(onClick = { open = !open }, enabled = !loading, modifier = target) {
+    OutlinedButton(onClick = { open = !open; reviewedView = null }, enabled = !loading, modifier = target) {
         Text(if (open) "Hide saved views" else "Saved views")
     }
     if (!open) return
@@ -97,6 +100,22 @@ internal fun CombinedNamedViewControls(
         Text(if (loading) "Reading saved views…" else "Saved views are unavailable.",
             style = MaterialTheme.typography.bodySmall)
         return
+    }
+    val reviewed = reviewedView
+    if (reviewed != null && reviewed in saved.views && scopeAvailable(reviewed.query.scope)) {
+        val report = describeSavedTransferView(reviewed)
+        val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
+            open && !loading && reviewedView == reviewed && currentScopeAvailable(reviewed.query.scope) &&
+                store.namedViews()?.contains(reviewed) == true
+        }
+        BackHandler { reviewedView = null }
+        SelectableInformation(clipboard) { Text(report) }
+        OutlinedButton(onClick = { clipboard.copy(report) }, modifier = target) { Text("Copy saved view settings") }
+        OutlinedButton(onClick = { reviewedView = null }, modifier = target) { Text("Done reviewing view") }
+        return
+    }
+    LaunchedEffect(reviewed) {
+        if (reviewed != null && reviewedView == reviewed) reviewedView = null
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Save the current client scope, filters, sorting and row display. Applying a view clears search.",
@@ -151,6 +170,9 @@ internal fun CombinedNamedViewControls(
                 OutlinedButton(onClick = { use(view) }, enabled = !loading, modifier = target) {
                     Text("Use ${view.name}")
                 }
+                TextButton(onClick = {
+                    if (!loading && currentScopeAvailable(view.query.scope)) reviewedView = view
+                }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review ${view.name}") }
                 val pinAction = if (view.pinned) "Unpin" else "Pin"
                 TextButton(onClick = {
                     if (currentScopeAvailable(view.query.scope)) {
@@ -174,4 +196,25 @@ internal fun CombinedNamedViewControls(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
+}
+
+internal fun describeSavedTransferView(view: CombinedViewPreferences.Named): String {
+    val scope = when (val selection = view.query.scope) {
+        EnvironmentViewScope.All -> "All clients, including newly added clients"
+        is EnvironmentViewScope.Only -> when (selection.ids.size) {
+            0 -> "No clients"
+            1 -> "1 selected client"
+            else -> "${selection.ids.size} selected clients"
+        }
+    }
+    val filter = when (view.query.filter) {
+        UnifiedTransferFilter.ALL -> "All transfers"
+        UnifiedTransferFilter.STARTED -> "Started"
+        UnifiedTransferFilter.STOPPED -> "Stopped"
+        UnifiedTransferFilter.COMPLETE -> "Complete"
+        UnifiedTransferFilter.TRANSFERRING -> "Transferring"
+        UnifiedTransferFilter.ATTENTION -> "Needs attention"
+    }
+    return listOf(view.name, scope, filter, describeDisplay(view.query), if (view.pinned) "Pinned" else "Unpinned")
+        .joinToString("\n")
 }

@@ -66,6 +66,22 @@ class CombinedNamedViewsTest {
         assertEquals(listOf(views[1]), store.namedViews())
     }
 
+    @Test fun savedViewReportUsesExactVisibleSettingsAndOmitsInternalScopeIdentifiers() {
+        val store = CombinedViewPreferences(context)
+        val name = "Cafe\u0301 stopped"
+        assertTrue(store.saveNamed(name, exact))
+        val saved = requireNotNull(store.namedViews()).single()
+        assertTrue(store.setNamedPinned(saved, true))
+        val pinned = requireNotNull(store.namedViews()).single()
+        assertEquals(
+            "$name\n1 selected client\nStopped\n" +
+                "Progress · Least complete first · By client · Standard rows · Text-only rows · Exact size\nPinned",
+            describeSavedTransferView(pinned)
+        )
+        assertEquals(exact.copy(search = ""), pinned.query)
+        assertEquals(emptyList<CombinedViewPreferences.Named>(), store.namedCatalog()?.recent)
+    }
+
     @Test fun statusGroupingPersistsAndKeepsStaleAndLockedRowsSeparate() {
         val store = CombinedViewPreferences(context)
         val query = exact.copy(groupByEnvironment = false, groupByStatus = true, search = "", filter = UnifiedTransferFilter.ALL)

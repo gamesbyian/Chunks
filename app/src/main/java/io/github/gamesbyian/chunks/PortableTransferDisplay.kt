@@ -105,7 +105,7 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery, onAppl
     }
 }
 
-private fun describeDisplay(query: UnifiedTransferQuery): String {
+internal fun describeDisplay(query: UnifiedTransferQuery): String {
     val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
     val ordering = TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction)
     val presentation = query.rowPresentation
