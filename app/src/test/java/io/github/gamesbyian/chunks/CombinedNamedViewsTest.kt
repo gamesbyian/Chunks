@@ -13,6 +13,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
@@ -52,6 +57,34 @@ class CombinedNamedViewsTest {
         assertFalse(reopened.removeNamed(views[0].copy(query = UnifiedTransferQuery())))
         assertTrue(reopened.removeNamed(views[0]))
         assertEquals(listOf(views[1]), store.namedViews())
+    }
+
+    @Test fun statusGroupingPersistsAndKeepsStaleAndLockedRowsSeparate() {
+        val store = CombinedViewPreferences(context)
+        val query = exact.copy(groupByEnvironment = false, groupByStatus = true, search = "", filter = UnifiedTransferFilter.ALL)
+        assertTrue(store.saveNamed("By status", query))
+        assertEquals(query, CombinedViewPreferences(context).namedViews()?.single()?.query)
+        val live = EnvironmentId("a".repeat(64))
+        val stale = EnvironmentId("b".repeat(64))
+        val locked = EnvironmentId("c".repeat(64))
+        fun row(env: EnvironmentId, hash: String, title: String, started: Boolean?) = UnifiedTransferObservation(
+            UnifiedTransferKey.of(env, hash.repeat(40)), title, title, 32, 1_000, started, 0, 0, 0
+        )
+        val stopped = row(live, "a", "Stopped", false)
+        val unknown = row(live, "b", "Unknown", null)
+        val earlier = row(stale, "a", "Earlier", false)
+        val hidden = row(locked, "a", "Hidden", false)
+        val snapshots = listOf(
+            EnvironmentTransferSnapshot(live, EnvironmentAvailability.LIVE, true, 1, listOf(stopped, unknown)),
+            EnvironmentTransferSnapshot(stale, EnvironmentAvailability.STALE, true, 1, listOf(earlier)),
+            EnvironmentTransferSnapshot(locked, EnvironmentAvailability.LOCKED, true, 1, listOf(hidden))
+        )
+        assertEquals(mapOf("State unknown" to listOf(unknown), "Stopped" to listOf(stopped)),
+            combinedStatusGroups(UnifiedTransferCatalog.query(snapshots, query)))
+        val all = query.copy(scope = EnvironmentViewScope.All)
+        val groups = combinedStatusGroups(UnifiedTransferCatalog.query(snapshots, all))
+        assertEquals(listOf(earlier), groups["Status needs refresh"])
+        assertFalse(groups.values.flatten().contains(hidden))
     }
 
     @Test fun invalidStoredScopeCannotBecomeAnAllClientsPreset() {
