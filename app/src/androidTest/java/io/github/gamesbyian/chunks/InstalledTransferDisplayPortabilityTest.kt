@@ -63,6 +63,10 @@ class InstalledTransferDisplayPortabilityTest {
         try {
             assertTrue(store.save(initial))
             assertTrue(store.saveNamed(name, initial))
+            val saved = requireNotNull(store.namedViews()).single()
+            assertEquals(name, saved.name)
+            assertEquals(initial, saved.query)
+            assertTrue(!saved.pinned)
             for (i in 1..2) {
                 val filename = "private-portable-fixture-$i.bin"
                 val bytes = ByteArray(16_384 + i * 31) { i.toByte() }
@@ -117,7 +121,7 @@ class InstalledTransferDisplayPortabilityTest {
                 action("Review display import")
                 action("Apply display preferences")
                 rule.waitUntil(20_000) { store.load() == applied }
-                assertEquals(CombinedViewPreferences.Named(name, initial), store.namedViews()?.single())
+                assertEquals(saved, store.namedViews()?.single())
             }
             assertEquals(hashes.toSet(), native.list().map { it.infoHash }.toSet())
             assertTrue(native.list().all { it.stopped && it.payloadDownloadedBytes == 0L })
