@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -222,4 +224,64 @@ class LocalNestedZipWitnessTest {
             }
         }
     }
+
+    @Test fun stopButtonCancelsWhileTheExactSourceDocumentIsHeld() {
+        val nonce = "stop" + UUID.randomUUID().toString().replace("-", "")
+        val original = zip("inner.zip" to zip("${nonce}one.txt" to byteArrayOf(1), "${nonce}two.txt" to byteArrayOf(2)))
+        val resolver = context.contentResolver
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        fun countOutputs(): Int {
+            val cols = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+            val cursor = if (Build.VERSION.SDK_INT == 29) {
+                resolver.query(MediaStore.setIncludePending(downloads), cols, null, null, null)
+            } else {
+                resolver.query(downloads, cols, Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                }, null)
+            }
+            return requireNotNull(cursor).use { rows ->
+                var count = 0
+                while (rows.moveToNext()) {
+                    if (rows.getString(0).startsWith(nonce) && rows.getString(1) == context.packageName) count++
+                }
+                count
+            }
+        }
+        withDocument(original) { file, uri ->
+            val hold = File(file.parentFile, file.name + ".hold-next-read")
+            val held = File(file.parentFile, file.name + ".read-held")
+            val release = File(file.parentFile, file.name + ".read-release")
+            val expected = requireNotNull(LocalZipDocumentInspector.inspect(context, uri).nestedFingerprint)
+            val previousAlerts = OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context)
+            rule.setContent {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { LocalNestedZipReviewPanel(uri, expected) }
+                }
+            }
+            fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            try {
+                action("Inspect nested ZIPs")
+                action("Choose several verified nested files")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.0"))
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.batch-member.1"))
+                action("Review selected nested files")
+                assertTrue(hold.createNewFile())
+                action("Save reviewed nested files to Downloads")
+                rule.waitUntil(12_000) { held.exists() }
+                action("Stop saving files")
+                assertTrue(release.createNewFile())
+                rule.waitUntil(15_000) {
+                    rule.onAllNodesWithText("Save stopped before creating any Downloads files.")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(0, countOutputs())
+                assertEquals(previousAlerts, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
+                assertArrayEquals(original, file.readBytes())
+            } finally {
+                release.createNewFile()
+                listOf(hold, held, release).forEach { it.delete() }
+            }
+        }
+    }
+
 }

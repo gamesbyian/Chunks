@@ -6,12 +6,14 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 
 /**
  * Debug-build-only DocumentsProvider over a disposable app-private directory.
@@ -92,8 +94,27 @@ class FixtureDocumentsProvider : DocumentsProvider() {
             file(parentDocumentId).listFiles().orEmpty().sortedBy { it.name }.forEach { row(this, it) }
         }
 
-    override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode))
+    override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
+        val source = file(documentId)
+        if (mode == "r" && File(source.parentFile, source.name + ".hold-next-read").delete()) {
+            val (reader, writer) = ParcelFileDescriptor.createPipe()
+            Thread {
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(writer).use { pipe ->
+                        File(source.parentFile, source.name + ".read-held").createNewFile()
+                        val release = File(source.parentFile, source.name + ".read-release")
+                        val deadline = SystemClock.elapsedRealtime() + 20_000L
+                        while (!release.exists() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(25)
+                        if (release.exists()) source.inputStream().use { it.copyTo(pipe) }
+                    }
+                } catch (_: IOException) {
+                    // The test client may close its detached descriptor while the pipe is held.
+                }
+            }.apply { isDaemon = true }.start()
+            return reader
+        }
+        return ParcelFileDescriptor.open(source, ParcelFileDescriptor.parseMode(mode))
+    }
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         val created = unique(file(parentDocumentId), displayName)
