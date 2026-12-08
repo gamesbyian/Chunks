@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.system.Os
 import android.system.OsConstants
 import android.system.ErrnoException
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -32,6 +34,8 @@ internal class LocalResumeDatabase private constructor(
         internal const val DATABASE = "state.sqlite"
         private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
         private const val APPLICATION_ID = 0x43484b53
+        private const val IDENTITY_SCHEMA_VERSION = 2
+        private const val METAINFO_SCHEMA_VERSION = 3
         private val HASH = Regex("(?:[a-f0-9]{40}|[a-f0-9]{64})")
         private val PHASES = setOf("EMPTY", "SAVED", "REMOVE_INTENT", "REMOVED", "CORRUPT")
         private val MARKER = "CHUNKS-RESUME-SQLITE-1\n".toByteArray(Charsets.US_ASCII)
@@ -113,9 +117,11 @@ internal class LocalResumeDatabase private constructor(
                 val tables = database.rawQuery(
                     "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'", null
                 ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
-                val knownSchema = when (database.version) {
+                val originalVersion = database.version
+                val knownSchema = when (originalVersion) {
                     0 -> !authoritative && appId == 0 && tables.isEmpty()
-                    1 -> appId == APPLICATION_ID && tables == setOf("resumes")
+                    1, IDENTITY_SCHEMA_VERSION -> appId == APPLICATION_ID && tables == setOf("resumes")
+                    METAINFO_SCHEMA_VERSION -> appId == APPLICATION_ID && tables == setOf("resumes", "resume_metainfo")
                     else -> false
                 }
                 if (!knownSchema)
@@ -134,47 +140,36 @@ internal class LocalResumeDatabase private constructor(
                     if (!cursor.moveToFirst() || cursor.getInt(0) != 3)
                         throw IOException("Durable resume synchronization is unavailable")
                 }
-                if (database.version == 0) {
+                if (originalVersion == 0) {
                     val migrated = LocalResumeEventStore.open(root, inventory).snapshots()
                     database.beginTransaction()
                     try {
                         database.execSQL("CREATE TABLE resumes (" +
                             "hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, payload BLOB, " +
-                            "digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL)")
+                            "digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL, identity TEXT)")
                         for (record in migrated) write(database, record)
                         database.execSQL("PRAGMA application_id=$APPLICATION_ID")
-                        database.version = 1
+                        createMetainfoTable(database)
+                        database.version = METAINFO_SCHEMA_VERSION
                         database.setTransactionSuccessful()
                     } finally { database.endTransaction() }
                     syncDirectory(directory)
                 }
-                val states = LinkedHashMap<String, LocalResumeSnapshot>()
-                database.rawQuery("SELECT hash, phase, payload, digest, source, problem, revision, length(payload) FROM resumes ORDER BY hash", null)
-                    .use { cursor ->
-                        // Android's default ~2 MiB window cannot hold a large
-                        // supported torrent's resume BLOB. Bound this window
-                        // to the existing 16 MiB snapshot limit plus row metadata.
-                        (cursor as SQLiteCursor).window = CursorWindow("Chunks resume", MAX_PAYLOAD_BYTES + 64 * 1024L)
-                        while (cursor.moveToNext()) {
-                            val key = cursor.getString(0)
-                            val phase = cursor.getString(1)
-                            if (!cursor.isNull(7) && cursor.getLong(7) !in 1L..MAX_PAYLOAD_BYTES.toLong())
-                                throw IOException("Resume database payload exceeds supported size")
-                            val payload = if (cursor.isNull(2)) null else cursor.getBlob(2)
-                            val sha = if (cursor.isNull(3)) null else cursor.getString(3)
-                            val source = cursor.getString(4)
-                            val problem = if (cursor.isNull(5)) null else cursor.getString(5)
-                            val revision = cursor.getLong(6)
-                            if (!HASH.matches(key) || phase !in PHASES ||
-                                (phase == "SAVED") != (payload != null) ||
-                                payload != null && (payload.size !in 1..MAX_PAYLOAD_BYTES || digest(payload) != sha) ||
-                                payload == null && sha != null ||
-                                (phase == "CORRUPT") != (problem != null) || revision < 0 ||
-                                source !in setOf("$key.resume", "$key.resume-event", "$key.resume-database"))
-                                throw IOException("Invalid resume database record; restoration refused")
-                            states[key] = LocalResumeSnapshot(key, phase, payload, source, problem, revision)
-                        }
-                    }
+                val states = if (originalVersion in 1..IDENTITY_SCHEMA_VERSION) {
+                    // Validate and migrate under the same write lock. Legacy locators,
+                    // payloads, revisions and removal phases remain as stored.
+                    database.beginTransaction()
+                    try {
+                        if (database.version != originalVersion)
+                            throw IOException("Resume schema changed during upgrade; reopen to reconcile")
+                        val legacy = readStates(database, legacySchema = originalVersion == 1)
+                        if (originalVersion == 1) database.execSQL("ALTER TABLE resumes ADD COLUMN identity TEXT")
+                        createMetainfoTable(database)
+                        database.version = METAINFO_SCHEMA_VERSION
+                        database.setTransactionSuccessful()
+                        legacy
+                    } finally { database.endTransaction() }
+                } else readStates(database, legacySchema = false)
                 if (!authoritative) {
                     // Publish only after the imported transaction is committed
                     // and verified, BEFORE any native job can use this store.
@@ -197,13 +192,55 @@ internal class LocalResumeDatabase private constructor(
             }
         }
 
+        private fun createMetainfoTable(database: SQLiteDatabase) = database.execSQL(
+            "CREATE TABLE resume_metainfo (hash TEXT PRIMARY KEY NOT NULL, identity TEXT NOT NULL, " +
+                "definition BLOB NOT NULL, digest TEXT NOT NULL)"
+        )
+
+        private fun readStates(database: SQLiteDatabase, legacySchema: Boolean): MutableMap<String, LocalResumeSnapshot> {
+            val states = LinkedHashMap<String, LocalResumeSnapshot>()
+            // Legacy locator length cannot distinguish SHA-1 from truncated SHA-256.
+            val identityColumn = if (legacySchema) "NULL" else "identity"
+            database.rawQuery("SELECT hash, phase, payload, digest, source, problem, revision, " +
+                "length(payload), $identityColumn FROM resumes ORDER BY hash", null)
+                .use { cursor ->
+                    // Android's default ~2 MiB window cannot hold a large
+                    // supported torrent's resume BLOB. Bound this window
+                    // to the existing 16 MiB snapshot limit plus row metadata.
+                    (cursor as SQLiteCursor).window = CursorWindow("Chunks resume", MAX_PAYLOAD_BYTES + 64 * 1024L)
+                    while (cursor.moveToNext()) {
+                        val key = cursor.getString(0)
+                        val phase = cursor.getString(1)
+                        if (!cursor.isNull(7) && cursor.getLong(7) !in 1L..MAX_PAYLOAD_BYTES.toLong())
+                            throw IOException("Resume database payload exceeds supported size")
+                        val payload = if (cursor.isNull(2)) null else cursor.getBlob(2)
+                        val sha = if (cursor.isNull(3)) null else cursor.getString(3)
+                        val source = cursor.getString(4)
+                        val problem = if (cursor.isNull(5)) null else cursor.getString(5)
+                        val revision = cursor.getLong(6)
+                        val encodedIdentity = if (cursor.isNull(8)) null else cursor.getString(8)
+                        val identity = encodedIdentity?.let(TorrentIdentity::decode)
+                        if (!HASH.matches(key) || phase !in PHASES ||
+                            (phase == "SAVED") != (payload != null) ||
+                            payload != null && (payload.size !in 1..MAX_PAYLOAD_BYTES || digest(payload) != sha) ||
+                            payload == null && sha != null ||
+                            (phase == "CORRUPT") != (problem != null) || revision < 0 ||
+                            encodedIdentity != null && (identity == null || identity.legacyLocator() != key) ||
+                            source !in setOf("$key.resume", "$key.resume-event", "$key.resume-database"))
+                            throw IOException("Invalid resume database record; restoration refused")
+                        states[key] = LocalResumeSnapshot(key, phase, payload, source, problem, revision, identity)
+                    }
+                }
+            return states
+        }
+
         private fun write(database: SQLiteDatabase, record: LocalResumeSnapshot) {
             // Bind values without insertWithOnConflict's error logging of
             // ContentValues (which can contain private transfer identity).
             database.execSQL("INSERT OR REPLACE INTO resumes " +
-                "(hash,phase,payload,digest,source,problem,revision) VALUES (?,?,?,?,?,?,?)",
+                "(hash,phase,payload,digest,source,problem,revision,identity) VALUES (?,?,?,?,?,?,?,?)",
                 arrayOf(record.key, record.phase, record.payload, record.payload?.let(::digest),
-                    record.sourceName, record.problem, record.revision))
+                    record.sourceName, record.problem, record.revision, record.identity?.encode()))
         }
     }
 
@@ -233,9 +270,72 @@ internal class LocalResumeDatabase private constructor(
         healthy(); return states[key]?.sourceName ?: "$key.resume-database"
     }
 
+    @Synchronized override fun boundIdentity(key: String): TorrentIdentity? {
+        healthy(); return states[key]?.identity
+    }
+
+    /** A separate bounded read avoids loading the definitions for every cold resume at once. */
+    @Synchronized fun retainedMetainfo(key: String): ByteArray? {
+        healthy()
+        val state = states[key] ?: return null
+        if (state.phase != "SAVED") return null
+        database.rawQuery("SELECT identity, definition, digest, length(definition) FROM resume_metainfo WHERE hash=?",
+            arrayOf(key)).use { cursor ->
+            val limit = TorrentMetainfoReader.MAX_BYTES.toLong()
+            (cursor as SQLiteCursor).window = CursorWindow("Chunks metainfo", limit + 64 * 1024L)
+            if (!cursor.moveToFirst()) return null
+            val expectedIdentity = state.identity?.takeIf { it.v2 != null }?.encode()
+            if (cursor.getString(0) != expectedIdentity || cursor.getLong(3) !in 1L..limit)
+                throw IOException("Retained metainfo does not match the active resume record")
+            val metainfo = cursor.getBlob(1)
+            if (digest(metainfo) != cursor.getString(2)) throw IOException("Retained metainfo checksum differs")
+            return metainfo
+        }
+    }
+
+    /** Bind only the same active bytes that the caller independently verified. */
+    @Synchronized fun bindVerifiedIdentity(
+        key: String, bytes: ByteArray, identity: TorrentIdentity, metainfo: ByteArray? = null
+    ): Boolean {
+        healthy()
+        val previous = states[key] ?: return false
+        if (identity.legacyLocator() != key || previous.phase != "SAVED" ||
+            previous.identity != null && previous.identity != identity ||
+            previous.payload?.contentEquals(bytes) != true) return false
+        val verifiedMetainfo = if (metainfo == null) null else {
+            if (identity.v2 == null || metainfo.size !in 1..TorrentMetainfoReader.MAX_BYTES) return false
+            metainfo.copyOf()
+        }
+        if (verifiedMetainfo != null) {
+            val retained = retainedMetainfo(key)
+            if (retained != null) return retained.contentEquals(verifiedMetainfo)
+            val definition = try { TorrentMetainfoReader.inspectV2(verifiedMetainfo) }
+            catch (_: Exception) { return false }
+            if (definition.identity != identity) return false
+        }
+        if (previous.identity == identity && verifiedMetainfo == null) return true
+        if (previous.revision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
+        val next = previous.copy(revision = previous.revision + 1, identity = identity)
+        transact(key, previous.revision) {
+            database.compileStatement("UPDATE resumes SET identity=?, revision=? WHERE hash=?").use { statement ->
+                statement.bindString(1, identity.encode())
+                statement.bindLong(2, next.revision)
+                statement.bindString(3, key)
+                if (statement.executeUpdateDelete() != 1) throw IOException("Resume identity binding was not recorded")
+            }
+            if (verifiedMetainfo != null) {
+                database.execSQL("INSERT INTO resume_metainfo (hash,identity,definition,digest) VALUES (?,?,?,?)",
+                    arrayOf(key, identity.encode(), verifiedMetainfo, digest(verifiedMetainfo)))
+            }
+        }
+        states[key] = next
+        return true
+    }
+
     private fun commit(key: String, phase: String, bytes: ByteArray?) {
         healthy(); require(HASH.matches(key))
-        val previous = states[key]?.phase
+        val previousState = states[key]
+        val previous = previousState?.phase
         val allowed = when (phase) {
             "SAVED", "REMOVE_INTENT" -> previous in setOf(null, "EMPTY", "SAVED", "REMOVED") &&
                 (phase != "REMOVE_INTENT" || previous != "REMOVED")
@@ -245,11 +345,20 @@ internal class LocalResumeDatabase private constructor(
         if (!allowed) throw IOException("Unsafe resume database transition")
         if (phase == "SAVED" && (bytes == null || bytes.size !in 1..MAX_PAYLOAD_BYTES))
             throw IOException("Invalid resume snapshot size")
-        val unchanged = phase == "SAVED" && states[key]?.payload?.contentEquals(bytes) == true
-        val previousRevision = states[key]?.revision
+        val identity = previousState?.identity?.takeUnless { phase == "SAVED" && previous == "REMOVED" }
+        val unchanged = phase == "SAVED" && previousState?.payload?.contentEquals(bytes) == true
+        val previousRevision = previousState?.revision
         if (previousRevision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
         val record = LocalResumeSnapshot(key, phase, bytes?.copyOf(), "$key.resume-database",
-            revision = (previousRevision ?: 0L) + 1)
+            revision = (previousRevision ?: 0L) + 1, identity = identity)
+        transact(key, previousRevision) {
+            if (!unchanged) write(database, record)
+            if (phase == "REMOVED") database.execSQL("DELETE FROM resume_metainfo WHERE hash=?", arrayOf(key))
+        }
+        if (!unchanged) states[key] = record
+    }
+
+    private fun transact(key: String, previousRevision: Long?, update: () -> Unit) {
         try {
             database.beginTransaction()
             try {
@@ -257,10 +366,9 @@ internal class LocalResumeDatabase private constructor(
                     .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
                 if (observedRevision != previousRevision)
                     throw IOException("Resume state changed in another writer; reopen to reconcile")
-                if (!unchanged) write(database, record)
+                update()
                 database.setTransactionSuccessful()
             } finally { database.endTransaction() }
-            if (!unchanged) states[key] = record
         } catch (failure: Exception) {
             uncertain = true
             throw IOException("Resume transaction outcome requires reopening", failure)

@@ -5,7 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.content.ContentValues
 import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.system.Os
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,17 +36,27 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTrackerSummary
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
 
 /** Native Compose rendering of the experimental on-local engine surfaces. */
 @RunWith(AndroidJUnit4::class)
@@ -121,7 +134,8 @@ class LocalEngineScreenInstrumentedTest {
             MaterialTheme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     LocalTransferCard(status, busy = false, onToggle = {},
-                        onRemove = { kept++ }, onRemoveData = { deleted++ })
+                        onRemove = { kept++ }, onRemoveData = { deleted++ },
+                        previewRemoveData = { io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview.Reviewed(1) })
                 }
             }
         }
@@ -132,6 +146,86 @@ class LocalEngineScreenInstrumentedTest {
         assertEquals(0, kept)
         assertEquals(1, deleted)
         rule.onNodeWithText("Remove transfer, keep data").assertDoesNotExist()
+    }
+
+    @Test fun realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames() {
+        val ticket = InstrumentationRegistry.getArguments().getString("chunksHardlinkFixture")
+        val root = if (ticket == null) Files.createTempDirectory(context.filesDir.toPath(), "local-remove-review-").toFile()
+            else {
+                require(ticket.matches(Regex("[0-9]{1,32}")))
+                File(context.filesDir, "local-remove-review-$ticket").also { check(it.mkdir()) }
+            }
+        val bytes = ByteArray(16_385) { (it * 17).toByte() }
+        val payload = File(root, "payload.bin").apply { writeBytes(bytes) }
+        val sibling = File(root, "second-name.bin")
+        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            local.start()
+            val torrent = TorrentBuilder().path(payload).pieceSize(16 * 1024)
+                .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            val added = local.addStopped(torrent, root) as LocalAddResult.AddedStopped
+            val review = requireNotNull(local.status(added.status.infoHash))
+            var dispatched: LocalDeleteDataDispatch? = null
+            var kept = false
+            rule.setContent {
+                MaterialTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        LocalTransferCard(review, busy = false, onToggle = {},
+                            onRemove = {
+                                kept = local.removeKeepingDataIfMatching(
+                                    review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+                            },
+                            onRemoveData = {
+                                dispatched = local.removeWithDataIfMatching(
+                                    review.infoHash, review.name, review.savePath, review.nativeReviewToken).dispatch
+                            },
+                            previewRemoveData = { withContext(Dispatchers.IO) { local.previewDeleteWithData(it) } })
+                    }
+                }
+            }
+            fun openReview() {
+                rule.onNodeWithContentDescription("Remove transfer ${review.name} from this device").performClick()
+            }
+            openReview()
+            val deleteLabel = "Remove transfer and data"
+            rule.waitUntil(5_000) { rule.onAllNodesWithText(deleteLabel).fetchSemanticsNodes().size == 1 }
+            rule.onNodeWithText(deleteLabel).performScrollTo().assertIsEnabled()
+            val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(root))
+            fun backing() = ParcelFileDescriptor.open(payload, ParcelFileDescriptor.MODE_READ_ONLY).use {
+                LocalReattachmentBackingProof.observe(place, payload.name, bytes.size.toLong(), it.fileDescriptor)
+            }
+            checkNotNull(backing()) { "Single-link fixture must pass the backing proof before the second name exists" }
+            if (ticket == null) Os.link(payload.absolutePath, sibling.absolutePath)
+            else {
+                // The disposable emulator's host plants the second name only after this clean review.
+                check(File(root, "preview-ready").createNewFile())
+                val deadline = SystemClock.elapsedRealtime() + 30_000L
+                while (!sibling.isFile && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+                assertTrue("The emulator fixture did not plant the real second name", sibling.isFile)
+            }
+            assertTrue(Files.isSameFile(sibling.toPath(), payload.toPath()))
+            assertEquals(2L, Os.lstat(payload.absolutePath).st_nlink)
+            assertNull("The same inode through a second name must block the backing proof", backing())
+            rule.onNodeWithText(deleteLabel).performClick()
+            assertEquals(LocalDeleteDataDispatch.REFUSED, dispatched)
+            assertEquals(listOf(review.infoHash), local.completeIdentityInventory())
+
+            openReview()
+            val warning = "A payload file has multiple hardlinks"
+            rule.waitUntil(5_000) {
+                rule.onAllNodesWithText(warning, substring = true).fetchSemanticsNodes().size == 1
+            }
+            rule.onNodeWithText("Remove transfer and data (unavailable)").assertIsNotEnabled()
+            rule.onNodeWithText("Remove transfer, keep data").performScrollTo().assertIsEnabled().performClick()
+            assertTrue(kept)
+            assertNull(local.status(review.infoHash))
+            assertTrue(Files.isSameFile(sibling.toPath(), payload.toPath()))
+            assertArrayEquals(bytes, payload.readBytes())
+            assertArrayEquals(bytes, sibling.readBytes())
+        } finally {
+            local.close()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun transferCardRequiresConfirmationBeforeSessionOnlyRemoval() {

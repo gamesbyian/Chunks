@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,8 +66,15 @@ class LocalEngineProcessDeathInstrumentedTest {
         val added = (engine.addStopped(torrent, work) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(added.infoHash).outcome)
         LocalEngineService.start(context)
-        waitFor("ongoing notification", 30) {
-            notifications.activeNotifications.any { it.id == LocalEngineService.NOTIFICATION_ID }
+        // The initial foreground notification is published inside onStartCommand.
+        // Kill only after a completed service poll, when Android has received
+        // the START_NOT_STICKY result for that start command.
+        waitFor("ongoing notification after a completed service poll", 30) {
+            notifications.activeNotifications.any {
+                it.id == LocalEngineService.NOTIFICATION_ID &&
+                    it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ==
+                    "1 transfer running · 100% average"
+            }
         }
         waitFor("running at 100%", 60) {
             engine.status(added.infoHash)?.let { !it.stopped && it.progressPpm == 1_000_000 } == true

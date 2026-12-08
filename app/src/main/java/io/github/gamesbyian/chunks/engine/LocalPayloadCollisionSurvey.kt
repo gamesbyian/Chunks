@@ -37,25 +37,43 @@ internal object LocalPayloadCollisionSurvey {
     internal fun aliasKey(path: String): String = Normalizer.normalize(path, Normalizer.Form.NFKC)
         .uppercase(Locale.ROOT).lowercase(Locale.ROOT)
 
+    internal fun relativePathProblem(path: String): String? {
+        if (path.length > 4096) return "Torrent payload path is too long"
+        if (path.isBlank() || path.startsWith('/') || path.contains('\\') ||
+            path.any { it.code < 32 || it.code == 127 }) return "Torrent contains an ambiguous payload path"
+        if (path.split('/').any { it.isEmpty() || it == "." || it == ".." })
+            return "Torrent payload path is not a relative child"
+        return null
+    }
+
     /** Compare the namespace of already surveyed paths across native jobs.
      *  Resolve OS-managed root aliases and conservatively fold case/Unicode.
      *  Null is unknown, never evidence of disjoint ownership.
      */
-    fun ownershipKeys(root: File, relativePaths: List<String>): Set<String>? {
-        if (!root.isAbsolute || relativePaths.isEmpty() ||
-            inspect(root, relativePaths) is Result.Unknown) return null
+    sealed interface Ownership {
+        data class Known(val keys: Set<String>) : Ownership
+        data class Unknown(val problem: String) : Ownership
+    }
+
+    fun ownershipKeys(root: File, relativePaths: List<String>): Set<String>? =
+        (ownership(root, relativePaths) as? Ownership.Known)?.keys
+
+    fun ownership(root: File, relativePaths: List<String>, requireSingleLinks: Boolean = false): Ownership {
+        if (!root.isAbsolute || relativePaths.isEmpty()) return Ownership.Unknown("Unsafe payload path")
+        val survey = inspect(root, relativePaths, requireSingleLinks = requireSingleLinks)
+        if (survey is Result.Unknown) return Ownership.Unknown(survey.problem)
         return try {
             val lexical = root.toPath().toAbsolutePath()
             if (Files.isSymbolicLink(lexical) ||
-                !Files.isDirectory(lexical, LinkOption.NOFOLLOW_LINKS)) return null
+                !Files.isDirectory(lexical, LinkOption.NOFOLLOW_LINKS))
+                return Ownership.Unknown("Download root is unavailable or indirect")
             val real = lexical.toRealPath()
-            relativePaths.mapTo(HashSet()) { relative ->
-                aliasKey(real.resolve(relative).toString())
-            }
-        } catch (_: Exception) { null }
+            Ownership.Known(relativePaths.mapTo(HashSet()) { relative -> aliasKey(real.resolve(relative).toString()) })
+        } catch (_: Exception) { Ownership.Unknown("Payload ownership could not be observed") }
     }
 
-    fun inspect(root: File, relativePaths: List<String>, maxPaths: Int = MAX_NATIVE_PATHS): Result {
+    fun inspect(root: File, relativePaths: List<String>, maxPaths: Int = MAX_NATIVE_PATHS,
+        requireSingleLinks: Boolean = false): Result {
         if (maxPaths <= 0 || relativePaths.size > maxPaths)
             return Result.Unknown("Payload path count is unsupported")
         val base = try {
@@ -82,8 +100,7 @@ internal object LocalPayloadCollisionSurvey {
         // only byte-identical names. Actual provider rules can vary.
         val declaredFiles = HashSet<String>()
         for (relative in relativePaths) {
-            if (relative.length > 4096)
-                return Result.Unknown("Torrent payload path is too long")
+            relativePathProblem(relative)?.let { return Result.Unknown(it) }
             if (!declaredFiles.add(aliasKey(relative)))
                 return Result.Unknown("Torrent declares potentially aliased payload paths")
         }
@@ -98,12 +115,7 @@ internal object LocalPayloadCollisionSurvey {
         val collisions = ArrayList<String>()
         var total = 0
         for (relative in relativePaths) {
-            if (relative.isBlank() || relative.startsWith('/') || relative.contains('\\') ||
-                relative.any { it.code < 32 || it.code == 127 })
-                return Result.Unknown("Torrent contains an ambiguous payload path")
             val segments = relative.split('/')
-            if (segments.any { it.isEmpty() || it == "." || it == ".." })
-                return Result.Unknown("Torrent payload path is not a relative child")
             try {
                 var path: Path = base
                 for ((index, segment) in segments.withIndex()) {
@@ -122,6 +134,13 @@ internal object LocalPayloadCollisionSurvey {
                     if (index == segments.lastIndex && exists) {
                         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                             return Result.Unknown("Torrent payload target is not a regular file")
+                        if (requireSingleLinks) {
+                            val links = PayloadLinkCount.of(path)
+                            if (links == null || links < 1)
+                                return Result.Unknown("A payload file's hardlink count could not be read")
+                            if (links > 1)
+                                return Result.Unknown("A payload file has multiple hardlinks")
+                        }
                         total++
                         if (collisions.size < 20) collisions += relative
                     }

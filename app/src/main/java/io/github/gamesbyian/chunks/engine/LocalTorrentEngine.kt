@@ -242,6 +242,11 @@ enum class LocalTrackerRepairOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
 enum class LocalDeleteDataDispatch { REQUESTED, REFUSED, UNCERTAIN, NOT_FOUND }
 enum class LocalDeleteDataReadback { ABSENT, STILL_PRESENT, UNAVAILABLE, NATIVE_FAILED }
 
+internal sealed interface LocalDeleteDataPreview {
+    data class Reviewed(val fileCount: Int) : LocalDeleteDataPreview
+    data class Blocked(val reason: String) : LocalDeleteDataPreview
+}
+
 data class LocalDeleteDataReceipt(
     val dispatch: LocalDeleteDataDispatch,
     val targets: List<File> = emptyList(),
@@ -731,30 +736,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { false }
 
-    private fun reserveRestoredJobPaths(key: String, handle: TorrentHandle): String? {
-        val paths = try {
-            val info = handle.torrentFile() ?: return "Restored torrent metadata is unavailable"
+    private fun reserveRestoredJobPaths(key: String, handle: TorrentHandle): Result<LocalEffectivePayloadRoster> {
+        val root = File(handle.savePath())
+        val declared = try {
+            val info = requireNotNull(handle.torrentFile()) { "Restored torrent metadata is unavailable" }
             val files = info.files()
             val count = files.numFiles()
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return "Restored torrent file count is unsupported"
-            (0 until count).asSequence().filterNot { files.padFileAt(it) }
-                .map { files.filePath(it) }.toList()
+            require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) {
+                "Restored torrent file count is unsupported"
+            }
+            List(count) { index ->
+                LocalEffectivePayloadRoster.DeclaredFile(
+                    files.filePath(index), files.fileOffset(index), files.fileSize(index), files.padFileAt(index),
+                    files.fileFlags(index).and_(org.libtorrent4j.FileStorage.FLAG_SYMLINK).non_zero()
+                )
+            }
         } catch (_: Exception) {
-            return "Restored torrent file paths cannot be inspected"
+            return Result.failure(IllegalStateException("Restored torrent file paths cannot be inspected"))
         }
-        if (paths.isEmpty()) return "Restored torrent has no inspectable files"
-        val root = File(handle.savePath())
-        when (val survey = LocalPayloadCollisionSurvey.inspect(root, paths)) {
-            is LocalPayloadCollisionSurvey.Result.Unknown ->
-                return "Restored download paths are unsafe: " + survey.problem
-            else -> unreadableExistingPayload(root, survey)?.let { return it }
+        val roster = try {
+            // The cold admission gate still refuses native file maps. A future
+            // mapped admission must supply both the reviewed map and native readback.
+            LocalEffectivePayloadRoster.surveyed(root, declared, emptyMap(), emptyMap())
+        } catch (failure: IllegalArgumentException) {
+            return Result.failure(failure)
+        }
+        unreadableExistingPayload(root, roster.survey)?.let {
+            return Result.failure(IllegalStateException(it))
         }
         return when (val reserved = checkedPayloadReservations.reserve(
-            key, root, paths, allowExistingOwner = true
+            key, root, roster.backingPaths, allowExistingOwner = true
         )) {
-            LocalCheckedPayloadReservations.Result.Reserved -> null
-            is LocalCheckedPayloadReservations.Result.Refused -> reserved.problem
+            LocalCheckedPayloadReservations.Result.Reserved -> Result.success(roster)
+            is LocalCheckedPayloadReservations.Result.Refused -> Result.failure(IllegalStateException(reserved.problem))
         }
     }
 
@@ -1426,9 +1440,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Recheck and reacquire on every Start, including after permissions
             // or the selected destination changed since the previous session.
             if (restoredNativeJobs.contains(key)) {
-                val problem = reserveRestoredJobPaths(key, handle)
+                val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
                 if (problem != null) {
-                    checkedStartProblems[key] = "Restored path admission: $problem"
+                    checkedStartProblems[key] = "Restored path admission: ${problem.message}"
                     return@command false
                 }
                 if (checkedStartProblems[key]?.startsWith("Restored path admission:") == true)
@@ -1909,10 +1923,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         params.setTrackerTiers(trackers.map { it.tier() })
         val seeds = handle.urlSeeds()
         if (seeds.isNotEmpty()) params.setUrlSeeds(seeds)
+        val expected = try { LocalResumeIdentity.read(info) } catch (_: Exception) { return null }
+        if (expected.legacyLocator() != normal(infoHash)) return null
+        if (expected.v2 != null) {
+            // The native info hash can survive a sparse restart that loses
+            // layers during export. Check the emitted bytes against the live
+            // full identity, geometry and verified layers before exposing them.
+            val bytes = LocalResumeIdentity.exportNativeMetainfo(params) ?: return null
+            return bytes.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected }
+        }
         val bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
-        // Never hand out a document whose identity drifted from this transfer.
         val check = TorrentInfo.bdecode(bytes)
-        return bytes.takeIf { check.isValid && identity(check) == normal(infoHash) }
+        return bytes.takeIf { check.isValid && identity(check) == expected.v1 }
     }
 
     /**
@@ -2821,51 +2843,80 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
     ): LocalDeleteDataReceipt {
+        return when (val prepared = prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken)) {
+            is DeletePreparation.Blocked -> LocalDeleteDataReceipt(prepared.dispatch, reason = prepared.reason)
+            is DeletePreparation.Ready -> {
+                val completion = AtomicReference<Boolean?>(null)
+                if (pendingNativeDeletions.putIfAbsent(prepared.key, completion) != null)
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
+                val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
+                if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
+                    pendingNativeDeletions.remove(prepared.key, completion)
+                LocalDeleteDataReceipt(dispatch, prepared.targets, nativeCompletion = completion)
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
+        when (val result = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+            is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size)
+            is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
+        }
+
+    private sealed interface DeletePreparation {
+        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
+        data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
+            DeletePreparation
+    }
+
+    /** Read-only admission shared by the preview and the fresh dispatch check, under the engine monitor. */
+    private fun prepareDelete(infoHash: String, expectedName: String, expectedSavePath: String,
+        expectedReviewToken: String): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Invalid reviewed identity")
+            return DeletePreparation.Blocked("Invalid reviewed identity")
         val key = normal(infoHash)
-        // v2-only alert IDs are not yet correlated to a stable exact hash.
         if (key.length != 40)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Only exact v1 deletion alerts are supported")
-        val handle = handles[key] ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.NOT_FOUND)
+            return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+        val handle = handles[key] ?: return DeletePreparation.Blocked("The transfer was not found", LocalDeleteDataDispatch.NOT_FOUND)
+        if (pendingNativeDeletions.containsKey(key))
+            return DeletePreparation.Blocked("A prior deletion is still unresolved")
         if (checkedPayloadReservations.isRebinding(key))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The transfer has an unconfirmed folder change")
+            return DeletePreparation.Blocked("The transfer has an unconfirmed folder change")
         val current = try { snapshot(key, handle) } catch (_: Exception) { null }
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Native identity unavailable")
+            ?: return DeletePreparation.Blocked("Native identity unavailable")
         if (current.infoHash != key || current.name != expectedName ||
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Review is stale")
-        val storage = try { handle.torrentFile()?.files() } catch (_: Exception) { null }
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload metadata unavailable")
+            return DeletePreparation.Blocked("Review is stale")
+        val storage = try {
+            val info = handle.torrentFile() ?: return DeletePreparation.Blocked("Payload metadata unavailable")
+            val hashes = info.infoHashes()
+            // A truncated v2 locator has the same length as a v1 digest.
+            if (!hashes.hasV1() || hashes.v1.toHex().lowercase(Locale.ROOT) != key)
+                return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+            info.files()
+        } catch (_: Exception) { null }
+            ?: return DeletePreparation.Blocked("Payload metadata unavailable")
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsupported file count")
+            return DeletePreparation.Blocked("Unsupported file count")
         val relatives = try {
             (0 until storage.numFiles()).asSequence().filterNot { storage.padFileAt(it) }
                 .map { storage.filePath(it) }.toList()
         } catch (_: Exception) {
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload file list unavailable")
+            return DeletePreparation.Blocked("Payload file list unavailable")
         }
-        if (relatives.isEmpty())
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "No payload files")
+        if (relatives.isEmpty()) return DeletePreparation.Blocked("No payload files")
         val root = File(expectedSavePath)
-        val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, relatives)
-            ?: return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Unsafe payload path")
-        if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Payload reserved by a pending folder change")
-        competingBackingProblem(key, selected)?.let {
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = it)
+        val selected = when (val observation = LocalPayloadCollisionSurvey.ownership(root, relatives, requireSingleLinks = true)) {
+            is LocalPayloadCollisionSurvey.Ownership.Known -> observation.keys
+            is LocalPayloadCollisionSurvey.Ownership.Unknown -> return DeletePreparation.Blocked(observation.problem)
         }
-        val targets = relatives.map { File(root, it) }
-        val completion = AtomicReference<Boolean?>(null)
-        if (pendingNativeDeletions.putIfAbsent(key, completion) != null)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED,
-                reason = "A prior deletion is still unresolved")
-        val dispatch = retireNativeTransfer(key, handle, deletePayload = true)
-        if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
-            pendingNativeDeletions.remove(key, completion)
-        return LocalDeleteDataReceipt(dispatch, targets, nativeCompletion = completion)
+        if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
+            return DeletePreparation.Blocked("Payload reserved by a pending folder change")
+        competingBackingProblem(key, selected)?.let { return DeletePreparation.Blocked(it) }
+        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) })
     }
 
     /** Called under the engine monitor for reviewed payload mutations. */
@@ -3420,7 +3471,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 catch (_: Exception) { null }
             val restored = try {
                 val info = params.torrentInfo
-                if (info == null || !info.isValid || identity(info) != key) null
+                if (info == null || !info.isValid || !confirmRestoredIdentity(store, key, bytes, params, info)) null
                 else {
                     params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
@@ -3439,11 +3490,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // handles. A failed reservation leaves this restored job stopped
             // and visible, with a refusal until the conflict is resolved.
             val admission = reserveRestoredJobPaths(key, restored)
-            if (admission != null) checkedStartProblems[key] = "Restored path admission: $admission"
+            if (admission.isFailure) {
+                checkedStartProblems[key] = "Restored path admission: ${admission.exceptionOrNull()?.message}"
+            }
             // Only paths the admission survey just accepted inside the Place are stat'ed.
-            else if (claimed != null && restoredPayloadIsShort(restored, claimed)) armRestoredRecheck(key, restored)
+            else if (claimed != null && restoredPayloadIsShort(restored, claimed, admission.getOrThrow())) {
+                armRestoredRecheck(key, restored)
+            }
         }
         restoreProblems = problems
+    }
+
+    private fun confirmRestoredIdentity(
+        store: LocalResumeStore, key: String, bytes: ByteArray, params: AddTorrentParams, info: TorrentInfo
+    ): Boolean {
+        val observed = LocalResumeIdentity.read(info)
+        if (observed.legacyLocator() != key) return false
+        val bound = store.boundIdentity(key)
+        if (bound != null && bound != observed) return false
+        if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return true
+        if (observed.v2 != null) {
+            val retained = store.retainedMetainfo(key)
+            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info) != null
+        }
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return true
+        // Keep legacy resume bytes that cannot be independently rebound. A valid
+        // native export may carry the exact info and layer bytes needed at the next cold restore.
+        return if (observed.v2 == null) {
+            val verified = LocalResumeIdentity.verifyLegacyV1Definition(metainfo, observed) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified)
+        } else {
+            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
+        }
     }
 
     /** Diagnostic: Starts that found saved pieces missing on disk and re-hashed first. */
@@ -3452,19 +3531,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Diagnostic: restored jobs whose saved pieces were missing on disk and were re-hashed. */
     internal val restoredPayloadRechecks: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private fun restoredPayloadIsShort(handle: TorrentHandle, pieces: org.libtorrent4j.PieceIndexBitfield): Boolean = try {
+    private fun restoredPayloadIsShort(
+        handle: TorrentHandle,
+        pieces: org.libtorrent4j.PieceIndexBitfield,
+        roster: LocalEffectivePayloadRoster? = null
+    ): Boolean = try {
         val info = handle.torrentFile()
         if (info == null || !info.isValid || pieces.isNoneSet()) false
         else {
             val files = info.files()
             val count = files.numFiles()
             val layout = LocalRestoredPayloadShortfall.Layout(files.pieceLength(), files.numPieces(),
-                LongArray(count) { files.fileOffset(it) }, LongArray(count) { files.fileSize(it) },
-                BooleanArray(count) { files.padFileAt(it) })
+                LongArray(count) { roster?.files?.get(it)?.declared?.offset ?: files.fileOffset(it) },
+                LongArray(count) { roster?.files?.get(it)?.declared?.size ?: files.fileSize(it) },
+                BooleanArray(count) { roster?.files?.get(it)?.declared?.padding ?: files.padFileAt(it) })
             val root = File(handle.savePath())
             LocalRestoredPayloadShortfall.firstShortFile(layout, { it < pieces.size() && pieces.getBit(it) }) { index ->
                 try {
-                    val path = File(root, files.filePath(index)).toPath()
+                    val relative = if (roster == null) files.filePath(index)
+                        else requireNotNull(roster.files[index].backingPath)
+                    val path = File(root, relative).toPath()
                     val attributes = Files.readAttributes(path,
                         java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                     if (attributes.isRegularFile) attributes.size() else null

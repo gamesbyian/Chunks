@@ -19,7 +19,9 @@ import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -49,7 +51,9 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
         }
 
         /** Creates a new, isolated read-only share; never adopts an existing name. */
-        fun publish(context: Context, name: String, bytes: ByteArray): Uri {
+        fun publish(context: Context, name: String, bytes: ByteArray): Uri = prepare(context, name, bytes).handoff()
+
+        internal fun prepare(context: Context, name: String, bytes: ByteArray): PreparedExport {
             require(VALID_NAME.matches(name) && bytes.isNotEmpty() && bytes.size <= MAX_BYTES) {
                 "Invalid diagnostic export"
             }
@@ -81,34 +85,70 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                     FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
                 } catch (_: FileAlreadyExistsException) { continue }
-                channel.use { out ->
-                    val body = ByteBuffer.wrap(bytes)
-                    while (body.hasRemaining()) {
-                        if (out.write(body) <= 0) throw IOException("Export write made no progress")
+                var prepared: PreparedExport? = null
+                try {
+                    channel.use { out ->
+                        val uri = Uri.Builder().scheme("content").authority(authority(context)).appendPath(unique).build()
+                        val key = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+                        prepared = OwnedPreparedExport(uri, file, key)
+                        val body = ByteBuffer.wrap(bytes)
+                        while (body.hasRemaining()) {
+                            if (out.write(body) <= 0) throw IOException("Export write made no progress")
+                        }
+                        out.force(true)
+                        out.position(0)
+                        val expected = MessageDigest.getInstance("SHA-256").digest(bytes)
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteBuffer.allocate(64 * 1024)
+                        var count = 0
+                        while (true) {
+                            buffer.clear()
+                            val n = out.read(buffer)
+                            if (n < 0) break
+                            if (n == 0 || n > bytes.size - count)
+                                throw IOException("Export readback was incomplete or exceeded the expected bytes")
+                            count += n
+                            digest.update(buffer.array(), 0, n)
+                        }
+                        if (count != bytes.size || !digest.digest().contentEquals(expected))
+                            throw IOException("Export bytes failed independent descriptor readback")
                     }
-                    out.force(true)
-                    out.position(0)
-                    val expected = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val buffer = ByteBuffer.allocate(64 * 1024)
-                    var count = 0
-                    while (true) {
-                        buffer.clear()
-                        val n = out.read(buffer)
-                        if (n < 0) break
-                        if (n == 0 || n > bytes.size - count)
-                            throw IOException("Export readback was incomplete or exceeded the expected bytes")
-                        count += n
-                        digest.update(buffer.array(), 0, n)
-                    }
-                    if (count != bytes.size || !digest.digest().contentEquals(expected))
-                        throw IOException("Export bytes failed independent descriptor readback")
+                    FileChannel.open(root, StandardOpenOption.READ).use { it.force(true) }
+                    return requireNotNull(prepared)
+                } catch (failure: IOException) {
+                    try { prepared?.close() } catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
+                    throw failure
                 }
-                FileChannel.open(root, StandardOpenOption.READ).use { it.force(true) }
-                return Uri.Builder().scheme("content").authority(authority(context))
-                    .appendPath(unique).build()
             }
             throw IOException("Could not exclusively create export output")
+        }
+    }
+
+    /** Only the creator can discard this pending, never-shared cache object. */
+    internal interface PreparedExport : AutoCloseable {
+        val uri: Uri
+        fun handoff(): Uri
+    }
+
+    private class OwnedPreparedExport(
+        override val uri: Uri, private val file: Path, private val key: Any?
+    ) : PreparedExport {
+        private var handedOff = false
+
+        @Synchronized
+        override fun handoff(): Uri {
+            handedOff = true
+            return uri
+        }
+
+        @Synchronized
+        override fun close() {
+            if (handedOff || !Files.isDirectory(file.parent, LinkOption.NOFOLLOW_LINKS)) return
+            val current = try { Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
+                catch (_: java.nio.file.NoSuchFileException) { return }
+            if (key == null || !current.isRegularFile || current.fileKey() != key)
+                throw IOException("Pending export identity could not be confirmed")
+            Files.delete(file)
         }
     }
 
