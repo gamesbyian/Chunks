@@ -76,7 +76,7 @@ jobs:
 
   runtime-comparison:
     needs: build-runtime-apks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -158,7 +158,7 @@ jobs:
       - name: Start the pinned loopback Transmission fixture
         run: |
           set -euo pipefail
-          bash tools/apt_install_retry.sh transmission-daemon
+          bash tools/apt_install_retry.sh transmission-daemon=4.0.5-1ubuntu0.1 transmission-common=4.0.5-1ubuntu0.1
           test "$(dpkg-query -W -f='${Version}' transmission-daemon)" = 4.0.5-1ubuntu0.1
           sudo systemctl stop transmission-daemon 2>/dev/null || true
           umask 077
@@ -173,7 +173,10 @@ jobs:
             if [[ -f "$fixture/ready" ]]; then break; fi
             sleep 0.5
           done
-          test -f "$fixture/ready"
+          if [[ ! -f "$fixture/ready" ]]; then
+            printf '%s\n' 'The pinned daemon fixture did not become ready.' >&2
+            exit 1
+          fi
           printf 'CHUNKS_TEST_TRANSMISSION_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
           printf 'CHUNKS_TEST_TRANSMISSION_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
       - name: Run the same installed journeys
