@@ -36,8 +36,15 @@ internal object LocalEngineHolder {
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
         // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
         val proxy = LocalPeerProxySettings.startProxy(LocalPeerProxyStore(context))
+        val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val candidate = LocalTorrentEngine(
-            LocalEngineConfig(stateDirectory = stateDirectory(context), diskIoMode = LocalDiskIoMode.POSIX, peerProxy = proxy)
+            LocalEngineConfig(
+                stateDirectory = stateDirectory(context),
+                diskIoMode = LocalDiskIoMode.POSIX,
+                peerProxy = proxy,
+                listenInterfaces = LocalPeerListenPortStore.interfaces(listenPort),
+                allowListenPortFallback = listenPort == 0
+            )
         )
         val verified = LocalEngineStartupSettings.open(
             candidate = candidate,
