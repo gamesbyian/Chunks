@@ -126,12 +126,10 @@ jobs:
           dpkg-query -W transmission-daemon
           fixture="$RUNNER_TEMP/chunks-reviewed-queue"
           mkdir -p "$fixture"/{state,payload}
-          printf '%s
-' 'independent non-torrent payload' > "$fixture/payload/bystander"
+          echo 'independent non-torrent payload' > "$fixture/payload/bystander"
           sha256sum "$fixture/payload/bystander" > "$fixture/bystander.sha256"
           export CHUNKS_TEST_QUEUE_PASSWORD="$(openssl rand -hex 24)"
-          printf '::add-mask::%s
-' "$CHUNKS_TEST_QUEUE_PASSWORD"
+          echo "::add-mask::$CHUNKS_TEST_QUEUE_PASSWORD"
           echo "CHUNKS_TEST_QUEUE_PASSWORD=$CHUNKS_TEST_QUEUE_PASSWORD" >> "$GITHUB_ENV"
           python3 - "$fixture" <<'PY_FIXTURE'
           import json
