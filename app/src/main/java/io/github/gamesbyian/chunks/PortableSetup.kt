@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -255,11 +253,18 @@ internal fun PortableSetupPanel(
         }
         if (exporting) {
             val text = remember(exportPlan) { PortableSetup.export(exportPlan.entries) }
+            val clipboard = rememberInformationClipboard(exportPlan, sensitive = true) { exporting }
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
-            exportPlan.entries.forEach { Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
-                style = MaterialTheme.typography.bodySmall) }
+            SelectableInformation(clipboard) {
+                Column {
+                    exportPlan.entries.forEach {
+                        Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             if (exportPlan.omitted > 0) Text(
                 "${exportPlan.omitted} entries are not included (invalid, repeated or beyond the export limit).",
                 style = MaterialTheme.typography.bodySmall)
@@ -270,13 +275,8 @@ internal fun PortableSetupPanel(
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
                     } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
                 }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
-                OutlinedButton(onClick = {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    notice = try {
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Chunks setup", text))
-                        if (clipboard != null) "Setup copied." else "The setup could not be copied."
-                    } catch (_: RuntimeException) { "The setup could not be copied." }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
+                OutlinedButton(onClick = { clipboard.copy(text) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
             }
         }
         if (importing) {
