@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Local speed history retention
 
 on:
   pull_request:
