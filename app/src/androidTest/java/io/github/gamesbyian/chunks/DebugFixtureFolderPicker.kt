@@ -215,7 +215,11 @@ internal class DebugFixtureFolderPicker(
         val surface = when (device.currentPackageName) {
             "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
             "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
+            "com.android.systemui" -> "system-ui"
+            "android" -> "framework"
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller" -> "permission-controller"
             context.packageName -> "chunks"
+            null -> "unavailable"
             else -> "other"
         }
         val launcherAnr = device.findObject(By.text("Pixel Launcher isn't responding")) != null
