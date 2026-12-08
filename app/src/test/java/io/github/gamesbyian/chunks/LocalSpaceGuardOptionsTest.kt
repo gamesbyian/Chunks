@@ -48,6 +48,7 @@ class LocalSpaceGuardOptionsTest {
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
         rule.onNodeWithText("1 download is paused for low storage (512 MiB free at last check)", substring = true).assertExists()
         rule.onNodeWithText("1 low-storage pause request is unconfirmed", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will not resume them by itself", substring = true).assertExists()
         rule.onNodeWithTag("chunks.options.space_guard").assertIsOff().performClick()
         rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enabled }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }

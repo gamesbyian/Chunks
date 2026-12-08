@@ -53,7 +53,7 @@ internal object LocalSpaceGuardText {
         val heldText = if (confirmed > 0) {
             (if (confirmed == 1) "1 download is paused for low storage" else "$confirmed downloads are paused for low storage") +
                 (state.lastFreeBytes?.let { " (${size(it)} free at last check)" } ?: "") +
-                ". Resume paused downloads in Transfers when you are ready."
+                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
         } else null
         val pendingText = if (pending > 0) {
             if (pending == 1) "1 low-storage pause request is unconfirmed. Check Transfers."

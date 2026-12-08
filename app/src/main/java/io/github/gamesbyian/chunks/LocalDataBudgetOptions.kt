@@ -73,7 +73,7 @@ internal object LocalDataBudgetText {
         val confirmed = state.held - pending
         val heldText = if (confirmed > 0) {
             (if (confirmed == 1) "1 transfer is paused for the data limit" else "$confirmed transfers are paused for the data limit") +
-                ". Resume paused transfers in Transfers when you are ready."
+                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
         } else null
         val pendingText = if (pending > 0) {
             if (pending == 1) "1 data-limit pause request is unconfirmed. Check Transfers."

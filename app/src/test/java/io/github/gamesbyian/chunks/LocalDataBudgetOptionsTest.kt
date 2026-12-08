@@ -102,6 +102,7 @@ class LocalDataBudgetOptionsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.status").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("1 transfer is paused for the data limit", substring = true).assertExists()
         rule.onNodeWithText("1 data-limit pause request is unconfirmed", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will not resume them by itself", substring = true).assertExists()
         rule.onNodeWithText("Used 2.0 GiB of 1.0 GiB", substring = true).assertExists()
     }
 }
