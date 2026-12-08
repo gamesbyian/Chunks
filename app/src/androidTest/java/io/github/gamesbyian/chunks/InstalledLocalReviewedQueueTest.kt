@@ -1,0 +1,96 @@
+package io.github.gamesbyian.chunks
+
+import android.os.Build
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real MainActivity, actual installed libtorrent and an emulator-only private fixture. */
+@RunWith(AndroidJUnit4::class)
+class InstalledLocalReviewedQueueTest {
+    @get:Rule val rule = createEmptyComposeRule()
+
+    @Test fun canonicalDetailsReviewsOneMoveAtATimeAndKeepsEveryNativeDownloadStopped() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Only the disposable paired runtime campaign authorizes this fixture",
+            InstrumentationRegistry.getArguments().getString("chunksLocalNativeQueue") == "authorized" &&
+                Build.HARDWARE in setOf("ranchu", "goldfish"))
+        val context = instrumentation.targetContext
+        assertNull(LocalEngineHolder.current())
+        val engine = LocalEngineHolder.get(context)
+        assertTrue("The fixture requires a new application profile", engine.list().isEmpty())
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "installed-local-queue").toFile()
+        val bystander = File(root, "unrelated.keep").apply { writeText("disposable bystander bytes") }
+        val expectedBystander = bystander.readBytes()
+        val added = mutableListOf<String>()
+        try {
+            val names = (1..3).map { index ->
+                val name = "private queue fixture $index.bin"
+                val bytes = ByteArray(17_123 + index) { index.toByte() }
+                val result = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+                    listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
+                    trackerTiers = emptyList(), private = true, pieceLength = 16_384))
+                val row = engine.addStoppedChecked(result.torrent, root) as LocalAddResult.AddedStopped
+                added += row.status.infoHash
+                name
+            }
+            rule.waitUntil(30_000) {
+                try { engine.reviewedNativeQueue().size == added.size } catch (_: IOException) { false }
+            }
+            val original = engine.reviewedNativeQueue()
+            assertEquals(listOf(1, 2, 3), added.map(original::position))
+            val selected = added.last()
+            val action = { label: String ->
+                LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                LazyComposeActions.activateOnce(rule,
+                    hasContentDescription("Details for ${names.last()}", substring = true) and hasClickAction())
+                for ((label, move) in listOf(
+                    "Move to front…" to QueueOrderMove.FRONT,
+                    "Move to back…" to QueueOrderMove.BACK,
+                    "Move one position earlier…" to QueueOrderMove.EARLIER,
+                    "Move one position later…" to QueueOrderMove.LATER
+                )) {
+                    val before = engine.reviewedNativeQueue()
+                    val expected = requireNotNull(before.move(selected, move))
+                    action("Review queue order")
+                    action(label)
+                    assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
+                    action("Confirm queue move")
+                    rule.waitUntil(20_000) {
+                        val visible = rule.onAllNodesWithText("Change queue order: confirmed on this device.")
+                            .fetchSemanticsNodes().isNotEmpty()
+                        visible && engine.reviewedNativeQueue() == expected
+                    }
+                }
+            }
+            assertEquals(original, engine.reviewedNativeQueue())
+            assertTrue(engine.list().all { it.stopped && it.doneBytes == 0L })
+            assertEquals(listOf(bystander.name), root.list()?.toList())
+            assertArrayEquals(expectedBystander, bystander.readBytes())
+        } finally {
+            added.forEach(engine::removeKeepingData)
+            root.deleteRecursively()
+        }
+    }
+}
