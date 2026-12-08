@@ -23,9 +23,11 @@ internal object LocalEngineHolder {
      * restore transfers saved earlier. Restored transfers always come back stopped.
      */
     @Synchronized
-    fun get(context: Context): LocalTorrentEngine {
+    fun get(context: Context, requireSpeedReadback: Boolean = false): LocalTorrentEngine {
         engine?.let {
-            check(refreshSpeedCalendar(context)) { "The running engine's speed limits could not be verified" }
+            if (requireSpeedReadback) check(refreshSpeedCalendar(context)) {
+                "The running engine's speed limits could not be verified"
+            }
             return it
         }
         val savedCalendar = checkNotNull(LocalSpeedCalendarStore(context).read()) { "Local speed calendar is unreadable" }
@@ -118,6 +120,10 @@ internal object LocalEngineHolder {
         val desired = state.effective(rateLimitsPreferred(context), now)
         return speedEnforcement.reconcile(desired, read = live::rateLimits, apply = live::setRateLimits)
     }
+
+    @Synchronized
+    fun verifySpeedForStart(context: Context, live: LocalTorrentEngine): Boolean =
+        engine === live && try { refreshSpeedCalendar(context) } catch (_: Exception) { false }
 
     @Synchronized
     fun readSpeedCalendar(context: Context): LocalSpeedCalendarStatus {
