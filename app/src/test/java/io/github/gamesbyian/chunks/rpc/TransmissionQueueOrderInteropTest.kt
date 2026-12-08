@@ -42,13 +42,13 @@ class TransmissionQueueOrderInteropTest {
         var written = 0
         val boundary = ClientOperationWriteBoundary { written++ }
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, reviewed, TransmissionQueueEdge.FRONT)
+            client.moveInStoppedQueue(selected, reviewed, QueueOrderEdge.FRONT)
         } is ClientOperationOutcome.Verified)
         val front = client.queueRoster()
         assertEquals(listOf(2, 3, 1), hashes.map(front::position))
         assertTrue(front.allStopped)
         assertTrue(withContext(boundary) {
-            client.moveInStoppedQueue(selected, front, TransmissionQueueEdge.BACK)
+            client.moveInStoppedQueue(selected, front, QueueOrderEdge.BACK)
         } is ClientOperationOutcome.Verified)
         assertEquals(reviewed, client.queueRoster())
         assertEquals(2, written)

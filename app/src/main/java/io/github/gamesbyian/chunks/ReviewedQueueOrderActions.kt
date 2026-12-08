@@ -17,26 +17,26 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueEdge
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueRoster
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.QueueOrderEdge
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun TransmissionQueueOrderActions(
-    client: TransmissionClient,
+internal fun ReviewedQueueOrderActions(
+    client: ReviewedQueueClient,
     hash: String,
     generation: String,
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
-    apply: (TransmissionQueueRoster, TransmissionQueueEdge) -> Unit
+    apply: (ReviewedQueueRoster, QueueOrderEdge) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
-    var queue by remember { mutableStateOf<TransmissionQueueRoster?>(null) }
+    var queue by remember { mutableStateOf<ReviewedQueueRoster?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var edge by remember { mutableStateOf<TransmissionQueueEdge?>(null) }
+    var edge by remember { mutableStateOf<QueueOrderEdge?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
 
@@ -62,7 +62,8 @@ internal fun TransmissionQueueOrderActions(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (currentOwner()) status = "Could not read a complete queue of up to ${TransmissionQueueRoster.MAX_ROWS} transfers."
+                if (currentOwner()) status = ("Could not read a complete native queue of up to ${ReviewedQueueRoster.MAX_ROWS} transfers. " +
+                    "Check that native queueing is enabled and every transfer has a supported identity.")
             } finally {
                 checking = false
             }
@@ -80,10 +81,10 @@ internal fun TransmissionQueueOrderActions(
             style = MaterialTheme.typography.bodySmall)
         val target = edge
         if (target == null) {
-            TransmissionQueueEdge.entries.forEach { choice ->
+            QueueOrderEdge.entries.forEach { choice ->
                 if (reviewed.targetPosition(choice) != position) {
                     OutlinedButton(modifier = touch, onClick = { edge = choice }) {
-                        Text(if (choice == TransmissionQueueEdge.FRONT) "Move to front…" else "Move to back…")
+                        Text(if (choice == QueueOrderEdge.FRONT) "Move to front…" else "Move to back…")
                     }
                 }
             }

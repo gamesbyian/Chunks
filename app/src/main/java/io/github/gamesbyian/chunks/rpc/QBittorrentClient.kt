@@ -24,7 +24,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire
-) : TorrentClient {
+) : TorrentClient, ReviewedQueueClient {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -125,6 +125,27 @@ internal class QBittorrentClient(
             limit("max_active_downloads") ?: return@optionalRead null,
             limit("max_active_uploads") ?: return@optionalRead null,
             limit("max_active_torrents") ?: return@optionalRead null)
+    }
+
+    override suspend fun queueRoster(): ReviewedQueueRoster {
+        if (text(request("GET", "app/version", maxResponseBytes = 128), 128) != REVIEWED_QUEUE_VERSION)
+            throw IOException("Reviewed queue moves require qBittorrent 5.3.1")
+        // Keep only this switch from the exact preferences read. The rest can contain secrets.
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        if (preferences.opt("queueing_enabled") != true)
+            throw IOException("Native qBittorrent queueing is disabled or unknown")
+        val rows = ExactRpcJson.arrayBody(
+            request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
+                maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
+        return ReviewedQueueRoster.qBittorrent(this, rows)
+    }
+
+    override suspend fun moveInStoppedQueue(
+        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge, listOf(0L, 150L, 350L)) { exact, beforeWrite ->
+        val action = if (edge == QueueOrderEdge.FRONT) "topPrio" else "bottomPrio"
+        form("torrents/$action", "hashes" to exact, beforeWrite = beforeWrite, reauthenticate = false)
     }
 
     /**
@@ -760,10 +781,12 @@ internal class QBittorrentClient(
         form("torrents/setUploadLimit", "hashes" to ClientHashes.requireHash(hash), "limit" to bytesPerSecond.toString())
     }
 
-    private suspend fun form(method: String, vararg fields: Pair<String, String>, beforeWrite: () -> Unit = {}) {
+    private suspend fun form(
+        method: String, vararg fields: Pair<String, String>, reauthenticate: Boolean = true, beforeWrite: () -> Unit = {}
+    ) {
         val body = fields.joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
         request("POST", method, body.toByteArray(Charsets.UTF_8),
-            "application/x-www-form-urlencoded", mutating = true, beforeWrite = beforeWrite)
+            "application/x-www-form-urlencoded", mutating = true, beforeWrite = beforeWrite, reauthenticate = reauthenticate)
     }
 
     private class FileIndexOutsideRoster : IOException()
@@ -772,7 +795,7 @@ internal class QBittorrentClient(
         method: String, path: String, body: ByteArray? = null,
         contentType: String = "application/x-www-form-urlencoded", mutating: Boolean = false,
         searchBounded: Boolean = false, classifyFileIndexEnd: Boolean = false,
-        maxResponseBytes: Int? = null, beforeWrite: () -> Unit = {}
+        maxResponseBytes: Int? = null, reauthenticate: Boolean = true, beforeWrite: () -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         var relogged = false
         while (true) {
@@ -805,7 +828,7 @@ internal class QBittorrentClient(
                 403 -> {
                     // Unauthenticated: rejected before the handler ran.
                     cookie = null
-                    if (relogged) throw ClientRefusedException("qBittorrent session was refused")
+                    if (!reauthenticate || relogged) throw ClientRefusedException("qBittorrent session was refused")
                     relogged = true
                 }
                 404 -> throw ClientRefusedException("qBittorrent does not know this transfer or method")
@@ -872,6 +895,8 @@ internal class QBittorrentClient(
     }
 
     internal companion object {
+        const val REVIEWED_QUEUE_VERSION = "v5.3.1"
+
         /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
         const val PREFERENCES_MAX_BYTES = 262_144
 

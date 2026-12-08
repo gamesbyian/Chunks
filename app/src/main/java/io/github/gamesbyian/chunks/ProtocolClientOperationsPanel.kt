@@ -47,6 +47,8 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -373,11 +375,16 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && transmission != null && session != null) {
-            TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
-            TransmissionQueueOrderActions(transmission, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
-                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
-                    transmission.moveInStoppedQueue(hash, reviewed, edge)
+        if (!moveOnly && current && session != null) {
+            if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+            val queueClient = operations.client as? ReviewedQueueClient
+            val queueSupported = transmission != null ||
+                (operations.client is QBittorrentClient && session.version == QBittorrentClient.REVIEWED_QUEUE_VERSION)
+            if (queueClient != null && queueSupported) {
+                ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
+                    run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                        queueClient.moveInStoppedQueue(hash, reviewed, edge)
+                    }
                 }
             }
         }

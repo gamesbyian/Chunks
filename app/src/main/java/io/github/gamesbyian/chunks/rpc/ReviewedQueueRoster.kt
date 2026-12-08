@@ -1,0 +1,142 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class QueueOrderEdge { FRONT, BACK }
+
+internal interface ReviewedQueueClient {
+    suspend fun queueRoster(): ReviewedQueueRoster
+    suspend fun moveInStoppedQueue(
+        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
+    ): ClientOperationOutcome
+}
+
+/** One bounded, complete, ordered observation from a single authenticated client instance. */
+@ConsistentCopyVisibility
+internal data class ReviewedQueueRoster private constructor(private val owner: Any, private val rows: List<Row>) {
+    private data class Row(
+        val hash: String,
+        val nativeId: Long,
+        val state: String,
+        val stopped: Boolean,
+        val place: String,
+        val stagedPath: String? = null,
+        val completedBytes: Long? = null
+    )
+
+    val size get() = rows.size
+    val allStopped get() = rows.all { it.stopped }
+
+    fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
+        .takeIf { it >= 0 }?.plus(1)
+
+    fun targetPosition(edge: QueueOrderEdge) = if (edge == QueueOrderEdge.FRONT) 1 else size
+
+    fun move(hash: String, edge: QueueOrderEdge): ReviewedQueueRoster? {
+        val current = position(hash) ?: return null
+        if (!allStopped || current == targetPosition(edge)) return null
+        val selected = rows[current - 1]
+        val others = rows - selected
+        return copy(rows = if (edge == QueueOrderEdge.FRONT) listOf(selected) + others else others + selected)
+    }
+
+    companion object {
+        const val MAX_ROWS = 512
+
+        fun transmission(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
+            val ids = HashSet<Long>()
+            return read(owner, torrents, "queuePosition", 0) { row ->
+                val id = row.exactFileInteger("id")?.takeIf { it > 0 && ids.add(it) }
+                    ?: throw IOException("Invalid or duplicate Transmission job ID")
+                val status = row.exactFileInteger("status")?.takeIf { it in 0..6 }
+                    ?: throw IOException("Unknown Transmission job state")
+                Row(row.exactQueueHash("hashString"), id, status.toString(), status == 0L,
+                    row.exactFilePath("downloadDir"))
+            }
+        }
+
+        fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
+            read(owner, torrents, "priority", 1) { row ->
+                val hash = row.exactQueueHash("hash")
+                // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof.
+                if (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "")
+                    throw IOException("Queue contains a transfer without an exact v1 identity")
+                val added = row.exactFileInteger("added_on")?.takeIf { it > 0 }
+                    ?: throw IOException("Unknown qBittorrent registration time")
+                val state = row.exactFilePath("state")
+                val stagedPath = row.opt("download_path") as? String
+                    ?: throw IOException("Unknown qBittorrent staging path")
+                val completed = row.exactFileInteger("completed")?.takeIf { it >= 0 }
+                    ?: throw IOException("Unknown qBittorrent completed bytes")
+                Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
+                    row.exactFilePath("save_path"), stagedPath, completed)
+            }
+
+        private fun JSONObject.exactQueueHash(field: String): String = ClientHashes.requireHash(
+            opt(field) as? String ?: throw IOException("Invalid queue hash"))
+
+        private fun read(
+            owner: Any, torrents: JSONArray, positionField: String, positionBase: Int, decode: (JSONObject) -> Row
+        ): ReviewedQueueRoster {
+            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            val ordered = arrayOfNulls<Row>(torrents.length())
+            val hashes = HashSet<String>()
+            for (i in 0 until torrents.length()) {
+                val source = torrents.optJSONObject(i) ?: throw IOException("Invalid client queue row")
+                val position = source.exactFileInteger(positionField)
+                    ?.takeIf { it >= positionBase && it < positionBase + ordered.size }
+                    ?.toInt()?.minus(positionBase) ?: throw IOException("Incomplete client queue order")
+                val row = decode(source)
+                if (ordered[position] != null || !hashes.add(row.hash))
+                    throw IOException("Ambiguous client queue identity")
+                ordered[position] = row
+            }
+            return ReviewedQueueRoster(owner, ordered.map { requireNotNull(it) })
+        }
+    }
+}
+
+/** One journaled attempt after exact preflight. Additional acknowledgements are never requested. */
+internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
+    hash: String,
+    reviewed: ReviewedQueueRoster,
+    edge: QueueOrderEdge,
+    readbackDelaysMillis: List<Long> = listOf(0L),
+    write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit
+): ClientOperationOutcome {
+    val exact = ClientHashes.requireHash(hash)
+    val expected = reviewed.move(exact, edge)
+        ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
+    val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
+        ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
+    var dispatched = false
+    return try {
+        if (queueRoster() != reviewed)
+            return ClientOperationOutcome.Refused(exact, "The queue changed. Review it again")
+        write(exact) {
+            if (!dispatched) {
+                boundary.beforeWrite()
+                dispatched = true
+            }
+        }
+        for (waitMillis in readbackDelaysMillis) {
+            delay(waitMillis)
+            val observed = queueRoster()
+            if (observed == expected) return ClientOperationOutcome.Verified(exact, null)
+            // An asynchronous acknowledgement may precede the move. Stop observing if any
+            // concurrent change is visible, even if a later read might happen to look expected.
+            if (observed != reviewed) break
+        }
+        ClientOperationOutcome.Pending(exact, null, "the complete queue did not match the reviewed order")
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        if (dispatched) ClientOperationOutcome.Uncertain(exact, "queue order could not be verified")
+        else ClientOperationOutcome.Refused(exact, "Could not verify the reviewed queue")
+    }
+}

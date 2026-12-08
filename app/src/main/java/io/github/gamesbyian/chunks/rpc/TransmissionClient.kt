@@ -6,7 +6,6 @@ import java.net.URI
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -26,7 +25,7 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire
-) : TorrentClient {
+) : TorrentClient, ReviewedQueueClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
@@ -306,44 +305,19 @@ internal class TransmissionClient(
             ?.toInt()?.plus(1)
     }
 
-    suspend fun queueRoster(): TransmissionQueueRoster {
+    override suspend fun queueRoster(): ReviewedQueueRoster {
         val args = call("torrent-get", JSONObject().put("fields", JSONArray(
             listOf("hashString", "queuePosition", "id", "status", "downloadDir"))),
             mutating = false, searchBounded = true, exactResponse = true)
-        return TransmissionQueueRoster.read(args.optJSONArray("torrents")
+        return ReviewedQueueRoster.transmission(this, args.optJSONArray("torrents")
             ?: throw IOException("Transmission queue unavailable"))
     }
 
-    suspend fun moveInStoppedQueue(
-        hash: String,
-        reviewed: TransmissionQueueRoster,
-        edge: TransmissionQueueEdge
-    ): ClientOperationOutcome {
-        val exact = ClientHashes.requireHash(hash)
-        val expected = reviewed.move(exact, edge)
-            ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
-        val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
-            ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
-        var dispatched = false
-        return try {
-            val current = queueRoster()
-            if (current != reviewed)
-                return ClientOperationOutcome.Refused(exact, "The queue changed. Review it again")
-            call(edge.method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true,
-                beforeWrite = {
-                    if (!dispatched) {
-                        boundary.beforeWrite()
-                        dispatched = true
-                    }
-                })
-            if (queueRoster() == expected) ClientOperationOutcome.Verified(exact, null)
-            else ClientOperationOutcome.Pending(exact, null, "the complete queue did not match the reviewed order")
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(exact, "queue order could not be verified")
-            else ClientOperationOutcome.Refused(exact, "Could not verify the reviewed queue")
-        }
+    override suspend fun moveInStoppedQueue(
+        hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge) { exact, beforeWrite ->
+        val method = if (edge == QueueOrderEdge.FRONT) "queue-move-top" else "queue-move-bottom"
+        call(method, JSONObject().put("ids", JSONArray().put(exact)), mutating = true, beforeWrite = beforeWrite)
     }
 
     override val reportsPeerDirections: Boolean get() = true
