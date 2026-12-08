@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipData
 import android.content.ComponentName
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -129,6 +131,24 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 waitText("12283 virtual padding bytes")
                 waitText("Not seeding yet")
                 assertEquals(before, exportFolder.list()?.toSet().orEmpty())
+                picker.requireForeground("before-aligned-hash-copy", ::focused)
+                scenario.onActivity {
+                    it.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("aligned Create test", "before copy"))
+                }
+                activate("Copy created info hash")
+                var copiedHash: String? = null
+                compose.waitUntil(5_000) {
+                    scenario.onActivity { activity ->
+                        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                        copiedHash = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                        if (copiedHash?.matches(Regex("[a-f0-9]{40}")) == true) {
+                            assertTrue(clipboard.primaryClipDescription?.extras
+                                ?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                        }
+                    }
+                    copiedHash?.matches(Regex("[a-f0-9]{40}")) == true
+                }
                 activate("Share or save .torrent file")
                 compose.waitUntil(15_000) {
                     val new = exportFolder.listFiles().orEmpty().filter {
@@ -153,6 +173,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 assertEquals(sha1(first.copyOf(16_384)), info.hashForPiece(0).toHex().lowercase(Locale.ROOT))
                 assertEquals(sha1(second), info.hashForPiece(1).toHex().lowercase(Locale.ROOT))
                 val hash = info.infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                assertEquals(hash, copiedHash)
                 assertTrue(requireNotNull(exported).name.startsWith("chunks-created-$hash-"))
                 assertNull(LocalEngineHolder.current()?.status(hash))
                 assertArrayEquals(first, firstFile.readBytes())
