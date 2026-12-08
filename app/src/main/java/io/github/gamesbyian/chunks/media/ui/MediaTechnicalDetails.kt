@@ -35,6 +35,7 @@ import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.media.inspection.FactSource
+import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -103,11 +104,28 @@ private fun trackLine(t: MediaTrack): String {
         "$rate fps nominal ($duration ns per frame from header)"
     }
     return listOfNotNull(t.codec ?: "unknown codec", if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
-        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing, lang, t.name?.let { "“$it”" },
+        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing, t.avcConfiguration?.let(::avcLine),
+        lang, t.name?.let { "“$it”" },
         "default".takeIf { t.isDefault == true },
         "forced subtitle flag".takeIf { t.forcedSubtitle == true },
         "hearing-impaired subtitle flag".takeIf { t.hearingImpairedSubtitle == true })
         .joinToString(" · ")
+}
+
+private fun avcLine(facts: AvcConfigurationFacts): String {
+    val profile = when (facts.profileIdc) {
+        66 -> "Baseline"
+        77 -> "Main"
+        88 -> "Extended"
+        100 -> "High"
+        110 -> "High 10"
+        122 -> "High 4:2:2"
+        244 -> "High 4:4:4 Predictive"
+        else -> null
+    }
+    val namedProfile = profile?.let { " ($it)" }.orEmpty()
+    val compatibility = "0x%02X".format(java.util.Locale.ROOT, facts.profileCompatibility)
+    return "AVC profile indication ${facts.profileIdc}$namedProfile · Compatibility $compatibility · Level indication ${facts.levelIdc}"
 }
 
 /** Choose one exact completed file before any header is read. */

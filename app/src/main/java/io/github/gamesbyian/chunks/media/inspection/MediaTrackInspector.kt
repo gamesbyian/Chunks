@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media.inspection
 
 import java.nio.ByteBuffer
 import java.util.Locale
+import java.util.concurrent.CancellationException
 
 enum class TrackKind { VIDEO, AUDIO, SUBTITLE, OTHER }
 
@@ -22,8 +23,12 @@ data class MediaTrack(
     val colour: VideoColourFacts? = null,
     val forcedSubtitle: Boolean? = null,
     val hearingImpairedSubtitle: Boolean? = null,
-    val defaultFrameDurationNs: Long? = null
+    val defaultFrameDurationNs: Long? = null,
+    val avcConfiguration: AvcConfigurationFacts? = null
 )
+
+/** Raw H.264 decoder configuration indications verified against the contained SPS headers. */
+data class AvcConfigurationFacts(val profileIdc: Int, val profileCompatibility: Int, val levelIdc: Int)
 
 /** Values recorded in the container's colour header, without inferring display capability. */
 data class VideoColourFacts(
@@ -57,7 +62,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 7
+    const val VERSION = 8
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -65,6 +70,9 @@ object MediaTrackInspector {
     private const val MKV_FLAG_FORCED = 0x55AAL
     private const val MKV_FLAG_HEARING_IMPAIRED = 0x55ABL
     private const val MKV_DEFAULT_DURATION = 0x23E383L
+    private const val MAX_AVC_CONFIGURATION_BYTES = 65_536
+    private const val MP4_VISUAL_SAMPLE_CHILDREN = 86L
+    private val avcExtendedProfiles = setOf(44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 144, 244)
     private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
 
     fun inspect(src: MediaByteSource): MediaTechnicalInfo? = runCatching {
@@ -242,6 +250,8 @@ object MediaTrackInspector {
         var colourSeen = false
         var defaultDuration: Long? = null
         var durationSeen = false
+        var codecPrivateCount = 0
+        var codecPrivate: Pair<Long, Int>? = null
         val subtitleFlags = mutableMapOf<Long, Boolean?>()
         e.children(s, end) { id, ds, de ->
             val n = de - ds
@@ -252,6 +262,11 @@ object MediaTrackInspector {
                 0x22B59DL -> ietf = e.str(ds, n)
                 0x536EL -> name = e.str(ds, n)
                 0x88L -> def = e.uint(ds, n) != 0L
+                0x63A2L -> {
+                    codecPrivateCount++
+                    codecPrivate = if (codecPrivateCount == 1 && n in 7L..MAX_AVC_CONFIGURATION_BYTES.toLong())
+                        ds to n.toInt() else null
+                }
                 MKV_DEFAULT_DURATION -> {
                     // RFC 9559 §5.1.4.1.13. This is a header default in nanoseconds.
                     defaultDuration = if (!durationSeen && n in 1L..8L) e.uint(ds, n).takeIf { it > 0L } else null
@@ -290,12 +305,18 @@ object MediaTrackInspector {
         // Matroska's spec default language is "eng" when the element is absent: label it as a container default.
         val language = (ietf ?: lang)?.takeIf { it.isNotBlank() && it != "und" }
         val src = when { ietf != null || lang != null -> if (language == null) FactSource.MISSING else FactSource.DETECTED; else -> FactSource.CONTAINER_DEFAULT }
+        val avc = if (kind == TrackKind.VIDEO && codec == "V_MPEG4/ISO/AVC") {
+            try {
+                codecPrivate?.let { (start, size) -> avcConfiguration(e.bytes(start, size)) }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: IllegalStateException) { null }
+        } else null
         return MediaTrack(kind, codec?.let(::mkvCodec), if (src == FactSource.CONTAINER_DEFAULT) "eng" else language, src, name?.take(80),
             w?.takeIf { it in 1..20_000 }, h?.takeIf { it in 1..20_000 }, ch?.takeIf { it in 1..64 }, rate?.takeIf { it in 1..1_000_000 }, def,
             colour.takeIf { kind == TrackKind.VIDEO },
             forcedSubtitle = subtitleFlags[MKV_FLAG_FORCED].takeIf { kind == TrackKind.SUBTITLE },
             hearingImpairedSubtitle = subtitleFlags[MKV_FLAG_HEARING_IMPAIRED].takeIf { kind == TrackKind.SUBTITLE },
-            defaultFrameDurationNs = defaultDuration.takeIf { kind == TrackKind.VIDEO })
+            defaultFrameDurationNs = defaultDuration.takeIf { kind == TrackKind.VIDEO }, avcConfiguration = avc)
     }
 
     private fun mkvColour(e: Ebml, start: Long, end: Long): VideoColourFacts? {
@@ -413,6 +434,8 @@ object MediaTrackInspector {
         var handler: String? = null; var lang: String? = null; var codec: String? = null
         var languageBoxCount = 0
         var extendedLanguage: String? = null
+        var sampleDescriptionCount = 0
+        var avc: AvcConfigurationFacts? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null
         boxes(s, e) { t, ts, te ->
             when (t) {
@@ -432,16 +455,36 @@ object MediaTrackInspector {
                         }
                         "hdlr" -> read(ms, minOf(12L, me - ms).toInt()).let { b -> if (b.size >= 12) handler = String(b, 8, 4, Charsets.ISO_8859_1) }
                         "minf" -> boxes(ms, me) { n, ns, ne -> if (n == "stbl") boxes(ns, ne) { st, ss, se ->
-                            if (st == "stsd") read(ss, minOf(64L, se - ss).toInt()).let { b -> if (b.size >= 16 && be(b, 4, 4) > 0) {
-                                val entrySize = be(b, 8, 4)
-                                if (entrySize >= 8 && entrySize <= se - ss - 8) {
-                                    codec = String(b, 12, 4, Charsets.ISO_8859_1)
-                                    // Audio fields must be within this sample entry, not a sibling.
-                                    if (entrySize >= 36 && b.size >= 44) {
-                                        ch = be(b, 32, 2).toInt(); rate = (be(b, 40, 4) shr 16).toInt()
+                            if (st == "stsd") {
+                                sampleDescriptionCount++
+                                avc = null
+                                val b = read(ss, minOf(64L, se - ss).toInt())
+                                if (b.size >= 16 && be(b, 4, 4) > 0) {
+                                    val entrySize = be(b, 8, 4)
+                                    if (entrySize >= 8 && entrySize <= se - ss - 8) {
+                                        codec = String(b, 12, 4, Charsets.ISO_8859_1)
+                                        // Audio fields must be within this sample entry, not a sibling.
+                                        if (entrySize >= 36 && b.size >= 44) {
+                                            ch = be(b, 32, 2).toInt(); rate = (be(b, 40, 4) shr 16).toInt()
+                                        }
+                                        if (sampleDescriptionCount == 1 && be(b, 0, 4) == 0L && be(b, 4, 4) == 1L &&
+                                            (codec == "avc1" || codec == "avc3") && entrySize > MP4_VISUAL_SAMPLE_CHILDREN) {
+                                            val entry = ss + 8
+                                            var configurations = 0
+                                            boxes(entry + MP4_VISUAL_SAMPLE_CHILDREN, entry + entrySize) { type, first, last ->
+                                                if (type == "avcC") {
+                                                    configurations++
+                                                    val length = last - first
+                                                    avc = if (configurations == 1 && length in 7L..MAX_AVC_CONFIGURATION_BYTES.toLong())
+                                                        avcConfiguration(read(first, length.toInt()).takeIf { it.size.toLong() == length })
+                                                    else null
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                            } } } }
+                            }
+                        } }
                     }
                 }
             }
@@ -456,7 +499,44 @@ object MediaTrackInspector {
         return MediaTrack(kind, codec?.let(::mp4Codec), language,
             if (language == null) FactSource.MISSING else FactSource.DETECTED,
             width = w?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 }, height = h?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 },
-            channels = ch?.takeIf { kind == TrackKind.AUDIO && it in 1..64 }, sampleRate = rate?.takeIf { kind == TrackKind.AUDIO && it in 1..1_000_000 })
+            channels = ch?.takeIf { kind == TrackKind.AUDIO && it in 1..64 }, sampleRate = rate?.takeIf { kind == TrackKind.AUDIO && it in 1..1_000_000 },
+            avcConfiguration = avc.takeIf { kind == TrackKind.VIDEO })
+    }
+
+    /** ISO/IEC 14496-15 AVCDecoderConfigurationRecord, without decoding video samples. */
+    private fun avcConfiguration(bytes: ByteArray?): AvcConfigurationFacts? {
+        if (bytes == null || bytes.size < 7) return null
+        fun unsigned(index: Int) = bytes[index].toInt() and 255
+        if (unsigned(0) != 1 || (unsigned(4) and 0xfc) != 0xfc || (unsigned(4) and 3) == 2 ||
+            (unsigned(5) and 0xe0) != 0xe0) return null
+        val profile = unsigned(1)
+        val compatibility = unsigned(2)
+        val level = unsigned(3)
+        if (profile == 0 || level == 0) return null
+        var position = 6
+        fun parameterSets(count: Int, type: Int): Boolean {
+            repeat(count) {
+                if (bytes.size - position < 2) return false
+                val length = (unsigned(position) shl 8) or unsigned(position + 1)
+                position += 2
+                if (length < 2 || length > bytes.size - position || (unsigned(position) and 0x9f) != type) return false
+                if (type == 7 && (length < 4 || unsigned(position + 1) != profile ||
+                        unsigned(position + 2) != compatibility || unsigned(position + 3) != level)) return false
+                position += length
+            }
+            return true
+        }
+        val sps = unsigned(5) and 31
+        if (sps == 0 || !parameterSets(sps, 7) || position == bytes.size) return null
+        val pps = unsigned(position++)
+        if (pps == 0 || !parameterSets(pps, 8)) return null
+        if (position < bytes.size) {
+            if (profile !in avcExtendedProfiles || bytes.size - position < 4 || (unsigned(position) and 0xfc) != 0xfc ||
+                (unsigned(position + 1) and 0xf8) != 0xf8 || (unsigned(position + 2) and 0xf8) != 0xf8) return null
+            position += 3
+            if (!parameterSets(unsigned(position++), 13)) return null
+        }
+        return AvcConfigurationFacts(profile, compatibility, level).takeIf { position == bytes.size }
     }
 
     private fun mp4ExtendedLanguage(box: ByteArray): String? {

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
@@ -28,6 +29,31 @@ class MediaTrackInspectorTest {
         assertEquals(listOf(2, 6), i.audio.map { it.channels }); assertEquals("Japanese 5.1", i.audio[1].name)
         assertEquals(listOf("eng", "spa"), i.subtitles.map { it.language }); assertEquals("SRT", i.subtitles[0].codec)
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
+    }
+
+    @Test fun realMatroskaAndMp4KeepAvcIndicationsOnTheExactVideoTrack() {
+        for ((name, level) in listOf("tracks.mkv" to 11, "tracks.mp4" to 22)) {
+            val info = inspect(name)
+            assertEquals(AvcConfigurationFacts(244, 0, level), info.video.single().avcConfiguration)
+            assertTrue((info.audio + info.subtitles).all { it.avcConfiguration == null })
+        }
+    }
+
+    @Test fun contradictoryAvcConfigurationLeavesTheIndependentVideoFactsReadable() {
+        for ((name, level) in listOf("tracks.mkv" to 11, "tracks.mp4" to 22)) {
+            val altered = bytes(name)
+            val prefix = byteArrayOf(1, 244.toByte(), 0, level.toByte(), 255.toByte(), 225.toByte())
+            val records = (0..altered.size - prefix.size).filter { offset ->
+                prefix.indices.all { altered[offset + it] == prefix[it] }
+            }
+            val offset = records.single()
+            // Change the record's profile indication while leaving the contained SPS header intact.
+            altered[offset + 1] = 100.toByte()
+            val info = MediaTrackInspector.inspect(ByteArrayMediaByteSource(altered))!!
+            assertEquals("H.264", info.video.single().codec)
+            assertNull(info.video.single().avcConfiguration)
+            assertTrue(info.audio.isNotEmpty())
+        }
     }
 
     @Test fun matroskaReportsOnlyTheVideosDeclaredFrameDuration() {
