@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewConfiguration
@@ -131,13 +130,9 @@ class InformationClipboardInstrumentedTest {
         longPressWord(node, start + 1)
         assertEquals(TextRange(start, start + "café".length),
             node.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-            val copy = findNativeCopy(device)
-            assertNotNull("The editable field should expose the Android Copy action", copy)
-            copy!!.click()
-        } else {
-            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
-        }
+        val copy = findNativeCopy(device)
+        assertNotNull("The editable field should expose the Android Copy action", copy)
+        copy!!.click()
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
         node.assertTextEquals(text, includeEditableText = true)
         node.performTextReplacement("Replaced résumé")

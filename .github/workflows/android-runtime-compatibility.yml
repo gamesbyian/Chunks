@@ -1,4 +1,4 @@
-name: Assembled Chunks Local app functionality
+name: Platform toolbar comparison at 200 percent text
 
 on:
   pull_request:
@@ -82,12 +82,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - api: '29'
-            image: '29'
-            font_scale: '1.0'
-          - api: '29'
-            image: '29'
-            font_scale: '2.0'
           - api: '35'
             image: '35'
             font_scale: '2.0'

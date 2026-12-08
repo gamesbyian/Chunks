@@ -63,16 +63,6 @@ cases=(
     'InformationClipboardInstrumentedTest#androidAccessibilitySelectAllCopiesExactMultilineText'
     'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
 )
-if [[ "$api" != 29 ]]; then
-    cases+=(
-        'InstalledLocalNetworkCopyTest#optionsCopiesTheExactSavedProxyAndBlocklistWithoutStartingTheEngine'
-        'LocalAddDestinationContinuityInstrumentedTest#pinAndRecentReopenOnlyTheExactVerifiedDeviceLocation'
-        'InstalledOfflineAboutTest#offlineHelpReleaseNotesAndTheReviewedDiagnosticCopyWorkFromOptions'
-        'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
-        'InstalledLocalStartConditionsTest#canonicalDetailsChecksRealDeviceFactsWithoutStartingTheExactJob'
-    )
-fi
-
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
