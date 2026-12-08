@@ -33,6 +33,7 @@ on:
       - "!app/src/androidTest/java/io/github/gamesbyian/chunks/Android10DownloadsRevocationInstrumentedTest.kt"
       - "!app/src/androidTest/java/io/github/gamesbyian/chunks/Android10StoragePermissionDialogInstrumentedTest.kt"
       - "app/build.gradle.kts"
+      - "tools/retry_gradle_maven_central_429.sh"
       - "tools/install_android35_image_retry.sh"
       - "tests/test_ci_android35_image_retry.py"
       - "tools/native_add_review.sh"
@@ -261,7 +262,7 @@ jobs:
         id: freeze
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
           mkdir -p "$RUNNER_TEMP/shared-debug-apks"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/shared-debug-apks/app.apk"
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/shared-debug-apks/test.apk"

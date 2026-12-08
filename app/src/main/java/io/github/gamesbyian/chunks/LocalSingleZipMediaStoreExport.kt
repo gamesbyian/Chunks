@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.CRC32
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /**
@@ -24,6 +25,39 @@ internal object LocalSingleZipMediaStoreExport {
     const val MAX_MEMBER_BYTES = 8 * 1024 * 1024
     private val supportedName =
         Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+
+    fun supports(name: String): Boolean = supportedName.matches(name)
+
+    fun mime(name: String): String = when (name.substringAfterLast('.')) {
+        "txt" -> "text/plain"
+        "json" -> "application/json"
+        "torrent" -> "application/x-bittorrent"
+        else -> "application/octet-stream"
+    }
+
+    fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
+        if (entry.isDirectory || !supports(entry.name) || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
+            entry.crc < 0) throw IOException("Unexpected ZIP member")
+        val output = ByteArrayOutputStream(entry.size.toInt())
+        val buffer = ByteArray(32 * 1024)
+        val crc = CRC32()
+        var countTotal = 0L
+        zip.getInputStream(entry).use { input ->
+            while (true) {
+                if (cancelled()) throw IOException("Cancelled")
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0 || count.toLong() > entry.size - countTotal)
+                    throw IOException("ZIP expanded beyond its verified size")
+                output.write(buffer, 0, count)
+                crc.update(buffer, 0, count)
+                countTotal += count
+            }
+        }
+        if (countTotal != entry.size || crc.value != entry.crc)
+            throw IOException("ZIP bytes changed after verification")
+        return output.toByteArray()
+    }
 
     enum class State { EXPORTED, BLOCKED, NEEDS_ATTENTION }
     data class Result(
@@ -78,7 +112,7 @@ internal object LocalSingleZipMediaStoreExport {
             review.verification.verifiedFiles == 1 &&
             (review.verification.actualOutputBytes ?: -1L) in 0L..MAX_MEMBER_BYTES.toLong() &&
             review.inventory.names.size == 1 &&
-            supportedName.matches(review.inventory.names.single())
+            supports(review.inventory.names.single())
 
     fun extractNew(
         context: Context,
@@ -100,46 +134,19 @@ internal object LocalSingleZipMediaStoreExport {
                 verified.verifiedFiles != 1 ||
                 (verified.actualOutputBytes ?: -1L) !in 0L..MAX_MEMBER_BYTES.toLong() ||
                 inventory.names.size != 1 ||
-                !supportedName.matches(inventory.names.single()))
+                !supports(inventory.names.single()))
                 return@use Result(State.BLOCKED,
                     "This adapter supports only one verified flat .txt, .json, .bin, .torrent or .chunksnap member up to 8 MiB. Nothing was published.")
 
             val name = inventory.names.single()
-            val mime = when (name.substringAfterLast('.')) {
-                "txt" -> "text/plain"
-                "json" -> "application/json"
-                "torrent" -> "application/x-bittorrent"
-                else -> "application/octet-stream"
-            }
-            // The bounded extraction is independently checked against member
-            // size and CRC before any user-visible destination row is created.
+            // Check size and CRC before any user-visible destination row is created.
             val payload = try {
                 ZipFile(file).use { zip ->
                     val entries = zip.entries()
                     if (!entries.hasMoreElements()) throw IOException("Missing member")
                     val entry = entries.nextElement()
-                    if (entries.hasMoreElements() || entry.isDirectory || entry.name != name ||
-                        entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
-                        entry.crc < 0) throw IOException("Unexpected ZIP structure")
-                    val output = ByteArrayOutputStream(entry.size.toInt())
-                    val buffer = ByteArray(32 * 1024)
-                    val crc = CRC32()
-                    var countTotal = 0L
-                    zip.getInputStream(entry).use { input ->
-                        while (true) {
-                            if (cancelled()) throw IOException("Cancelled")
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (count == 0 || count.toLong() > MAX_MEMBER_BYTES - countTotal)
-                                throw IOException("ZIP expanded beyond byte budget")
-                            output.write(buffer, 0, count)
-                            crc.update(buffer, 0, count)
-                            countTotal += count
-                        }
-                    }
-                    if (countTotal != entry.size || crc.value != entry.crc)
-                        throw IOException("ZIP bytes changed after verification")
-                    output.toByteArray()
+                    if (entries.hasMoreElements() || entry.name != name) throw IOException("Unexpected ZIP structure")
+                    readChecked(zip, entry, cancelled)
                 }
             } catch (_: Exception) {
                 return@use Result(State.BLOCKED,
@@ -148,7 +155,7 @@ internal object LocalSingleZipMediaStoreExport {
             if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             try {
                 val receipt = OwnedMediaStoreDocumentPublication.publish(
-                    context, name, mime, payload, cancelled)
+                    context, name, mime(name), payload, cancelled)
                 Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
                     receipt.publishedName, receipt.uri)
             } catch (_: Exception) {

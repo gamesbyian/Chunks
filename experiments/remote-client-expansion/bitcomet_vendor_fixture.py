@@ -15,7 +15,8 @@ import time
 
 
 PACKAGE_SHA256 = "74f5380902a8a5d24a50190af19c7d740743dd9b4955dad9737763db1da90847"
-FIXTURE_IMAGE = "wxhere/bitcomet-webui@sha256:e056736c9c402331ec4ac403060ec6e9a9eac712aa310ecde84e98cef1eeb5b4"
+FIXTURE_IMAGE = "ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+FIXTURE_USER = "65534:65534"
 USERNAME = "chunks-fixture"
 
 
@@ -61,10 +62,14 @@ def verify(image_package, root):
         binary_hash = hashlib.file_digest(source, "sha256").hexdigest()
     secret = secrets.token_hex(24)
     started = docker(
-        "run", "--detach", "--rm", "--network", "none",
-        "--mount", f"type=bind,src={executable},dst=/opt/bitcomet/usr/bin/bitcometd,readonly",
-        "--mount", f"type=bind,src={assets},dst=/opt/bitcomet/usr/share/bitcomet,readonly",
-        "-e", "WEBUI_USERNAME", "-e", "WEBUI_PASSWORD", "-e", "BITCOMET_WEBUI_PORT=8080", FIXTURE_IMAGE,
+        "run", "--detach", "--rm", "--platform", "linux/amd64", "--network", "none", "--read-only",
+        "--user", FIXTURE_USER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--tmpfs", "/profile:rw,nodev,nosuid,uid=65534,gid=65534,mode=0700",
+        "--tmpfs", "/tmp:rw,nodev,nosuid,size=32m",
+        "--mount", f"type=bind,src={executable},dst=/usr/bin/bitcometd,readonly",
+        "--mount", f"type=bind,src={assets},dst=/usr/share/bitcomet,readonly",
+        "-e", "HOME=/profile", "-e", "WEBUI_USERNAME", "-e", "WEBUI_PASSWORD", FIXTURE_IMAGE,
+        "/usr/bin/bitcometd", "--profile", "/profile", "--webui_port", "8080", "--runtime_test",
         env={**os.environ, "WEBUI_USERNAME": USERNAME, "WEBUI_PASSWORD": secret},
     )
     container = started.stdout.decode().strip()
@@ -84,7 +89,8 @@ def verify(image_package, root):
         require(process.returncode == 0 and len(fields) == 3 and all(x.isdigit() for x in fields),
                 "Cannot identify the isolated daemon process")
         pid, uid, gid = (x.decode() for x in fields)
-        identity = docker("exec", "--user", f"{uid}:{gid}", container, "sha256sum", f"/proc/{pid}/exe")
+        require(f"{uid}:{gid}" == FIXTURE_USER, "Vendor daemon did not retain the isolated nonprivileged identity")
+        identity = docker("exec", container, "sha256sum", f"/proc/{pid}/exe")
         require(identity.returncode == 0 and identity.stdout.split()[:1] == [binary_hash.encode()],
                 "Running daemon does not match the vendor binary")
         status, headers, _ = exchange(container, "/", secret=secret)
@@ -104,6 +110,7 @@ def verify(image_package, root):
             require(status == 200 and json.loads(body).get("error_code") == "APP_ACCESS_DISABLED",
                     "App-access result differs from the reviewed vendor fixture")
         print("CHUNKS_BITCOMET: vendor=2.23.1 binary=verified legacy_read=confirmed app_access=disabled")
+        print("CHUNKS_BITCOMET_PROVISIONING: direct_vendor=confirmed outbound_network=disabled profile=disposable")
     finally:
         docker("stop", "--time", "3", container)
 

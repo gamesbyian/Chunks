@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +31,7 @@ internal fun ReviewedQueueOrderActions(
     generation: String,
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
+    mayCopy: () -> Boolean = { true },
     apply: (ReviewedQueueRoster, QueueOrderMove) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
@@ -77,9 +79,24 @@ internal fun ReviewedQueueOrderActions(
     val reviewed = queue
     val position = reviewed?.position(hash)
     if (enabled && reviewed != null && position != null) {
-        Text("Full client queue · position $position of ${reviewed.size}. All transfers are stopped.",
-            style = MaterialTheme.typography.bodySmall)
         val target = chosenMove
+        val summary = "Full client queue · position $position of ${reviewed.size}. All transfers are stopped."
+        val proposed = target?.let {
+            "Move this transfer from position $position to ${reviewed.targetPosition(position, it)}. " +
+                "Other transfers keep their relative order."
+        }
+        val clipboard = rememberInformationClipboard(Triple(reviewed, position, target), sensitive = true) {
+            currentOwner() && mayCopy() && queue === reviewed && chosenMove == target
+        }
+        SelectableInformation(clipboard) {
+            Column {
+                Text(summary, style = MaterialTheme.typography.bodySmall)
+                proposed?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        OutlinedButton(modifier = touch, onClick = {
+            clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
+        }) { Text("Copy reviewed queue order") }
         if (target == null) {
             QueueOrderMove.entries.forEach { choice ->
                 if (reviewed.targetPosition(position, choice) != position) {
@@ -94,8 +111,6 @@ internal fun ReviewedQueueOrderActions(
                 }
             }
         } else {
-            Text("Move this transfer from position $position to ${reviewed.targetPosition(position, target)}. " +
-                "Other transfers keep their relative order.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(modifier = touch, onClick = {
                 queue = null
                 chosenMove = null
