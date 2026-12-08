@@ -1923,10 +1923,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         params.setTrackerTiers(trackers.map { it.tier() })
         val seeds = handle.urlSeeds()
         if (seeds.isNotEmpty()) params.setUrlSeeds(seeds)
+        val expected = try { LocalResumeIdentity.read(info) } catch (_: Exception) { return null }
+        if (expected.legacyLocator() != normal(infoHash)) return null
+        if (expected.v2 != null) {
+            // The native info hash can survive a sparse restart that loses
+            // layers during export. Check the emitted bytes against the live
+            // full identity, geometry and verified layers before exposing them.
+            val bytes = LocalResumeIdentity.exportNativeMetainfo(params) ?: return null
+            return bytes.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == expected }
+        }
         val bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
-        // Never hand out a document whose identity drifted from this transfer.
         val check = TorrentInfo.bdecode(bytes)
-        return bytes.takeIf { check.isValid && identity(check) == normal(infoHash) }
+        return bytes.takeIf { check.isValid && identity(check) == expected.v1 }
     }
 
     /**
@@ -2869,7 +2877,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             expectedReviewToken.isBlank())
             return DeletePreparation.Blocked("Invalid reviewed identity")
         val key = normal(infoHash)
-        // v2-only alert IDs are not yet correlated to a stable exact hash.
         if (key.length != 40)
             return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
         val handle = handles[key] ?: return DeletePreparation.Blocked("The transfer was not found", LocalDeleteDataDispatch.NOT_FOUND)
@@ -2883,7 +2890,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
             return DeletePreparation.Blocked("Review is stale")
-        val storage = try { handle.torrentFile()?.files() } catch (_: Exception) { null }
+        val storage = try {
+            val info = handle.torrentFile() ?: return DeletePreparation.Blocked("Payload metadata unavailable")
+            val hashes = info.infoHashes()
+            // A truncated v2 locator has the same length as a v1 digest.
+            if (!hashes.hasV1() || hashes.v1.toHex().lowercase(Locale.ROOT) != key)
+                return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+            info.files()
+        } catch (_: Exception) { null }
             ?: return DeletePreparation.Blocked("Payload metadata unavailable")
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
             return DeletePreparation.Blocked("Unsupported file count")
@@ -3457,7 +3471,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 catch (_: Exception) { null }
             val restored = try {
                 val info = params.torrentInfo
-                if (info == null || !info.isValid || identity(info) != key) null
+                if (info == null || !info.isValid || !confirmRestoredIdentity(store, key, bytes, params, info)) null
                 else {
                     params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
@@ -3485,6 +3499,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         restoreProblems = problems
+    }
+
+    private fun confirmRestoredIdentity(
+        store: LocalResumeStore, key: String, bytes: ByteArray, params: AddTorrentParams, info: TorrentInfo
+    ): Boolean {
+        val observed = LocalResumeIdentity.read(info)
+        if (observed.legacyLocator() != key) return false
+        val bound = store.boundIdentity(key)
+        if (bound != null && bound != observed) return false
+        if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return true
+        if (observed.v2 != null) {
+            val retained = store.retainedMetainfo(key)
+            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info) != null
+        }
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return true
+        // Keep legacy resume bytes that cannot be independently rebound. A valid
+        // native export may carry the exact info and layer bytes needed at the next cold restore.
+        return if (observed.v2 == null) {
+            val verified = LocalResumeIdentity.verifyLegacyV1Definition(metainfo, observed) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified)
+        } else {
+            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return true
+            store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
+        }
     }
 
     /** Diagnostic: Starts that found saved pieces missing on disk and re-hashed first. */
