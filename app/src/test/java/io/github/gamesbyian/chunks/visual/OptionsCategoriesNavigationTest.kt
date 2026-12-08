@@ -59,7 +59,7 @@ class OptionsCategoriesNavigationTest {
         rule.onNode(hasSetTextAction() and hasText("Search options")).performTextInput("speed")
         rule.onNodeWithText("Download and upload limits for this device · in Options")
             .performScrollTo().performClick()
-        rule.onNodeWithText("Now: unlimited download and upload (default).").assertIsDisplayed()
+        rule.onNodeWithText("Normal limits: unlimited download and upload (default).").assertIsDisplayed()
         rule.onNodeWithText("All options").performScrollTo().performClick()
         rule.onNode(hasSetTextAction() and hasText("speed")).assertExists()
         rule.onNodeWithText("Download and upload limits for this device · in Options").assertExists()
