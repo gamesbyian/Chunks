@@ -3,9 +3,9 @@ package io.github.gamesbyian.chunks
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.util.Base64
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -65,9 +65,9 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("Reported WebUI hash " + "E".repeat(40)).assertExists()
         rule.onNodeWithText("Positions are from the full native list, including jobs awaiting metadata.").assertExists()
         positions.forEach { (hash, position) ->
-            val row = hasAnyDescendant(hasText("Reported WebUI hash $hash")) and
-                !hasAnyDescendant(hasText("3 BitTorrent jobs"))
-            rule.onNode(hasText("Native queue position $position of 3") and hasAnyAncestor(row)).assertExists()
+            rule.onNode(hasTestTag(ChunksSemantics.CONNECTION_INSPECTION_ROW) and
+                hasAnyDescendant(hasText("Reported WebUI hash $hash")) and
+                hasAnyDescendant(hasText("Native queue position $position of 3")), useUnmergedTree = true).assertExists()
         }
         rule.onNodeWithText("Copy reported hash for Witness-0.bin").performScrollTo().performClick()
         rule.runOnIdle {

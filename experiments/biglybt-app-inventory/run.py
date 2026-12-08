@@ -192,10 +192,12 @@ def main(engine, plugin, command):
                            "/fixture/HeadlessBigly.java").stdout.decode().strip()
         try:
             expected_hash, markers, before, snapshot = seed_inventory(container, secret, root / "payloads")
-            serve(container, secret, expected_hash, before, command)
-            assert snapshot() == before
-            assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
-            print("CHUNKS_BIGLY_FIXTURE: stopped rows, unresolved metadata, native queue positions and original bytes preserved", flush=True)
+            try:
+                serve(container, secret, expected_hash, before, command)
+            finally:
+                assert snapshot() == before
+                assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
+                print("CHUNKS_BIGLY_FIXTURE: stopped rows, unresolved metadata, native queue positions and original bytes preserved", flush=True)
         finally:
             docker("stop", "--time", "3", container, check=False)
 
