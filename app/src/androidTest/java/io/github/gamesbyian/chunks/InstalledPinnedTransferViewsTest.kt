@@ -108,6 +108,7 @@ class InstalledPinnedTransferViewsTest {
                 LazyComposeActions.replaceText(rule, hasText("View name") and hasSetTextAction(), name)
                 action("Save current view")
                 action("Pin $name")
+                rule.waitUntil(10_000) { store.namedViews()?.singleOrNull()?.pinned == true }
                 val saved = requireNotNull(store.namedViews()).single()
                 assertEquals(exact, saved.query)
                 assertTrue(saved.pinned)
