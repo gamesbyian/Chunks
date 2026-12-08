@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.DownloadsPublicationHistory
 import java.io.IOException
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
@@ -165,6 +166,10 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
             assertEquals(OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED,
                 recorded?.phase)
             assertEquals(receipt.uri.toString(), recorded?.rowUri)
+            val discovered = requireNotNull(DownloadsPublicationHistory.recent(context))
+                .rows.single { it.operationId == id }
+            assertEquals(recorded, discovered.recorded)
+            assertEquals(receipt.publishedName, discovered.recorded?.requestedName)
             assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
                 OwnedMediaStorePublicationJournal.assess(context, id).verdict)
             requireNotNull(resolver.openFileDescriptor(receipt.uri, "rw")).use {

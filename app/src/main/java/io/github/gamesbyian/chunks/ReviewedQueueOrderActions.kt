@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -17,26 +18,27 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueEdge
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueRoster
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun TransmissionQueueOrderActions(
-    client: TransmissionClient,
+internal fun ReviewedQueueOrderActions(
+    client: ReviewedQueueClient,
     hash: String,
     generation: String,
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
-    apply: (TransmissionQueueRoster, TransmissionQueueEdge) -> Unit
+    mayCopy: () -> Boolean = { true },
+    apply: (ReviewedQueueRoster, QueueOrderMove) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
-    var queue by remember { mutableStateOf<TransmissionQueueRoster?>(null) }
+    var queue by remember { mutableStateOf<ReviewedQueueRoster?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var edge by remember { mutableStateOf<TransmissionQueueEdge?>(null) }
+    var chosenMove by remember { mutableStateOf<QueueOrderMove?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
 
@@ -44,7 +46,7 @@ internal fun TransmissionQueueOrderActions(
         if (!currentOwner() || checking) return@OutlinedButton
         checking = true
         queue = null
-        edge = null
+        chosenMove = null
         status = null
         scope.launch {
             try {
@@ -62,7 +64,8 @@ internal fun TransmissionQueueOrderActions(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (currentOwner()) status = "Could not read a complete queue of up to ${TransmissionQueueRoster.MAX_ROWS} transfers."
+                if (currentOwner()) status = ("Could not read a complete native queue of up to ${client.queueReviewLimit} transfers. " +
+                    "Check that native queueing is enabled and every transfer has a supported identity.")
             } finally {
                 checking = false
             }
@@ -76,26 +79,44 @@ internal fun TransmissionQueueOrderActions(
     val reviewed = queue
     val position = reviewed?.position(hash)
     if (enabled && reviewed != null && position != null) {
-        Text("Full client queue · position $position of ${reviewed.size}. All transfers are stopped.",
-            style = MaterialTheme.typography.bodySmall)
-        val target = edge
+        val target = chosenMove
+        val summary = "Full client queue · position $position of ${reviewed.size}. All transfers are stopped."
+        val proposed = target?.let {
+            "Move this transfer from position $position to ${reviewed.targetPosition(position, it)}. " +
+                "Other transfers keep their relative order."
+        }
+        val clipboard = rememberInformationClipboard(Triple(reviewed, position, target), sensitive = true) {
+            currentOwner() && mayCopy() && queue === reviewed && chosenMove == target
+        }
+        SelectableInformation(clipboard) {
+            Column {
+                Text(summary, style = MaterialTheme.typography.bodySmall)
+                proposed?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        OutlinedButton(modifier = touch, onClick = {
+            clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
+        }) { Text("Copy reviewed queue order") }
         if (target == null) {
-            TransmissionQueueEdge.entries.forEach { choice ->
-                if (reviewed.targetPosition(choice) != position) {
-                    OutlinedButton(modifier = touch, onClick = { edge = choice }) {
-                        Text(if (choice == TransmissionQueueEdge.FRONT) "Move to front…" else "Move to back…")
+            QueueOrderMove.entries.forEach { choice ->
+                if (reviewed.targetPosition(position, choice) != position) {
+                    OutlinedButton(modifier = touch, onClick = { chosenMove = choice }) {
+                        Text(when (choice) {
+                            QueueOrderMove.FRONT -> "Move to front…"
+                            QueueOrderMove.EARLIER -> "Move one position earlier…"
+                            QueueOrderMove.LATER -> "Move one position later…"
+                            QueueOrderMove.BACK -> "Move to back…"
+                        })
                     }
                 }
             }
         } else {
-            Text("Move this transfer from position $position to ${reviewed.targetPosition(target)}. " +
-                "Other transfers keep their relative order.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(modifier = touch, onClick = {
                 queue = null
-                edge = null
+                chosenMove = null
                 if (currentOwner()) apply(reviewed, target)
             }) { Text("Confirm queue move") }
         }
-        OutlinedButton(modifier = touch, onClick = { queue = null; edge = null }) { Text("Cancel queue review") }
+        OutlinedButton(modifier = touch, onClick = { queue = null; chosenMove = null }) { Text("Cancel queue review") }
     }
 }
