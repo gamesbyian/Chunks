@@ -1,11 +1,13 @@
 package io.github.gamesbyian.chunks.engine
 
 import android.database.sqlite.SQLiteDatabase
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -235,6 +237,51 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+    }
+
+    @Test fun reviewedV2AndHybridFetchVerifiedBytesFromAnExactLoopbackPeer() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            val destination = File(fixture.place.parentFile, "receiver-place").apply { check(mkdir()) }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+            LocalTorrentEngine(config).use { seeder ->
+                seeder.start()
+                assertTrue(seeder.addStopped(fixture.metainfo, fixture.place) is LocalAddResult.AddedStopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(fixture.key).outcome)
+                awaitTransfer { seeder.status(fixture.key)?.state == LocalTransferState.SEEDING }
+                val port = seeder.listenPort()
+                assertTrue(port > 0)
+                LocalTorrentEngine(config.copy(stateDirectory = fixture.state)).use { receiver ->
+                    receiver.start()
+                    val added = receiver.addStoppedChecked(fixture.metainfo, destination, fixture.identity)
+                        as LocalAddResult.AddedStopped
+                    assertTrue(added.status.stopped)
+                    assertEquals(0, added.status.progressPpm)
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(fixture.key).outcome)
+                    assertTrue(receiver.connectPeer(fixture.key, InetSocketAddress("127.0.0.1", port)))
+                    awaitTransfer { receiver.exactStatus(fixture.identity)?.state == LocalTransferState.SEEDING }
+                    assertTrue(receiver.flushCompletedForLibraryRead(fixture.key, timeoutMs = 30_000L))
+                    val observed = requireNotNull(receiver.exactStatus(fixture.identity))
+                    assertEquals(1_000_000, observed.progressPpm)
+                    assertEquals(fixture.bytes.size.toLong(), observed.doneBytes)
+                    for (piece in 0 until 3) assertEquals(true, receiver.hasVerifiedPiece(fixture.key, piece))
+                    assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
+                    awaitTransfer {
+                        (receiver.status(fixture.key)?.payloadDownloadedBytes ?: 0) >= observed.doneBytes &&
+                            (seeder.status(fixture.key)?.payloadUploadedBytes ?: 0) >= observed.doneBytes
+                    }
+                }
+            }
+            assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        }
+    }
+
+    private fun awaitTransfer(observe: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (observe()) return
+            Thread.sleep(50L)
+        }
+        assertTrue("The exact peer transfer did not reach its verified state", observe())
     }
 
     @Test fun livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes() {
