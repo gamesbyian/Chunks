@@ -32,6 +32,9 @@ Inventory current text and clipboard paths, including existing Copy magnet, hash
 
 With note sharing enabled for the exact client, **Review note copying** shows the confirmed saved text, native substring selection and **Copy full note**. A review requires current Details and an independently read saved value. A note or permission write revokes the open clipboard review, including a write whose result is uncertain. The clipboard marks the text sensitive. The existing app chooser remains the way to share the reviewed note as a document.
 
+### Create torrent
+The current local Create torrent review allows native selection of source names, the bounded visible file list, payload and piece sizes, and the created info hash. **Copy created info hash** copies the exact identifier with Android's sensitive clipboard metadata. The existing explicit **Copy magnet link** action uses the same foreground clipboard owner. Replacing the source, editing the definition or leaving Create invalidates its current copy result.
+
 ## Delivery and acceptance
 
 C1 follows the originally approved five-client Android v1 functional milestone. Inventory representative surfaces across Transfers/Details, Files, Add, Places, Connections, Options, diagnostics, reports, dialogs and enabled Discovery. Implement shared primitives and qualify Details, file rows and errors before covering the remaining screens. Prove the entry points and gestures before elective styling of this feature. Record screen coverage and exceptions in the owning issue or PR.
