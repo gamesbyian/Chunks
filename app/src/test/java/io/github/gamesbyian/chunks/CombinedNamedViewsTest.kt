@@ -4,7 +4,12 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +24,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
+import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
@@ -85,6 +91,49 @@ class CombinedNamedViewsTest {
         val groups = combinedStatusGroups(UnifiedTransferCatalog.query(snapshots, all))
         assertEquals(listOf(earlier), groups["Status needs refresh"])
         assertFalse(groups.values.flatten().contains(hidden))
+    }
+
+    @Test fun choosingDensityAndUsingSavedViewKeepsTheExactClientAndFields() {
+        val initial = exact.copy(search = "")
+        var observed = initial
+        rule.setContent {
+            ChunksTheme {
+                var query by remember { mutableStateOf(initial) }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CombinedRowPresentationControls(query.rowPresentation) {
+                        query = query.copy(rowPresentation = it)
+                        observed = query
+                    }
+                    CombinedNamedViewControls(query) {
+                        query = it
+                        observed = it
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Standard rows").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Compact rows").performScrollTo().performClick().assertIsSelected()
+        val dense = initial.copy(rowPresentation = initial.rowPresentation.copy(density = TransferRowDensity.COMPACT))
+        rule.runOnIdle { assertEquals(dense, observed) }
+        rule.onNodeWithText("Saved views").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("View name").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("View name").performScrollTo().performTextInput("Compact scope")
+        rule.onNodeWithText("Save current view").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Compact scope").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Hide saved views").performScrollTo().performClick()
+        rule.onNodeWithText("Roomy rows").performScrollTo().performClick().assertIsSelected()
+        rule.onNodeWithText("Saved views").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Use Compact scope").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Use Compact scope").performScrollTo().performClick()
+        rule.onNodeWithText("Compact rows").performScrollTo().assertIsSelected()
+        rule.runOnIdle {
+            assertEquals(dense, observed)
+            val store = CombinedViewPreferences(context)
+            assertEquals(dense, store.namedViews()?.single()?.query)
+            val legacy = CombinedViewPreferences.encode(initial)
+            assertEquals(initial, CombinedViewPreferences.decode(legacy))
+            assertEquals(initial, CombinedViewPreferences.decode(legacy + ";FUTURE_DENSITY"))
+        }
     }
 
     @Test fun invalidStoredScopeCannotBecomeAnAllClientsPreset() {

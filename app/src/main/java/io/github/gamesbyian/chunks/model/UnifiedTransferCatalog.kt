@@ -134,10 +134,12 @@ enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLO
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
 enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE }
+enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
 data class TransferRowPresentation(
     val textOnly: Boolean = false,
-    val fields: Set<TransferRowField> = emptySet()
+    val fields: Set<TransferRowField> = emptySet(),
+    val density: TransferRowDensity = TransferRowDensity.STANDARD
 )
 
 data class UnifiedTransferQuery(

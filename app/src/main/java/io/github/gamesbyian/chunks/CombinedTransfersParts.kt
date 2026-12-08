@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -300,6 +301,16 @@ internal fun CombinedTransferRow(
     // readable contrast on Surface and avoids a grey rail with white label.
     val accent = hue?.let { Color(it.argb) } ?: ChunksColors.TextSecondary
     val labelColour = accent
+    val spacing = when (presentation.density) {
+        TransferRowDensity.COMPACT -> 2.dp
+        TransferRowDensity.STANDARD -> 4.dp
+        TransferRowDensity.ROOMY -> 8.dp
+    }
+    val collapsedArtworkHeight = when (presentation.density) {
+        TransferRowDensity.COMPACT -> 84.dp
+        TransferRowDensity.STANDARD -> 108.dp
+        TransferRowDensity.ROOMY -> 132.dp
+    }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(12.dp))
         .background(ChunksColors.Surface)) {
         // Colour is supplementary: the exact environment name is always present.
@@ -311,7 +322,8 @@ internal fun CombinedTransferRow(
         val toggle = onToggleExpanded ?: onDetails
         val detailsTag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
         val rowDetailsTag = if (onToggleExpanded == null) Modifier.testTag(detailsTag) else Modifier
-        Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)
+        Column(Modifier.weight(1f).heightIn(min = 48.dp)
+            .padding(start = 10.dp, end = 4.dp, top = spacing, bottom = spacing * 2)
             .then(rowDetailsTag)
             .clickable(role = Role.Button,
                 onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
@@ -323,7 +335,7 @@ internal fun CombinedTransferRow(
                     else "${row.displayName} on $environmentLabel"
                 if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
             },
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            verticalArrangement = Arrangement.spacedBy(spacing)) {
             // Intrinsic-height rows cannot query a BoxWithConstraints/SubcomposeLayout.
             // Observe only the available horizontal size, leaving the source-colour rail
             // and right-column intrinsic height free of unsupported measurements.
@@ -340,10 +352,10 @@ internal fun CombinedTransferRow(
                     if (!presentation.textOnly) TransferRowArtwork(row.key, row.originalName,
                         modifier = Modifier.testTag("combined-card-artwork"),
                         hidden = source?.availability == EnvironmentAvailability.LOCKED,
-                        height = if (expanded) 132.dp else 108.dp,
+                        height = if (expanded) 132.dp else collapsedArtworkHeight,
                         maxWidth = artMaxWidth)
                     Column(Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(spacing)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 EnvironmentDot(hue, size = 8)
                 // Short profile name beside its colour; the exact server identity stays in
