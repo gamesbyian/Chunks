@@ -121,7 +121,9 @@ internal fun UnifiedTransferDetailPanel(
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner)
             }
-            TransferDetailFacts(transfer)
+            SelectableDetailText(copyOwner, transfer) {
+                TransferDetailFacts(transfer)
+            }
             TransferSpeedHistorySection(detail)
             TransferChangeRecordSection(detail, privateOwnerScope)
             TransferSwarmHealthSection(detail, copyOwner)
@@ -194,24 +196,33 @@ internal fun UnifiedTransferDetailPanel(
             }
             Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                stallCheckError?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium)
+                stallCheckError?.let { error ->
+                    SelectableDetailText(copyOwner, error) {
+                        Text(error, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-                stallReport?.let { report ->
-                    Text(report.explanation(), style = MaterialTheme.typography.bodyMedium)
-                    Text("Remote client requested Start: ${report.started}; engine active: ${report.active}; " +
-                        "torrent open: ${report.open}; metadata placeholder: " +
-                        "${report.awaitingMetadata?.toString() ?: "unknown"}; " +
-                        "hash checking: ${report.hashChecking?.toString() ?: "unknown"}; " +
-                        "hash-check failure: ${report.hashCheckFailed?.toString() ?: "unknown"}; " +
-                        "hashing phase: ${report.hashingPhase?.toString() ?: "unknown"}.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("Client message classification: " + report.messageClass.name +
-                        ". Raw messages and tracker details are withheld.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("This is a momentary engine observation, not proof of peer bytes or storage writes.",
-                        style = MaterialTheme.typography.bodySmall)
+                stallReport?.takeIf { it.hash.equals(detail.key.infoHash, ignoreCase = true) }?.let { report ->
+                    val values = listOf(
+                        report.explanation(),
+                        "Remote client requested Start: ${report.started}; engine active: ${report.active}; " +
+                            "torrent open: ${report.open}; metadata placeholder: " +
+                            "${report.awaitingMetadata?.toString() ?: "unknown"}; " +
+                            "hash checking: ${report.hashChecking?.toString() ?: "unknown"}; " +
+                            "hash-check failure: ${report.hashCheckFailed?.toString() ?: "unknown"}; " +
+                            "hashing phase: ${report.hashingPhase?.toString() ?: "unknown"}.",
+                        "Client message classification: ${report.messageClass.name}. Raw messages and tracker details are withheld.",
+                        "This is a momentary engine observation, not proof of peer bytes or storage writes."
+                    )
+                    SelectableDetailText(copyOwner, report) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            values.forEachIndexed { index, value ->
+                                Text(value, style = if (index == 0) MaterialTheme.typography.bodyMedium
+                                    else MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    CopyDetailValue(copyOwner, "Copy transfer state check", values.joinToString("\n"))
                 }
             }
         }
@@ -235,16 +246,23 @@ internal fun UnifiedTransferDetailPanel(
             }
             val observation = detail.observation
             if (copyOwner != null && observation != null)
-                TransferDetailCopyMenu(copyOwner, observation)
+                TransferDetailCopyMenu(copyOwner, observation, detail.observedAtEpochMillis)
             // Two instances on one host share a short name only if unique; technical
             // details still prove exactly which client this observation belongs to.
             exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {
                 Text("Exact client: $it", style = MaterialTheme.typography.bodySmall)
             }
-            detail.observedAtEpochMillis?.let { whenObserved ->
-                Text("Last observed: " + DateFormat.getDateTimeInstance(
-                    DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault()
-                ).format(Date(whenObserved)), style = MaterialTheme.typography.bodySmall)
+            val dates = listOfNotNull(
+                observation?.addedAtEpochMillis?.let { "Added" to it },
+                detail.observedAtEpochMillis?.let { "Last observed" to it }
+            )
+            if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {
+                Column {
+                    val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+                    dates.forEach { (label, timestamp) ->
+                        Text("$label: ${format.format(Date(timestamp))}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
             Text("Capabilities in this client", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
@@ -270,14 +288,20 @@ internal fun UnifiedTransferDetailPanel(
             // results cannot be silently represented as this attempt's result.
             Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                capabilityCheckError?.let {
-                    Text("Capability check could not be completed: $it",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium)
+                capabilityCheckError?.let { error ->
+                    SelectableDetailText(copyOwner, error) {
+                        Text("Capability check could not be completed: $error",
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-                detail.operations.filter { it.operation != EnvironmentOperation.LIST }.forEach { operation ->
-                    Text(operation.operation.label + ": " + operation.explanation,
-                        style = MaterialTheme.typography.bodyMedium)
+                val visibleCapabilities = detail.operations.filter { it.operation != EnvironmentOperation.LIST }
+                if (visibleCapabilities.isNotEmpty()) SelectableDetailText(copyOwner, visibleCapabilities) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        visibleCapabilities.forEach { operation ->
+                            Text(operation.operation.label + ": " + operation.explanation,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         }
