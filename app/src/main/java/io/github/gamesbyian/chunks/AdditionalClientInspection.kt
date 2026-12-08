@@ -32,7 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
-import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
@@ -71,7 +71,7 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
     withTimeout(45_000L) {
         when (kind) {
             InspectableRemoteClient.BIGLYBT -> {
-                val rpc = BiglyBtReadOnlyRpc(credentials)
+                val rpc = BiglyBtRpc(credentials)
                 val result = rpc.inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
                     result.jobs.map { job ->
@@ -121,9 +121,14 @@ internal fun AdditionalClientInspection(
 ) {
     var open by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
+    var biglyQueueOpen by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Inspect an additional client")
     }
+    OutlinedButton(onClick = { biglyQueueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Review BiglyBT queue")
+    }
+    if (biglyQueueOpen) BiglyBtQueueReviewDialog { biglyQueueOpen = false }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
     OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Review aria2 queue")
