@@ -107,9 +107,13 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             if (configuredWindow != null && at != null) {
                 val line = "Saved schedule ${activityWindowBoundaryText(configuredWindow, at)}"
                 val clipboard = rememberInformationClipboard(line, sensitive = true) {
-                    saved == savedConditions && !saving && proposed == null
+                    saved == savedConditions && !saving && proposed == null &&
+                        runCatching { LocalTransferConditionStore(context).read() == savedConditions }.getOrDefault(false) &&
+                        "Saved schedule ${activityWindowBoundaryText(configuredWindow, Instant.now())}" == line
                 }
                 SelectableInformation(clipboard) { Text(line, style = MaterialTheme.typography.bodySmall) }
+                OutlinedButton(onClick = { clipboard.copy(line) }, enabled = !saving && proposed == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy next activity change") }
             }
             ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
             ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
