@@ -152,7 +152,7 @@ internal class CombinedViewPreferences(context: Context) {
             val key = UnifiedSortKey.entries.firstOrNull { it.name == parts[1] } ?: return null
             val direction = UnifiedSortDirection.entries.firstOrNull { it.name == parts[2] }
                 ?: return null
-            if (parts[3] !in setOf("0", "1", "2")) return null
+            if (parts[3] !in setOf("0", "1", "2") || (parts.size == 4 && parts[3] == "2")) return null
             // Older four-field preferences had no filter; keep their scope and sort intact.
             val filter = if (parts.size == 4) UnifiedTransferFilter.ALL else
                 UnifiedTransferFilter.entries.firstOrNull { it.name == parts[4] }
