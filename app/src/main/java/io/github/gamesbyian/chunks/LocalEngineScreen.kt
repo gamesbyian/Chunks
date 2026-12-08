@@ -3087,7 +3087,10 @@ internal fun LocalEngineScreen(
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits(); LocalConnectionPresetOptions() }
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LocalSpeedLimits()
+                LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+            }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
             if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,

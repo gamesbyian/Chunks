@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -64,6 +65,14 @@ class InstalledLocalConnectionLimitsCopyTest {
                 }
                 assertEquals(LocalConnectionPreset.LIGHTER, store.read().first)
                 assertEquals(LocalConnectionPreset.MORE.limits, engine.connectionLimits())
+                val stillOpen = requireNotNull(rule.onNode(copy).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+                rule.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", sentry)) }
+                val search = hasText("Search options") and hasSetTextAction()
+                LazyComposeActions.replaceText(rule, search, "connections")
+                rule.waitUntil(12_000) { rule.onAllNodes(copy).fetchSemanticsNodes().isEmpty() }
+                rule.runOnIdle { stillOpen() }
+                assertEquals(sentry, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                LazyComposeActions.replaceText(rule, search, "")
                 LazyComposeActions.activateOnce(rule, hasTestTag("$CONNECTION_TAG.revert"))
                 rule.waitUntil(15_000) { engine.connectionLimits() == LocalConnectionPreset.STANDARD.limits }
                 assertTrue(requireNotNull(engine.completeIdentityInventory()).isEmpty())
