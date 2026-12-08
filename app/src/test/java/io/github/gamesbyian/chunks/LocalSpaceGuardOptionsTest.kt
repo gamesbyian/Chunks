@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -79,6 +80,6 @@ class LocalSpaceGuardOptionsTest {
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
         assertEquals(saved, store.read().marks)
         rule.onNodeWithText("Done reviewing storage").performClick()
-        rule.onNodeWithText(report).assertDoesNotExist()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
     }
 }
