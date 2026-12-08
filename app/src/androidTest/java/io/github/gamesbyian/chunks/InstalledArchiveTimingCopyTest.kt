@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -48,13 +47,15 @@ class InstalledArchiveTimingCopyTest {
                 LazyComposeActions.activateOnce(rule, copy)
                 rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-                val oldClick = requireNotNull(rule.onNode(copy).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
                 val sentry = "An unrelated clipboard value"
                 rule.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", sentry)) }
+                assertTrue(settings.save(saved.copy(early = false)))
+                LazyComposeActions.activateOnce(rule, copy)
+                assertEquals(sentry, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                assertTrue(settings.save(saved))
                 val search = hasText("Search options") and hasSetTextAction()
                 LazyComposeActions.replaceText(rule, search, "archive")
                 rule.waitUntil(12_000) { rule.onAllNodes(copy).fetchSemanticsNodes().isEmpty() }
-                rule.runOnIdle { oldClick() }
                 assertEquals(sentry, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 LazyComposeActions.replaceText(rule, search, "")
                 rule.onNode(copy).assertDoesNotExist()
