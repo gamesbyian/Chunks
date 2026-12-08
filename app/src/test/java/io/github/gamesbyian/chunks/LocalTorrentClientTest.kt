@@ -50,7 +50,8 @@ class LocalTorrentClientTest {
         fun observe() { fence.acceptObservation(fence.snapshot(), engine.list()) }
     }
 
-    private fun device(engine: LocalTorrentEngine = engine(), name: String = "place"): Device {
+    private fun device(engine: LocalTorrentEngine = engine(), name: String = "place",
+        speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }): Device {
         val place = temp.newFolder(name).canonicalFile
         val fence = LocalScreenObservationRevision()
         val places = object : LocalClientPlaces {
@@ -58,7 +59,8 @@ class LocalTorrentClientTest {
             override fun resolve(directory: String?) =
                 if (directory == null) place else LocalClientPlaces.within(listOf(place), directory)
         }
-        val client = LocalTorrentClient({ engine }, places = places, fence = LocalWriteFence.of(fence), deleteReadbackTimeoutMs = 20_000)
+        val client = LocalTorrentClient({ engine }, places = places, fence = LocalWriteFence.of(fence),
+            deleteReadbackTimeoutMs = 20_000, speedConfirmedForStart = speedConfirmedForStart)
         return Device(engine, place, fence, client, ClientOperations(client, readbackAttempts = 40, readbackDelayMillis = 250))
     }
 
@@ -104,6 +106,31 @@ class LocalTorrentClientTest {
         assertNull(d.client.torrent(hash))
         d.engine.close()
         assertTrue(runCatching { d.client.torrent(hash) }.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test fun unconfirmedSpeedCalendarBlocksStartAndStartingAddWhileAllowingStop() = runBlocking {
+        var confirmed = false
+        var checks = 0
+        val d = device(speedConfirmedForStart = { checks++; confirmed })
+        val p = payload("calendar-gate")
+        suspend fun add(start: Boolean) = d.client.add(ClientAddRequest(
+            ClientAddSource.TorrentFile(p.torrent), d.place.path, startNow = start))
+        assertTrue(runCatching { add(true) }.exceptionOrNull() is io.github.gamesbyian.chunks.rpc.ClientRefusedException)
+        assertTrue(d.engine.list().isEmpty())
+        d.observe()
+        add(false)
+        d.observe()
+        assertTrue(runCatching { d.client.setStarted(p.hash, true) }.exceptionOrNull() is io.github.gamesbyian.chunks.rpc.ClientRefusedException)
+        assertEquals(true, d.engine.status(p.hash)?.stopped)
+        assertEquals(2, checks)
+        d.observe()
+        confirmed = true
+        d.client.setStarted(p.hash, true)
+        d.observe()
+        confirmed = false
+        d.client.setStarted(p.hash, false)
+        assertEquals(true, d.engine.status(p.hash)?.stopped)
+        assertEquals(3, checks)
     }
 
     @Test fun stoppedAddLifecyclePrioritiesRecheckExportAndRemoveKeepingFiles() = runBlocking {

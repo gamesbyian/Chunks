@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 /** The exact-identity engine calls canonical local Details may make; production uses [LocalTorrentEngine]. */
 internal interface LocalDetailsPort {
     fun status(infoHash: String): LocalTransferStatus?
+    fun observeCompletion(infoHash: String, token: String): LocalCompletionObservation? = null
     fun files(infoHash: String): List<LocalTransferFile>?
     fun setFileWanted(infoHash: String, index: Int, wanted: Boolean): LocalCommandOutcome
     fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int): LocalFileBatchOutcome
@@ -89,6 +90,7 @@ internal interface LocalDetailsPort {
 
 internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : LocalDetailsPort {
     override fun status(infoHash: String) = engine.status(infoHash)
+    override fun observeCompletion(infoHash: String, token: String) = engine.observeCompletion(infoHash, token)
     override fun files(infoHash: String) = engine.files(infoHash)
     override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
         engine.setFileWanted(infoHash, index, wanted)
@@ -338,6 +340,9 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
             io.github.gamesbyian.chunks.engine.LocalTransferState.FINISHED,
             io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING))
         LocalPieceMapPanel(shown, engine)
+    LocalCompletionNoticePanel(shown, current = !stale && allowPieceMap) {
+        engine()?.observeCompletion(infoHash, shown.nativeReviewToken)
+    }
     if (!stale && shown.metadataKnown && shown.progressPpm == 1_000_000) LocalLibraryCopyPanel(shown)
 }
 
