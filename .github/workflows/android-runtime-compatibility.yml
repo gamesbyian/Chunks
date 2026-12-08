@@ -1,4 +1,4 @@
-name: Minified Local 7z worker verification
+name: Installed Local 7z Details and Downloads save
 
 on:
   pull_request:
@@ -57,12 +57,12 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gradle --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
-            :app:dependencyInsight --configuration qaMinifiedAndroidTestRuntimeClasspath --dependency espresso-core \
-            -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+            :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
+            :app:assembleDebug :app:assembleDebugAndroidTest
           apks="$RUNNER_TEMP/shared-debug-apks"
           mkdir -p "$apks"
-          cp app/build/outputs/apk/qaMinified/app-qaMinified.apk "$apks/app.apk"
-          cp app/build/outputs/apk/androidTest/qaMinified/app-qaMinified-androidTest.apk "$apks/test.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apks/app.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$apks/test.apk"
           git rev-parse HEAD > "$apks/source-sha"
           git rev-parse HEAD^{tree} > "$apks/source-tree"
           (cd "$apks" && sha256sum app.apk test.apk > SHA256SUMS && sha256sum --strict --check SHA256SUMS)

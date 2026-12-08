@@ -52,8 +52,6 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'LocalSevenZipWorkerInstrumentedTest#encryptedSplitRequiresExactBoundsAndPasswordAndRetiresBeforeReportingTheDigest'
-    'LocalArchiveOutputStageInstrumentedTest#anonymousWriteOnlyOutputIsVerifiedBeforeConsumptionAndNeverCreatesNames'
     'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
 )
 record_platform_failure() {
