@@ -49,15 +49,15 @@ internal fun NativeSeedingLimitSettings(
     explain: (suspend (NativeSeedingLimits) -> EffectiveSeedingExplanation.Explanation?)? = null,
     load: suspend () -> NativeSeedingLimits?
 ) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var limits by remember { mutableStateOf<NativeSeedingLimits?>(null) }
-    var editing by remember { mutableStateOf<SeedingLimitField?>(null) }
-    var applying by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
-    var explanation by remember { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }
+    var refresh by remember(editor) { mutableIntStateOf(0) }
+    var loading by remember(editor) { mutableStateOf(true) }
+    var limits by remember(editor) { mutableStateOf<NativeSeedingLimits?>(null) }
+    var editing by remember(editor) { mutableStateOf<SeedingLimitField?>(null) }
+    var applying by remember(editor) { mutableStateOf(false) }
+    var result by remember(editor) { mutableStateOf<String?>(null) }
+    var explanation by remember(editor) { mutableStateOf<EffectiveSeedingExplanation.Explanation?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
+    LaunchedEffect(editor, refresh) {
         loading = true
         limits = null
         explanation = null
@@ -88,7 +88,11 @@ internal fun NativeSeedingLimitSettings(
             else -> "Could not confirm seeding limits for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = limits
-        current?.let { seedingLimitLines(it).forEach { line -> Text(line) } }
+        current?.let {
+            CopyableClientSettingValues(editor, seedingLimitLines(it), "Copy seeding limits") {
+                limits === current && !loading && !applying
+            }
+        }
         if (current != null) Text("Chunks Smart Seeding rules are separate. When both apply, whichever limit is " +
             "reached first acts.", style = MaterialTheme.typography.bodySmall)
         explanation?.let { combined ->

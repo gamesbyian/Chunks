@@ -65,14 +65,29 @@ jobs:
           fi
       - name: Build R8-shrunk app and test APKs
         run: |
+          set -o pipefail
           # Keep the same Gradle 9.3.1 daemon warm for the connected smoke.
           # The old --no-daemon path had to launch Gradle again after emulator boot.
           start=$SECONDS
-          if [[ "$CHUNKS_R8_API" == 37 ]]; then
-            gradle --daemon --init-script tools/android_runtime_compatibility.init.gradle \
-              -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+          build_apks() {
+            if [[ "$CHUNKS_R8_API" == 37 ]]; then
+              gradle --daemon --init-script tools/android_runtime_compatibility.init.gradle \
+                -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+            else
+              gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+            fi
+          }
+          first_build_log="$RUNNER_TEMP/chunks-r8-first-build.log"
+          if build_apks 2>&1 | tee "$first_build_log"; then
+            :
           else
-            gradle --daemon -Pchunks.testBuildType=qaMinified :app:assembleQaMinified :app:assembleQaMinifiedAndroidTest
+            build_status=$?
+            if ! grep -Eq "Could not (GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^']+'.*Received status code 429" "$first_build_log"; then
+              exit "$build_status"
+            fi
+            echo '::warning::Maven Central rate-limited the R8 dependency download. Retrying the APK build once in 30 seconds.'
+            sleep 30
+            build_apks
           fi
           duration=$((SECONDS - start))
           echo "CHUNKS_R8_BUILD_SECONDS=$duration"
