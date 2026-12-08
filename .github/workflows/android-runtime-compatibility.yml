@@ -76,7 +76,7 @@ jobs:
 
   runtime-comparison:
     needs: build-runtime-apks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -107,7 +107,7 @@ jobs:
       - name: Provision the pinned aria2 fixture
         run: |
           bash tools/apt_install_retry.sh aria2
-          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-1build3'
+          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-4'
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
