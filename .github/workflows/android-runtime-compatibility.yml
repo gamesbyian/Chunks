@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed exact BiglyBT file inspection
 
 on:
+  push:
+    branches: [qualification/installed-bigly-reviewed-files]
   pull_request:
     branches: [main]
     paths:
@@ -115,6 +117,14 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Fetch the pinned BiglyBT and XMWebUI packages
+        env:
+          FIXTURE_PATH: ${{ runner.temp }}/chunks-biglybt-fixture
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$FIXTURE_PATH"
+          curl --fail --silent --show-error --location --retry 2 --max-time 75 --proto '=https' --proto-redir '=https'             https://github.com/BiglySoftware/BiglyBT/releases/download/v4.2.0.0/GitHub_BiglyBT.jar -o "$FIXTURE_PATH/BiglyBT.jar"
+          curl --fail --silent --show-error --location --retry 2 --max-time 75 --proto '=https' --proto-redir '=https'             https://files.biglybt.com/plugins/xmwebui_1.3.3.zip -o "$FIXTURE_PATH/xmwebui.zip"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -123,6 +133,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disk-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh
