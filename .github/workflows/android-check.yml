@@ -16,7 +16,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: 47969839754
+          run-id: 47974260303
           pattern: chunks-*-*attempt-1
           path: ${{ runner.temp }}/c1-original-receipts
       - name: Print exact failed case names from the original JUnit receipts
