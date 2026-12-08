@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -82,6 +82,19 @@ if [[ "$scope" == e1-registration ]]; then
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
     )
 fi
+protocol_args=()
+if [[ "$scope" == reviewed-qbit-queue ]]; then
+    timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
+    b64() { printf '%s' "$1" | base64 -w 0; }
+    protocol_args=(
+        -e chunks_protocol_queue authorized
+        -e chunks_protocol_kind_b64 "$(b64 QBITTORRENT)"
+        -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/)"
+        -e chunks_protocol_user_b64 "$(b64 admin)"
+        -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_QUEUE_PASSWORD:?}")"
+    )
+    cases=('ProtocolClientInstalledJourneyTest#installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster')
+fi
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
@@ -116,7 +129,7 @@ for name in "${cases[@]}"; do
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e class "$case_name" "${protocol_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
