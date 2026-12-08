@@ -143,7 +143,7 @@ internal class QBittorrentClient(
 
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, edge: QueueOrderEdge
-    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge, listOf(0L, 150L, 350L)) { exact, beforeWrite ->
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, edge, QUEUE_READBACK_DELAYS_MS) { exact, beforeWrite ->
         val action = if (edge == QueueOrderEdge.FRONT) "topPrio" else "bottomPrio"
         form("torrents/$action", "hashes" to exact, beforeWrite = beforeWrite, reauthenticate = false)
     }
@@ -896,6 +896,9 @@ internal class QBittorrentClient(
 
     internal companion object {
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
+        // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
+        // refresh. Observe through that window after one ACK, without sending a second write.
+        private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 250L, 500L, 1000L, 1000L)
 
         /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
         const val PREFERENCES_MAX_BYTES = 262_144
