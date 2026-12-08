@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.util.AtomicFile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,22 +26,49 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Only the future Local listening socket is configured. Zero delegates the port to Android. */
 internal class LocalPeerListenPortStore(context: Context) {
-    private val settings = context.applicationContext.getSharedPreferences("chunks-local-listen-port-v1", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val saved = AtomicFile(File(app.filesDir, "local-peer-listen-port.bin"))
 
-    fun read(): Int? = try {
-        settings.getInt("port", 0).takeIf { it in 0..65535 }
-    } catch (_: ClassCastException) {
+    fun read(): Int? = synchronized(lock) { readSaved() }
+
+    private fun readSaved(): Int? = try {
+        DataInputStream(saved.openRead()).use { input ->
+            input.readInt().takeIf { it in 0..65535 && input.read() == -1 }
+        }
+    } catch (_: FileNotFoundException) {
+        if (saved.baseFile.exists()) null else readLegacy()
+    } catch (_: IOException) {
         null
     }
 
+    private fun readLegacy(): Int? = try {
+        app.getSharedPreferences("chunks-local-listen-port-v1", Context.MODE_PRIVATE)
+            .getInt("port", 0).takeIf { it in 0..65535 }
+    } catch (_: ClassCastException) { null }
+
     fun save(reviewed: Int, port: Int): Boolean = synchronized(lock) {
-        port in 0..65535 && read() == reviewed && settings.edit().putInt("port", port).commit() && read() == port
+        if (port !in 0..65535 || readSaved() != reviewed) return false
+        val stream = try { saved.startWrite() } catch (_: IOException) { return false }
+        try {
+            DataOutputStream(stream).writeInt(port)
+            stream.fd.sync()
+        } catch (_: IOException) {
+            saved.failWrite(stream)
+            return false
+        }
+        saved.finishWrite(stream)
+        readSaved() == port
     }
 
     companion object {
