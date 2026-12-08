@@ -34,13 +34,28 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test_status=0
           bash experiments/remote-client-expansion/deluge/run_app_queue.sh \
-            gradle --no-daemon --console=plain :app:testDebugUnitTest --tests '*DelugeQueueAppTransportInteropTest'
+            gradle --no-daemon --console=plain :app:testDebugUnitTest --tests '*DelugeQueueAppTransportInteropTest' || test_status=$?
+          export CHUNKS_DELUGE_TEST_STATUS="$test_status"
           python3 - <<'PY'
+          import os
+          import re
           import xml.etree.ElementTree as ET
           from pathlib import Path
           report, = Path("app/build/test-results/testDebugUnitTest").glob("*DelugeQueueAppTransportInteropTest.xml")
           root = ET.parse(report).getroot()
+          if int(os.environ["CHUNKS_DELUGE_TEST_STATUS"]):
+              failure = root.find("./testcase/failure")
+              if failure is not None:
+                  message = failure.get("message", "")
+                  match = re.search(r"Expected a verified exact native move: (Pending|Uncertain|Refused)", message)
+                  if match:
+                      print("CHUNKS_DELUGE_APP_FAILURE move_outcome=" + match.group(1))
+                  for expected in ("expected:<[1, 2, 3]>", "expected:<4>", "expected:<true>"):
+                      if expected in message:
+                          print("CHUNKS_DELUGE_APP_FAILURE " + expected)
+              raise SystemExit(int(os.environ["CHUNKS_DELUGE_TEST_STATUS"]))
           assert all(root.get(field) == value for field, value in {"tests": "1", "skipped": "0", "failures": "0", "errors": "0"}.items())
           assert "CHUNKS_DELUGE_APP_QUEUE: exact v1 authentication and four verified moves" in root.findtext("system-out", "")
           PY
