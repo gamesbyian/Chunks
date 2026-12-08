@@ -67,11 +67,16 @@ class InstalledLocalMeteredBaselineTest {
             it.payloadDownloadedBytes + it.payloadUploadedBytes
         }
 
-        val network = shell("cmd netpolicy list wifi-networks").lineSequence()
-            .map { it.substringBefore(';').trim().removeSurrounding("\"") }
-            .singleOrNull { it == "AndroidWifi" } ?: error("The approved AndroidWifi fixture is unavailable")
+        val network = "AndroidWifi"
 
         try {
+            shell("cmd wifi set-wifi-enabled enabled")
+            shell("cmd wifi connect-network $network open")
+            rule.waitUntil(25_000) {
+                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+                manager.getNetworkCapabilities(manager.activeNetwork)
+                    ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
             shell("cmd netpolicy set metered-network $network false")
             rule.waitUntil(20_000) { LocalDataBudget.metered(context) == false }
             assertTrue(store.setSettings(configured))
