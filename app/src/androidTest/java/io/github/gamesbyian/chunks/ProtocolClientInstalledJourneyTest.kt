@@ -331,7 +331,7 @@ class ProtocolClientInstalledJourneyTest {
         }
 
         ActivityScenario.launch(MainActivity::class.java).use {
-            connect(kind, address, user, pass)
+            connect(kind, address, user, pass, ::mappingStage)
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
@@ -344,7 +344,7 @@ class ProtocolClientInstalledJourneyTest {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
             }
             assertTrue(atFront.allStopped)
-            stage("reviewed-queue-front-verified")
+            mappingStage("reviewed-queue-front-verified")
             activate("Review queue order")
             activate("Move to back…")
             assertEquals("The reverse preview must also be read-only", atFront, runBlocking { queue.queueRoster() })
@@ -353,7 +353,7 @@ class ProtocolClientInstalledJourneyTest {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == before
             }
             assertTrue(before.allStopped)
-            stage("reviewed-queue-back-verified")
+            mappingStage("reviewed-queue-back-verified")
         }
     }
 
