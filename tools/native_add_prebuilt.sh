@@ -109,6 +109,25 @@ if (( adb_status != 0 || junit_status != 0 )); then
   case "$state" in device|offline|unauthorized) ;; *) state=unknown ;; esac
   echo "CHUNKS_PREBUILT_INSTRUMENT: shard=$index adb_exit=$adb_status receipt_exit=$junit_status adb_state=$state"
   safe_focus_diagnostics
+  python3 - "$raw" <<'PY_DIAG'
+from pathlib import Path
+import re
+import sys
+
+raw = Path(sys.argv[1]).read_text(errors="replace")
+klass = "io.github.gamesbyian.chunks.InformationClipboardInstrumentedTest"
+method = "ordinaryProseCopiesAnExactNativeSubstring"
+for block in re.split(r"(?<=\n)INSTRUMENTATION_STATUS_CODE: ", raw):
+    if f"INSTRUMENTATION_STATUS: class={klass}" not in block or f"INSTRUMENTATION_STATUS: test={method}" not in block:
+        continue
+    match = re.search(r"^INSTRUMENTATION_STATUS: stack=([^\n]*)", block, flags=re.MULTILINE)
+    if not match:
+        continue
+    print("CHUNKS_CLIPBOARD_NATIVE_FAILURE:", match.group(1)[:260])
+    for line in block.splitlines():
+        if "InformationClipboardInstrumentedTest.kt:" in line:
+            print(line.strip()[:240])
+PY_DIAG
 fi
 mkdir -p "$RUNNER_TEMP/chunks-add-native-review"
 # Retrying screenshot retrieval is allowed; never rerun test mutations.
