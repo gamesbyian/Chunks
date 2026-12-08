@@ -1,4 +1,4 @@
-name: Android API 29 large-text clipboard qualification
+name: Android API 29 standard and large-text clipboard qualification
 
 on:
   pull_request:
@@ -84,9 +84,14 @@ jobs:
         include:
           - api: '29'
             image: '29'
+            font_scale: '1.0'
+          - api: '29'
+            image: '29'
+            font_scale: '2.0'
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
+      CHUNKS_FONT_SCALE: ${{ matrix.font_scale }}
       CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
@@ -127,7 +132,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-runtime-api${{ matrix.api }}-attempt-${{ github.run_attempt }}
+          name: chunks-runtime-api${{ matrix.api }}-text${{ matrix.font_scale }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-runtime-compatibility/
           if-no-files-found: warn
           retention-days: 14

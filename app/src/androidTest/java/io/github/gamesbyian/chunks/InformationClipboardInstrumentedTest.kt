@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.view.KeyEvent
 import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -57,7 +58,9 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
 
-    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR }
+    @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
+
+    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
 
     private fun copyProse(expected: String, via: CopyAction) {
         val text = "Before $expected after"
@@ -107,6 +110,8 @@ class InformationClipboardInstrumentedTest {
                 }
             assertNotNull("Android should expose its selection Copy action", copy)
             copy!!.click()
+        } else if (via == CopyAction.KEYBOARD) {
+            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         } else {
             rule.runOnIdle { assertTrue(action!!.action()) }
         }

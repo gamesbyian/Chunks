@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run installed clipboard cases on a disposable API 29 guest at 200% text size.
+# Run installed clipboard cases on a disposable API 29 guest at a verified text scale.
 set -euo pipefail
 
 pkg=io.github.gamesbyian.chunks
@@ -27,9 +27,11 @@ printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s ru
     "$api" "$revision" "$source_sha" "$source_tree" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" \
     | tee "$out/installed-identity.txt"
 
-timeout 10s adb shell settings put system font_scale 2.0
+expected_font_scale="${CHUNKS_FONT_SCALE:?}"
+case "$expected_font_scale" in 1.0|2.0) ;; *) exit 2 ;; esac
+timeout 10s adb shell settings put system font_scale "$expected_font_scale"
 font_scale="$(timeout 10s adb shell settings get system font_scale | tr -d '\r\n')"
-[[ "$font_scale" == 2.0 ]]
+[[ "$font_scale" == "$expected_font_scale" ]]
 printf 'font_scale=%s\n' "$font_scale" | tee -a "$out/installed-identity.txt"
 
 install_and_verify() {
@@ -68,6 +70,7 @@ if [[ "$scope" == smoke ]]; then
         'InformationClipboardInstrumentedTest#displayedMagnetCopyUsesTheExactHashAndSensitiveFlag'
         'InformationClipboardInstrumentedTest#accessibleSelectionCopyWritesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
+        'InformationClipboardInstrumentedTest#keyboardCopiesAnExactNativeSubstring'
         'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
     )
 fi
