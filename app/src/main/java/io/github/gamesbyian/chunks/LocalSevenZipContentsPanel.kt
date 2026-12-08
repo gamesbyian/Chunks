@@ -41,7 +41,8 @@ internal fun LocalSevenZipContentsPanel(
     var refused by remember { mutableStateOf(false) }
     var reviewedMember by remember { mutableStateOf<LocalArchiveOutputManifest.Member?>(null) }
     var publication by remember { mutableStateOf<LocalSevenZipDownloadsPublication.Outcome?>(null) }
-    val memberToSave = reviewedMember?.takeIf { it in result.orEmpty() }
+    fun currentReviewedMember() = reviewedMember?.takeIf { member -> result.orEmpty().any { it === member } }
+    val memberToSave = currentReviewedMember()
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
@@ -64,7 +65,7 @@ internal fun LocalSevenZipContentsPanel(
                 visualTransformation = PasswordVisualTransformation()
             )
             OutlinedButton(onClick = {
-                if (attempt != null || !owner.current() || memberToSave !== result?.takeIf { reviewSave })
+                if (!open || attempt != null || !owner.current() || memberToSave !== currentReviewedMember())
                     return@OutlinedButton
                 val secret = password.toCharArray()
                 password = ""
