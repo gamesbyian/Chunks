@@ -348,6 +348,7 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),
                 ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
                 ("InstalledLocalSpeedHistoryTest", "savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation"),
+                ("InstalledLocalPayloadTrafficTest", "payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues"),
                 ("InstalledLocalSpeedCalendarTest", "nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary"),
                 ("InstalledLocalActivityWindowTest", "canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses"),
                 ("InstalledDeviceStorageReadingTest", "localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope"),
@@ -370,17 +371,23 @@ class ShardedNativeAddTests(unittest.TestCase):
 
         def reviewed_skips(d):
             skipped = 34 + len(installed_fault_ids)
-            for case in d["test_cases"][:skipped]:
+            for case in d["test_cases"][:34]:
                 case["outcome"] = "skipped"
-            for case, identity in zip(d["test_cases"][34:skipped], sorted(installed_fault_ids)):
-                case["id_sha256"] = identity
+            d["test_cases"].extend(
+                {"id_sha256": identity, "outcome": "skipped"} for identity in sorted(installed_fault_ids)
+            )
+            d["junit"]["tests"] = len(d["test_cases"])
             d["junit"]["executed"] = len(d["test_cases"]) - skipped
             d["junit"]["skipped"] = skipped
 
         self.change(0, reviewed_skips)
         self.assertEqual(34 + len(installed_fault_ids), self.check()["junit"]["skipped"])
         # No other test can borrow one of the dedicated exemptions.
-        self.change(0, lambda d: d["test_cases"][39].update(id_sha256="e" * 64))
+        def replace_dedicated_skip(d):
+            case = next(case for case in d["test_cases"] if case["id_sha256"] in installed_fault_ids)
+            case["id_sha256"] = "e" * 64
+
+        self.change(0, replace_dedicated_skip)
         with self.assertRaisesRegex(ValueError, "excessive skips"):
             self.check()
 

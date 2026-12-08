@@ -107,6 +107,7 @@ if [[ "$scope" == local-observations ]]; then
         'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
         'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
         'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
+        'InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues'
         'InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation'
     )
 fi
