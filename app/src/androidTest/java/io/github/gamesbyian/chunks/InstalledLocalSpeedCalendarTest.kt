@@ -73,7 +73,7 @@ class InstalledLocalSpeedCalendarTest {
                 LazyComposeActions.activateOnce(rule, hasText("Seeding & limits") and hasClickAction())
                 val minute = Instant.now().atZone(ZoneOffset.UTC).truncatedTo(ChronoUnit.MINUTES)
                 val start = minute.minusMinutes(1)
-                val end = minute.plusMinutes(2)
+                val end = minute.plusMinutes(3)
                 val schedule = LocalSpeedCalendar(true, "Café 雪", ZoneOffset.UTC,
                     setOf(start.dayOfWeek), start.toLocalTime(), end.toLocalTime(), alternate)
                 assertTrue(LocalEngineHolder.saveSpeedCalendar(context, previous, LocalSpeedCalendarState(schedule)))
@@ -100,12 +100,13 @@ class InstalledLocalSpeedCalendarTest {
                 rule.waitUntil(15_000) { store.read()?.overrideWindow?.end == end.toInstant() }
                 assertEquals(normal, engine.rateLimits())
                 assertEquals(normal, LocalEngineHolder.rateLimitsPreferred(context))
+                assertTrue("Manual resume needs an active window", Instant.now() < end.toInstant())
                 LazyComposeActions.activateOnce(rule, hasText("Resume scheduled limits") and hasClickAction())
                 rule.waitUntil(15_000) { engine.rateLimits() == alternate && store.read()?.overrideWindow == null }
 
                 assertTrue("The alternate limits must be observed before the actual end",
                     Instant.now() < end.toInstant())
-                rule.waitUntil(150_000) { Instant.now() >= end.toInstant() && engine.rateLimits() == normal }
+                rule.waitUntil(210_000) { Instant.now() >= end.toInstant() && engine.rateLimits() == normal }
                 assertEquals(LocalSpeedCalendarState(schedule), store.read())
                 val after = requireNotNull(engine.status(hash))
                 assertEquals(LocalTransferState.SEEDING, after.state)
