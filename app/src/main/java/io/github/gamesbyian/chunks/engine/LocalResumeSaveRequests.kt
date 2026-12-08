@@ -68,7 +68,9 @@ internal class LocalResumeSaveRequests<H : Any> {
     fun cancelAll() {
         // Conditional removal prevents a retired generation's cancellation from
         // accidentally retiring a newly registered request at the same key.
-        outstanding.entries.toList().forEach { (key, request) ->
+        // The concurrent view can lose its last entry while taking the snapshot.
+        // Its array copy tolerates that change and keeps the snapshot before resolution.
+        outstanding.entries.toTypedArray().forEach { (key, request) ->
             if (outstanding.remove(key, request)) request.resolve(false)
         }
     }
