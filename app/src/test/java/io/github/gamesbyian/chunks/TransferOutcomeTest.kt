@@ -236,23 +236,27 @@ class TransferOutcomeTest {
         assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, store.save(scope, hash, null, initial).status)
         val shown = mutableStateOf(true)
         val current = mutableStateOf(detail(600_000))
+        val exactStep = "Check  playback 雪"
         rule.setContent {
             if (shown.value) ChunksTheme {
                 val details = current.value
                 UnifiedTransferDetailPanel(details, "Test client", onBack = {}, collections = { transfer ->
                     TransferOutcomeSection(scope, transfer.key.infoHash,
-                        OutcomeObservation.of(transfer, details.readState == TransferDetailReadState.CURRENT, true)) { 1_000L }
+                        OutcomeObservation.of(transfer, details.readState == TransferDetailReadState.CURRENT, true),
+                        copyOwner = DetailCopyOwner(transfer.key) { shown.value }) { 1_000L }
                 })
             }
         }
         waitText("Save a next step")
         rule.onNodeWithText("Save a next step").performScrollTo().performClick()
-        rule.onNodeWithText("Your next step").performScrollTo().performTextInput("Check playback")
+        rule.onNodeWithText("Your next step").performScrollTo().performTextInput(exactStep)
         rule.onNodeWithText("Save next step").performScrollTo().performClick()
         waitText("Next step saved on this device.")
         val stored = store.read(scope, hash).outcome
-        assertEquals(OutcomeCheckpoint("Check playback", 1_000L, 600_000), stored?.checkpoint)
+        val checkpoint = OutcomeCheckpoint(exactStep, 1_000L, 600_000)
+        assertEquals(checkpoint, stored?.checkpoint)
         assertNull(store.read("another client", hash).outcome)
+        assertNull(store.reviewNextStep("another client", hash, checkpoint))
 
         shown.value = false
         rule.waitForIdle()
@@ -260,12 +264,24 @@ class TransferOutcomeTest {
         shown.value = true
         waitText("Continue task")
         rule.onNodeWithText("Continue task").performScrollTo().performClick()
-        waitText("Your next step: Check playback")
+        waitText("Your next step: $exactStep")
         waitText("Verified progress when saved was 60%. The client now reports 75%.")
+        assertEquals(stored, store.read(scope, hash).outcome)
+
+        rule.onNodeWithText("Copy next step").assertDoesNotExist()
+        rule.onNodeWithText("Review copy of next step").performScrollTo().performClick()
+        waitText("Private next step")
+        rule.onNodeWithText("Copy next step").performScrollTo().performClick()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        rule.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == exactStep }
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
         assertEquals(stored, store.read(scope, hash).outcome)
 
         rule.onNodeWithText("Clear next step").performScrollTo().performClick()
         waitText("Next step cleared.")
         assertEquals(initial.copy(updatedAtMillis = 1_000L), store.read(scope, hash).outcome)
+        assertNull(store.reviewNextStep(scope, hash, checkpoint))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy next step").fetchSemanticsNodes().isEmpty() }
+        assertEquals(exactStep, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 }

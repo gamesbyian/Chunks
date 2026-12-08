@@ -105,6 +105,11 @@ internal class TransferOutcomeStore(context: Context) {
         ReviewedReceipt(expected, receiptsChanged.value)
     }
 
+    fun reviewNextStep(scope: String, hash: String, expected: OutcomeCheckpoint): Long? = synchronized(lock) {
+        val key = key(scope, hash)
+        if (key in unverifiedKeys || readKey(key)?.checkpoint != expected) null else receiptsChanged.value
+    }
+
     /** [proposed] null stops tracking: only this outcome record is removed. */
     fun save(scope: String, hash: String, expected: TransferOutcome?, proposed: TransferOutcome?): SaveResult =
         synchronized(lock) {
