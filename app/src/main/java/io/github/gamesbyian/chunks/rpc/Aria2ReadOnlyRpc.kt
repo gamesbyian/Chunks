@@ -60,6 +60,10 @@ internal class Aria2ReadOnlyRpc(
         override fun toString() = "aria2 snapshot (redacted)"
     }
 
+    data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean) {
+        override fun toString() = "aria2 file (redacted)"
+    }
+
     private data class Counts(val active: Int, val waiting: Int, val stopped: Int)
     private data class Job(val gid: String, val state: State, val torrent: Torrent?) {
         override fun toString() = "aria2 job (redacted)"
@@ -67,21 +71,12 @@ internal class Aria2ReadOnlyRpc(
 
     private enum class Method(val wire: String) {
         VERSION("getVersion"), COUNTS("getGlobalStat"),
-        ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped")
+        ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
+        STATUS("tellStatus"), FILES("getFiles")
     }
 
     suspend fun inspect(): Snapshot = withTimeout(40_000) {
-        // An HTTP success alone could be a proxy or a daemon that ignored the review secret.
-        val anonymous = response(Method.VERSION, authenticated = false)
-        val denial = anonymous.optJSONObject("error")
-        if (anonymous.has("result") || exactWireInteger(denial?.opt("code")) != 1L ||
-            denial?.opt("message") != "Unauthorized") throw IOException("aria2 did not require its RPC secret")
-        val version = result(Method.VERSION) as? JSONObject ?: throw IOException("Invalid aria2 version")
-        val features = version.optJSONArray("enabledFeatures")
-        if (version.opt("version") != VERSION || features == null ||
-            !(0 until features.length()).any { features.opt(it) == "BitTorrent" })
-            throw IOException("Verified aria2 1.37.0 with BitTorrent is required")
-
+        verifyEndpoint()
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
@@ -105,6 +100,65 @@ internal class Aria2ReadOnlyRpc(
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
         Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+    }
+
+    fun canInspectFiles(torrent: Torrent): Boolean = torrent.state != State.REMOVED &&
+        (torrent.reportedDirectory == "/" || posixPath(torrent.reportedDirectory.removeSuffix("/")))
+
+    suspend fun inspectFiles(reviewed: Torrent): List<FileFact> = withTimeout(40_000) {
+        if (!canInspectFiles(reviewed) || !GID.matches(reviewed.gid) || reviewed.gid == "0000000000000000" ||
+            !INFOHASH.matches(reviewed.infoHash)) throw IOException("Select an identified aria2 torrent with a POSIX path")
+        verifyEndpoint()
+        val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
+        suspend fun observe(): Pair<State, List<FileFact>> {
+            val status = result(Method.STATUS, reviewed.gid, fileStatusKeys) as? JSONObject
+                ?: throw IOException("aria2 file identity is unavailable")
+            val state = State.entries.firstOrNull { it.wire == status.opt("status") && it != State.REMOVED }
+                ?: throw IOException("Invalid aria2 file state")
+            val current = torrent(status, reviewed.gid, state)
+            if (status.opt("gid") != reviewed.gid || current.infoHash != reviewed.infoHash ||
+                current.name != reviewed.name || current.reportedDirectory != reviewed.reportedDirectory) {
+                throw IOException("The selected aria2 torrent changed")
+            }
+            return state to fileFacts(status.optJSONArray("files"), prefix)
+        }
+        val before = observe()
+        val files = fileFacts(result(Method.FILES, reviewed.gid) as? JSONArray, prefix)
+        val after = observe()
+        if (before != after || files != before.second) throw IOException("The aria2 file report changed during the read")
+        files
+    }
+
+    private fun fileFacts(rows: JSONArray?, prefix: String): List<FileFact> {
+        if (rows == null || rows.length() !in 1..MAX_FILES) throw IOException("The aria2 file list exceeds its read limit or is unavailable")
+        val paths = HashSet<String>(rows.length())
+        return List(rows.length()) { position ->
+            val row = rows.optJSONObject(position) ?: throw IOException("Invalid aria2 file")
+            val path = row.exactFilePath("path")
+            val size = row.exactCounter("length")
+            val completed = row.exactCounter("completedLength")
+            val wanted = when (row.opt("selected")) {
+                "true" -> true
+                "false" -> false
+                else -> throw IOException("Invalid aria2 file selection state")
+            }
+            if (row.exactCounter("index") != position + 1L || completed > size || !posixPath(path) ||
+                !path.startsWith(prefix) || !paths.add(path)) throw IOException("Invalid or ambiguous aria2 file facts")
+            FileFact(path, size, completed, wanted)
+        }
+    }
+
+    private suspend fun verifyEndpoint() {
+        // An HTTP success alone could be a proxy or a daemon that ignored the review secret.
+        val anonymous = response(Method.VERSION, authenticated = false)
+        val denial = anonymous.optJSONObject("error")
+        if (anonymous.has("result") || exactWireInteger(denial?.opt("code")) != 1L ||
+            denial?.opt("message") != "Unauthorized") throw IOException("aria2 did not require its RPC secret")
+        val version = result(Method.VERSION) as? JSONObject ?: throw IOException("Invalid aria2 version")
+        val features = version.optJSONArray("enabledFeatures")
+        if (version.opt("version") != VERSION || features == null ||
+            !(0 until features.length()).any { features.opt(it) == "BitTorrent" })
+            throw IOException("Verified aria2 1.37.0 with BitTorrent is required")
     }
 
     private suspend fun counts(): Counts {
@@ -215,12 +269,18 @@ internal class Aria2ReadOnlyRpc(
     private companion object {
         const val VERSION = "1.37.0"
         const val MAX_JOBS = 512
+        const val MAX_FILES = 96
         const val MAX_BODY = 1_048_576
         val GID = Regex("[0-9a-f]{16}")
         val INFOHASH = Regex("[0-9a-f]{40}")
         val DECIMAL = Regex("0|[1-9][0-9]{0,18}")
         val keys = JSONArray(listOf("gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
             "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed"))
+        val fileStatusKeys = JSONArray(keys.toString()).put("files")
+
+        fun posixPath(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
+            path.none { it.isISOControl() || it == '\\' } &&
+            path.substring(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
 
         fun validateEndpoint(value: String): URI {
             require(value.length in 1..2048 && value.none(Char::isISOControl)) { "Invalid aria2 RPC address" }

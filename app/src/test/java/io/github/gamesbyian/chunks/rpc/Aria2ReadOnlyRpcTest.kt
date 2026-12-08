@@ -35,12 +35,15 @@ class Aria2ReadOnlyRpcTest {
         private val authorizeAnonymous: Boolean = false,
         private val afterCount: String = "2",
         private val otherFirst: Boolean = false,
-        private val waitingReadback: List<JSONObject>? = null
+        private val waitingReadback: List<JSONObject>? = null,
+        private val statusReadback: JSONObject? = null,
+        private val fileReply: JSONArray? = null
     ) {
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
         private var waitingReads = 0
+        private var statusReads = 0
         val wire = Aria2ReadOnlyRpc.Wire { _, bytes ->
             val request = JSONObject(bytes.decodeToString())
             val id = request.getString("id")
@@ -69,6 +72,15 @@ class Aria2ReadOnlyRpcTest {
                         assertFalse(params.getJSONArray(3).toString().contains("files"))
                         val first = if (otherFirst) listOf(other, torrent) else listOf(torrent, other)
                         JSONArray(if (waitingReads++ == 0) first else waitingReadback ?: first)
+                    }
+                    "aria2.tellStatus" -> {
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        assertTrue(params.getJSONArray(2).toString().contains("\"files\""))
+                        if (statusReads++ == 0) torrent else statusReadback ?: torrent
+                    }
+                    "aria2.getFiles" -> {
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        requireNotNull(fileReply)
                     }
                     else -> error("The reader issued a write")
                 }
@@ -101,6 +113,52 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(2, snapshot.waitingCount)
         assertEquals(2, snapshot.torrents.single().waitingPosition)
         assertEquals(1, snapshot.nonTorrentCount)
+    }
+
+    private fun file(index: String, name: String, size: String, wanted: String) = JSONObject()
+        .put("index", index).put("path", "/fixture/Fixture café/$name").put("length", size)
+        .put("completedLength", "0").put("selected", wanted)
+        .put("uris", JSONArray().put(JSONObject().put("uri", "https://example.invalid/private-key")))
+
+    @Test fun selectedFilesCrossCheckTheExactPausedGidEvenWhenTotalIsUnknown(): Unit = runBlocking {
+        val files = JSONArray(listOf(file("1", "Cafe\u0301.txt", "16783", "true"), file("2", "skip.bin", "31885", "false")))
+        val torrent = job(gid, "paused", true).put("totalLength", "0").put("files", files)
+        val fixture = Fixture(torrent, job("b123000000000001", "paused", false), fileReply = files)
+        val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+        val selected = reader.inspect().torrents.single()
+        val report = reader.inspectFiles(selected)
+        assertEquals(listOf(
+            Aria2ReadOnlyRpc.FileFact("/fixture/Fixture café/Cafe\u0301.txt", 16783, 0, true),
+            Aria2ReadOnlyRpc.FileFact("/fixture/Fixture café/skip.bin", 31885, 0, false)
+        ), report)
+        assertFalse(report.toString().contains("Cafe"))
+        assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.getFiles",
+            "aria2.tellStatus"), fixture.methods.takeLast(5))
+    }
+
+    @Test fun selectedFileReportsRejectIdentityChangesAndAmbiguousFacts(): Unit = runBlocking {
+        val checked = file("1", "exact.txt", "512", "true")
+        val expected = job(gid, "paused", true).put("files", JSONArray().put(checked))
+        val other = job("b123000000000001", "paused", false)
+        val changedHash = JSONObject(expected.toString()).put("infoHash", "f".repeat(40))
+        val changedState = JSONObject(expected.toString()).put("status", "active")
+        val differentFacts = JSONArray().put(file("1", "exact.txt", "512", "false"))
+        val duplicatedPath = JSONArray(listOf(checked, file("2", "exact.txt", "512", "true")))
+        val unsafePath = JSONArray().put(file("1", "exact.txt", "512", "true").put("path", "/fixture/../outside.txt"))
+        for (fixture in listOf(
+            Fixture(expected, other, statusReadback = changedHash, fileReply = expected.getJSONArray("files")),
+            Fixture(expected, other, statusReadback = changedState, fileReply = expected.getJSONArray("files")),
+            Fixture(expected, other, fileReply = differentFacts),
+            Fixture(expected, other, fileReply = duplicatedPath),
+            Fixture(expected, other, fileReply = unsafePath)
+        )) {
+            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            val selected = reader.inspect().torrents.single()
+            try {
+                reader.inspectFiles(selected)
+                fail("A changed or unsafe file review must be refused")
+            } catch (_: IOException) { }
+        }
     }
 
     @Test fun rejectsAnOpenEndpointMixedIdentityAndChangingCounts(): Unit = runBlocking {

@@ -49,10 +49,12 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
     val positionContext: String? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
-        val position: String? = null, val readFiles: (suspend () -> List<BiglyBtReadOnlyRpc.FileFact>)? = null)
+        val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null)
+
+    class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
 }
 
-private class InspectedFiles(val row: ClientInventoryReview.Row, val files: List<BiglyBtReadOnlyRpc.FileFact>)
+private class InspectedFiles(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>)
 
 private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
     withTimeout(45_000L) {
@@ -62,9 +64,13 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
                 val result = rpc.inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
                     result.jobs.map { job ->
-                        val readFiles: (suspend () -> List<BiglyBtReadOnlyRpc.FileFact>)? =
+                        val readFiles: (suspend () -> List<ClientInventoryReview.FileFact>)? =
                             if (job.metadataKnown && job.totalBytes != null && job.reportedDirectory != null) {
-                                { rpc.inspectFiles(job) }
+                                {
+                                    rpc.inspectFiles(job).map {
+                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                                    }
+                                }
                             } else null
                         ClientInventoryReview.Row(job.name, "Reported WebUI hash", job.reportedHash, job.totalBytes,
                             job.queuePosition?.let { position -> "Native queue position $position of ${result.jobs.size}" },
@@ -72,11 +78,21 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.ARIA2 -> {
-                val result = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password).inspect()
+                val rpc = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password)
+                val result = rpc.inspect()
                 ClientInventoryReview("aria2 ${result.version}",
-                    result.torrents.map {
-                        ClientInventoryReview.Row(it.name, "Reported BitTorrent info hash", it.infoHash, it.totalBytes,
-                            it.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" })
+                    result.torrents.map { torrent ->
+                        val readFiles: (suspend () -> List<ClientInventoryReview.FileFact>)? =
+                            if (rpc.canInspectFiles(torrent)) {
+                                {
+                                    rpc.inspectFiles(torrent).map {
+                                        ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                                    }
+                                }
+                            } else null
+                        ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash", torrent.infoHash, torrent.totalBytes,
+                            torrent.waitingPosition?.let { position -> "Native waiting position $position of ${result.waitingCount}" },
+                            readFiles)
                     },
                     result.nonTorrentCount, "Positions are from the full waiting list, including other download types.")
             }
