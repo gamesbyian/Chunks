@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -7,6 +10,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.Modifier
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,9 +70,11 @@ class LocalSpaceGuardOptionsTest {
         val pendingHash = "a".repeat(40)
         val saved = mapOf(pendingHash to LocalSpaceGuardPolicy.Mark.ATTEMPT)
         assertTrue(store.writeMarks(saved, 512L * 1024 * 1024 + 7))
-        rule.setContent { LocalSpaceGuardOptions() }
+        rule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) { LocalSpaceGuardOptions() }
+        }
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Review low-storage report").assertExists() }.isSuccess }
-        rule.onNodeWithText("Review low-storage report").performClick()
+        rule.onNodeWithText("Review low-storage report").performScrollTo().performClick()
         val report = """
             Local low-storage protection
             Saved protection · On
@@ -79,7 +86,7 @@ class LocalSpaceGuardOptionsTest {
         """.trimIndent()
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
         assertEquals(saved, store.read().marks)
-        rule.onNodeWithText("Done reviewing storage").performClick()
+        rule.onNodeWithText("Done reviewing storage").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
     }
 }
