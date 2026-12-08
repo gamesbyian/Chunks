@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import android.os.Build
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 
 /** One resume authority per engine session; desktop JNI fixtures retain the legacy reader/writer. */
@@ -12,6 +13,7 @@ internal interface LocalResumeStore : AutoCloseable {
     fun problems(): List<String>
     fun current(key: String): ByteArray?
     fun savedSourceName(key: String): String
+    fun boundIdentity(key: String): TorrentIdentity? = null
     fun save(key: String, bytes: ByteArray)
     fun removeIntent(key: String)
     fun removeCommit(key: String)
@@ -33,5 +35,6 @@ internal data class LocalResumeSnapshot(
     val payload: ByteArray?,
     val sourceName: String,
     val problem: String? = null,
-    val revision: Long = 0L
+    val revision: Long = 0L,
+    val identity: TorrentIdentity? = null
 )

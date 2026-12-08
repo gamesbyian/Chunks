@@ -789,9 +789,8 @@ class CombinedTransfersScreenTest {
 
         // Reconnect to the same account also retires the new session's
         // selection even though both its hash and authenticated scope match.
-        revealText("Select…")
-        rule.onNodeWithText("Select…")
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        LazyComposeActions.activateOnce(rule, hasText("Select…"))
+        revealText("Done selecting")
         rule.onNodeWithText("Done selecting").assertExists()
         val otherRow = "Select Big Archive on " + serverEnvironmentLabel(otherScope)
         try {
