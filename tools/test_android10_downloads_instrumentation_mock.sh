@@ -156,6 +156,7 @@ ln -s "$root" tools
 mkdir -p "$(dirname "$MOCK_APP_APK")"
 printf 'test APK fixture\n' > "$MOCK_APP_APK"
 receipt="$RUNNER_TEMP/chunks-api29-downloads/installed-identity.txt"
+failure_receipt="$RUNNER_TEMP/chunks-api29-downloads/failure-diagnostics.txt"
 : > "$MOCK_DIR/instruments"
 bash -n "$root/android10_downloads_instrumentation.sh"
 bash -n "$root/test_android10_downloads_instrumentation_mock.sh"
@@ -262,6 +263,12 @@ for mode in CRASH FAILURE; do
     exit 1
   fi
 done
+grep -Fx 'CHUNKS_ANDROID10_FAILURE_PHASE: Android 10 pinned private journal recovery' "$failure_receipt"
+grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION:' "$failure_receipt"
+if grep -Fq 'secret-fixture-sentinel' "$failure_receipt"; then
+  echo 'Raw instrumentation contents leaked into the artifact' >&2
+  exit 1
+fi
 grep -F 'terminator=rejected process_crash=true' "$temp/journal-CRASH.log"
 grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest.fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal(ExclusiveFsyncJournalInstrumentedTest.kt:42)' "$temp/journal-FAILURE.log"
 : > "$MOCK_DIR/instruments"

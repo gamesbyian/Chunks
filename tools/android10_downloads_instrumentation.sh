@@ -6,7 +6,8 @@
 set -euo pipefail
 receipt="${RUNNER_TEMP:?}/chunks-api29-downloads/installed-identity.txt"
 mkdir -p -- "$(dirname "$receipt")"
-rm -f -- "$receipt"
+failure_receipt="$(dirname "$receipt")/failure-diagnostics.txt"
+rm -f -- "$receipt" "$failure_receipt"
 source_sha="$(git rev-parse HEAD)"
 source_tree="$(git rev-parse HEAD^{tree})"
 if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ || ! "$source_tree" =~ ^[0-9a-f]{40}$ ||
@@ -145,16 +146,30 @@ fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label,
   # Never print raw instrumentation stacks, paths, URLs or exception text.
   # Reuse the native runner's fixed structural failure vocabulary, including
   # the case where am instrument returns before any test starts.
-  python3 - "$log" "$1" <<'PY' || true
+  {
+    printf 'CHUNKS_ANDROID10_FAILURE_PHASE: %s\n' "$3"
+    python3 - "$log" "$1" <<'PY' || true
+import re
 import sys
 from pathlib import Path
-from tools.parse_instrumentation_stream import interrupted_stream_witness, failure_locations
+
+from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness, parse_stream
+
 raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 status = int(sys.argv[2])
 print("CHUNKS_ANDROID10_INTERRUPTED: adb_exit=" + str(status) + " " + interrupted_stream_witness(raw))
 for location in failure_locations(raw):
     print("CHUNKS_ANDROID10_FAILURE_LOCATION: " + location)
+try:
+    cases = parse_stream(raw)
+except ValueError:
+    cases = []
+for case in [case for case in cases if case.outcome != "passed"][:8]:
+    if (re.fullmatch(r"io\.github\.gamesbyian\.chunks\.[A-Za-z0-9_.$]{1,200}", case.classname)
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]{0,99}", case.method)):
+        print(f"CHUNKS_ANDROID10_FAILURE_CASE: {case.outcome} {case.classname}.{case.method}")
 PY
+  } | tee "$failure_receipt"
   if [[ "$1" == 124 || "$1" == 137 ]]; then
     if [[ "${4:-}" == payload ]]; then
       # These landmarks must not use AndroidJUnitRunner's case-status stream.
