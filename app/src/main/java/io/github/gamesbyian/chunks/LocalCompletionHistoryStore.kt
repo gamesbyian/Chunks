@@ -1,0 +1,77 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.rpc.exactWireInteger
+import java.io.IOException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Anonymous Local completion receipts. A record is never an executable rule or recovery request. */
+internal class LocalCompletionHistoryStore(context: Context) {
+    data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome) {
+        init {
+            require(ID.matches(key) && recordedAt > 0 && outcome != LocalCompletionWatches.Outcome.WATCHING)
+        }
+    }
+
+    private val prefs = context.applicationContext.getSharedPreferences("chunks_local_completion_history_v1", Context.MODE_PRIVATE)
+
+    fun read(now: Long = System.currentTimeMillis()): List<Receipt> = retained(readSaved(), now)
+
+    /** Called by the single Local completion history owner, outside its watch lock. */
+    fun append(new: List<Receipt>, now: Long = System.currentTimeMillis()): Boolean {
+        val before = readSaved()
+        val combined = (before + new).distinctBy { it.key }
+        val kept = retained(combined, now)
+        if (kept == before) return false
+        if (!save(kept)) throw IOException("Local completion history could not be saved")
+        return true
+    }
+
+    fun clear(): Boolean = prefs.edit().remove(KEY).commit() && !prefs.contains(KEY)
+
+    private fun readSaved(): List<Receipt> {
+        val saved = prefs.all[KEY] ?: return emptyList()
+        if (saved !is String || saved.length !in 1..MAX_WIRE_CHARS) throw IOException("Invalid completion history")
+        val root = ExactRpcJson.objectBody(saved)
+        val rows = root.opt("receipts") as? JSONArray ?: throw IOException("Missing completion receipts")
+        if (exactWireInteger(root.opt("schema")) != 1L || root.length() != 2 || rows.length() > MAX_RECEIPTS)
+            throw IOException("Unsupported completion history")
+        val keys = HashSet<String>()
+        return List(rows.length()) { index ->
+            val row = rows.optJSONObject(index) ?: throw IOException("Invalid completion receipt")
+            val key = (row.opt("id") as? String)?.takeIf { ID.matches(it) && keys.add(it) }
+                ?: throw IOException("Invalid completion receipt identifier")
+            val time = exactWireInteger(row.opt("time"))?.takeIf { it > 0 }
+                ?: throw IOException("Invalid completion receipt time")
+            val outcome = LocalCompletionWatches.Outcome.entries.firstOrNull {
+                it != LocalCompletionWatches.Outcome.WATCHING && it.name == row.opt("result")
+            } ?: throw IOException("Unknown completion receipt result")
+            if (row.length() != 3) throw IOException("Unsupported completion receipt fields")
+            Receipt(key, time, outcome)
+        }
+    }
+
+    private fun save(receipts: List<Receipt>): Boolean {
+        val wire = JSONObject().put("schema", 1).put("receipts", JSONArray().apply {
+            receipts.forEach {
+                put(JSONObject().put("id", it.key).put("time", it.recordedAt).put("result", it.outcome.name))
+            }
+        }).toString()
+        return prefs.edit().putString(KEY, wire).commit() && readSaved() == receipts
+    }
+
+    private fun retained(receipts: List<Receipt>, now: Long): List<Receipt> = receipts
+        .filter { it.recordedAt >= (now - RETENTION_MS).coerceAtLeast(0) }
+        .sortedByDescending { it.recordedAt }
+        .take(MAX_RECEIPTS)
+
+    internal companion object {
+        const val MAX_RECEIPTS = 32
+        const val RETENTION_MS = 14 * 24 * 60 * 60 * 1000L
+        private const val MAX_WIRE_CHARS = 8192
+        private const val KEY = "history"
+        private val ID = Regex("[0-9a-f-]{36}\\.[1-9][0-9]{0,18}")
+    }
+}

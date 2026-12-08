@@ -5,15 +5,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
@@ -31,10 +40,20 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             Text("Choose a download for a new rule")
         }
     }
-    Text("Rules and history last for the current app process. Each rule can post one notification.")
+    Text("Each rule can post one notification during the current app process. History shows recent anonymous results.")
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
-    val history = entries.filter { it.outcome != LocalCompletionWatches.Outcome.WATCHING }
+    val revision by LocalCompletionNotices.historyRevision.collectAsState()
+    val scope = rememberCoroutineScope()
+    val dates = remember(context) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    var history by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Receipt>?>(null) }
+    var reading by remember(context) { mutableStateOf(true) }
+    var clearing by remember(context) { mutableStateOf(false) }
+    var error by remember(context) { mutableStateOf<String?>(null) }
+    LaunchedEffect(context, revision) {
+        history = withContext(Dispatchers.IO) { LocalCompletionNotices.readHistory(context) }
+        reading = false
+    }
 
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (active.isEmpty()) Text("No active completion rules.")
@@ -42,18 +61,40 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         Text("Completion rule ${rule.id}. ${rule.outcome.description}")
         OutlinedButton(
             onClick = {
-                if (LocalCompletionNotices.activityVisible(context)) LocalCompletionNotices.watches.cancelRule(rule.id)
+                if (LocalCompletionNotices.activityVisible(context)) {
+                    LocalCompletionNotices.watches.cancelRule(rule.id)
+                    scope.launch(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
+                }
             },
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text("Turn off rule ${rule.id}") }
     }
 
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (history.isEmpty()) Text("No completed rules in this session.")
-    history.forEach { rule -> Text("Completion rule ${rule.id}. ${rule.outcome.description}") }
-    if (history.isNotEmpty()) OutlinedButton(
+    val receipts = history
+    when {
+        reading -> Text("Reading recent rule activity…")
+        receipts == null -> Text("Saved rule history is unavailable.")
+        receipts.isEmpty() -> Text("No recent rule activity.")
+        else -> receipts.forEach { receipt ->
+            Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
+        }
+    }
+    error?.let { Text(it) }
+    if (!reading && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
+        enabled = !clearing,
         onClick = {
-            if (LocalCompletionNotices.activityVisible(context)) LocalCompletionNotices.watches.clearHistory()
+            if (clearing) return@OutlinedButton
+            clearing = true
+            error = null
+            scope.launch {
+                try {
+                    val cleared = withContext(Dispatchers.IO) { LocalCompletionNotices.clearHistory(context) }
+                    if (!cleared) error = "Rule history could not be cleared."
+                } finally {
+                    clearing = false
+                }
+            }
         },
         modifier = Modifier.heightIn(min = 48.dp)
     ) { Text("Clear rule history") }

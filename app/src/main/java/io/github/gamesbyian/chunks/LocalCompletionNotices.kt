@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 internal data class LocalCompletionObservation(
     val status: LocalTransferStatus,
@@ -53,7 +55,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     enum class Outcome { WATCHING, DELIVERED, DELIVERY_BLOCKED, FILES_CHANGED, FILES_UNVERIFIED, STOPPED, TARGET_LOST, CANCELLED }
 
     /** Session history carries no hash, generation, file name, path or client credentials. */
-    data class Entry(val id: Long, val outcome: Outcome)
+    data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0)
 
     private data class Watch(val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome) {
         fun entry() = Entry(id, outcome)
@@ -167,7 +169,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     private fun rememberOutcome(watch: Watch) {
-        terminal.addFirst(watch.entry())
+        terminal.addFirst(watch.entry().copy(recordedAt = System.currentTimeMillis()))
         if (terminal.size > capacity) terminal.removeLast()
     }
 
@@ -194,6 +196,44 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 internal object LocalCompletionNotices {
     val watches = LocalCompletionWatches()
     private const val NOTICE_ID = 4129
+    private val historyLock = Any()
+    private val sessionId = UUID.randomUUID().toString()
+    private val historyChanges = MutableStateFlow(0L)
+    val historyRevision = historyChanges.asStateFlow()
+    private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
+    private var retryHistoryAt = 0L
+
+    fun readHistory(context: Context): List<LocalCompletionHistoryStore.Receipt>? =
+        synchronized(historyLock) {
+            if (!activityVisible(context)) return@synchronized null
+            try { LocalCompletionHistoryStore(context).read() } catch (_: Exception) { null }
+        }
+
+    fun publishHistory(context: Context) = synchronized(historyLock) {
+        val entries = watches.centre.value.filter { it.recordedAt > 0 }
+        if (entries.isEmpty() || entries == recordedEntries || SystemClock.elapsedRealtime() < retryHistoryAt)
+            return@synchronized
+        try {
+            val receipts = entries.map {
+                LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome)
+            }
+            if (LocalCompletionHistoryStore(context).append(receipts)) historyChanges.value++
+            recordedEntries = entries
+            retryHistoryAt = 0L
+        } catch (_: Exception) {
+            retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
+        }
+    }
+
+    fun clearHistory(context: Context): Boolean = synchronized(historyLock) {
+        if (!activityVisible(context)) return@synchronized false
+        if (!LocalCompletionHistoryStore(context).clear()) return@synchronized false
+        watches.clearHistory()
+        recordedEntries = emptyList()
+        retryHistoryAt = 0L
+        historyChanges.value++
+        true
+    }
 
     fun allowed(context: Context): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -213,7 +253,8 @@ internal object LocalCompletionNotices {
         context: Context,
         rows: List<LocalTransferStatus>,
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
-    ) = watches.observe(rows, readCompletion) deliver@{ count ->
+    ) {
+        watches.observe(rows, readCompletion) deliver@{ count ->
             if (!allowed(context)) return@deliver false
             try {
                 val open = PendingIntent.getActivity(context, 0,
@@ -230,6 +271,8 @@ internal object LocalCompletionNotices {
                 true
             } catch (_: RuntimeException) { false }
         }
+        publishHistory(context)
+    }
 }
 
 /** Keeps only the exact comparison inputs from the preview. */
@@ -265,7 +308,10 @@ internal fun LocalCompletionNoticePanel(
     if (outcome == LocalCompletionWatches.Outcome.WATCHING) {
         Text("Watching this download while its current engine session runs.",
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { LocalCompletionNotices.watches.cancel(key) },
+        OutlinedButton(onClick = {
+            LocalCompletionNotices.watches.cancel(key)
+            scope.launch(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
+        },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel completion notice") }
     } else {
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
