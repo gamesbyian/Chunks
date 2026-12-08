@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.util.Base64
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -55,12 +57,7 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("BiglyBT 4.2.0.0 · XMWebUI 1.3.3").assertExists()
         rule.onNodeWithText("3 BitTorrent jobs").assertExists()
         rule.onNodeWithText("Reported WebUI hash " + "E".repeat(40)).assertExists()
-        rule.onNodeWithText("Copy reported hash for Witness-0.bin").performScrollTo().performClick()
-        rule.runOnIdle {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            assertEquals(expectedHash, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
-        }
+        copyReportedHash("Copy reported hash for Witness-0.bin", expectedHash)
         rule.onNodeWithText("Close inspection").performClick()
         rule.onNodeWithText("Reported WebUI hash $expectedHash").assertDoesNotExist()
         assertEquals(before, profiles.list().map { it.id })
@@ -93,15 +90,41 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("aria2 1.37.0").assertExists()
         rule.onNodeWithText("1 BitTorrent jobs").assertExists()
         rule.onNodeWithText("1 other download jobs").assertExists()
-        rule.onNodeWithText("Copy reported hash for chunks-aria2-fixture.bin").performScrollTo().performClick()
-        rule.runOnIdle {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            assertEquals(expectedHash, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
-        }
+        copyReportedHash("Copy reported hash for chunks-aria2-fixture.bin", expectedHash)
         rule.onNodeWithText("Close inspection").performClick()
         rule.onNodeWithText("Reported BitTorrent info hash $expectedHash").assertDoesNotExist()
         assertEquals(before, profiles.list().map { it.id })
+    }
+
+    private fun copyReportedHash(label: String, expectedHash: String) {
+        val scenario = rule.activityRule.scenario
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        var recovered = false
+        rule.waitUntil(15_000) {
+            var focused = false
+            scenario.onActivity { focused = it.hasWindowFocus() }
+            if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+            focused
+        }
+        scenario.onActivity { activity ->
+            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            assertTrue("The exact synthetic hash must come from this Copy action",
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString() != expectedHash)
+        }
+        LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        rule.waitUntil(10_000) {
+            var copied = false
+            scenario.onActivity { activity ->
+                val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                copied = activity.hasWindowFocus() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expectedHash
+            }
+            copied
+        }
+        scenario.onActivity { activity ->
+            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(expectedHash, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
     }
 
     private fun await(text: String) {
