@@ -1,8 +1,8 @@
 name: Android lifecycle repro (opt-in)
 
-# Run the Local lifecycle journeys on a disposable API35 emulator. Start
-# sudden death on the fresh guest, then exercise the shortened dataSync
-# limit, volume hold, reboot and intake with their existing assertions.
+# Run the Local lifecycle journeys on disposable API35 emulators. The
+# sudden-death witness and the shortened dataSync limit each need a fresh
+# system process and service budget.
 on:
   pull_request:
     branches: [main]
@@ -67,16 +67,18 @@ jobs:
       - name: Compile app and instrumented tests
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable Android emulator KVM
+        id: enable-kvm
         run: |
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
-      - name: Verify the dedicated Local lifecycle journeys
+      - name: Verify actual process death and a stopped restart
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          avd-name: chunks-process-death-api35
           emulator-boot-timeout: 600
           disable-animations: true
           # Establish the actual process-absence boundary before other fixture
@@ -84,7 +86,19 @@ jobs:
           script: >-
             adb install app/build/outputs/apk/debug/app-debug.apk &&
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk &&
-            bash tools/process_death_repro.sh &&
+            bash tools/process_death_repro.sh
+      - name: Verify timeout, volume hold, reboot and Local intake
+        if: ${{ !cancelled() && steps.enable-kvm.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          avd-name: chunks-remaining-lifecycle-api35
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: >-
             bash tools/fgs_timeout_repro.sh &&
             bash tools/installed_local_space_hold.sh &&
             bash tools/reboot_repro.sh &&
