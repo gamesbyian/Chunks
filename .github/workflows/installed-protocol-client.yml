@@ -116,6 +116,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
+      - name: Verify pinned API35 Google APIs system image
+        run: bash tools/install_android35_image_retry.sh
       - name: Installed journeys and post-write Add response faults
         uses: reactivecircus/android-emulator-runner@v2
         with:
