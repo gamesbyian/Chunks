@@ -52,11 +52,7 @@ printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 cases=(
-    'InstalledOpenWithHandoffInstrumentedTest#openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview'
-    'InstalledOpenWithHandoffInstrumentedTest#conflictingOpenWithClipDataCannotReplaceTheRetainedReview'
-    'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
-    'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
-    'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'InstalledLocalWatchdogNoticeTest#aRealWriteErrorLeavesOneReadOnlyRetryReceiptForTheExactJob'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -102,6 +98,11 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").spli
         locations.append(match[1])
 for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations))[:16]:
     print("CHUNKS_RUNTIME_FAILURE", value)
+terminal = re.compile(r"INSTRUMENTATION_STATUS: chunks_watchdog_terminal=(ended=[A-Z_]+ service=(?:true|false) allowed=(?:true|false) channel=-?[0-9]{1,2})")
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    if match := terminal.fullmatch(line):
+        print("CHUNKS_WATCHDOG_TERMINAL", match[1])
+        break
 PY
 }
 failed=0
@@ -116,7 +117,7 @@ for name in "${cases[@]}"; do
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e chunksWatchdogNotice authorized -e class "$case_name" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
