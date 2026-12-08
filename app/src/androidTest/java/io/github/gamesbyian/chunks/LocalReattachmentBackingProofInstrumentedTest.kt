@@ -104,7 +104,7 @@ class LocalReattachmentBackingProofInstrumentedTest {
             val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(choice.place.root))
             val file = File(place.root, name)
             assertArrayEquals(payload, file.readBytes())
-            fun observe() = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
+            fun observe(stage: String) = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
                 val document = Os.fstat(it.fileDescriptor)
                 val native = Os.lstat(file.path)
                 val sameDevice = document.st_dev == native.st_dev
@@ -115,14 +115,22 @@ class LocalReattachmentBackingProofInstrumentedTest {
                 assertEquals(payload.size.toLong(), document.st_size)
                 assertEquals(payload.size.toLong(), native.st_size)
                 val proof = LocalReattachmentBackingProof.observe(place, name, payload.size.toLong(), it.fileDescriptor)
-                Log.i("ChunksMappedBacking", "device_match=$sameDevice inode_match=$sameInode " +
+                Log.i("ChunksMappedBacking", "CHUNKS_SAFE_DIAG local-backing stage=$stage " +
+                    "device_match=$sameDevice inode_match=$sameInode " +
                     "exclusive=$exclusive timestamps_match=$timestampsMatch proof=${proof != null}")
                 assertEquals("Only an observed exclusive native identity may be admitted",
                     sameDevice && sameInode && exclusive && timestampsMatch, proof != null)
                 proof
             }
-            val first = observe()
-            assertEquals(first, observe())
+            val first = observe("first")
+            val second = observe("second")
+            if (first != second) {
+                Log.i("ChunksMappedBacking", "CHUNKS_SAFE_DIAG local-backing comparison " +
+                    "device_same=${first?.dev == second?.dev} inode_same=${first?.inode == second?.inode} " +
+                    "size_same=${first?.size == second?.size} modified_same=${first?.modified == second?.modified} " +
+                    "changed_same=${first?.changed == second?.changed}")
+            }
+            assertEquals(first, second)
         } finally {
             resolver.delete(uri, null, null)
         }

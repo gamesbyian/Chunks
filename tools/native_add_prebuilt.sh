@@ -66,9 +66,14 @@ fi
 safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
-  timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
+  local raw
+  raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' '*:S' 2>/dev/null)" || return 0
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG local-backing (stage=(first|second) device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false)|comparison device_same=(true|false) inode_same=(true|false) size_same=(true|false) modified_same=(true|false) changed_same=(true|false))$' |
+    tail -n 3 || true
 }
 
 # Execute each real watched-folder journey once with clean app data before
