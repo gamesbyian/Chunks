@@ -58,6 +58,7 @@ cases=(
     'LocalTorrentEngineInstrumentedTest#androidNativeEngineDownloadsAndSeedsRealBytesOverLoopback'
     'LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer'
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
+    'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
 )
 if [[ "$scope" == storage ]]; then
     cases+=(
@@ -125,6 +126,12 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    if [[ "$name" == InstalledTransferDisplayPortabilityTest\#* ]]; then
+        display_font_scale="$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')"
+        timeout 15s adb shell settings put system font_scale 2.0
+        [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
+        printf 'display_font_scale=2.0\n' >> "$out/installed-identity.txt"
+    fi
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
@@ -132,6 +139,13 @@ for name in "${cases[@]}"; do
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "${protocol_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
+    if [[ "$name" == InstalledTransferDisplayPortabilityTest\#* ]]; then
+        if [[ "$display_font_scale" == null ]]; then
+            timeout 15s adb shell settings delete system font_scale >/dev/null
+        else
+            timeout 15s adb shell settings put system font_scale "$display_font_scale"
+        fi
+    fi
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
