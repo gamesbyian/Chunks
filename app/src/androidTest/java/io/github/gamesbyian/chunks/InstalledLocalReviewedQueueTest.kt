@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import java.io.File
 import java.io.IOException
@@ -42,7 +43,10 @@ class InstalledLocalReviewedQueueTest {
         val bystander = File(root, "unrelated.keep").apply { writeText("disposable bystander bytes") }
         val expectedBystander = bystander.readBytes()
         val added = mutableListOf<String>()
+        val transferView = CombinedViewPreferences(context)
+        val originalView = transferView.load()
         try {
+            assertTrue(transferView.save(UnifiedTransferQuery()))
             for (index in 1..3) {
                 val name = "private queue fixture $index.bin"
                 val bytes = ByteArray(17_123 + index) { index.toByte() }
@@ -63,9 +67,12 @@ class InstalledLocalReviewedQueueTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
-                LazyComposeActions.activateOnce(rule,
-                    hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$selected") and hasClickAction(),
-                    timeoutMillis = 60_000)
+                LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.TRANSFERS_SEARCH), selected,
+                    useUnmergedTree = true)
+                val rowDetails = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$selected")
+                LazyComposeActions.activateOnce(rule, rowDetails, timeoutMillis = 60_000, useUnmergedTree = true)
+                // Keep a fixed stage label so a lost entry point never looks like a failed native move.
+                println("CHUNKS_LOCAL_QUEUE_UI: exact Details ready")
                 for ((label, move) in listOf(
                     "Move to front…" to QueueOrderMove.FRONT,
                     "Move to back…" to QueueOrderMove.BACK,
@@ -75,6 +82,7 @@ class InstalledLocalReviewedQueueTest {
                     val before = engine.reviewedNativeQueue()
                     val expected = requireNotNull(before.move(selected, move))
                     action("Review queue order")
+                    println("CHUNKS_LOCAL_QUEUE_UI: exact roster in review")
                     action(label)
                     assertEquals("Review alone must issue no queue move", before, engine.reviewedNativeQueue())
                     action("Confirm queue move")
@@ -90,6 +98,7 @@ class InstalledLocalReviewedQueueTest {
             assertEquals(listOf(bystander.name), root.list()?.toList())
             assertArrayEquals(expectedBystander, bystander.readBytes())
         } finally {
+            transferView.save(originalView)
             added.forEach(engine::removeKeepingData)
             root.deleteRecursively()
         }
