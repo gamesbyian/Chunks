@@ -585,6 +585,7 @@ class CombinedTransfersScreenTest {
         rule.onNodeWithText("Search names or hashes").performTextInput("Small Episode")
         revealText("1 of 2 transfers")
         rule.onNodeWithText("1 of 2 transfers", substring = true).assertExists()
+        revealText("A new download may be hidden by this search.")
         rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
             .assertExists()
         // This 411dp Robolectric viewport has 16dp list padding on each side:
