@@ -52,6 +52,8 @@ jobs:
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+      - name: Prefetch and verify Robolectric Android 15 runtime SDK
+        run: timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
       - name: Build one source-bound app and test APK pair
         id: freeze
         env:
