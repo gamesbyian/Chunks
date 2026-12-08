@@ -1,18 +1,30 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A separate XMWebUI adapter. Its Transmission-shaped envelope does not authorize Transmission actions. */
-internal class BiglyBtReadOnlyRpc(
+/** Version-qualified XMWebUI inspection and explicitly reviewed stopped-queue operations. */
+internal class BiglyBtRpc(
     private val credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire
 ) {
     private val endpoint = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
+    val queueScope: String by lazy {
+        val exactEndpoint = listOf(endpoint.scheme.lowercase(Locale.ROOT), endpoint.host.lowercase(Locale.ROOT),
+            (if (endpoint.port != -1) endpoint.port else if (endpoint.scheme.equals("https", true)) 443 else 80).toString(),
+            endpoint.rawPath, credentials.username)
+        val digest = MessageDigest.getInstance("SHA-256").digest(JSONArray(exactEndpoint).toString().toByteArray())
+        "biglybt-queue:" + digest.joinToString("") { "%02x".format(it) }
+    }
 
     data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>) {
         override fun toString() = "BiglyBT snapshot (redacted)"
@@ -51,6 +63,8 @@ internal class BiglyBtReadOnlyRpc(
     )
 
     private class Session(val authorization: String, val csrf: String)
+    class QueueReview internal constructor(internal val binding: Any, val roster: BiglyBtQueueRoster)
+    private val queueBinding = Any()
 
     private suspend fun authenticate(): Session {
         if (credentials.password.isEmpty()) throw IOException("BiglyBT needs an authenticated WebUI account")
@@ -123,6 +137,54 @@ internal class BiglyBtReadOnlyRpc(
         val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
         Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
     }
+
+    suspend fun reviewQueue(): QueueReview = withContext(Dispatchers.IO) {
+        QueueReview(queueBinding, readQueue(authenticate(), QUEUE_TAG))
+    }
+
+    suspend fun moveInStoppedQueue(review: QueueReview, row: BiglyBtQueueRoster.Row,
+        move: BiglyBtQueueMove): ClientOperationOutcome = withContext(Dispatchers.IO) {
+        val hash = row.hash.lowercase(Locale.ROOT)
+        if (review.binding !== queueBinding)
+            return@withContext ClientOperationOutcome.Refused(hash, "Review this authenticated BiglyBT queue again")
+        val reviewed = review.roster
+        val expected = reviewed.move(row, move)
+            ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete stopped BiglyBT queue first")
+        val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
+            ?: return@withContext ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt")
+        var dispatched = false
+        try {
+            val session = authenticate()
+            if (readQueue(session, QUEUE_TAG) != reviewed)
+                return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
+            val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
+            val expectedPosition = reviewed.rows.indexOf(row) + 1
+            if (selected.length() != 1 || BiglyBtQueueRoster.readRow(selected.getJSONObject(0), reviewed.rows.size) !=
+                (expectedPosition to row) || readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
+                return@withContext ClientOperationOutcome.Refused(hash, "The selected BiglyBT registration changed.")
+            val request = JSONObject().put("method", move.method).put("tag", QUEUE_WRITE_TAG)
+                .put("arguments", JSONObject().put("ids", JSONArray().put(row.id))).toString().toByteArray(Charsets.UTF_8)
+            currentCoroutineContext().ensureActive()
+            boundary.beforeWrite()
+            dispatched = true
+            arguments(exchange(request, session.authorization, session.csrf), QUEUE_WRITE_TAG)
+            if (readQueue(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
+            else ClientOperationOutcome.Pending(hash, null, "The BiglyBT queue did not match the requested order.")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(hash, "The BiglyBT queue order could not be verified.")
+            else ClientOperationOutcome.Refused(hash, "Could not confirm the reviewed BiglyBT queue.")
+        }
+    }
+
+    private suspend fun readQueue(session: Session, tag: Long): BiglyBtQueueRoster =
+        BiglyBtQueueRoster.read(queueRows(session, tag))
+
+    private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray =
+        arguments(exchange(accessor("torrent-get", BiglyBtQueueRoster.fields, tag, id),
+            session.authorization, session.csrf), tag).optJSONArray("torrents")
+            ?: throw IOException("Could not read the complete BiglyBT queue")
 
     /** A selected report can authorize only the exact complete WebUI row in this session. */
     suspend fun inspectFiles(reviewed: Job): List<FileFact> = withContext(Dispatchers.IO) {
@@ -254,6 +316,11 @@ internal class BiglyBtReadOnlyRpc(
         const val FILES_READBACK_TAG = 4L
         const val PIECES_TAG = 5L
         const val PIECES_READBACK_TAG = 6L
+        const val QUEUE_TAG = 7L
+        const val QUEUE_SELECTED_TAG = 8L
+        const val QUEUE_PREWRITE_TAG = 9L
+        const val QUEUE_WRITE_TAG = 10L
+        const val QUEUE_READBACK_TAG = 11L
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L

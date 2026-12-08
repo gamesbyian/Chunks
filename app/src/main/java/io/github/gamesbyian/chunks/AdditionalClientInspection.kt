@@ -32,7 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpc
-import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TransportFailure
 import kotlinx.coroutines.CancellationException
@@ -51,14 +51,14 @@ internal class ClientInventoryReview(val version: String, val rows: List<Row>, v
     val positionContext: String? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
-        val readPieces: (suspend () -> BiglyBtReadOnlyRpc.PieceReport)? = null)
+        val readPieces: (suspend () -> BiglyBtRpc.PieceReport)? = null)
 
     class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean)
 }
 
 private sealed interface InspectedJobReport {
     class Files(val row: ClientInventoryReview.Row, val files: List<ClientInventoryReview.FileFact>) : InspectedJobReport
-    class Pieces(val row: ClientInventoryReview.Row, val pieces: BiglyBtReadOnlyRpc.PieceReport) : InspectedJobReport
+    class Pieces(val row: ClientInventoryReview.Row, val pieces: BiglyBtRpc.PieceReport) : InspectedJobReport
 }
 
 private class ClientInspectionFailure(val message: String, error: Throwable? = null) {
@@ -69,7 +69,7 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
     withTimeout(45_000L) {
         when (kind) {
             InspectableRemoteClient.BIGLYBT -> {
-                val rpc = BiglyBtReadOnlyRpc(credentials)
+                val rpc = BiglyBtRpc(credentials)
                 val result = rpc.inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
                     result.jobs.map { job ->
@@ -116,10 +116,15 @@ internal fun AdditionalClientInspection(
     load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview = ::inspectAdditionalClient
 ) {
     var open by remember { mutableStateOf(false) }
+    var queueOpen by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Inspect an additional client")
     }
+    OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Review BiglyBT queue")
+    }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
+    if (queueOpen) BiglyBtQueueReviewDialog { queueOpen = false }
 }
 
 @Composable
