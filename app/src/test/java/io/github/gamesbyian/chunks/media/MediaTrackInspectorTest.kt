@@ -57,6 +57,25 @@ class MediaTrackInspectorTest {
         assertNull(info.video.single().colour)
     }
 
+    @Test fun reportsRealMp4ChapterStartsWithoutInventingEndTimes() {
+        val info = inspect("chapters.mp4")
+        assertEquals(listOf(MediaChapter(0, null, "Ouverture café"), MediaChapter(200, null, "Second movement")),
+            info.chapters)
+        assertTrue(inspect("tracks.mp4").chapters.isEmpty())
+    }
+
+    @Test fun anMp4ChapterTitleCannotReadPastItsBox() {
+        val fixture = bytes("chapters.mp4")
+        val table = fixture.indices.single { offset ->
+            offset + 4 <= fixture.size && String(fixture, offset, 4, Charsets.US_ASCII) == "chpl"
+        }
+        fixture[table + 4 + 9 + Long.SIZE_BYTES] = 0xff.toByte()
+        val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
+        assertTrue(info.partial)
+        assertTrue(info.chapters.isEmpty())
+        assertEquals("H.264", info.video.single().codec)
+    }
+
     @Test fun mp4TracksWithIsoLanguage() {
         val i = inspect("tracks.mp4")
         assertEquals("MP4", i.container); assertTrue(i.durationMs!! in 400..700)
@@ -91,7 +110,7 @@ class MediaTrackInspectorTest {
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes("cover.jpg"))))
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(ByteArray(0))))
         val rnd = Random(1302)
-        for (n in listOf("tracks.mkv", "tracks.mp4", "chapters.mkv")) {
+        for (n in listOf("tracks.mkv", "tracks.mp4", "chapters.mkv", "chapters.mp4")) {
             val good = bytes(n)
             for (cut in listOf(4, 8, 40, good.size / 4, good.size / 2)) MediaTrackInspector.inspect(ByteArrayMediaByteSource(good.copyOf(cut)))
             repeat(400) {

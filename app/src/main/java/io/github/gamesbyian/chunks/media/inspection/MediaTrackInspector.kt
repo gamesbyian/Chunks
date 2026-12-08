@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import java.nio.ByteBuffer
 import java.util.Locale
 
 enum class TrackKind { VIDEO, AUDIO, SUBTITLE, OTHER }
@@ -53,7 +54,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 3
+    const val VERSION = 4
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -209,9 +210,7 @@ object MediaTrackInspector {
                 0xB6L, 0x6E67L, 0x6EBCL -> valid = false
                 0x80L -> if (title == null) e.children(s, bounds) { field, first, last ->
                     if (field == 0x85L && title == null) {
-                        title = e.str(first, last - first)
-                            .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
-                            .trim().take(80).takeIf(String::isNotEmpty)
+                        title = chapterTitle(e.str(first, last - first))
                     }
                     title == null
                 }
@@ -223,6 +222,10 @@ object MediaTrackInspector {
         if (!valid || (observedEnd != null && observedEnd < observedStart)) return null
         return MediaChapter(observedStart / 1_000_000, observedEnd?.div(1_000_000), title)
     }
+
+    private fun chapterTitle(value: String): String? = value
+        .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+        .trim().take(80).takeIf(String::isNotEmpty)
 
     private fun mkvTrack(e: Ebml, s: Long, end: Long): MediaTrack? {
         var type = 0L; var codec: String? = null; var lang: String? = null; var ietf: String? = null; var name: String? = null
@@ -320,6 +323,8 @@ object MediaTrackInspector {
         }
         var duration: Long? = null
         val tracks = mutableListOf<MediaTrack>()
+        var chapterTableSeen = false
+        var chapters = emptyList<MediaChapter>()
         boxes(0, src.size) { t, s, e ->
             if (t != "moov") return@boxes
             boxes(s, e) { t2, s2, e2 ->
@@ -332,10 +337,44 @@ object MediaTrackInspector {
                             Math.addExact(Math.multiplyExact(dur / scale, 1000L), (dur % scale) * 1000 / scale)
                         } catch (_: ArithmeticException) { null } } }
                     "trak" -> mp4Track(::read, ::be, ::boxes, s2, e2)?.let { tracks.add(it) }
+                    "udta" -> boxes(s2, e2) { type, first, last ->
+                        if (type == "chpl") {
+                            val table = if (chapterTableSeen) null else mp4Chapters(::read, first, last)
+                            chapters = table.orEmpty()
+                            if (table == null) partial = true
+                            chapterTableSeen = true
+                        }
+                    }
                 }
             }
         }
-        return MediaTechnicalInfo("MP4", duration, tracks, partial)
+        return MediaTechnicalInfo("MP4", duration, tracks, partial, chapters = chapters)
+    }
+
+    /** Nero chapter list v1. Its starts are in 100 ns units and it records no end times. */
+    private fun mp4Chapters(read: (Long, Int) -> ByteArray, first: Long, last: Long): List<MediaChapter>? {
+        val length = last - first
+        if (length !in 9L..(9L + MAX_CHAPTERS * (Long.SIZE_BYTES + 1 + 255))) return null
+        val bytes = read(first, length.toInt())
+        if (bytes.size.toLong() != length) return null
+        val table = ByteBuffer.wrap(bytes)
+        if (table.int != 0x01000000 || table.int != 0) return null
+        val count = table.get().toInt() and 0xff
+        if (count !in 1..MAX_CHAPTERS) return null
+        val chapters = ArrayList<MediaChapter>(count)
+        var preceding = -1L
+        repeat(count) {
+            if (table.remaining() < Long.SIZE_BYTES + 1) return null
+            val start = table.long
+            val titleLength = table.get().toInt() and 0xff
+            if (start <= preceding || titleLength > table.remaining()) return null
+            val encoded = ByteArray(titleLength).also { table.get(it) }
+            val text = runCatching { encoded.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+                ?: return null
+            chapters += MediaChapter(start / 10_000, null, chapterTitle(text))
+            preceding = start
+        }
+        return chapters.takeIf { !table.hasRemaining() }
     }
 
     private fun mp4Track(read: (Long, Int) -> ByteArray, be: (ByteArray, Int, Int) -> Long,
