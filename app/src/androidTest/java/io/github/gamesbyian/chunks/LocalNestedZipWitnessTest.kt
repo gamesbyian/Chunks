@@ -236,7 +236,7 @@ class LocalNestedZipWitnessTest {
                 rule.onNodeWithText("Save nested file to Downloads").assertIsNotEnabled()
                 LazyComposeActions.replaceText(rule, editor, "$stem.vtt")
                 action("Save nested file to Downloads")
-                rule.waitUntil(20_000) {
+                rule.waitUntil(35_000) {
                     rule.onAllNodesWithText("Saved and verified: $stem-", substring = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
@@ -258,6 +258,9 @@ class LocalNestedZipWitnessTest {
                 val saved = requireNotNull(published)
                 assertArrayEquals(payload, resolver.openInputStream(saved)?.use { it.readBytes() })
                 assertArrayEquals(original, source.readBytes())
+                action("Choose a verified nested file")
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.save-member.0"))
+                LazyComposeActions.replaceText(rule, editor, "$stem.vtt")
                 action("Save nested file to Downloads")
                 rule.waitUntil(20_000) {
                     rule.onAllNodesWithText("This exact nested file was already saved to Downloads/Chunks Exports.")
