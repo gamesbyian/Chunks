@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|saved-views) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -62,6 +62,9 @@ cases=(
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
     'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
 )
+if [[ "$scope" == saved-views ]]; then
+    cases+=('InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText')
+fi
 if [[ "$scope" == storage ]]; then
     cases+=(
         'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
@@ -128,7 +131,16 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
-    if [[ "$name" == InstalledTransferDisplayPortabilityTest\#* ]]; then
+    case_args=()
+    large_text=false
+    case "$name" in
+        InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
+        InstalledPinnedTransferViewsTest\#*)
+            large_text=true
+            case_args=(-e chunksPinnedViews authorized)
+            ;;
+    esac
+    if [[ "$large_text" == true ]]; then
         display_font_scale="$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')"
         timeout 15s adb shell settings put system font_scale 2.0
         [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
@@ -139,9 +151,9 @@ for name in "${cases[@]}"; do
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "${protocol_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
-    if [[ "$name" == InstalledTransferDisplayPortabilityTest\#* ]]; then
+    if [[ "$large_text" == true ]]; then
         if [[ "$display_font_scale" == null ]]; then
             timeout 15s adb shell settings delete system font_scale >/dev/null
         else

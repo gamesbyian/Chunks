@@ -88,6 +88,8 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
     hashlib.sha256(("io.github.gamesbyian.chunks." + test_class + "\\0" + test).encode()).hexdigest()
     for test_class, test in (
         ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
+        # Enlarged system text is configured by the dedicated paired saved-views scope.
+        ("InstalledPinnedTransferViewsTest", "mainTransfersPinsAndReopensTheExactViewAtLargeText"),
         # The stopped roster mutation is authorized only in the pinned paired qBittorrent scope.
         ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),
         ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
