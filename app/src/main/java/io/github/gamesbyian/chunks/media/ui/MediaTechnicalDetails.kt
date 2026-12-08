@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.DetailCopyOwner
 import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.SelectableDetailText
+import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import io.github.gamesbyian.chunks.media.inspection.FactSource
