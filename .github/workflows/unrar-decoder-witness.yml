@@ -1,5 +1,7 @@
 name: UnRAR decoder qualification (host and Android probe)
 on:
+  push:
+    branches: [qualification/installed-archive-exact-registration]
   pull_request:
     branches: [main]
     paths:
