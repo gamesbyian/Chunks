@@ -36,8 +36,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -46,7 +48,7 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var saved by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
-    var observed by remember(context) { mutableStateOf<DeviceTransferConditions?>(null) }
+    var observed by remember(context) { mutableStateOf<Pair<DeviceTransferConditions, Instant>?>(null) }
     var attemptedRead by remember(context) { mutableStateOf(false) }
     var proposed by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
     var message by remember(context) { mutableStateOf<String?>(null) }
@@ -63,7 +65,7 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
         }
         attemptedRead = true
         while (true) {
-            observed = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) }
+            observed = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) to Instant.now() }
             delay(3_000)
         }
     }
@@ -98,21 +100,26 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             val draftValid = batteryValid && (!windowOn || window != null)
             val draft = LocalTransferConditions(wifi, unmetered, charging, minimum, window)
             val editable = proposed == null && !saving
-            val status = if (!savedConditions.enabled) "Automatic pause is off." else observed?.let {
-                val unmet = savedConditions.unmet(it)
+            val at = observed?.second
+            val status = if (!savedConditions.enabled) "Automatic pause is off." else observed?.let { (conditions, instant) ->
+                val unmet = savedConditions.unmet(conditions, instant)
                 if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
             }
+            val boundary = if (configuredWindow != null && at != null)
+                "Saved schedule ${activityWindowBoundaryText(configuredWindow, at)}" else null
             val confirmed = transferConditionValues(savedConditions)
             val copied = confirmed.ifEmpty { listOfNotNull(status) }
             if (copied.isNotEmpty()) {
                 val revision = TransferPrivacyPolicyStore.revision
-                val clipboard = rememberInformationClipboard(savedConditions to revision, sensitive = true) {
+                val shown = listOfNotNull(status, boundary)
+                val clipboard = rememberInformationClipboard(Triple(savedConditions, revision, shown), sensitive = true) {
                     !saving && saved == savedConditions && TransferPrivacyPolicyStore.revision == revision
                 }
                 SelectableInformation(clipboard) {
                     Column {
                         status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         confirmed.forEach { Text(it) }
+                        boundary?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 OutlinedButton(onClick = { clipboard.copy(copied.joinToString("\n")) }, enabled = !saving,
@@ -149,6 +156,10 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.bodyMedium)
                 transferConditionValues(review).forEach { value ->
                     Text(value, style = MaterialTheme.typography.bodySmall)
+                }
+                if (review.activityWindow != null && at != null) {
+                    Text("If applied, the schedule ${activityWindowBoundaryText(review.activityWindow, at)}",
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(onClick = {
                     if (saving) return@OutlinedButton
@@ -194,6 +205,12 @@ private fun transferConditionValues(conditions: LocalTransferConditions): List<S
         add("Activity window · ${window.start}–${window.end} (${window.zone.id})")
         add(days)
     }
+}
+
+private fun activityWindowBoundaryText(window: LocalActivityWindow, now: Instant): String {
+    val boundary = window.nextBoundary(now) ?: return "has no change in the next two weeks."
+    val at = boundary.at.atZone(window.zone).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu HH:mm XXX"))
+    return "${if (boundary.opens) "opens" else "closes"} $at (${window.zone.id})."
 }
 
 @Composable
