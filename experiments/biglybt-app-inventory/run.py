@@ -149,7 +149,7 @@ def serve(container, secret, command):
             thread.join()
 
 
-def main(engine, plugin, command):
+def main(engine, plugin, command, exercise=serve):
     assert hashlib.sha256(engine.read_bytes()).hexdigest() == ENGINE
     assert hashlib.sha256(plugin.read_bytes()).hexdigest() == PLUGIN
     with tempfile.TemporaryDirectory(prefix="chunks-bigly-app-") as stage:
@@ -173,7 +173,7 @@ def main(engine, plugin, command):
                            "/fixture/HeadlessBigly.java").stdout.decode().strip()
         try:
             seed_inventory(container, secret)
-            serve(container, secret, command)
+            exercise(container, secret, command)
         finally:
             docker("stop", "--time", "3", container, check=False)
 
