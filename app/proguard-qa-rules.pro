@@ -67,6 +67,11 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Values { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Approval { public *; }
 -keep class io.github.gamesbyian.chunks.LocalRarAndroidWorker { public *; }
+# Installed 7z qualification calls the same worker supervisor through the test APK.
+-keep class io.github.gamesbyian.chunks.LocalSevenZipAndroidWorker { public *; }
+-keep class io.github.gamesbyian.chunks.storage.AnonymousZipReviewStageKt {
+    public static java.io.FileDescriptor openAnonymousDiskFile(java.io.File);
+}
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction { public *; }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Outcome** { public *; }
 -keep interface io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Worker { public *; }
