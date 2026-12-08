@@ -1,4 +1,4 @@
-name: Installed clipboard compatibility at standard and large text
+name: Installed native Android accessibility copy
 
 on:
   pull_request:

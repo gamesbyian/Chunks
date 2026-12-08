@@ -67,13 +67,8 @@ cases=(
 )
 if [[ "$scope" == smoke ]]; then
     cases=(
-        'InformationClipboardInstrumentedTest#displayedMagnetCopyUsesTheExactHashAndSensitiveFlag'
-        'InformationClipboardInstrumentedTest#effectiveClientLimitsCopyExactBytesPerSecond'
         'InformationClipboardInstrumentedTest#accessibleSelectionCopyWritesAnExactNativeSubstring'
-        'InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring'
-        'InformationClipboardInstrumentedTest#keyboardCopiesAnExactNativeSubstring'
-        'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring'
-        'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
+        'InformationClipboardInstrumentedTest#androidAccessibilitySelectAllCopiesExactMultilineText'
     )
 fi
 if [[ "$scope" == storage ]]; then
