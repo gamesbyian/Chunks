@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Entry
@@ -3203,6 +3205,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun status(infoHash: String): LocalTransferStatus? {
         val key = normal(infoHash)
         return snapshot(key, handles[key] ?: return null)
+    }
+
+    /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */
+    @Synchronized
+    internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
+        if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
+            retiredNativeHandles.values.any { it.isValid } || completeIdentityInventory() == null)
+            throw java.io.IOException("This device could not confirm the full native queue")
+        val rows = handles.map { (hash, handle) ->
+            val metadata = handle.torrentFile()?.takeIf { it.isValid }
+                ?: throw java.io.IOException("One Local transfer has no verified definition")
+            val observed = snapshot(hash, handle)
+                ?: throw java.io.IOException("One Local transfer was not observable")
+            val identity = LocalResumeIdentity.read(metadata)
+            if (identity.v1 != hash || identity.v2 != null || !observed.stopped ||
+                observed.uploadOnly || observed.stopsAfterCheck || observed.state == LocalTransferState.CHECKING ||
+                checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
+                !observed.savePath.startsWith("/") || observed.doneBytes < 0)
+                throw java.io.IOException("This device's queue needs confirmed stopped v1 downloads")
+            ReviewedQueueRoster.LocalRow(handle.queuePosition(), hash, observed.nativeReviewToken,
+                observed.state.name, observed.savePath, observed.doneBytes)
+        }
+        ReviewedQueueRoster.local(this, rows)
+    }
+
+    /** Hold the same native command monitor used by Start/Stop and registration through the one dispatch. */
+    @Synchronized
+    internal fun moveReviewedNativeQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove, authorize: () -> Unit
+    ) = synchronized(handles) {
+        if (reviewed.move(hash, direction) == null || reviewedNativeQueue() != reviewed)
+            throw java.io.IOException("This device's queue changed. Review it again.")
+        val handle = handles[hash] ?: throw java.io.IOException("The transfer left the queue")
+        authorize()
+        when (direction) {
+            QueueOrderMove.FRONT -> handle.queuePositionTop()
+            QueueOrderMove.EARLIER -> handle.queuePositionUp()
+            QueueOrderMove.LATER -> handle.queuePositionDown()
+            QueueOrderMove.BACK -> handle.queuePositionBottom()
+        }
     }
 
     /** A missing native snapshot for a registered hash cannot prove absence. */
