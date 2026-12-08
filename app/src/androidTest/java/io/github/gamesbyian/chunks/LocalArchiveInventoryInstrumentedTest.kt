@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
@@ -639,7 +640,10 @@ class LocalArchiveInventoryInstrumentedTest {
             compose.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
+                        LocalDetailsOperations(hash, current = true, stale = false,
+                            copyOwner = DetailCopyOwner(review.nativeToken) {
+                                engine.status(hash)?.nativeReviewToken == review.nativeToken
+                            }, engine = { port })
                     }
                 }
             }
@@ -675,6 +679,14 @@ class LocalArchiveInventoryInstrumentedTest {
                 compose.onAllNodes(hasText("Volume headers agree on order and a final volume. Archive identity and integrity are unknown."))
                     .fetchSemanticsNodes().isNotEmpty()
             }
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            compose.waitUntil(15_000) { compose.activity.hasWindowFocus() }
+            compose.onNodeWithText("Copy displayed RAR volume names").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "Verified.part1.rar\nVerified.part2.rar"
+            }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
             compose.onNodeWithText("Recheck exact archive source bytes").performScrollTo().performClick()
             val total = review.candidates.last().volumes.sumOf { it.file.sizeBytes }
             val checked = "At last review: $total archive bytes matched torrent piece hashes. Decoded integrity is unknown."
