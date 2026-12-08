@@ -27,6 +27,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
+import io.github.gamesbyian.chunks.model.Units
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -110,9 +111,13 @@ class InstalledLocalDiagnosticsTest {
                 waitFor { leecher.status(exact)?.doneBytes == payload.size.toLong() }
                 assertArrayEquals(payload, File(downloadRoot, name).readBytes())
                 assertArrayEquals(payload, original.readBytes())
-                assertEquals(payload.size.toLong(), leecher.status(exact)?.payloadDownloadedBytes)
-                waitFor { visible("Downloaded 256.0 KiB (${payload.size} bytes)") && visible("Completed.") }
-                assertTrue((seeder.status(exact)?.payloadUploadedBytes ?: 0) >= payload.size)
+                // Native traffic totals have their own sampling cadence and may include repeat payload.
+                // Corroborate the exact values the app shows separately from the independently read file.
+                waitFor {
+                    val downloaded = leecher.status(exact)?.payloadDownloadedBytes ?: 0
+                    downloaded >= 16_384 && (seeder.status(exact)?.payloadUploadedBytes ?: 0) >= 16_384 &&
+                        visible("Downloaded ${Units.bytes(downloaded)} ($downloaded bytes)") && visible("Completed.")
+                }
                 activate("Review change report…")
                 val reportNode = hasText("Changes seen by Chunks", substring = true)
                 waitFor { rule.onAllNodes(reportNode).fetchSemanticsNodes().size == 1 }
