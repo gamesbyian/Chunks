@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed Deluge reviewed queue
 
 on:
   pull_request:
@@ -115,6 +115,8 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Install the loopback-only fixture relay
+        run: bash tools/apt_install_retry.sh socat
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:

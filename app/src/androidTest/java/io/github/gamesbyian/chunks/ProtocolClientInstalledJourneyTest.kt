@@ -57,6 +57,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.DelugeClient
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
@@ -290,6 +292,53 @@ class ProtocolClientInstalledJourneyTest {
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+    }
+
+    @Test fun installedDelugeQueueRequiresReviewAndRestoresTheExactStoppedRoster() {
+        assumeTrue("Disposable runner daemon only", args.getString("chunks_deluge_queue") == "authorized")
+        val address = "http://127.0.0.1:19112/json"
+        val password = decoded("chunks_deluge_queue_password_b64")
+        val daemon = decoded("chunks_deluge_queue_daemon_b64")
+        val hashes = decoded("chunks_deluge_queue_hashes_b64").split(',')
+        require(hashes.size == 3 && hashes.distinct().size == 3)
+        val witness = DelugeClient(RemoteCredentials(independentLoopbackSpelling(address), "", password), daemon)
+        fun readQueue() = runBlocking { withTimeout(30_000L) { witness.queueRoster() } }
+        val original = readQueue()
+        assertEquals(listOf(1, 2, 3), hashes.map(original::position))
+        assertTrue(original.allStopped)
+
+        fun activate(label: String) {
+            val target = hasText(label)
+            waitFor(label) { runCatching { scrollToNode(target); true }.getOrDefault(false) }
+            LazyComposeActions.activateOnce(rule, target)
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            connect(RemoteBackendKind.DELUGE, address, "", password, ::mappingStage)
+            val details = hasContentDescription("Details for queue-2.bin", substring = true)
+            waitFor("exact Deluge queue fixture in Transfers") {
+                runCatching { scrollToNode(details); true }.getOrDefault(false)
+            }
+            rule.onAllNodes(details).onFirst().performClick()
+            for ((label, direction) in listOf(
+                "Move to front…" to QueueOrderMove.FRONT,
+                "Move to back…" to QueueOrderMove.BACK,
+                "Move one position earlier…" to QueueOrderMove.EARLIER,
+                "Move one position later…" to QueueOrderMove.LATER
+            )) {
+                val before = readQueue()
+                val expected = requireNotNull(before.move(hashes.last(), direction))
+                activate("Review queue order")
+                activate(label)
+                assertEquals("Confirm uniquely authorizes the move", before, readQueue())
+                activate("Confirm queue move")
+                waitFor("confirmed Deluge queue " + direction.name.lowercase()) {
+                    visible("Change queue order: confirmed") && readQueue() == expected
+                }
+            }
+            assertEquals(original, readQueue())
+            mappingStage("deluge-queue-four-verified-moves")
+        }
     }
 
     @Test fun qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant() {
