@@ -50,9 +50,19 @@ internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: Strin
 /** One-shot opt-ins for an exact running Local job. Process restart drops all subscriptions. */
 internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
-    enum class Outcome { WATCHING, DELIVERED, DELIVERY_BLOCKED, FILES_CHANGED, FILES_UNVERIFIED, STOPPED }
+    enum class Outcome { WATCHING, DELIVERED, DELIVERY_BLOCKED, FILES_CHANGED, FILES_UNVERIFIED, STOPPED, TARGET_LOST, CANCELLED }
 
-    private data class Watch(val wantedBytes: Long, val files: List<Int>, val outcome: Outcome)
+    /** Session history carries no hash, generation, file name, path or client credentials. */
+    data class Entry(val id: Long, val outcome: Outcome)
+
+    private data class Watch(val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome) {
+        fun entry() = Entry(id, outcome)
+    }
+
+    private var nextId = 1L
+    private val terminal = ArrayDeque<Entry>()
+    private val centreState = MutableStateFlow<List<Entry>>(emptyList())
+    val centre = centreState.asStateFlow()
 
     private val watches = LinkedHashMap<Key, Watch>()
     private val state = MutableStateFlow<Map<Key, Outcome>>(emptyMap())
@@ -66,13 +76,24 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             val finished = watches.entries.firstOrNull { it.value.outcome != Outcome.WATCHING }?.key ?: return false
             watches.remove(finished)
         }
-        watches[key] = Watch(status.wantedBytes, files.toList(), Outcome.WATCHING)
+        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING)
         publish()
         return true
     }
 
     @Synchronized fun cancel(key: Key) {
-        watches.remove(key)
+        val removed = watches.remove(key) ?: return
+        if (removed.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.CANCELLED))
+        publish()
+    }
+
+    @Synchronized fun cancelRule(id: Long) {
+        val current = watches.entries.firstOrNull { it.value.id == id && it.value.outcome == Outcome.WATCHING }
+        if (current != null) cancel(current.key)
+    }
+
+    @Synchronized fun clearHistory() {
+        terminal.clear()
         publish()
     }
 
@@ -84,7 +105,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val candidates = synchronized(this) {
             if (watches.isEmpty()) return
             val rowsByKey = rows.groupBy(::key)
-            watches.keys.retainAll(rowsByKey.keys)
+            val missing = watches.entries.filter { (key, _) -> key !in rowsByKey }.map { it.key }
+            missing.forEach { key ->
+                val removed = watches.remove(key)
+                if (removed?.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.TARGET_LOST))
+            }
             val pending = LinkedHashMap<Key, Watch>()
             for ((key, watch) in watches) {
                 if (watch.outcome != Outcome.WATCHING) continue
@@ -98,7 +123,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                     row.stopped -> Outcome.STOPPED
                     else -> continue
                 }
-                watches[key] = watch.copy(outcome = outcome)
+                val stoppedWatch = watch.copy(outcome = outcome)
+                watches[key] = stoppedWatch
+                rememberOutcome(stoppedWatch)
             }
             publish()
             pending
@@ -109,7 +136,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             try { readCompletion(key) } catch (_: Exception) { null }
         }
         synchronized(this) {
-            val ready = ArrayList<Key>()
+            val ready = LinkedHashMap<Key, Watch>()
             for ((key, watch) in candidates) {
                 if (watches[key] !== watch) continue
                 val current = evidence.getValue(key)
@@ -119,22 +146,34 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                         Outcome.FILES_CHANGED
                     !completed(current.status) || !current.verifiedFilesComplete -> continue
                     else -> {
-                        ready += key
-                        Outcome.DELIVERY_BLOCKED
+                        val awaitingDelivery = watch.copy(outcome = Outcome.DELIVERY_BLOCKED)
+                        ready[key] = awaitingDelivery
+                        watches[key] = awaitingDelivery
+                        continue
                     }
                 }
-                watches[key] = watch.copy(outcome = outcome)
+                val finished = watch.copy(outcome = outcome)
+                watches[key] = finished
+                rememberOutcome(finished)
             }
-            if (ready.isNotEmpty() && deliver(ready.size)) ready.forEach { key ->
-                val watch = watches[key] ?: return@forEach
-                if (watch.outcome == Outcome.DELIVERY_BLOCKED) watches[key] = watch.copy(outcome = Outcome.DELIVERED)
+            val sent = ready.isNotEmpty() && deliver(ready.size)
+            for ((key, awaitingDelivery) in ready) {
+                val finished = if (sent) awaitingDelivery.copy(outcome = Outcome.DELIVERED) else awaitingDelivery
+                watches[key] = finished
+                rememberOutcome(finished)
             }
             publish()
         }
     }
 
+    private fun rememberOutcome(watch: Watch) {
+        terminal.addFirst(watch.entry())
+        if (terminal.size > capacity) terminal.removeLast()
+    }
+
     private fun publish() {
         state.value = watches.mapValues { it.value.outcome }
+        centreState.value = watches.values.filter { it.outcome == Outcome.WATCHING }.map { it.entry() } + terminal
     }
 
     companion object {
@@ -158,9 +197,14 @@ internal object LocalCompletionNotices {
 
     fun allowed(context: Context): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
-        TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER &&
-            manager.areNotificationsEnabled() &&
+        activityVisible(context) && manager.areNotificationsEnabled() &&
             manager.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    fun activityVisible(context: Context): Boolean = try {
+        TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
     } catch (_: RuntimeException) {
         false
     }
@@ -188,6 +232,15 @@ internal object LocalCompletionNotices {
         }
 }
 
+/** Keeps only the exact comparison inputs from the preview. */
+private data class CompletionReview(val wantedBytes: Long, val selectedFiles: List<Int>) {
+    companion object {
+        fun from(observation: LocalCompletionObservation) = CompletionReview(
+            observation.status.wantedBytes, observation.selectedFiles.toList()
+        )
+    }
+}
+
 @Composable
 internal fun LocalCompletionNoticePanel(
     shown: LocalTransferStatus,
@@ -197,13 +250,16 @@ internal fun LocalCompletionNoticePanel(
     val context = LocalContext.current.applicationContext
     val key = LocalCompletionWatches.key(shown)
     val outcomes by LocalCompletionNotices.watches.outcomes.collectAsState()
-    val latestCurrent by rememberUpdatedState(current)
-    val latestKey by rememberUpdatedState(key)
-    val scope = rememberCoroutineScope()
-    var pending by remember(key) { mutableStateOf(false) }
-    var notice by remember(key) { mutableStateOf<String?>(null) }
-    val outcome = outcomes[key]
     val canWatch = current && LocalCompletionWatches.canWatch(shown)
+    val latestWatchable by rememberUpdatedState(canWatch)
+    val privacyRevision = TransferPrivacyPolicyStore.revision
+    val view = remember(key, canWatch, privacyRevision) { Any() }
+    val latestView by rememberUpdatedState(view)
+    val scope = rememberCoroutineScope()
+    var pending by remember(view) { mutableStateOf(false) }
+    var review by remember(view) { mutableStateOf<CompletionReview?>(null) }
+    var notice by remember(view) { mutableStateOf<String?>(null) }
+    val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
 
     if (outcome == LocalCompletionWatches.Outcome.WATCHING) {
@@ -212,42 +268,83 @@ internal fun LocalCompletionNoticePanel(
         OutlinedButton(onClick = { LocalCompletionNotices.watches.cancel(key) },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel completion notice") }
     } else {
-        val result = when (outcome) {
-            LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice sent."
-            LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
-            LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
-            LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
-            LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
-            else -> null
-        }
-        result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (canWatch) OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-            if (pending) return@OutlinedButton
-            pending = true
-            notice = null
-            scope.launch {
-                try {
-                    val (allowed, selection) = withContext(Dispatchers.IO) {
-                        val authorized = LocalCompletionNotices.allowed(context)
-                        authorized to if (authorized) readSelection() else null
+        outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
+        if (canWatch) {
+            fun checkSelection(enable: CompletionReview?) {
+                if (pending) return
+                pending = true
+                notice = null
+                scope.launch {
+                    try {
+                        val (allowed, selection) = withContext(Dispatchers.IO) {
+                            val authorized = LocalCompletionNotices.allowed(context)
+                            authorized to if (authorized) readSelection() else null
+                        }
+                        notice = when {
+                            !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
+                                !LocalCompletionNotices.allowed(context) -> {
+                                review = null
+                                "Completion notices need Android notifications and visible transfer activity."
+                            }
+                            !latestWatchable || latestView !== view || selection == null ||
+                                LocalCompletionWatches.key(selection.status) != key ||
+                                !LocalCompletionWatches.canWatch(selection.status) -> {
+                                review = null
+                                "The download changed. Refresh before watching."
+                            }
+                            enable == null -> {
+                                review = CompletionReview.from(selection)
+                                "Preview only. No notice was scheduled."
+                            }
+                            enable != review || CompletionReview.from(selection) != enable -> {
+                                review = null
+                                "The selected files changed. Review the download again."
+                            }
+                            LocalCompletionNotices.watches.watch(selection.status, selection.selectedFiles) -> {
+                                review = null
+                                null
+                            }
+                            else -> "Could not watch this download."
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        review = null
+                        notice = "Could not verify the current download."
+                    } finally {
+                        pending = false
                     }
-                    notice = when {
-                        !allowed -> "Completion notices need Android notifications and visible transfer activity."
-                        !latestCurrent || latestKey != key || selection == null ||
-                            LocalCompletionWatches.key(selection.status) != key ->
-                            "The download changed. Refresh before watching."
-                        LocalCompletionNotices.watches.watch(selection.status, selection.selectedFiles) -> null
-                        else -> "Could not watch this download."
-                    }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    notice = "Could not verify the current download."
-                } finally {
-                    pending = false
                 }
             }
-        }) { Text("Notify when selected files finish") }
+
+            val openReview = review
+            if (openReview == null) {
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { checkSelection(null) }) { Text("Notify when selected files finish") }
+            } else {
+                Text("When the selected files are verified complete on this device")
+                Text("Only if the same ${openReview.selectedFiles.size} selected files are still wanted")
+                Text("Then post one Android notification during this download session")
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { checkSelection(openReview) }) { Text("Enable completion rule") }
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        review = null
+                        notice = null
+                    }) { Text("Close rule preview") }
+            }
+        }
     }
     notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+internal val LocalCompletionWatches.Outcome.description get() = when (this) {
+    LocalCompletionWatches.Outcome.WATCHING -> "Waiting for the selected files to finish."
+    LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
+    LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
+    LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
+    LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
+    LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
+    LocalCompletionWatches.Outcome.TARGET_LOST -> "The watched download is no longer in this engine session."
+    LocalCompletionWatches.Outcome.CANCELLED -> "The completion rule was turned off."
 }

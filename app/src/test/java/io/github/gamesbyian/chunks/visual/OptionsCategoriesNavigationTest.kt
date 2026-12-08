@@ -31,7 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 class OptionsCategoriesNavigationTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-    @Test fun indexShowsAllEightFilledCardsAndEveryLocalDestinationReturns() {
+    @Test fun indexShowsEveryCategoryAndEveryLocalDestinationReturns() {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
         for (category in OptionsCategory.entries) {
             rule.onNodeWithTag(category.tag).performScrollTo().assertIsDisplayed()

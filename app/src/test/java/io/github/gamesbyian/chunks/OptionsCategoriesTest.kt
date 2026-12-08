@@ -10,9 +10,9 @@ import org.junit.Test
 class OptionsCategoriesTest {
     @Test fun ownerApprovedTaxonomyAndOrderArePreserved() {
         assertEquals(listOf("Connections", "Downloads & storage", "Seeding & limits", "Artwork & metadata",
-            "Notifications", "Appearance & accessibility", "Privacy & network", "About Chunks"),
+            "Notifications", "Automation", "Appearance & accessibility", "Privacy & network", "About Chunks"),
             OptionsCategory.entries.map { it.title })
-        assertEquals(8, OptionsCategory.entries.map { it.tag }.toSet().size)
+        assertEquals(9, OptionsCategory.entries.map { it.tag }.toSet().size)
     }
 
     @Test fun filledCardsHaveReadableWhiteTextAndDiscsKeepDarkIconOutlinesVisible() {
@@ -28,6 +28,7 @@ class OptionsCategoriesTest {
         for ((query, category) in listOf("clients" to OptionsCategory.CONNECTIONS,
             "archive" to OptionsCategory.DOWNLOADS, "ratio" to OptionsCategory.SEEDING,
             "posters" to OptionsCategory.ARTWORK, "alerts" to OptionsCategory.NOTIFICATIONS,
+            "rule history" to OptionsCategory.AUTOMATION,
             "widget" to OptionsCategory.APPEARANCE, "clipboard" to OptionsCategory.PRIVACY,
             "diagnostics" to OptionsCategory.ABOUT)) {
             assertTrue("$query must find ${category.title}", category.matches(query))
