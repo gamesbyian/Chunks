@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|additional-client-inspection) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -53,6 +53,13 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
 if [[ "$scope" == additional-client-inspection ]]; then
     bash tools/installed_additional_client_inspection.sh "$out" "$scratch"
+    exit
+fi
+if [[ "$scope" == media-manager-read-only ]]; then
+    for manager in Sonarr Radarr; do
+        python3 experiments/media-manager-connection/run.py "$manager" \
+            bash tools/installed_media_manager_case.sh "$out" "$scratch"
+    done
     exit
 fi
 

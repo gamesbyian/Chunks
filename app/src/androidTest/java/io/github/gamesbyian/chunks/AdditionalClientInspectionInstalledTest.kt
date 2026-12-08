@@ -58,6 +58,7 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("3 BitTorrent jobs").assertExists()
         rule.onNodeWithText("Reported WebUI hash " + "E".repeat(40)).assertExists()
         copyReportedHash("Copy reported hash for Witness-0.bin", expectedHash)
+        reviewSelectedJob("Witness-0.bin", "BiglyBT", totalBytes = 25_600, totalPieces = 2)
         rule.onNodeWithText("Close inspection").performClick()
         rule.onNodeWithText("Reported WebUI hash $expectedHash").assertDoesNotExist()
         assertEquals(before, profiles.list().map { it.id })
@@ -91,9 +92,30 @@ class AdditionalClientInspectionInstalledTest {
         rule.onNodeWithText("1 BitTorrent jobs").assertExists()
         rule.onNodeWithText("1 other download jobs").assertExists()
         copyReportedHash("Copy reported hash for chunks-aria2-fixture.bin", expectedHash)
+        reviewSelectedJob("chunks-aria2-fixture.bin", "aria2", totalBytes = 131_072, totalPieces = 8)
         rule.onNodeWithText("Close inspection").performClick()
         rule.onNodeWithText("Reported BitTorrent info hash $expectedHash").assertDoesNotExist()
         assertEquals(before, profiles.list().map { it.id })
+    }
+
+    private fun reviewSelectedJob(filename: String, client: String, totalBytes: Int, totalPieces: Int) {
+        fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        fun awaitReport(text: String) = rule.waitUntil(45_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        press("Read files for $filename")
+        await("Files for $filename")
+        awaitReport("of $totalBytes bytes reported")
+        rule.onNodeWithText("Files 1–1 of 1").assertExists()
+        press("Back to inventory")
+        rule.onNodeWithText("Copy displayed file facts").assertDoesNotExist()
+
+        press("Check pieces for $filename")
+        awaitReport("$client pieces for $filename")
+        awaitReport("Total pieces · $totalPieces")
+        awaitReport("Nominal piece size · 16384 bytes")
+        press("Back to inventory")
+        rule.onNodeWithText("Copy displayed piece report").assertDoesNotExist()
     }
 
     private fun copyReportedHash(label: String, expectedHash: String) {
