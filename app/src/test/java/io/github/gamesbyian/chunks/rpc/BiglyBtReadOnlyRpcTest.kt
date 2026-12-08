@@ -1,0 +1,138 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BiglyBtReadOnlyRpcTest {
+    @Test fun exactEngineIdentityAndPartialRowsKeepReportedValuesSeparate() = runBlocking {
+        val calls = mutableListOf<String>()
+        val first = row("A".repeat(40), 10)
+        val partial = row("E".repeat(40), 11, partial = true)
+        val snapshot = adapter(calls, inventory = """{"torrents":[$first,$partial]}""").inspect()
+        assertEquals("4.2.0.0", snapshot.engineVersion)
+        assertEquals("1.3.3", snapshot.webUiVersion)
+        val (full, pending) = snapshot.jobs
+        assertEquals("A".repeat(40), full.reportedHash)
+        assertEquals("Café  Sample", full.name)
+        assertEquals("/fixture/Exact Place", full.reportedDirectory)
+        assertEquals(1024L, full.totalBytes)
+        assertEquals(512L, full.selectedBytes)
+        assertEquals(256L, full.selectedCompletedBytes)
+        assertFalse(pending.metadataKnown)
+        assertNull(pending.reportedDirectory)
+        assertNull(pending.totalBytes)
+        assertNull(pending.selectedCompletedBytes)
+        assertEquals(0L, pending.downloadBytesPerSecond)
+        assertEquals(listOf("session-get", "session-get", "session-get", "torrent-get"), calls)
+    }
+
+    @Test fun refusesTransmissionLookalikesAndMixedOrAmbiguousInventory() = runBlocking {
+        val versionCalls = mutableListOf<String>()
+        assertRefused {
+            adapter(versionCalls, version = VERSION.replace("biglybt-version", "az-version")).inspect()
+        }
+        assertTrue(versionCalls.all { it == "session-get" })
+
+        val a = row("a".repeat(40), 1)
+        val bad = listOf(
+            """{"torrents":[$a,${row("A".repeat(40), 3)}]}""",
+            """{"torrents":[$a,${row("B".repeat(40), 1)}]}""",
+            """{"torrents":[${a.replace("\"id\":1", "\"id\":99,\"id\":1")}]}""",
+            """{"torrents":[${a.replace("\"leftUntilDone\":256", "\"leftUntilDone\":1025")}]}"""
+        )
+        bad.forEach { invalid -> assertRefused { adapter(mutableListOf(), inventory = invalid).inspect() } }
+    }
+
+    @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
+        for (status in listOf(200, 302)) {
+            var requests = 0
+            val client = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+                requests++
+                assertNull(request.authorization)
+                assertNull(request.csrfSession)
+                TransmissionReadOnlyRpc.Response(status, mapOf("Location" to listOf("https://other.invalid/")), "")
+            })
+            assertRefused { client.inspect() }
+            assertEquals(1, requests)
+        }
+    }
+
+    @Test fun actualPinnedWebUiReturnsExactAndMetadataPendingRoster() = runBlocking {
+        val endpoint = System.getenv("CHUNKS_BIGLY_DISPOSABLE_ENDPOINT").orEmpty()
+        assumeTrue(endpoint.startsWith("http://127.0.0.1:"))
+        val valid = RemoteCredentials(endpoint, "chunks-fixture",
+            requireNotNull(System.getenv("CHUNKS_BIGLY_DISPOSABLE_PASSWORD")))
+        assertRefused {
+            BiglyBtReadOnlyRpc(valid.copy(password = "wrong-disposable-credential")).inspect()
+        }
+        val snapshot = BiglyBtReadOnlyRpc(valid).inspect()
+        assertEquals(listOf("1.3.3", "4.2.0.0"), listOf(snapshot.webUiVersion, snapshot.engineVersion))
+        assertEquals(3, snapshot.jobs.size)
+        assertEquals(setOf(25600L, 25856L), snapshot.jobs.filter { it.metadataKnown }.map { it.totalBytes }.toSet())
+        val pending = snapshot.jobs.single { !it.metadataKnown }
+        assertEquals("E".repeat(40), pending.reportedHash)
+        assertNull(pending.totalBytes)
+        assertNull(pending.reportedDirectory)
+        val next = BiglyBtReadOnlyRpc(valid).inspect()
+        assertEquals(snapshot.jobs.toSet(), next.jobs.toSet())
+        println("CHUNKS_BIGLY_INVENTORY: authenticated exact and metadata-pending jobs; partial directory withheld")
+    }
+
+    private suspend fun assertRefused(action: suspend () -> Unit) {
+        try {
+            action()
+            fail("Expected an authenticated inventory refusal")
+        } catch (_: IOException) { }
+    }
+
+    private fun adapter(
+        calls: MutableList<String>,
+        version: String = VERSION,
+        inventory: String = """{"torrents":[]}"""
+    ): BiglyBtReadOnlyRpc = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+        assertEquals(credentials.endpoint, request.endpoint.toString())
+        assertTrue(request.searchBounded)
+        val json = JSONObject(request.body.toString(Charsets.UTF_8))
+        val method = json.getString("method")
+        calls += method
+        assertTrue(method in setOf("session-get", "torrent-get"))
+        val tag = json.getInt("tag")
+        when {
+            request.authorization == null -> reply(401, fields = mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")))
+            request.csrfSession == null -> reply(409, fields = mapOf("X-Transmission-Session-Id" to listOf("fixture-session")))
+            else -> {
+                assertTrue(requireNotNull(request.authorization).startsWith("Basic "))
+                assertEquals("fixture-session", request.csrfSession)
+                val result = if (method == "session-get") version else inventory
+                reply(200, """{"tag":$tag,"result":"success","arguments":$result}""")
+            }
+        }
+    })
+
+    private fun row(hash: String, id: Int, partial: Boolean = false) = if (partial)
+        """{"hashString":"$hash","id":$id,"name":"Metadata pending","downloadDir":"/fixture/private/internal",
+            "status":3,"metadataPercentComplete":0.0,"totalSize":-1,"sizeWhenDone":-1,"leftUntilDone":-1,"rateDownload":0}"""
+    else """{"hashString":"$hash","id":$id,"name":"Café  Sample","downloadDir":"/fixture/Exact Place",
+            "status":0,"metadataPercentComplete":1.0,"totalSize":1024,"sizeWhenDone":512,"leftUntilDone":256}"""
+
+    private fun reply(status: Int, body: String = "", fields: Map<String, List<String>> = emptyMap()) =
+        TransmissionReadOnlyRpc.Response(status, fields, body)
+
+    private companion object {
+        const val VERSION = """{"biglybt-version":"4.2.0.0","version":"1.3.3","rpc-version":17,"az-rpc-version":8}"""
+        val credentials = RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "disposable")
+    }
+}
