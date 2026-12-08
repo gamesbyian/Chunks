@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.os.Build
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -43,7 +43,7 @@ class InstalledLocalReviewedQueueTest {
         val expectedBystander = bystander.readBytes()
         val added = mutableListOf<String>()
         try {
-            val names = (1..3).map { index ->
+            for (index in 1..3) {
                 val name = "private queue fixture $index.bin"
                 val bytes = ByteArray(17_123 + index) { index.toByte() }
                 val result = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
@@ -51,7 +51,6 @@ class InstalledLocalReviewedQueueTest {
                     trackerTiers = emptyList(), private = true, pieceLength = 16_384))
                 val row = engine.addStoppedChecked(result.torrent, root) as LocalAddResult.AddedStopped
                 added += row.status.infoHash
-                name
             }
             rule.waitUntil(30_000) {
                 try { engine.reviewedNativeQueue().size == added.size } catch (_: IOException) { false }
@@ -63,8 +62,10 @@ class InstalledLocalReviewedQueueTest {
                 LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
             }
             ActivityScenario.launch(MainActivity::class.java).use {
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
                 LazyComposeActions.activateOnce(rule,
-                    hasContentDescription("Details for ${names.last()}", substring = true) and hasClickAction())
+                    hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$selected") and hasClickAction(),
+                    timeoutMillis = 60_000)
                 for ((label, move) in listOf(
                     "Move to front…" to QueueOrderMove.FRONT,
                     "Move to back…" to QueueOrderMove.BACK,
