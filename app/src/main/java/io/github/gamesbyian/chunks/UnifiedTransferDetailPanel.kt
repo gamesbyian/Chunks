@@ -123,7 +123,7 @@ internal fun UnifiedTransferDetailPanel(
             }
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail)
-            TransferChangeRecordSection(detail, privateOwnerScope)
+            TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
             transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             TransferSwarmHealthSection(detail)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))

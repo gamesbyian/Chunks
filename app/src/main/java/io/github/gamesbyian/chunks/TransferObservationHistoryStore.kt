@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.model.ObservedChange
-import io.github.gamesbyian.chunks.model.ObservedTransferState
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import java.security.MessageDigest
 import java.util.Locale
@@ -29,7 +28,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         val recent = current.recent(now)
         val newRows = if (at != null && at > current.enabledAfter && at in (now - RETENTION_MILLIS)..now &&
             at >= (recent.changes.lastOrNull()?.atEpochMillis ?: 0L)) {
-            changes.filter { it.atEpochMillis == at && it.text in labels }
+            changes.filter { it.atEpochMillis == at && it.text in TransferChangeRecord.changeLabels }
         } else emptyList()
         val next = recent.copy(changes = (recent.changes + newRows).distinct().takeLast(TransferChangeRecord.MAX_CHANGES))
         if (next != current) commit(key, next)
@@ -109,7 +108,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
             check(row.length() == 2)
             val at = timestamp(row, 0)
             val text = row.get(1) as? String
-            check(at > enabledAfter && text in labels)
+            check(at > enabledAfter && text in TransferChangeRecord.changeLabels)
             ObservedChange(at, requireNotNull(text))
         }
         check(changes.zipWithNext().all { (before, after) -> before.atEpochMillis <= after.atEpochMillis } &&
@@ -139,9 +138,5 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
         private val digestPattern = Regex("[0-9a-f]{64}")
         private val generationPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-        private val absent = ObservedTransferState(false, false, false, false, false)
-        private val present = ObservedTransferState(true, true, true, true, true)
-        private val labels = (TransferChangeRecord.differences(absent, present) +
-            TransferChangeRecord.differences(present, absent)).toSet()
     }
 }
