@@ -26,7 +26,8 @@ internal fun DetailsCollections(
     infoHash: String,
     displayName: String,
     /** MF02: the exact Details read for an optional device-local outcome; null omits the section. */
-    outcome: OutcomeObservation? = null
+    outcome: OutcomeObservation? = null,
+    noteCopyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
@@ -48,6 +49,6 @@ internal fun DetailsCollections(
             revision++
         }
     }
-    TransferNotesSection(scope, infoHash)
+    TransferNotesSection(scope, infoHash, noteCopyOwner)
     outcome?.let { TransferOutcomeSection(scope, infoHash, it) }
 }

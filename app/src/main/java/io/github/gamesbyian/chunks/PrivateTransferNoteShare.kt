@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -9,10 +10,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +71,7 @@ internal suspend fun shareReviewedTransferNote(
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
 @Composable
 internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String, store: TransferNotesStore,
-    onReload: () -> Unit) {
+    copyOwner: DetailCopyOwner?, onReload: () -> Unit) {
     val context = LocalContext.current
     val coroutine = rememberCoroutineScope()
     var allowed by remember(scope, hash) { mutableStateOf<Boolean?>(null) }
@@ -76,6 +79,8 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
     var working by remember(scope, hash) { mutableStateOf(false) }
     var notice by remember(scope, hash) { mutableStateOf<String?>(null) }
     var reloadNote by remember(scope, hash, saved) { mutableStateOf(false) }
+    var clipboardReview by remember(scope, hash, saved, copyOwner?.generation) { mutableStateOf<Long?>(null) }
+    val latestCopyOwner by rememberUpdatedState(copyOwner)
 
     LaunchedEffect(scope, hash) {
         try {
@@ -91,6 +96,7 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
     if (canShare != null) {
         OutlinedButton(onClick = {
             review = false
+            clipboardReview = null
             reloadNote = false
             working = true
             notice = null
@@ -113,9 +119,39 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
         }
     }
     if (canShare == true && saved.isNotEmpty()) {
-        if (!review) {
+        val reviewed = clipboardReview
+        if (reviewed != null && copyOwner != null) {
+            ReviewedPrivateNoteClipboard(saved, copyOwner, reviewed, onClose = { clipboardReview = null }) {
+                clipboardReview = null
+                reloadNote = true
+                notice = "The note or sharing permission changed. Review the saved note again."
+            }
+        } else if (!review) {
             OutlinedButton(onClick = { review = true; notice = null }, enabled = !working,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Review note sharing…") }
+            if (copyOwner != null) OutlinedButton(onClick = {
+                if (!copyOwner.current()) return@OutlinedButton
+                working = true
+                notice = null
+                coroutine.launch {
+                    try {
+                        val proof = withContext(Dispatchers.IO) { store.reviewedClipboardRevision(scope, hash, saved) }
+                        val latest = latestCopyOwner
+                        if (proof != null && latest?.generation == copyOwner.generation && latest.current()) {
+                            clipboardReview = proof
+                        } else {
+                            reloadNote = true
+                            notice = "The note or sharing permission changed. Review the saved note again."
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        notice = "The note could not be reviewed for copying."
+                    } finally { working = false }
+                }
+            }, enabled = !working, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Review note copying…")
+            }
         } else {
             Text("Share this saved text with the app you choose.", style = MaterialTheme.typography.bodySmall)
             Text(saved)
@@ -147,4 +183,21 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
     notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (reloadNote) OutlinedButton(onClick = onReload, enabled = !working,
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload saved note") }
+}
+
+@Composable
+private fun ReviewedPrivateNoteClipboard(saved: String, owner: DetailCopyOwner, reviewedRevision: Long,
+    onClose: () -> Unit, onRevoked: () -> Unit) {
+    val revision by TransferNotesStore.exportRevision.collectAsState()
+    val clipboard = rememberInformationClipboard(owner.generation to reviewedRevision, sensitive = true) {
+        owner.current() && TransferNotesStore.exportRevision.value == reviewedRevision
+    }
+    LaunchedEffect(revision) { if (revision != reviewedRevision) onRevoked() }
+    BackHandler(onBack = onClose)
+    if (revision != reviewedRevision) return
+    Text("Copy the saved note or select the part you need. The system clipboard can be accessed outside Chunks.",
+        style = MaterialTheme.typography.bodySmall)
+    SelectableInformation(clipboard) { Text(saved) }
+    LocalTransferConfirmationActions(confirmLabel = "Copy full note", cancelLabel = "Done reviewing copy",
+        enabled = true, onCancel = onClose, onConfirm = { clipboard.copy(saved) })
 }

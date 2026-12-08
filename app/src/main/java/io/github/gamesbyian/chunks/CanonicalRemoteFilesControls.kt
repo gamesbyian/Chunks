@@ -154,9 +154,14 @@ internal fun CanonicalRemoteFilesControls(
                     "list below is the last verified read; changes wait for a fresh read."
                     else "Waiting for a current remote inventory before reading this transfer's files.",
                     style = MaterialTheme.typography.bodySmall)
-                problem?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error)
+                problem?.let { message ->
+                    val clipboard = rememberInformationClipboard(message, sensitive = false) {
+                        expanded && problem == message
+                    }
+                    SelectableInformation(clipboard) {
+                        Text(message, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 files?.let { currentFiles ->
                     // Read-only while the inventory or this list is being re-read.
@@ -164,7 +169,12 @@ internal fun CanonicalRemoteFilesControls(
                     TransferFilePager(
                         remote = remote, hash = transfer.hash, files = currentFiles,
                         snapshotStale = readOnly, mainView = mainView,
-                        onMutationStarted = onMutationStarted, onSettled = onSettled)
+                        onMutationStarted = onMutationStarted, onSettled = onSettled,
+                        copyGeneration = snapshotRevision,
+                        copyAuthorized = {
+                            expanded && permitted && !loading && problem == null &&
+                                files === currentFiles && remote.addAccountScope() == aliasScope
+                        })
                     RemoteFinishInOrderPanel(
                         remote = remote, transfer = transfer, scope = aliasScope,
                         files = currentFiles, stale = readOnly,

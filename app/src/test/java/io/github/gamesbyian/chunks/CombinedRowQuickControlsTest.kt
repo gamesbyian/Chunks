@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
@@ -133,6 +134,32 @@ class CombinedRowQuickControlsTest {
 
     private fun runBlockingList(remote: RTorrentRemote) =
         kotlinx.coroutines.runBlocking { remote.listTransfers("main") }
+
+    @Test fun textSelectionCopiesAVisibleNameAndSuspendsRowActionsUntilDone() {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        show()
+        val details = "Details for Big Archive on $label"
+        reveal(hasContentDescription("Filters and sort"))
+        rule.onNodeWithContentDescription("Filters and sort").performClick()
+        reveal(hasText("Select transfer text"))
+        rule.onNodeWithText("Select transfer text").performClick()
+        val key = "transfer-text-copy.${EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value}.${"1".repeat(40)}"
+        reveal(hasTestTag(key))
+        rule.onNodeWithContentDescription(details).assertDoesNotExist()
+        rule.onNodeWithTag(key).performClick()
+        rule.runOnIdle {
+            assertEquals("Big Archive", clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertTrue(clipboard.primaryClipDescription!!.extras!!
+                .getBoolean("android.content.extra.IS_SENSITIVE"))
+            assertTrue(commands.isEmpty())
+        }
+        reveal(hasText("Done selecting text"))
+        rule.onNodeWithText("Done selecting text").performClick()
+        reveal(hasContentDescription(details))
+        rule.onNodeWithContentDescription(details).assertExists()
+        assertTrue(commands.isEmpty())
+    }
 
     @Test fun nestedDetailsOpensDetailsWithoutTogglingOrCommanding() {
         show()
