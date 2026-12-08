@@ -43,7 +43,8 @@ class LocalCompletionAutomationTest {
         try {
             compose.setContent {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    LocalCompletionNoticePanel(status, current = true) {
+                    LocalCompletionNoticePanel(status, current = true,
+                        readDeviceConditions = { DeviceTransferConditions(null, null, true, null) }) {
                         LocalCompletionObservation(status, selection.get(), verifiedFilesComplete = false)
                     }
                 }
@@ -65,7 +66,14 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Only while charging").performScrollTo().performClick()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()
+            compose.onNodeWithText("Check current rule conditions").performScrollTo().performClick()
+            awaitText("Charging · confirmed now", substring = true)
+            compose.onNodeWithText("Unmetered connection · Android status unknown", substring = true).assertExists()
+            assertEquals(0, manager.activeNotifications.size)
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
@@ -138,10 +146,10 @@ class LocalCompletionAutomationTest {
         assertEquals(2, sent)
     }
 
-    private fun awaitText(text: String) {
+    private fun awaitText(text: String, substring: Boolean = false) {
         compose.waitUntil(timeoutMillis = 5_000) {
             try {
-                compose.onNodeWithText(text).assertExists()
+                compose.onNodeWithText(text, substring = substring).assertExists()
                 true
             } catch (_: AssertionError) {
                 false

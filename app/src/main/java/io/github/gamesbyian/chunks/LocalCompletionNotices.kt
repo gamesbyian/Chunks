@@ -64,9 +64,14 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
         fun permits(readConditions: () -> DeviceTransferConditions): Boolean {
             if (!requireCharging && !requireUnmetered) return true
-            val observed = readConditions()
-            return (!requireCharging || observed.charging == true) &&
-                (!requireUnmetered || observed.unmetered == true)
+            return checks(readConditions()).all { it.confirmed == true }
+        }
+
+        data class Check(val label: String, val confirmed: Boolean?)
+
+        fun checks(observed: DeviceTransferConditions): List<Check> = buildList {
+            if (requireCharging) add(Check("Charging", observed.charging))
+            if (requireUnmetered) add(Check("Unmetered connection", observed.unmetered))
         }
 
         companion object {
@@ -321,6 +326,7 @@ private data class CompletionReview(val wantedBytes: Long, val selectedFiles: Li
 internal fun LocalCompletionNoticePanel(
     shown: LocalTransferStatus,
     current: Boolean,
+    readDeviceConditions: (Context) -> DeviceTransferConditions = { DeviceTransferConditions.read(it) },
     readSelection: () -> LocalCompletionObservation?
 ) {
     val context = LocalContext.current.applicationContext
@@ -337,6 +343,9 @@ internal fun LocalCompletionNoticePanel(
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
+    var checkedConditions by remember(view, review, requireCharging, requireUnmetered) {
+        mutableStateOf<List<String>?>(null)
+    }
     var notice by remember(view) { mutableStateOf<String?>(null) }
     val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
@@ -352,15 +361,22 @@ internal fun LocalCompletionNoticePanel(
     } else {
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
         if (canWatch) {
-            fun checkSelection(enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null) {
+            fun checkSelection(
+                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false
+            ) {
                 if (pending) return
                 pending = true
                 notice = null
+                checkedConditions = null
                 scope.launch {
                     try {
-                        val (allowed, selection) = withContext(Dispatchers.IO) {
+                        val (allowed, selection, checks) = withContext(Dispatchers.IO) {
                             val authorized = LocalCompletionNotices.allowed(context)
-                            authorized to if (authorized) readSelection() else null
+                            val selection = if (authorized) readSelection() else null
+                            val checks = if (checkOnly && selection != null && rule != null &&
+                                LocalCompletionWatches.key(selection.status) == key && CompletionReview.from(selection) == enable)
+                                rule.checks(readDeviceConditions(context)) else emptyList()
+                            Triple(authorized, selection, checks)
                         }
                         notice = when {
                             !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
@@ -381,6 +397,17 @@ internal fun LocalCompletionNoticePanel(
                             enable != review || CompletionReview.from(selection) != enable -> {
                                 review = null
                                 "The selected files changed. Review the download again."
+                            }
+                            checkOnly -> {
+                                checkedConditions = listOf("Current check · ${selection.selectedFiles.size} reviewed files still selected") +
+                                    checks.map { result ->
+                                        "${result.label} · " + when (result.confirmed) {
+                                            true -> "confirmed now"
+                                            false -> "unmet now"
+                                            null -> "Android status unknown"
+                                        }
+                                    }
+                                null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
                                 selection.status, selection.selectedFiles, rule) -> {
@@ -421,6 +448,18 @@ internal fun LocalCompletionNoticePanel(
                 }
                 Text("Then post one Android notification during this download session")
                 val label = name.trim()
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    val rule = LocalCompletionWatches.Rule(LocalCompletionWatches.Rule.SUGGESTED_NAME,
+                        requireCharging, requireUnmetered)
+                    checkSelection(openReview, rule, checkOnly = true)
+                }) { Text("Check current rule conditions") }
+                checkedConditions?.let { lines ->
+                    val clipboard = rememberInformationClipboard(lines, sensitive = true) {
+                        latestWatchable && latestView === view && checkedConditions === lines &&
+                            TransferPrivacyPolicyStore.revision == privacyRevision
+                    }
+                    SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
+                }
                 OutlinedButton(enabled = !pending && LocalCompletionWatches.Rule.validName(label),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
