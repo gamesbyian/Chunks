@@ -19,6 +19,9 @@ on:
       - "tools/fgs_timeout_repro.sh"
       - "tools/test_fgs_timeout_repro.sh"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalEngineProcessDeathInstrumentedTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/SafProviderReusedUriInstrumentedTest.kt"
+      - "app/src/debug/AndroidManifest.xml"
+      - "tools/installed_reused_uri_fixture.sh"
       - "tools/process_death_repro.sh"
       - "tools/test_process_death_repro.sh"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalEngineRebootInstrumentedTest.kt"
@@ -86,7 +89,8 @@ jobs:
           script: >-
             adb install app/build/outputs/apk/debug/app-debug.apk &&
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk &&
-            bash tools/process_death_repro.sh
+            bash tools/process_death_repro.sh &&
+            bash tools/installed_reused_uri_fixture.sh
       - name: Verify timeout, volume hold, reboot and Local intake
         if: ${{ !cancelled() && steps.enable-kvm.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
@@ -108,5 +112,12 @@ jobs:
         with:
           name: chunks-local-space-hold-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-installed-space-hold/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-reused-uri-fixture-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-reused-uri-fixture/
           if-no-files-found: warn
           retention-days: 14
