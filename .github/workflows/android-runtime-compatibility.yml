@@ -170,6 +170,8 @@ jobs:
             https://github.com/BiglySoftware/BiglyBT/releases/download/v4.2.0.0/GitHub_BiglyBT.jar -o "$FIXTURE_PATH/BiglyBT.jar"
           curl --fail --silent --show-error --location --retry 2 --max-time 75 --proto '=https' --proto-redir '=https' \
             https://files.biglybt.com/plugins/xmwebui_1.3.3.zip -o "$FIXTURE_PATH/xmwebui.zip"
+      - name: Verify Android Emulator package
+        run: bash tools/install_android35_image_retry.sh emulator
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
