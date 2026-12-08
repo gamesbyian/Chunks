@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: chunks-bitcomet-vendor-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   vendor-linux:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
