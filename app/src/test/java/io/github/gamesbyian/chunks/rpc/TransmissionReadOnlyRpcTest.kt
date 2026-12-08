@@ -47,6 +47,57 @@ class TransmissionReadOnlyRpcTest {
     private fun client(script: Scripted, username: String = "alice") =
         TransmissionReadOnlyRpc(RemoteCredentials(endpoint, username, "dont-log-this-password"), script)
 
+    private fun stoppedPieceReport(id: Int = 42, valid: Long = 18384, bits: String = "oA==") =
+        """{"id":$id,"hashString":"$hashA","addedDate":1000,"downloadDir":"/private/test","status":0,
+        "metadataPercentComplete":1.0,"pieceCount":3,"pieceSize":16384,"totalSize":34768,"haveValid":$valid,
+        "haveUnchecked":0,"pieces":"$bits"}""".trimIndent()
+
+    @Test fun pieceReportCorroboratesTheBitOrderAndShortTailThroughTheSameSignedInEndpoint() = runBlocking {
+        val native = legacyTorrents(stoppedPieceReport())
+        val script = Scripted(response(401, headers = mapOf("WWW-Authenticate" to listOf("Basic realm=Transmission"))),
+            response(409, headers = mapOf("X-Transmission-Session-Id" to listOf("fixture-csrf"))), native, native)
+        val adapter = TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+        val report = requireNotNull(adapter.readPieceMap(hashA, TransmissionPieceStates.VERSION))
+        assertEquals(listOf(1, 0, 1), report.ranges.map { it.downloaded })
+        assertEquals(listOf(0, 1, 0), report.ranges.map { it.notDownloaded })
+        assertEquals(3, report.pieceCount)
+        assertEquals(4, script.seen.size)
+        assertTrue(script.seen.takeLast(2).all { it.authorization != null && it.endpoint.toString() == endpoint })
+        script.seen.forEach { call ->
+            assertTrue(call.searchBounded)
+            val request = JSONObject(call.body.decodeToString())
+            assertEquals("torrent-get", request.getString("method"))
+            val args = request.getJSONObject("arguments")
+            assertEquals(hashA, args.getJSONArray("ids").getString(0))
+            val fields = args.getJSONArray("fields")
+            assertEquals(TransmissionPieceStates.fields, (0 until fields.length()).map(fields::getString))
+        }
+    }
+
+    @Test fun pieceReportRefusesUncheckedPiecesInvalidPaddingAndChangedRegistration() = runBlocking {
+        val row = stoppedPieceReport()
+        val cases = listOf(
+            listOf(row.replace(hashA, hashB)),
+            listOf(row.replace("\"status\":0", "\"status\":2")),
+            listOf(row.replace("\"haveUnchecked\":0", "\"haveUnchecked\":16384")),
+            listOf(row.replace("\"metadataPercentComplete\":1.0", "\"metadataPercentComplete\":0.99999999999999999")),
+            listOf(stoppedPieceReport(bits = "oQ==")),
+            listOf(stoppedPieceReport(bits = "oA")),
+            listOf(stoppedPieceReport(valid = 32768)),
+            listOf(row, stoppedPieceReport(id = 43)),
+            listOf(row, stoppedPieceReport(valid = 16384, bits = "gA=="))
+        )
+        cases.forEach { replies ->
+            val script = Scripted(*replies.map(::legacyTorrents).toTypedArray())
+            assertNull(TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), script)
+                .readPieceMap(hashA, TransmissionPieceStates.VERSION))
+            assertEquals(replies.size, script.seen.size)
+        }
+        val unsupported = Scripted()
+        assertNull(TransmissionClient(RemoteCredentials(endpoint, "alice", "fixture"), unsupported).readPieceMap(hashA, "4.1.3"))
+        assertTrue(unsupported.seen.isEmpty())
+    }
+
     @Test fun nativeBandwidthUsesExactRatesUnitsAndEnableFlagsFromOneReply() = runBlocking {
         val native = """{"units":{"speed-bytes":1024},"speed-limit-down":75,"speed-limit-down-enabled":false,
           "speed-limit-up":4,"speed-limit-up-enabled":true,"alt-speed-enabled":true,

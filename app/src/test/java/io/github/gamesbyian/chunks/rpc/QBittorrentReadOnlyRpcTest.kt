@@ -57,7 +57,7 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(listOf("hashes=$hash", "hash=$hash", "hash=$hash", "hashes=$hash", "hash=$hash"),
             reads.map { it.url.rawQuery })
         assertTrue(reads.all { it.method == "GET" && it.cookie == "SID=$sid" && it.body == null })
-        assertEquals(QBittorrentPieceMap.MAX_PIECE_RESPONSE, reads[2].maxResponseBytes)
+        assertEquals(QBittorrentClient.MAX_PIECE_RESPONSE, reads[2].maxResponseBytes)
     }
 
     @Test fun pieceObservationRejectsAmbiguousDefinitionsAndMalformedStates() = runBlocking {

@@ -466,13 +466,18 @@ internal class QBittorrentClient(
     )
 
     /** The WebUI locator can be a truncated v2 digest. Require corroborated full v1 identity before asking for pieces. */
-    suspend fun readPieceMap(hash: String, sessionVersion: String): QBittorrentPieceMap? = optionalRead {
-        if (sessionVersion != QBittorrentPieceMap.SUPPORTED_VERSION) return@optionalRead null
+    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = optionalRead {
+        if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
         val reviewed = pieceMapIdentity(exact) ?: return@optionalRead null
         val wire = request("GET", "torrents/pieceStates?hash=$exact",
-            maxResponseBytes = QBittorrentPieceMap.MAX_PIECE_RESPONSE)
-        val observed = QBittorrentPieceMap.decode(ExactRpcJson.arrayBody(wire), reviewed.pieces)
+            maxResponseBytes = MAX_PIECE_RESPONSE)
+        val states = ExactRpcJson.arrayBody(wire)
+        if (states.length() != reviewed.pieces) return@optionalRead null
+        val observed = ReportedPieceMap.group(reviewed.pieces) { index ->
+            // Code 1 intentionally combines requested and downloading.
+            exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
+        }
         if (reviewed == pieceMapIdentity(exact)) observed else null
     }
 
@@ -489,7 +494,7 @@ internal class QBittorrentClient(
         val place = (row.opt("save_path") as? String)?.takeIf { it.startsWith("/") } ?: return null
         val properties = ExactRpcJson.objectBody(request("GET", "torrents/properties?hash=$hash", maxResponseBytes = 32_768))
         val checkedSize = properties.exactFileInteger("total_size")
-        val pieces = properties.exactFileInteger("pieces_num")?.takeIf { it in 1..QBittorrentPieceMap.MAX_PIECES.toLong() }
+        val pieces = properties.exactFileInteger("pieces_num")?.takeIf { it in 1..ReportedPieceMap.MAX_PIECES.toLong() }
             ?: return null
         if (size != checkedSize) return null
         return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt())
@@ -906,6 +911,8 @@ internal class QBittorrentClient(
     }
 
     internal companion object {
+        const val PIECE_MAP_VERSION = "v5.3.1"
+        const val MAX_PIECE_RESPONSE = 150_000
         /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
         const val PREFERENCES_MAX_BYTES = 262_144
 

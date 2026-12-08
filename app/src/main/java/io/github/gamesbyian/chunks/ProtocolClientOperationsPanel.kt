@@ -47,8 +47,6 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.QBittorrentClient
-import io.github.gamesbyian.chunks.rpc.QBittorrentPieceMap
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -384,10 +382,9 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
-        val qBittorrent = operations.client as? QBittorrentClient
         val pieceMapVersion = session?.version
-        if (!moveOnly && current && qBittorrent != null && pieceMapVersion == QBittorrentPieceMap.SUPPORTED_VERSION) {
-            QBittorrentPieceMapPanel(qBittorrent, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
+        if (!moveOnly && current && pieceMapVersion != null) {
+            ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps) {

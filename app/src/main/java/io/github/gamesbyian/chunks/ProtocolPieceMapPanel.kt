@@ -26,21 +26,30 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
-import io.github.gamesbyian.chunks.rpc.QBittorrentPieceMap
+import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionPieceStates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-internal fun QBittorrentPieceMapPanel(
-    client: QBittorrentClient, sessionVersion: String, exactHash: String,
+internal fun ProtocolPieceMapPanel(
+    client: TorrentClient, sessionVersion: String, exactHash: String,
     generation: String, ownerCurrent: () -> Boolean
 ) = key(client, sessionVersion, exactHash, generation) {
+    val source = when {
+        client is QBittorrentClient && sessionVersion == QBittorrentClient.PIECE_MAP_VERSION -> "qBittorrent"
+        client is TransmissionClient && sessionVersion == TransmissionPieceStates.VERSION -> "Transmission"
+        else -> return@key
+    }
+    val includesRequests = client is QBittorrentClient
     val lease by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf(false) }
-    var observed by remember { mutableStateOf<QBittorrentPieceMap?>(null) }
+    var observed by remember { mutableStateOf<ReportedPieceMap?>(null) }
     var page by remember { mutableStateOf(0) }
     val target = Modifier.heightIn(min = 48.dp)
 
@@ -52,7 +61,13 @@ internal fun QBittorrentPieceMapPanel(
         page = 0
         scope.launch {
             try {
-                val map = withTimeoutOrNull(25_000) { client.readPieceMap(exactHash, sessionVersion) }
+                val map = withTimeoutOrNull(25_000) {
+                    when (client) {
+                        is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
+                        is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
+                        else -> null
+                    }
+                }
                 if (lease()) observed = map
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -68,18 +83,21 @@ internal fun QBittorrentPieceMapPanel(
     }, enabled = !busy, modifier = target) { Text(if (opened) "Hide piece states" else "Review piece states…") }
     if (opened) {
         val map = observed
-        if (map == null) Text(if (busy) "Reading qBittorrent piece states…"
-            else "Current piece states are unavailable for this exact v1 transfer.",
+        if (map == null) Text(if (busy) "Reading $source piece states…"
+            else if (includesRequests) "Current piece states are unavailable for this exact v1 transfer."
+            else "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else {
             val from = page * 8
             val shown = map.ranges.drop(from).take(8)
-            val title = "qBittorrent reported ${map.ranges.sumOf { it.downloaded }} of ${map.pieceCount} pieces downloaded."
+            val title = "$source reported ${map.ranges.sumOf { it.downloaded }} of ${map.pieceCount} " +
+                if (includesRequests) "pieces downloaded." else "verified pieces."
             val lines = shown.map { range ->
                 val name = if (range.size == 1) "Piece ${range.start + 1}"
                     else "Pieces ${range.start + 1}–${range.start + range.size}"
-                "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · " +
+                if (includesRequests) "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · " +
                     "${range.notDownloaded} not downloaded"
+                else "$name · ${range.downloaded} reported verified · ${range.notDownloaded} absent"
             }
             val selectedPage = page
             val clipboard = rememberInformationClipboard(map to selectedPage, sensitive = true) {
@@ -94,7 +112,9 @@ internal fun QBittorrentPieceMapPanel(
             val empty = MaterialTheme.colorScheme.outlineVariant
             val downloading = MaterialTheme.colorScheme.tertiary
             val downloaded = MaterialTheme.colorScheme.primary
-            Text("Ranges are in torrent order. Bars show downloaded, requested or downloading, and not downloaded pieces.",
+            Text(if (includesRequests)
+                "Ranges are in torrent order. Bars show downloaded, requested or downloading, and not downloaded pieces."
+                else "Ranges are in torrent order. Transmission reports present and absent pieces from its stopped job. Peer availability is unknown.",
                 style = MaterialTheme.typography.bodySmall)
             Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                 val width = size.width / 8
