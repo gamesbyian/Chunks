@@ -1539,11 +1539,10 @@ internal fun LocalEngineScreen(
                 },
                 destination = { addDestinationPicker?.invoke() },
                 saveTo = {
-                    LocalDownloadPlacePicker(
+                    LocalAddPlaceShortcutsPicker(
                         resolution = addPlaceResolution,
                         enabled = !busy && !inventoryStale && !placeSaving &&
                             localAddAttemptSession?.attemptedTicket == null,
-                        currentAdd = true,
                         defaultResolution = placeResolution,
                         onChoose = { choice -> currentAddPlaceId = LocalAddPlacePolicy.identity(choice.place) },
                         onUseDefault = { currentAddPlaceId = null },

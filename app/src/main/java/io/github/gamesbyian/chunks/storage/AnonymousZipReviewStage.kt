@@ -11,6 +11,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 
 /** Linux asm-generic O_TMPFILE = (__O_TMPFILE | O_DIRECTORY). */
 internal fun openAnonymousDiskFile(privateCache: File) = Os.open(privateCache.absolutePath,
@@ -34,7 +35,8 @@ internal fun openAnonymousDiskFile(privateCache: File) = Os.open(privateCache.ab
 internal class AnonymousZipReviewStage private constructor(
     private val pinned: ParcelFileDescriptor,
     val file: File,
-    val copiedBytes: Long
+    val copiedBytes: Long,
+    val sha256: String
 ) : Closeable {
     override fun close() = pinned.close()
 
@@ -52,6 +54,19 @@ internal class AnonymousZipReviewStage private constructor(
             require(maxBytes > 0)
             if (sourceUri.scheme != "content")
                 throw IOException("Only Android document sources can be inspected")
+            return stage(privateCache, maxBytes, cancelled) {
+                resolver.openInputStream(sourceUri) ?: throw IOException("Android could not read the selected document")
+            }
+        }
+
+        /** A member may be staged from an already pinned archive's checked stream. */
+        fun stage(
+            privateCache: File,
+            maxBytes: Long,
+            cancelled: () -> Boolean,
+            source: () -> InputStream
+        ): AnonymousZipReviewStage {
+            require(maxBytes > 0)
             if (!privateCache.isDirectory ||
                 java.nio.file.Files.isSymbolicLink(privateCache.toPath()))
                 throw IOException("Private review cache is unavailable")
@@ -60,10 +75,9 @@ internal class AnonymousZipReviewStage private constructor(
             var transferred = false
             try {
                 val buffer = ByteArray(32 * 1024)
+                val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
-                val stream: InputStream = resolver.openInputStream(sourceUri)
-                    ?: throw IOException("Android could not read the selected document")
-                stream.use { input ->
+                source().use { input ->
                     while (true) {
                         if (cancelled() || Thread.currentThread().isInterrupted)
                             throw IOException("ZIP review was cancelled or interrupted")
@@ -78,6 +92,7 @@ internal class AnonymousZipReviewStage private constructor(
                             if (n <= 0) throw IOException("Anonymous staging write stopped making progress")
                             offset += n
                         }
+                        digest.update(buffer, 0, count)
                         total += count
                     }
                 }
@@ -102,7 +117,8 @@ internal class AnonymousZipReviewStage private constructor(
                 } finally {
                     Os.close(readonly)
                 }
-                val staged = AnonymousZipReviewStage(descriptor, view, total)
+                val sha256 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val staged = AnonymousZipReviewStage(descriptor, view, total, sha256)
                 transferred = true
                 return staged
             } catch (e: ErrnoException) {

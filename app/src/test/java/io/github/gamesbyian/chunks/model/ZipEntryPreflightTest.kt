@@ -38,6 +38,17 @@ class ZipEntryPreflightTest {
         ))
         assertEquals(ZipPreflightStatus.BLOCKED, duplicate.status)
         assertTrue(duplicate.reasons.any { it.contains("colliding") })
+        assertTrue(duplicate.previewSourceNames.isEmpty())
+    }
+
+    @Test fun copyPreviewPreservesOriginalUnicodeAndDirectorySpellingWithinItsVisibleBound() {
+        val raw = "Snow/Cafe\u0301.txt"
+        val result = ZipEntryPreflight.inspect(listOf(directory("Snow/"), file(raw)) +
+            (1..9).map { file("extra$it.txt") })
+        assertEquals(listOf("Snow/", raw), result.previewSourceNames.take(2))
+        assertEquals(listOf("Snow", "Snow/Caf\u00e9.txt"), result.names.take(2))
+        assertEquals(8, result.previewSourceNames.size)
+        assertFalse(result.previewSourceNames.contains("extra7.txt"))
     }
 
     @Test fun entryFileCannotAlsoBeParentDirectory() {

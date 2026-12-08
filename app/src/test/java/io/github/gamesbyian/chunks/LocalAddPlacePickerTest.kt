@@ -92,6 +92,24 @@ open class LocalAddPlacePickerTest {
         rule.onNodeWithText("Use local default for this Add").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Save this location as local default").assertDoesNotExist()
     }
+    @Test fun aReplacedStorageRootCannotOpenItsSameNameShortcut() {
+        val pinnedRoot = app.place.copy(kind = LocalPlaceKind.REMOVABLE_APP_STORAGE,
+            root = File("/storage/old/Downloads"), title = "SD card")
+        val replacement = LocalPlaceChoice(pinnedRoot.copy(root = File("/storage/new/Downloads")), null)
+        val resolution = LocalDownloadPlacePolicy.resolve(null, listOf(public, replacement))
+        val oldKey = LocalPlaceShortcuts.key(pinnedRoot)
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState())) {
+            LocalDownloadPlacePicker(resolution, true, onChoose = { error("A shortcut must not open the replacement") },
+                currentAdd = true, shortcuts = LocalPlaceShortcuts(oldKey, listOf(oldKey)), onPin = {},
+                onClearRecent = {})
+        } } } }
+        rule.onNodeWithText("Change download location").performScrollTo().performClick()
+        rule.onNodeWithText("Pinned download location is unavailable.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Use pinned location: SD card").assertDoesNotExist()
+        rule.onNodeWithText("Use recently chosen location: SD card").assertDoesNotExist()
+        rule.onNodeWithText("Unpin download location").performScrollTo().assertIsEnabled()
+    }
+
 }
 
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi", fontScale = 2.0f)
