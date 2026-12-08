@@ -139,7 +139,9 @@ class InstalledLocalMeteredBaselineTest {
             assertTrue(hashes.all { receiver.status(it)?.state == LocalTransferState.SEEDING })
             LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.data_budget"))
             rule.waitUntil(12_000) { !store.read().settings.enabled }
-            rule.onNode(hasText("Copy recorded data usage")).assertDoesNotExist()
+            rule.waitUntil(12_000) {
+                rule.onAllNodes(hasText("Copy recorded data usage")).fetchSemanticsNodes().isEmpty()
+            }
 
         } finally {
             context.stopService(Intent(context, LocalEngineService::class.java))
