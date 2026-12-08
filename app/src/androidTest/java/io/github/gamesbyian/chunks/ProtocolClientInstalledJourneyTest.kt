@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.os.Bundle
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.util.Base64
@@ -290,6 +291,68 @@ class ProtocolClientInstalledJourneyTest {
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+    }
+
+    @Test fun qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport() {
+        val exact = args.getString("chunks_protocol_piece_map")
+        assumeTrue("Requires a digest-pinned disposable qBittorrent", exact?.matches(Regex("[0-9a-f]{40}")) == true)
+        val name = "synthetic-qb-piece-state.bin"
+        val address = decoded("chunks_protocol_url_b64")
+        val user = decoded("chunks_protocol_user_b64")
+        val password = decoded("chunks_protocol_pass_b64")
+        val direct = QBittorrentClient(RemoteCredentials(address, user, password))
+        val before = requireNotNull(runBlocking { direct.torrent(requireNotNull(exact)) })
+        assertEquals(ClientRunState.STOPPED, before.runState)
+        assertEquals(32768L, before.completedBytes)
+        assertEquals(listOf(before.hash), runBlocking { direct.torrents().map { it.hash } })
+
+        fun activate(label: String) {
+            val target = hasText(label)
+            waitFor(label) { runCatching { scrollToNode(target) }.isSuccess }
+            LazyComposeActions.activateOnce(rule, target)
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            connect(RemoteBackendKind.QBITTORRENT, address, user, password, ::mappingStage)
+            val details = hasContentDescription("Details for $name", substring = true)
+            waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
+            rule.onAllNodes(details).onFirst().performClick()
+            assertFalse(visible("qBittorrent reported 2 of 3 pieces downloaded."))
+            activate("Review piece states…")
+            val summary = "qBittorrent reported 2 of 3 pieces downloaded."
+            val rows = listOf(
+                "Piece 1 · 1 downloaded · 0 requested or downloading · 0 not downloaded",
+                "Piece 2 · 0 downloaded · 0 requested or downloading · 1 not downloaded",
+                "Piece 3 · 1 downloaded · 0 requested or downloading · 0 not downloaded"
+            )
+            waitFor("native two-of-three piece states") { visible(summary) && rows.all(::visible) }
+            waitFor("Chunks clipboard window focus") {
+                var focused = false
+                scenario.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            activate("Copy reviewed piece states")
+            val expected = (listOf(summary) + rows).joinToString("\n")
+            var sensitive = false
+            waitFor("exact reviewed Android clipboard value") {
+                var text: String? = null
+                scenario.onActivity {
+                    val clipboard = it.getSystemService(ClipboardManager::class.java)
+                    text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                    sensitive = clipboard.primaryClipDescription?.extras
+                        ?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+                }
+                text == expected
+            }
+            assertTrue("The reviewed information must use the sensitive flag", sensitive)
+            activate("Hide piece states")
+            assertFalse(visible(summary))
+        }
+        val after = requireNotNull(runBlocking { direct.torrent(requireNotNull(exact)) })
+        assertEquals(before.completedBytes, after.completedBytes)
+        assertEquals(before.runState, after.runState)
+        assertEquals(before.downloadDirectory, after.downloadDirectory)
+        assertEquals(listOf(before.hash), runBlocking { direct.torrents().map { it.hash } })
+        mappingStage("exact-piece-clipboard-and-native-baseline-verified")
     }
 
     @Test fun qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant() {

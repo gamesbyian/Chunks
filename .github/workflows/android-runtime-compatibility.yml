@@ -1,4 +1,4 @@
-name: Android API 37 runtime comparison
+name: Installed qBittorrent piece observation
 
 on:
   pull_request:
@@ -115,6 +115,46 @@ jobs:
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
           SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - name: Start the pinned offline qBittorrent fixture
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh socat
+          fixture="$RUNNER_TEMP/chunks-reviewed-queue"
+          mkdir -p "$fixture/payload"
+          printf '%s\n' 'independent non-torrent payload' > "$fixture/payload/bystander"
+          sha256sum "$fixture/payload/bystander" > "$fixture/bystander.sha256"
+          PYTHONPATH=tools/interop python3 experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py stage "$fixture"
+          image=qbittorrentofficial/qbittorrent-nox@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
+          docker pull "$image"
+          network="$(docker network create --internal --driver bridge "chunks-qbit-queue-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")"
+          [[ "$network" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$network" > "$fixture/network"
+          test "$(docker network inspect -f '{{.Internal}}' "$network")" = true
+          container="$(docker run --detach --rm --network "$network" --user "$(id -u):$(id -g)" \
+            --tmpfs /config:rw,mode=1777 --mount "type=bind,src=$fixture/payload,dst=/downloads" \
+            -e QBT_LEGAL_NOTICE=confirm -e QBT_WEBUI_PORT=19091 "$image")"
+          [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$container" > "$fixture/container"
+          server="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          [[ "$server" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          socat TCP-LISTEN:19091,bind=127.0.0.1,reuseaddr,fork "TCP:$server:19091,connect-timeout=3" > "$fixture/relay.log" 2>&1 &
+          printf '%s\n' "$!" > "$fixture/relay-pid"
+          for attempt in {1..25}; do
+            status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' \
+              http://127.0.0.1:19091/api/v2/app/version || true)"
+            if [[ "$status" == 403 ]]; then break; fi
+            sleep 0.4
+          done
+          printf "FIXTURE_RPC_CHALLENGE_STATUS=%s\n" "$status"
+          test "$status" = 403
+          password="$(docker logs "$container" 2>&1 | python3 -c 'import re, sys; match = re.search(r"temporary password[^\n]*:\s*(\S+)", sys.stdin.read(), re.IGNORECASE); assert match; print(match.group(1))')"
+          test -n "$password"
+          printf '::add-mask::%s\n' "$password"
+          printf '::add-mask::%s\n' "$(printf %s "$password" | base64 -w 0)"
+          CHUNKS_TEST_QUEUE_PASSWORD="$password" PYTHONPATH=tools/interop python3 \
+            experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py register "$fixture"
+          printf 'CHUNKS_TEST_QUEUE_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+          printf 'CHUNKS_TEST_PIECE_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
       - name: Run the same installed journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -126,6 +166,20 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/android_runtime_compatibility.sh
+      - name: Recheck the exact native state and source bytes
+        if: always() && env.CHUNKS_TEST_PIECE_HASH != ''
+        run: PYTHONPATH=tools/interop python3 experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py check "$RUNNER_TEMP/chunks-reviewed-queue"
+      - name: Recheck the independent bystander and retire the fixture
+        if: always()
+        run: |
+          fixture="$RUNNER_TEMP/chunks-reviewed-queue"
+          if [[ -f "$fixture/bystander.sha256" ]]; then sha256sum --check "$fixture/bystander.sha256"; fi
+          if [[ -f "$fixture/relay-pid" ]]; then kill "$(cat "$fixture/relay-pid")" 2>/dev/null || true; fi
+          if [[ -f "$fixture/container" ]]; then docker stop --time 3 "$(cat "$fixture/container")" >/dev/null; fi
+          if [[ -f "$fixture/network" ]]; then docker network rm "$(cat "$fixture/network")" >/dev/null; fi
+          if [[ -d "$fixture/payload" ]]; then
+            test "$(find "$fixture/payload" -type f -printf '%f\n' | sort)" = $'bystander\nsynthetic-qb-piece-state.bin'
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
