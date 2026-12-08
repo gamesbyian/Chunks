@@ -173,7 +173,7 @@ on:
       scope:
         description: Select installed debug journeys
         type: choice
-        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all, inspect-receipts, inspect-protocol-recovery]
+        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all, inspect-receipts, inspect-protocol-recovery, inspect-readonly-clients]
         default: native
       receipt_run_id:
         description: Completed same-repository native run to inspect
@@ -347,6 +347,74 @@ jobs:
           print("CHUNKS_ARCHIVED_RTORRENT: postcondition_marker=" + str(stage in raw.splitlines()).lower())
           for location in failure_locations(raw):
               print("CHUNKS_ARCHIVED_RTORRENT_LOCATION: " + location)
+          PY
+
+  inspect-readonly-clients:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'inspect-readonly-clients'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      INSPECT_RUN: ${{ inputs.receipt_run_id }}
+      INSPECT_COMMIT: ${{ inputs.receipt_checkout }}
+      INSPECT_ATTEMPT: ${{ inputs.receipt_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the paired run, exact checkout and both guest jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$INSPECT_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$INSPECT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$INSPECT_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$INSPECT_COMMIT" '
+              .head_repository.full_name == $repo and .head_sha == $sha and
+              .path == ".github/workflows/android-runtime-compatibility.yml" and
+              .event == "workflow_dispatch" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSPECT_RUN/attempts/$INSPECT_ATTEMPT/jobs" |
+            jq -e '[.jobs[] | select(.conclusion == "success") | .name] |
+              index("runtime-comparison (35, 35)") != null and index("runtime-comparison (37, 37.0)") != null'
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$INSPECT_COMMIT" --jq .tree.sha > "$RUNNER_TEMP/expected-tree"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunks-runtime-api*-attempt-${{ inputs.receipt_attempt }}
+          run-id: ${{ inputs.receipt_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/archived-paired
+      - name: Require both client journeys to execute on each exact guest
+        run: |
+          python3 - "$RUNNER_TEMP/archived-paired" "$RUNNER_TEMP/expected-tree" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = Path(sys.argv[1])
+          tree = Path(sys.argv[2]).read_text().strip()
+          attempt = os.environ["INSPECT_ATTEMPT"]
+          commit = os.environ["INSPECT_COMMIT"]
+          run_id = os.environ["INSPECT_RUN"]
+          klass = "io.github.gamesbyian.chunks.AdditionalClientInspectionInstalledTest"
+          methods = ("connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash",
+                     "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash")
+          for api in (35, 37):
+              directory = root / f"chunks-runtime-api{api}-attempt-{attempt}"
+              identity = directory.joinpath("installed-identity.txt").read_text().splitlines()
+              assert re.fullmatch(
+                  rf"CHUNKS_RUNTIME: api={api} abi=x86_64 image_revision=[0-9]+ "
+                  rf"commit={commit} tree={tree} run={run_id} attempt={attempt}", identity[0])
+              assert "scope=additional-client-inspection" in identity
+              receipts = directory.joinpath("cases.txt").read_text().splitlines()
+              assert set(receipts) == {f"case={klass}#{method} adb=0 receipt=0" for method in methods}
+              assert len(receipts) == 2
+              for method in methods:
+                  suite = ET.parse(directory / f"TEST-{method}.xml").getroot()
+                  case, = suite.findall("testcase")
+                  assert (case.get("classname"), case.get("name")) == (klass, method)
+                  assert len(case) == 0
+                  assert [suite.get(key) for key in ("tests", "failures", "errors", "skipped")] == ["1", "0", "0", "0"]
+              print(f"CHUNKS_ARCHIVED_READONLY: api={api} checkout={commit} tree={tree} executed=2 skipped=0")
           PY
 
   build-once:
