@@ -881,6 +881,7 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         } // Explicit Add/Edit connection form.
+        item { MediaManagerConnectionPanel() }
         if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
             AdditionalClientInspection()
         }

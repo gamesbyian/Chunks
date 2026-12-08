@@ -106,20 +106,12 @@ internal class Aria2ReadOnlyRpc(
         (torrent.reportedDirectory == "/" || posixPath(torrent.reportedDirectory.removeSuffix("/")))
 
     suspend fun inspectFiles(reviewed: Torrent): List<FileFact> = withTimeout(40_000) {
-        if (!canInspectFiles(reviewed) || !GID.matches(reviewed.gid) || reviewed.gid == "0000000000000000" ||
-            !INFOHASH.matches(reviewed.infoHash)) throw IOException("Select an identified aria2 torrent with a POSIX path")
+        if (!canInspectFiles(reviewed)) throw IOException("Select an identified aria2 torrent with a POSIX path")
+        verifyReviewedTorrent(reviewed)
         verifyEndpoint()
         val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
         suspend fun observe(): Pair<State, List<FileFact>> {
-            val status = result(Method.STATUS, reviewed.gid, fileStatusKeys) as? JSONObject
-                ?: throw IOException("aria2 file identity is unavailable")
-            val state = State.entries.firstOrNull { it.wire == status.opt("status") && it != State.REMOVED }
-                ?: throw IOException("Invalid aria2 file state")
-            val current = torrent(status, reviewed.gid, state)
-            if (status.opt("gid") != reviewed.gid || current.infoHash != reviewed.infoHash ||
-                current.name != reviewed.name || current.reportedDirectory != reviewed.reportedDirectory) {
-                throw IOException("The selected aria2 torrent changed")
-            }
+            val (state, status) = selectedStatus(reviewed, fileStatusKeys)
             return state to fileFacts(status.optJSONArray("files"), prefix)
         }
         val before = observe()
@@ -127,6 +119,57 @@ internal class Aria2ReadOnlyRpc(
         val after = observe()
         if (before != after || files != before.second) throw IOException("The aria2 file report changed during the read")
         files
+    }
+
+    fun canInspectPieces(torrent: Torrent): Boolean = torrent.state != State.REMOVED
+
+    suspend fun inspectPieces(reviewed: Torrent): ReportedPieceLayout = withTimeout(40_000) {
+        if (!canInspectPieces(reviewed)) throw IOException("Select a current aria2 torrent")
+        verifyReviewedTorrent(reviewed)
+        verifyEndpoint()
+        val first = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
+        val latest = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
+        if (first.total != latest.total || first.nominalPieceBytes != latest.nominalPieceBytes)
+            throw IOException("The aria2 piece layout changed during the read")
+        latest
+    }
+
+    private fun pieceFacts(row: JSONObject): ReportedPieceLayout {
+        val count = row.exactCounter("numPieces").takeIf { it in 1..MAX_PIECES }
+            ?: throw IOException("The aria2 piece count is unavailable or exceeds its read limit")
+        val size = row.exactCounter("pieceLength").takeIf { it > 0 }
+            ?: throw IOException("The aria2 nominal piece length is unavailable")
+        val field = row.opt("bitfield")
+        if (field == null || field == "") return ReportedPieceLayout(count.toInt(), size, null, 0, emptyList())
+        val hex = (field as? String)?.takeIf { it.length.toLong() == 2 * ((count + 7) / 8) && HEX.matches(it) }
+            ?: throw IOException("Invalid aria2 piece field encoding")
+        val tail = (count % 8).toInt()
+        if (tail != 0 && (hex.takeLast(2).toInt(16) and ((1 shl (8 - tail)) - 1)) != 0)
+            throw IOException("Invalid aria2 piece field padding")
+        val index = RemoteVerifiedChunkIndex(hex, count)
+        val shown = minOf(count.toInt(), 64)
+        val positions = (0 until shown).mapNotNull { piece ->
+            (piece + 1).takeIf { index.completedIn(piece.toLong(), piece + 1L) != 0L }
+        }
+        return ReportedPieceLayout(count.toInt(), size, index.completedIn(0, count).toInt(), shown, positions)
+    }
+
+    private fun verifyReviewedTorrent(reviewed: Torrent) {
+        if (!GID.matches(reviewed.gid) || reviewed.gid == "0000000000000000" || !INFOHASH.matches(reviewed.infoHash))
+            throw IOException("Select an exact aria2 torrent")
+    }
+
+    private suspend fun selectedStatus(reviewed: Torrent, statusKeys: JSONArray): Pair<State, JSONObject> {
+        val status = result(Method.STATUS, reviewed.gid, statusKeys) as? JSONObject
+            ?: throw IOException("The selected aria2 status is unavailable")
+        val state = State.entries.firstOrNull { it.wire == status.opt("status") && it != State.REMOVED }
+            ?: throw IOException("Invalid aria2 selected job state")
+        val current = torrent(status, reviewed.gid, state)
+        if (status.opt("gid") != reviewed.gid || current.infoHash != reviewed.infoHash ||
+            current.name != reviewed.name || current.reportedDirectory != reviewed.reportedDirectory) {
+            throw IOException("The selected aria2 torrent changed")
+        }
+        return state to status
     }
 
     private fun fileFacts(rows: JSONArray?, prefix: String): List<FileFact> {
@@ -270,6 +313,8 @@ internal class Aria2ReadOnlyRpc(
         const val VERSION = "1.37.0"
         const val MAX_JOBS = 512
         const val MAX_FILES = 96
+        const val MAX_PIECES = 65_536L
+        val HEX = Regex("[0-9A-Fa-f]+")
         const val MAX_BODY = 1_048_576
         val GID = Regex("[0-9a-f]{16}")
         val INFOHASH = Regex("[0-9a-f]{40}")
@@ -277,6 +322,7 @@ internal class Aria2ReadOnlyRpc(
         val keys = JSONArray(listOf("gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
             "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed"))
         val fileStatusKeys = JSONArray(keys.toString()).put("files")
+        val pieceStatusKeys = JSONArray(keys.toString()).put("numPieces").put("pieceLength").put("bitfield")
 
         fun posixPath(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
             path.none { it.isISOControl() || it == '\\' } &&
