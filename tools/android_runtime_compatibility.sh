@@ -63,7 +63,10 @@ if [[ "$scope" == smoke ]]; then
     timeout 10s adb shell dumpsys battery set ac 1 >/dev/null
     timeout 10s adb shell dumpsys battery set status 2 >/dev/null
     trap 'timeout 10s adb shell dumpsys battery reset >/dev/null || true; rm -rf -- "$scratch"' EXIT
-    cases=('LocalCompletionRulesInstrumentedTest#reviewedNamedRulePostsOneAnonymousNotificationForVerifiedLocalPeerBytes')
+    cases=(
+        'LocalCompletionRulesInstrumentedTest#aboveThresholdPostsOneAnonymousNoticeForVerifiedLocalPeerBytes'
+        'LocalCompletionRulesInstrumentedTest#belowThresholdCompletesWithoutPostingOrReplayingTheNotice'
+    )
 fi
 if [[ "$scope" == storage ]]; then
     cases+=(

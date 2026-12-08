@@ -3,11 +3,13 @@ package io.github.gamesbyian.chunks
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -39,13 +41,24 @@ import org.junit.runner.RunWith
 class LocalCompletionRulesInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun reviewedNamedRulePostsOneAnonymousNotificationForVerifiedLocalPeerBytes() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+    @Test fun aboveThresholdPostsOneAnonymousNoticeForVerifiedLocalPeerBytes() = verifyBatteryPolicy(send = true)
+
+    @Test fun belowThresholdCompletesWithoutPostingOrReplayingTheNotice() = verifyBatteryPolicy(send = false)
+
+    private fun verifyBatteryPolicy(send: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        fun level(percent: Int) {
+            ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("cmd battery set level $percent")).use { it.readBytes() }
+            rule.waitUntil(15_000) { DeviceTransferConditions.read(context).batteryPercent == percent }
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers",
             NotificationManager.IMPORTANCE_LOW))
         assertTrue(LocalCompletionNotices.allowed(context))
         rule.waitUntil(15_000) { DeviceTransferConditions.read(context).charging == true }
+        level(42)
         assertTrue(LocalCompletionNotices.clearHistory(context))
         val title = "Chunks download finished"
         assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
@@ -84,9 +97,21 @@ class LocalCompletionRulesInstrumentedTest {
                     val name = "Private evening fixture rule"
                     rule.onNode(hasText("Rule name") and hasSetTextAction()).performScrollTo().performTextReplacement(name)
                     tap("Only while charging")
+                    val threshold = rule.onNode(hasText("Minimum battery percent") and hasSetTextAction())
+                    threshold.performScrollTo().performTextReplacement("101")
+                    rule.onNodeWithText("Enable completion rule").performScrollTo().assertIsNotEnabled()
+                    rule.onNodeWithText("Check current rule conditions").performScrollTo().assertIsNotEnabled()
+                    threshold.performScrollTo().performTextReplacement("70")
+                    tap("Check current rule conditions")
+                    await("Battery at 70% or higher · unmet now · 42%", substring = true)
+                    await("Selected condition group is unmet now", substring = true)
+                    assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+                    assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
+                    level(80)
                     tap("Check current rule conditions")
                     await("Selected condition group confirmed now", substring = true)
                     await("Charging · confirmed now", substring = true)
+                    await("Battery at 70% or higher · confirmed now · 80%", substring = true)
                     assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
                     assertTrue(LocalCompletionNotices.readHistory(context)?.isEmpty() == true)
                     tap("No conditions match")
@@ -104,30 +129,44 @@ class LocalCompletionRulesInstrumentedTest {
                     assertEquals(name, LocalCompletionNotices.watches.centre.value.single().activeName)
                     assertTrue(manager.activeNotifications.none { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title })
 
+                    if (!send) level(42)
                     download.connectPeer(started.infoHash, InetSocketAddress("127.0.0.2", seed.listenPort()))
                     rule.waitUntil(45_000) { download.observeCompletion(key.hash, key.generation)?.verifiedFilesComplete == true }
                     fun observe() = LocalCompletionNotices.observe(context, download.list()) {
                         download.observeCompletion(it.hash, it.generation)
                     }
                     observe()
-                    rule.waitUntil(8_000) {
-                        manager.activeNotifications.any { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title }
+                    if (send) {
+                        rule.waitUntil(8_000) {
+                            manager.activeNotifications.any {
+                                it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
+                            }
+                        }
+                        val posted = manager.activeNotifications.single {
+                            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
+                        }
+                        assertEquals(Notification.VISIBILITY_SECRET, posted.notification.visibility)
+                        assertEquals("The selected files finished downloading.",
+                            posted.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+                        manager.cancel(posted.id)
+                        rule.waitUntil(8_000) { manager.activeNotifications.none { it.id == posted.id } }
+                    } else {
+                        assertTrue(manager.activeNotifications.none {
+                            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
+                        })
+                        level(80)
                     }
-                    val posted = manager.activeNotifications.single {
-                        it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
-                    }
-                    assertEquals(Notification.VISIBILITY_SECRET, posted.notification.visibility)
-                    assertEquals("The selected files finished downloading.",
-                        posted.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
                     assertArrayEquals(bytes, File(target, fileName).readBytes())
+                    assertArrayEquals(bytes, File(seedRoot, fileName).readBytes())
                     val result = requireNotNull(LocalCompletionNotices.readHistory(context)).single()
-                    assertEquals(LocalCompletionWatches.Outcome.DELIVERED, result.outcome)
+                    assertEquals(if (send) LocalCompletionWatches.Outcome.DELIVERED else
+                        LocalCompletionWatches.Outcome.CONDITION_UNMET, result.outcome)
                     assertTrue(name !in result.toString() && fileName !in result.toString() &&
                         key.hash !in result.toString())
-                    manager.cancel(posted.id)
-                    rule.waitUntil(8_000) { manager.activeNotifications.none { it.id == posted.id } }
                     repeat(2) { observe() }
-                    assertTrue(manager.activeNotifications.none { it.id == posted.id })
+                    assertTrue(manager.activeNotifications.none {
+                        it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == title
+                    })
                     assertEquals(listOf(result), LocalCompletionNotices.readHistory(context))
                 }
             }

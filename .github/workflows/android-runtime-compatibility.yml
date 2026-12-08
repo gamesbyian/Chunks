@@ -1,4 +1,4 @@
-name: Installed Local completion rule notification
+name: Installed Local completion battery conditions
 
 on:
   pull_request:
