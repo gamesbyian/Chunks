@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,12 +33,12 @@ import org.libtorrent4j.TorrentBuilder
 class InstalledLocalSubtitleFactsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun canonicalLocalFileFactsShowTheNativeVerifiedTtmlTrack() {
+    @Test fun canonicalLocalFileFactsShowEachVerifiedMatroskaSubtitleDisposition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val root = File(instrumentation.targetContext.cacheDir, "subtitle-facts-" + System.nanoTime())
             .apply { assertTrue(mkdir()) }
-        val file = File(root, "fixture.mp4")
-        val witness = instrumentation.context.assets.open("ttml-por.mp4").use { it.readBytes() }
+        val file = File(root, "fixture.mkv")
+        val witness = instrumentation.context.assets.open("subtitle-dispositions.mkv").use { it.readBytes() }
         file.writeBytes(witness)
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         try {
@@ -60,14 +59,23 @@ class InstalledLocalSubtitleFactsTest {
                 } }
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.DETAILS_LOCAL_FILES))
-            rule.onNodeWithText("Subtitles: por", substring = true).assertDoesNotExist()
+            val forced = hasText("forced subtitle flag", substring = true)
+            val hearingImpaired = hasText("hearing-impaired subtitle flag", substring = true)
+            rule.onNode(forced).assertDoesNotExist()
+            rule.onNode(hearingImpaired).assertDoesNotExist()
             fun open(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
             open("Inspect media")
-            rule.waitUntil(15_000) { rule.onAllNodesWithText("Subtitles: por", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            open("Show 2 tracks")
-            rule.onNodeWithText("Subtitles — TTML · por", substring = true).performScrollTo().assertIsDisplayed()
+            rule.waitUntil(15_000) {
+                rule.onAllNodesWithText("Subtitles: eng, spa", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            open("Show 5 tracks")
+            rule.onNode(forced and hasText("eng", substring = true)).performScrollTo().assertIsDisplayed()
+            rule.onNode(hearingImpaired and hasText("spa", substring = true)).performScrollTo().assertIsDisplayed()
+            rule.onNode(forced and hasText("spa", substring = true)).assertDoesNotExist()
+            rule.onNode(hearingImpaired and hasText("eng", substring = true)).assertDoesNotExist()
             rule.runOnIdle { gate.value = false }
-            rule.onNodeWithText("Subtitles — TTML · por", substring = true).assertDoesNotExist()
+            rule.onNode(forced).assertDoesNotExist()
+            rule.onNode(hearingImpaired).assertDoesNotExist()
             assertArrayEquals(witness, file.readBytes())
             assertEquals(LocalTransferState.SEEDING, engine.status(hash)?.state)
         } finally {

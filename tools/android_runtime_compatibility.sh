@@ -54,7 +54,7 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 [[ "$scope" == smoke ]]
 timeout 15s adb shell settings put system font_scale 2.0
 [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
-cases=('InstalledLocalSubtitleFactsTest#canonicalLocalFileFactsShowTheNativeVerifiedTtmlTrack')
+cases=('InstalledLocalSubtitleFactsTest#canonicalLocalFileFactsShowEachVerifiedMatroskaSubtitleDisposition')
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
     # frame. Retain only exception class and fixed-shape code locations.
