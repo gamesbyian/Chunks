@@ -1,0 +1,92 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+class LocalTransferConditionsTest {
+    @Test fun conditionsUseCurrentAndroidFactsAndTheExactBatteryThreshold() {
+        val selected = LocalTransferConditions(true, true, true, 25)
+        assertTrue(selected.unmet(DeviceTransferConditions(true, true, true, 25)).isEmpty())
+        assertEquals(listOf("an unmetered connection", "battery at 25% or higher"),
+            selected.unmet(DeviceTransferConditions(true, false, true, 24)))
+        assertEquals(listOf("Wi-Fi", "an unmetered connection", "charging", "battery at 25% or higher"),
+            selected.unmet(DeviceTransferConditions(null, null, null, null)))
+        assertTrue(LocalTransferConditions().unmet(DeviceTransferConditions(null, null, null, null)).isEmpty())
+    }
+
+    @Test fun uncertainPauseIsSentOnceUntilConditionsRecover() {
+        val active = job("active", "generation-1")
+        val held = active.copy(stopped = true)
+        val owner = LocalConditionPauses()
+        var sends = 0
+        val pause: (LocalTransferStatus) -> LocalCommandOutcome = {
+            sends++
+            LocalCommandOutcome.UNCERTAIN
+        }
+        assertEquals(LocalConditionPauses.Receipt(0, 0), owner.observe(listOf(active), { false }, { active }) {
+            LocalCommandOutcome.REFUSED
+        })
+        assertEquals(LocalConditionPauses.Receipt(0, 1), owner.observe(listOf(active), { false }, { active }, pause))
+        owner.observe(listOf(active), { false }, { active }, pause)
+        owner.observe(listOf(held), { false }, { held }, pause)
+        owner.observe(listOf(active), { false }, { active }, pause)
+        assertEquals(1, sends)
+        owner.observe(listOf(active), { true }, { active }, pause)
+        owner.observe(listOf(active), { false }, { active }, pause)
+        assertEquals(2, sends)
+    }
+
+    @Test fun freshExactGenerationAndUnmetConditionAreRequiredBeforePause() {
+        val active = job("active", "generation-1")
+        val owner = LocalConditionPauses()
+        val pause: (LocalTransferStatus) -> LocalCommandOutcome = {
+            throw AssertionError("Pause must be refused before dispatch")
+        }
+        owner.observe(listOf(active), { false }, { active.copy(nativeReviewToken = "replacement") }, pause)
+        owner.observe(listOf(active), { false }, { active.copy(stopped = true) }, pause)
+        owner.observe(listOf(active.copy(stopsAfterCheck = true)), { false }, { active }, pause)
+        var evaluation = 0
+        owner.observe(listOf(active), { evaluation++ > 0 }, { active }, pause)
+        owner.observe(listOf(active), { null }, { active }, pause)
+    }
+
+    @Test fun weeklyWindowUsesItsSavedZoneAndStartingWeekday() {
+        val window = LocalActivityWindow(ZoneId.of("America/New_York"), setOf(DayOfWeek.MONDAY),
+            LocalTime.of(22, 0), LocalTime.of(6, 0))
+        val policy = LocalTransferConditions(activityWindow = window)
+        val unknown = DeviceTransferConditions(null, null, null, null)
+        assertTrue(policy.enabled)
+        assertTrue(policy.unmet(unknown, Instant.parse("2026-12-08T03:00:00Z")).isEmpty())
+        assertTrue(policy.unmet(unknown, Instant.parse("2026-12-08T10:59:59Z")).isEmpty())
+        assertEquals(listOf("the Local activity window"), policy.unmet(unknown, Instant.parse("2026-12-08T11:00:00Z")))
+        assertFalse(window.allows(Instant.parse("2026-12-09T03:00:00Z")))
+    }
+
+    @Test fun activityWindowsKeepSharedGapAndOverlapSemantics() {
+        val timeZone = ZoneId.of("America/New_York")
+        val day = setOf(DayOfWeek.SUNDAY)
+        val gap = LocalActivityWindow(timeZone, day, LocalTime.of(2, 15), LocalTime.of(2, 45))
+        assertFalse(gap.allows(Instant.parse("2026-03-08T07:14:59Z")))
+        assertTrue(gap.allows(Instant.parse("2026-03-08T07:15:00Z")))
+        assertFalse(gap.allows(Instant.parse("2026-03-08T07:45:00Z")))
+        val overlap = gap.copy(start = LocalTime.of(1, 15), end = LocalTime.of(1, 45))
+        assertTrue(overlap.allows(Instant.parse("2026-11-01T05:30:00Z")))
+        assertTrue(overlap.allows(Instant.parse("2026-11-01T06:30:00Z")))
+        assertFalse(overlap.allows(Instant.parse("2026-11-01T06:45:00Z")))
+    }
+
+    private fun job(hash: String, generation: String) = LocalTransferStatus(
+        infoHash = hash, name = "Fixture", state = LocalTransferState.DOWNLOADING, stopped = false,
+        progressPpm = 123, wantedBytes = 10_000, doneBytes = 50, payloadDownloadedBytes = 50,
+        payloadUploadedBytes = 0, peers = 1, savePath = "/fixture", error = null, nativeReviewToken = generation
+    )
+}

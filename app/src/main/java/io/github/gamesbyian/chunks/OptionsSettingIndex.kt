@@ -103,6 +103,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "sign in signin login log account cookie token header authorization api key private tracker passkey download link"),
     DOWNLOAD_LOCATION("Download location", "Where new downloads are saved on this device · in Add",
         "download location place folder storage save path directory downloads"),
+    TRANSFER_CONDITIONS("Transfer conditions", "Local transfer pause rules · in Downloads & storage",
+        "pause policy network power battery charging wifi wi-fi metered unmetered local conditions"),
     SEEDING_RULES("Seeding rules", "Ratio and seeding-time rules · opens Seeding rules",
         "seeding seed ratio share sharing time rule rules stop upload goal"),
     MEDIA("Artwork & media info", "Online lookup consent, providers, artwork downloads and cache · opens Artwork & info",
