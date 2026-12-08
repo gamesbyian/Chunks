@@ -149,8 +149,13 @@ data class UnifiedTransferQuery(
     val groupByEnvironment: Boolean = false,
     /** Only orders group headers, never reinterprets the transfer sort key. */
     val environmentOrder: List<EnvironmentId> = emptyList(),
-    val rowPresentation: TransferRowPresentation = TransferRowPresentation()
-)
+    val rowPresentation: TransferRowPresentation = TransferRowPresentation(),
+    val groupByStatus: Boolean = false
+) {
+    init { require(!groupByEnvironment || !groupByStatus) }
+
+    val groupingEnabled get() = groupByEnvironment || groupByStatus
+}
 
 data class UnifiedTransferGroup(
     val source: EnvironmentTransferSnapshot,

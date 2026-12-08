@@ -120,8 +120,12 @@ internal class CombinedViewPreferences(context: Context) {
                 is EnvironmentViewScope.Only ->
                     if (s.ids.isEmpty()) "-" else s.ids.map { it.value }.sorted().joinToString(",")
             }
-            val base = listOf(scope, query.sortKey.name, query.direction.name,
-                if (query.groupByEnvironment) "1" else "0", query.filter.name)
+            val grouping = when {
+                query.groupByStatus -> "2"
+                query.groupByEnvironment -> "1"
+                else -> "0"
+            }
+            val base = listOf(scope, query.sortKey.name, query.direction.name, grouping, query.filter.name)
             val presentation = query.rowPresentation
             val extras = if (presentation == TransferRowPresentation()) emptyList() else listOf(
                 if (presentation.textOnly) "1" else "0",
@@ -148,7 +152,7 @@ internal class CombinedViewPreferences(context: Context) {
             val key = UnifiedSortKey.entries.firstOrNull { it.name == parts[1] } ?: return null
             val direction = UnifiedSortDirection.entries.firstOrNull { it.name == parts[2] }
                 ?: return null
-            if (parts[3] != "0" && parts[3] != "1") return null
+            if (parts[3] !in setOf("0", "1", "2")) return null
             // Older four-field preferences had no filter; keep their scope and sort intact.
             val filter = if (parts.size == 4) UnifiedTransferFilter.ALL else
                 UnifiedTransferFilter.entries.firstOrNull { it.name == parts[4] }
@@ -160,7 +164,8 @@ internal class CombinedViewPreferences(context: Context) {
                 fields = TransferRowField.entries.filterTo(mutableSetOf()) { it.name in fields }
             )
             return UnifiedTransferQuery(scope = scope, sortKey = key, direction = direction,
-                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation)
+                groupByEnvironment = parts[3] == "1", filter = filter, rowPresentation = presentation,
+                groupByStatus = parts[3] == "2")
         }
     }
 }
