@@ -33,8 +33,10 @@ import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.DetailCopyOwner
 import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.SelectableDetailText
+import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
 import io.github.gamesbyian.chunks.media.inspection.MediaTrack
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
@@ -158,6 +160,23 @@ internal fun LocalMediaInspectionPicker(
 }
 
 private const val MEDIA_PICKER_PAGE_SIZE = 12
+private const val MAX_REPORT_TRACKS = 24
+
+private fun displayedTrack(index: Int, track: MediaTrack): String {
+    val kind = when (track.kind) {
+        TrackKind.VIDEO -> "Video"
+        TrackKind.AUDIO -> "Audio"
+        TrackKind.SUBTITLE -> "Subtitles"
+        TrackKind.OTHER -> "Other"
+    }
+    val colour = track.colour?.let(::colourLine)?.takeIf(String::isNotEmpty)
+    return "${index + 1}. $kind — ${trackLine(track)}" + (colour?.let { "\n$it" } ?: "")
+}
+
+private fun displayedChapter(chapter: MediaChapter): String {
+    val timing = formatChapterTime(chapter.startMs) + (chapter.endMs?.let { " – " + formatChapterTime(it) } ?: "")
+    return timing + (chapter.title?.let { " · $it" } ?: "")
+}
 
 /**
  * On-demand "Media details" for one completed *local* file (MEDIA-INSPECTION): nothing is read until
@@ -182,28 +201,52 @@ internal fun MediaTechnicalDetails(
                 Text("Reading file headers…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             info != null -> {
+                val container = listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ")
+                val summary = container + "\n" + MediaTrackInspector.summary(info)
+                val partial = "Partial: only the readable headers were inspected."
+                val provenance = "How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded."
                 SelectableDetailText(copyOwner, fileName to info) {
-                    Text(listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ") +
-                        "\n" + MediaTrackInspector.summary(info), style = MaterialTheme.typography.bodyMedium,
-                        color = ChunksColors.Text)
+                    Text(summary, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
                 }
-                if (info.partial) Text("Partial: only the readable headers were inspected.", style = MaterialTheme.typography.bodySmall,
+                if (info.partial) Text(partial, style = MaterialTheme.typography.bodySmall,
                     color = ChunksColors.TextSecondary)
+                if (copyOwner != null) {
+                    val tracksShown = expanded
+                    val chaptersShown = chaptersExpanded
+                    val limited = info.tracks.size > MAX_REPORT_TRACKS
+                    val report = remember(info, tracksShown, chaptersShown) {
+                        val tracks = info.tracks.take(MAX_REPORT_TRACKS)
+                        buildList {
+                            if (limited) add("First $MAX_REPORT_TRACKS of ${info.tracks.size} media tracks")
+                            add(if (limited) container + "\n" + MediaTrackInspector.summary(info.copy(tracks = tracks)) else summary)
+                            if (info.partial) add(partial)
+                            if (tracksShown) {
+                                addAll(tracks.mapIndexed(::displayedTrack))
+                                add(provenance)
+                            }
+                            if (chaptersShown) addAll(info.chapters.map(::displayedChapter))
+                        }.joinToString("\n")
+                    }
+                    val clipboard = rememberInformationClipboard(report, sensitive = true) {
+                        copyOwner.current() && currentReadAllowed() && state.info === info &&
+                            expanded == tracksShown && chaptersExpanded == chaptersShown
+                    }
+                    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (limited) "Copy media details for the first $MAX_REPORT_TRACKS tracks"
+                            else "Copy displayed media details")
+                    }
+                }
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (expanded) "Hide tracks" else "Show ${info.tracks.size} tracks")
                 }
                 if (expanded) Column(Modifier.fillMaxWidth().background(ChunksColors.Surface, RoundedCornerShape(12.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     info.tracks.forEachIndexed { i, t ->
-                        val kind = when (t.kind) { TrackKind.VIDEO -> "Video"; TrackKind.AUDIO -> "Audio"; TrackKind.SUBTITLE -> "Subtitles"; TrackKind.OTHER -> "Other" }
                         SelectableDetailText(copyOwner, i to t) {
-                            val colour = t.colour?.let(::colourLine)?.takeIf(String::isNotEmpty)
-                            Text("${i + 1}. $kind — ${trackLine(t)}" + (colour?.let { "\n$it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ChunksColors.Text)
+                            Text(displayedTrack(i, t), style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
                         }
                     }
-                    Text("How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded.",
+                    Text(provenance,
                         style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
                 }
                 if (info.chapters.isNotEmpty()) {
@@ -214,11 +257,8 @@ internal fun MediaTechnicalDetails(
                             if (count == 1) " chapter" else " chapters")
                     }
                     if (chaptersExpanded) info.chapters.forEachIndexed { index, chapter ->
-                        val timing = formatChapterTime(chapter.startMs) + (chapter.endMs?.let {
-                            " – " + formatChapterTime(it)
-                        } ?: "")
                         SelectableDetailText(copyOwner, Triple(fileName, info, index)) {
-                            Text(timing + (chapter.title?.let { " · " + it } ?: ""),
+                            Text(displayedChapter(chapter),
                                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
                         }
                     }
