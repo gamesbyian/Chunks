@@ -18,6 +18,15 @@ class SevenZProbe {
     private static final long MAX_INPUT = 1024 * 1024;
 
     public static void main(String[] args) throws Exception {
+        try {
+            digestMember(args);
+        } catch (IOException refused) {
+            System.err.println("CHUNKS_7ZIP_REFUSED");
+            System.exit(1);
+        }
+    }
+
+    private static void digestMember(String[] args) throws Exception {
         if (args.length < 3 || args.length > 10)
             throw new IllegalArgumentException("Pass archive, expected member, byte limit, and any following volumes");
         char[] password = System.getenv().getOrDefault("CHUNKS_7Z_FIXTURE_PASSWORD", "").toCharArray();

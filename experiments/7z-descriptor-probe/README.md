@@ -41,3 +41,12 @@ bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk17 /path/to/And
 This exercise measures the reachable decoder footprint and checks missing class resolution with the minimum API library. It leaves Android execution, isolated service transport, memory enforcement, and production license and notice packaging open.
 
 The three pinned Apache Commons jars carry separate Apache License 2.0 LICENSE and NOTICE files. XZ for Java publishes 0BSD in its versioned Maven metadata. The shrink command emits DEX only, so production packaging still needs to collect the applicable notices from the pinned inputs. [XZ for Java 1.10 metadata](https://repo.maven.apache.org/maven2/org/tukaani/xz/1.10/xz-1.10.pom)
+
+## Android runtime witness
+
+The existing descriptor qualification workflow also runs the pinned Java decoder DEX on the disposable API 35 emulator. It compares the SHA-256 of 24,000 decoded bytes from three encrypted volumes, checks wrong-password, missing-volume, reordered-volume and output-limit refusals, and independently compares all inputs before and after. This shell test exercises Android runtime compatibility. An isolated app service, descriptor handoff, interactive password review and owned publication still need qualification.
+
+```sh
+bash experiments/7z-descriptor-probe/shrink-api29.sh /path/to/jdk /path/to/Android/SDK /path/to/jars /tmp/sevenzip-commons.dex
+bash experiments/7z-descriptor-probe/qualify-android.sh /tmp/sevenzip-commons.dex /path/to/7z
+```

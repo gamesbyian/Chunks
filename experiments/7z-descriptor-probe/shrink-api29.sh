@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Usage: shrink-api29.sh /path/to/jdk /path/to/Android/SDK /path/to/pinned-jars
+# Usage: shrink-api29.sh /path/to/jdk /path/to/Android/SDK /path/to/pinned-jars [new-dex-output]
 set -euo pipefail
 jdk=$(realpath "$1")
 sdk=$(realpath "$2")
 jars=$(realpath "$3")
+output=${4:-}
+if [[ -n "$output" ]]; then output=$(realpath -m "$output"); fi
 probe=$(realpath "$(dirname "$0")/SevenZProbe.java")
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -23,3 +25,4 @@ printf '%s\n' '-keep class SevenZProbe { public static void main(java.lang.Strin
 test -s dex/classes.dex
 printf 'Shrunk API 29 witness: %s DEX bytes\n' "$(wc -c < dex/classes.dex)"
 sha256sum dex/classes.dex
+if [[ -n "$output" ]]; then install -m 0444 dex/classes.dex "$output"; fi
