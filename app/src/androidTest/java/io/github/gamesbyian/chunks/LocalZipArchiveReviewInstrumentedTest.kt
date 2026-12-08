@@ -1,23 +1,32 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ContentValues
+import android.content.ClipboardManager
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -107,6 +116,50 @@ class LocalZipArchiveReviewInstrumentedTest {
             capture("zip-local-review-safe-real-compose")
         }
         assertEquals("Temporary archive bytes must be discarded", before, stagedCopies())
+    }
+
+    @Test fun copyUsesTheExactReviewedMemberSpellingAndRejectsARevokedReview() {
+        val exact = "${"x".repeat(120)}/${"y".repeat(72)}Cafe\u0301雪.txt"
+        val bytes = zip(exact, byteArrayOf(1, 2, 3))
+        withDocument(bytes) { uri ->
+            val inspected = LocalZipDocumentInspector.inspect(context, uri)
+            assertEquals(ZipPayloadStatus.VERIFIED_READ_ONLY, inspected.verification?.status)
+            assertEquals(listOf(exact), inspected.inventory?.previewSourceNames)
+            assertFalse(inspected.inventory?.names?.single() == exact)
+            val current = mutableStateOf(true)
+            rule.setContent { MaterialTheme { LocalZipReviewResults(inspected) { current.value } } }
+            val system = rule.activity.getSystemService(ClipboardManager::class.java)
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+            var recoveredSystemAnr = false
+            var nextProbe = 0L
+            fun awaitFocus() {
+                rule.waitUntil(15_000) {
+                    val focused = rule.activity.hasWindowFocus()
+                    val now = SystemClock.elapsedRealtime()
+                    if (!focused && !recoveredSystemAnr && now >= nextProbe) {
+                        nextProbe = now + 500L
+                        recoveredSystemAnr = dismissExactUnrelatedSystemAnr(device)
+                    }
+                    focused
+                }
+            }
+            awaitFocus()
+            system.setPrimaryClip(android.content.ClipData.newPlainText("Test", "unrelated clipboard"))
+            rule.onNodeWithText("Copy reviewed member path…").performClick()
+            rule.runOnIdle { current.value = false }
+            rule.onNodeWithTag("chunks.zip.copy-member.0").performClick()
+            awaitFocus()
+            assertEquals("unrelated clipboard", system.primaryClip?.getItemAt(0)?.text?.toString())
+            rule.runOnIdle { current.value = true }
+            rule.onNodeWithText("Copy reviewed member path…").performClick()
+            rule.onNodeWithTag("chunks.zip.copy-member.0").performClick()
+            awaitFocus()
+            rule.waitUntil(5_000) { system.primaryClip?.getItemAt(0)?.text?.toString() == exact }
+            assertEquals(exact, system.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(system.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            assertArrayEquals(bytes, context.contentResolver.openInputStream(uri)?.use { it.readBytes() })
+        }
     }
 
     @Test fun rejectsTraversalAndOverBudgetProviderWithoutWritingOutput() {
