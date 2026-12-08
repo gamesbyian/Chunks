@@ -3134,12 +3134,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /**
      * Snapshot-restore *absence* gate. Unlike list(), a failed or unobservable
-     * native handle cannot be silently dropped and mistaken for a missing
-     * torrent. Null means this is NOT a complete proof of the local device inventory.
+     * native handle or an unresolved saved registration cannot be silently
+     * dropped and mistaken for a missing torrent.
      */
     @Synchronized
     fun completeIdentityInventory(): List<String>? {
-        if (!started) return null
+        if (!started || pendingVerifiedAdds.isNotEmpty() || restoreProblems.isNotEmpty()) return null
         val current = synchronized(handles) { handles.toList() }
         val observed = ArrayList<String>(current.size)
         for ((key, handle) in current) {

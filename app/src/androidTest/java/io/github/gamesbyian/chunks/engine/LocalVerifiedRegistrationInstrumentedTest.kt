@@ -119,6 +119,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertTrue(added.status.stopped)
                 assertTrue(added.status.nativeReviewToken.isNotBlank())
                 assertEquals(fixture.key, engine.list().single().infoHash)
+                assertEquals(listOf(fixture.key), engine.completeIdentityInventory())
                 assertEquals(fixture.place.absolutePath, engine.exactStatus(fixture.key)?.savePath)
                 fixture.store().use { committed ->
                     assertEquals(fixture.identity, committed.boundIdentity(fixture.key))
@@ -158,6 +159,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertTrue(engine.list().isEmpty())
             assertNull(engine.status(fixture.key))
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.key) }
+            assertNull(engine.completeIdentityInventory())
             assertEquals(LocalCommandOutcome.UNCERTAIN, engine.resume(fixture.key).outcome)
             assertFalse(engine.removeKeepingData(fixture.key))
             assertEquals(0, engine.saveResumeData())
@@ -176,6 +178,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             engine.start()
             assertNull(engine.exactStatus(fixture.key))
             assertTrue(engine.list().isEmpty())
+            assertEquals(emptyList<String>(), engine.completeIdentityInventory())
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
@@ -201,6 +204,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             engine.start()
             assertTrue(engine.list().isEmpty())
             assertTrue(engine.restoreProblems.isNotEmpty())
+            assertNull(engine.completeIdentityInventory())
             assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.Refused)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
