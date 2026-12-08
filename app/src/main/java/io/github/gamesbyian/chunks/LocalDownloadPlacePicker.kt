@@ -13,17 +13,23 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Always shows the resolved default; changing it is optional. Only Places
@@ -189,5 +195,62 @@ internal fun LocalDownloadPlacePicker(
                 else "Your choice is remembered for new local Adds only. Existing transfers keep their files where they are.",
                 style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+/** Add owns the draft destination. This picker owns its device-local shortcut choices. */
+@Composable
+internal fun LocalAddPlaceShortcutsPicker(
+    resolution: LocalPlaceResolution?, enabled: Boolean, defaultResolution: LocalPlaceResolution?,
+    onChoose: (LocalPlaceChoice) -> Unit, onUseDefault: () -> Unit,
+    onSaveDefault: (LocalPlaceChoice) -> Unit, onUseAutomatic: () -> Unit,
+    onRequestStoragePermission: () -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val shortcutStore = remember(context) { LocalPlaceShortcutStore(context) }
+    var placeShortcuts by remember(shortcutStore) { mutableStateOf<LocalPlaceShortcuts?>(null) }
+    LaunchedEffect(shortcutStore) {
+        val loaded = withContext(Dispatchers.IO) {
+            try { shortcutStore.read() } catch (_: SecurityException) { LocalPlaceShortcuts() }
+        }
+        if (placeShortcuts == null) placeShortcuts = loaded
+    }
+    fun updatePlaceShortcuts(update: () -> Boolean) {
+        if (saving) return
+        saving = true
+        notice = null
+        scope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    try { if (update()) shortcutStore.read() else null } catch (_: SecurityException) { null }
+                }
+                if (updated == null) notice = "The download location shortcuts could not be saved."
+                else placeShortcuts = updated
+            } finally {
+                saving = false
+            }
+        }
+    }
+    LocalDownloadPlacePicker(
+        resolution = resolution, enabled = enabled && !saving, currentAdd = true,
+        defaultResolution = defaultResolution,
+        onChoose = { choice ->
+            onChoose(choice)
+            updatePlaceShortcuts { shortcutStore.rememberChoice(choice) }
+        },
+        onUseDefault = onUseDefault, onSaveDefault = onSaveDefault, onUseAutomatic = onUseAutomatic,
+        onRequestStoragePermission = onRequestStoragePermission,
+        shortcuts = placeShortcuts ?: LocalPlaceShortcuts(),
+        onPin = if (placeShortcuts == null) null else { choice ->
+            updatePlaceShortcuts { shortcutStore.pin(choice) }
+        },
+        onClearRecent = { updatePlaceShortcuts { shortcutStore.clearRecent() } }
+    )
+    notice?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
     }
 }
