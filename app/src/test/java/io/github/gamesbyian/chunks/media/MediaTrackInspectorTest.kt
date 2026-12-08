@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
+import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
@@ -137,7 +138,7 @@ class MediaTrackInspectorTest {
     ): MediaTechnicalInfo {
         fun box(kind: String, body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(8 + body.size)
             .putInt(8 + body.size).put(kind.toByteArray(Charsets.US_ASCII)).put(body).array()
-        val packed = (language[0].code - 96 shl 10) or (language[1].code - 96 shl 5) or (language[2].code - 96)
+        val packed = ((language[0].code - 96) shl 10) or ((language[1].code - 96) shl 5) or (language[2].code - 96)
         val mdhd = box("mdhd", java.nio.ByteBuffer.allocate(24).putShort(20, packed.toShort()).array())
         val hdlr = box("hdlr", ByteArray(8) + handler.toByteArray(Charsets.US_ASCII))
         val description = java.nio.ByteBuffer.allocate(24).putInt(0).putInt(1).putInt(16)
