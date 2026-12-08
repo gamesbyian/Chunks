@@ -172,13 +172,7 @@ private fun LocalSpeedCalendarFields(saved: LocalSpeedCalendar?, saving: Boolean
     }
     CalendarField("Profile name", name, !saving) { name = it }
     CalendarField("Time zone", zone, !saving) { zone = it }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DayOfWeek.values().forEach { day ->
-            FilterChip(selected = day in days, onClick = { days = if (day in days) days - day else days + day },
-                label = { Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault())) }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp))
-        }
-    }
+    CalendarWeekdays(days, !saving) { days = it }
     CalendarField("Start (HH:mm)", start, !saving) { start = it }
     CalendarField("End (HH:mm)", end, !saving) { end = it }
     CalendarField("Scheduled download limit (KiB/s)", down, !saving) { down = it }
@@ -192,7 +186,18 @@ private fun LocalSpeedCalendarFields(saved: LocalSpeedCalendar?, saving: Boolean
 }
 
 @Composable
-private fun CalendarField(label: String, value: String, enabled: Boolean, onChange: (String) -> Unit) {
+internal fun CalendarField(label: String, value: String, enabled: Boolean, onChange: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = { if (it.length <= 80) onChange(it) },
         enabled = enabled, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+internal fun CalendarWeekdays(days: Set<DayOfWeek>, enabled: Boolean, onChange: (Set<DayOfWeek>) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DayOfWeek.values().forEach { day ->
+            FilterChip(selected = day in days, onClick = { onChange(if (day in days) days - day else days + day) },
+                label = { Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault())) }, enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
 }
