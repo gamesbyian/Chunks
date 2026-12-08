@@ -13,12 +13,21 @@ import org.json.JSONArray
 internal object LocalNestedZipPublication {
     private val sha256 = Regex("[0-9a-f]{64}")
 
+    fun defaultOutputName(sourceName: String): String? {
+        val extension = LocalSingleZipMediaStoreExport.supportedExtension(sourceName) ?: return null
+        return if (LocalSingleZipMediaStoreExport.supports(sourceName)) sourceName else "nested-file.$extension"
+    }
+
+    fun validOutputName(sourceName: String, requestedName: String): Boolean =
+        LocalSingleZipMediaStoreExport.supports(requestedName) &&
+            LocalSingleZipMediaStoreExport.supportedExtension(sourceName) == requestedName.substringAfterLast('.')
+
     fun save(
         context: Context, source: Uri, reviewedSha256: String, selected: LocalNestedZipReview.FileChoice,
-        cancelled: () -> Boolean
+        requestedName: String, cancelled: () -> Boolean
     ): String {
         if (cancelled() || !sha256.matches(reviewedSha256) || selected.archives.isEmpty() ||
-            !LocalSingleZipMediaStoreExport.supports(selected.name)) return "Review the exact nested file again before saving."
+            !validOutputName(selected.name, requestedName)) return "Review the exact nested file and output name again before saving."
         val identity = JSONArray().put("nested-zip-member-v1").put(reviewedSha256)
             .put(JSONArray(selected.archives)).put(selected.name).toString()
         val operation = digest(identity.toByteArray(Charsets.UTF_8)).take(32)
@@ -33,8 +42,8 @@ internal object LocalNestedZipPublication {
         if (cancelled()) return "Save cancelled before creating a Downloads file."
         return try {
             val receipt = payload.inputStream().use {
-                OwnedMediaStoreDocumentPublication.publishVerified(context, selected.name,
-                    LocalSingleZipMediaStoreExport.mime(selected.name), it, payload.size.toLong(),
+                OwnedMediaStoreDocumentPublication.publishVerified(context, requestedName,
+                    LocalSingleZipMediaStoreExport.mime(requestedName), it, payload.size.toLong(),
                     digest(payload), exactOperationId = operation, cancelled = cancelled)
             }
             "Saved and verified: ${receipt.publishedName}"

@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -98,11 +100,17 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
         if (report.choices.isNotEmpty()) key(report) {
             var choosing by remember { mutableStateOf(false) }
             var selected by remember { mutableStateOf<LocalNestedZipReview.FileChoice?>(null) }
+            var outputName by remember { mutableStateOf("") }
             var saved by remember { mutableStateOf<String?>(null) }
             OutlinedButton(onClick = { choosing = !choosing }, enabled = !saving && selected == null,
                 modifier = action) { Text(if (choosing) "Hide nested files" else "Choose a verified nested file") }
             if (choosing) report.choices.forEachIndexed { index, choice ->
-                OutlinedButton(onClick = { selected = choice; choosing = false; saved = null },
+                OutlinedButton(onClick = {
+                    selected = choice
+                    outputName = LocalNestedZipPublication.defaultOutputName(choice.name).orEmpty()
+                    choosing = false
+                    saved = null
+                },
                     modifier = action.testTag("chunks.nested-zip.save-member.$index")) {
                     Column {
                         Text(choice.name)
@@ -116,16 +124,24 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                     Text(choice.archives.joinToString(" › ") + " › " + choice.name)
                     Text(Units.bytes(choice.bytes))
                 }
-                LocalTransferConfirmationActions(
-                    confirmLabel = "Save nested file to Downloads", cancelLabel = "Cancel",
-                    enabled = !saving && currentReview(), onCancel = { selected = null },
-                    onConfirm = {
-                        if (!saving && currentReview()) {
+                val nameValid = LocalNestedZipPublication.validOutputName(choice.name, outputName)
+                if (!LocalSingleZipMediaStoreExport.supports(choice.name)) {
+                    OutlinedTextField(outputName, { outputName = it.take(170) }, singleLine = true,
+                        enabled = !saving, isError = !nameValid,
+                        label = { Text("Downloads file name") },
+                        supportingText = {
+                            Text("Start with an ASCII letter or number and keep the original extension. Spaces and . _ ( ) - are allowed.")
+                        }, modifier = Modifier.fillMaxWidth())
+                }
+                ResponsiveActionGroup(maxColumns = 2) { modifier ->
+                    Button(enabled = !saving && nameValid && currentReview(), modifier = modifier, onClick = {
+                        if (!saving && currentReview() && nameValid) {
+                            val reviewedOutput = outputName
                             saving = true
                             scope.launch {
                                 try {
                                     saved = runInterruptible(Dispatchers.IO) {
-                                        LocalNestedZipPublication.save(context, uri, expectedSha256, choice) {
+                                        LocalNestedZipPublication.save(context, uri, expectedSha256, choice, reviewedOutput) {
                                             Thread.currentThread().isInterrupted
                                         }
                                     }
@@ -135,8 +151,11 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                                 }
                             }
                         }
+                    }) { Text("Save nested file to Downloads") }
+                    OutlinedButton(enabled = !saving, onClick = { selected = null }, modifier = modifier) {
+                        Text("Cancel")
                     }
-                )
+                }
             }
             saved?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }

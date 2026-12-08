@@ -104,7 +104,9 @@ internal object LocalNestedZipReview {
                     val members = zip.entries()
                     while (members.hasMoreElements()) {
                         val member = members.nextElement()
-                        if (path.isNotEmpty() && !member.isDirectory && LocalSingleZipMediaStoreExport.supports(member.name) &&
+                        if (path.isNotEmpty() && !member.isDirectory &&
+                            LocalSingleZipMediaStoreExport.supportedExtension(member.name) != null &&
+                            ZipEntryPreflight.canonicalPath(member.name, directory = false, maxDepth = 1) != null &&
                             member.size in 0L..LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES.toLong() && member.crc >= 0) {
                             val choice = FileChoice(path, member.name, member.size, member.crc)
                             choices += choice
