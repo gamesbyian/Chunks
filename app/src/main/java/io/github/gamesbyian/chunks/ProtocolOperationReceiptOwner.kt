@@ -127,6 +127,9 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
 
     private fun acquire(key: Key, generation: String?, kind: ProtocolOperationKind, phase: Phase): Ticket? {
         if (entries[key]?.blocksWrites == true) return null
+        if (kind == ProtocolOperationKind.QUEUE_ORDER && entries.values.any {
+                it.blocksWrites && it.ticket.key.profileId == key.profileId && it.ticket.kind == kind
+            }) return null
         if (key !in entries && entries.size >= capacity) {
             val evict = entries.values.filterNot { it.blocksWrites }.minByOrNull { it.ticket.sequence }
                 ?: return null
