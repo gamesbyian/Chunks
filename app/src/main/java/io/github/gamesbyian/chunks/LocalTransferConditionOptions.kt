@@ -37,6 +37,8 @@ import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 @Composable
 internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
@@ -95,12 +97,16 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             val draftValid = batteryValid && (!windowOn || window != null)
             val draft = LocalTransferConditions(wifi, unmetered, charging, minimum, window)
             val editable = proposed == null && !saving
-            if (!savedConditions.enabled) Text("Automatic pause is off.")
-            else observed?.let {
+            val status = if (!savedConditions.enabled) "Automatic pause is off." else observed?.let {
                 val unmet = savedConditions.unmet(it)
-                Text(if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + ".",
-                    style = MaterialTheme.typography.bodyMedium)
+                if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
             }
+            val confirmed = transferConditionValues(savedConditions)
+            if (status != null || confirmed.isNotEmpty()) CopyableClientSettingValues(
+                owner = savedConditions, displayed = listOfNotNull(status) + confirmed,
+                copyLabel = "Copy saved transfer conditions", complete = confirmed.ifEmpty { listOfNotNull(status) },
+                current = { !saving && saved == savedConditions }
+            )
             ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
             ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
             ConditionChoice("Require charging", charging, editable) { charging = it }
@@ -130,6 +136,9 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                         "Chunks checks them while monitoring transfers and pauses eligible jobs when a requirement is unmet."
                     else "Turn off automatic pause for these conditions?",
                     style = MaterialTheme.typography.bodyMedium)
+                transferConditionValues(review).forEach { value ->
+                    Text(value, style = MaterialTheme.typography.bodySmall)
+                }
                 OutlinedButton(onClick = {
                     if (saving) return@OutlinedButton
                     saving = true
@@ -145,7 +154,7 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                                     null
                                 }
                             }
-                            updated?.let { saved = it.second }
+                            saved = updated?.second
                             message = if (updated?.first == true) "Transfer conditions saved."
                                 else "The change could not be confirmed. Check the saved conditions."
                             proposed = null
@@ -159,6 +168,20 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
             }
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
+}
+
+private fun transferConditionValues(conditions: LocalTransferConditions): List<String> = buildList {
+    if (conditions.requireWifi) add("Wi-Fi required")
+    if (conditions.requireUnmetered) add("Unmetered connection required")
+    if (conditions.requireCharging) add("Charging required")
+    conditions.minimumBatteryPercent?.let { add("Minimum battery · $it%") }
+    conditions.activityWindow?.let { window ->
+        val days = window.days.sortedBy { it.value }.joinToString(", ") {
+            it.getDisplayName(TextStyle.FULL, Locale.getDefault())
+        }
+        add("Activity window · ${window.start}–${window.end} (${window.zone.id})")
+        add(days)
     }
 }
 
