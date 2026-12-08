@@ -104,7 +104,7 @@ class InstalledLocalActivityWindowTest {
                 val checked = rule.onNode(report).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
                 val checkedAt = Instant.parse(checked.lineSequence().first().removePrefix("Local start conditions checked "))
                 assertTrue(checkedAt >= end.toInstant())
-                assertTrue(checked.lineSequence().any { it.startsWith("Local activity window · Unmet") })
+                assertTrue(checked.lineSequence().any { it == "The Local activity window · Unmet · UTC" })
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 LazyComposeActions.activateOnce(rule, hasText("Copy Local start conditions") and hasClickAction())
                 rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == checked }
