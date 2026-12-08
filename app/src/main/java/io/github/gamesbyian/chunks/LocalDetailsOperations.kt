@@ -332,11 +332,11 @@ private fun LocalDetailsFiles(
     val savePath = savePathOf(infoHash, engine) ?: return
     LocalFilesOnDiskCheck(infoHash, savePath, shownFiles)
     io.github.gamesbyian.chunks.media.ui.PlexNameCheck(infoHash, remember(shownFiles) { shownFiles.map { it.path } })
-    val inspectable = remember(savePath, shownFiles) { LocalCompletedMediaFiles(savePath, shownFiles) }
-    inspectable.primaryInspectable?.let { hint ->
-        io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails(
-            fileName = hint.path.substringAfterLast('/'), open = { inspectable.open(hint) },
-            copyOwner = fileCopyOwner)
+    if (!locked) {
+        val inspectable = rememberLocalCompletedMediaFiles(savePath, shownFiles)
+        io.github.gamesbyian.chunks.media.ui.LocalMediaInspectionPicker(inspectable, fileCopyOwner) {
+            fileCopyOwner?.current() == true
+        }
     }
 }
 

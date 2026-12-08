@@ -571,9 +571,11 @@ internal fun LocalTransferCard(
             // until "Inspect media" is tapped, and only through the verified completed-file gate.
             if (filesShown && files != null) {
                 val inspectable = rememberLocalCompletedMediaFiles(transfer.savePath, files)
-                inspectable.primaryInspectable?.let { hint ->
-                    io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails(
-                        fileName = hint.path.substringAfterLast('/'), open = { inspectable.open(hint) })
+                val mediaCopy = if (stale || busy || transfer.nativeReviewToken.isBlank()) null else DetailCopyOwner(
+                    Triple(transfer.infoHash, transfer.nativeReviewToken, files)
+                ) { !stale && !busy && filesShown }
+                io.github.gamesbyian.chunks.media.ui.LocalMediaInspectionPicker(inspectable, mediaCopy) {
+                    mediaCopy?.current() == true
                 }
             }
             if (confirmRemove) {

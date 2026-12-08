@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.DetailCopyOwner
+import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
 import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
@@ -93,6 +95,56 @@ private fun trackLine(t: MediaTrack): String {
         .joinToString(" · ")
 }
 
+/** Choose one exact completed file before any header is read. */
+@Composable
+internal fun LocalMediaInspectionPicker(
+    source: LocalCompletedMediaFiles, copyOwner: DetailCopyOwner? = null,
+    readAllowed: () -> Boolean
+) {
+    val options = source.inspectableFiles
+    if (options.isEmpty()) return
+    var choosing by remember(source) { mutableStateOf(false) }
+    var selected by remember(source) { mutableStateOf(options.singleOrNull()) }
+    var page by remember(source) { mutableStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (options.size > 1) {
+            OutlinedButton(onClick = { choosing = !choosing }, enabled = readAllowed(),
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (choosing) "Hide media files" else "Choose file for media details")
+            }
+            if (choosing) {
+                val pageCount = (options.size + MEDIA_PICKER_PAGE_SIZE - 1) / MEDIA_PICKER_PAGE_SIZE
+                Text("Media files ${page + 1} of $pageCount")
+                options.drop(page * MEDIA_PICKER_PAGE_SIZE).take(MEDIA_PICKER_PAGE_SIZE).forEach { hint ->
+                    OutlinedButton(onClick = {
+                        if (readAllowed()) {
+                            selected = hint
+                            choosing = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(hint.path) }
+                }
+                if (pageCount > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { page-- }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Previous media files")
+                    }
+                    TextButton(onClick = { page++ }, enabled = page + 1 < pageCount,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next media files") }
+                }
+            }
+        }
+        val exact = selected
+        if (exact != null && readAllowed()) key(source, exact, copyOwner?.generation) {
+            if (options.size > 1) SelectableDetailText(copyOwner, exact) {
+                Text(exact.path, style = MaterialTheme.typography.bodyMedium)
+            }
+            MediaTechnicalDetails(exact.path.substringAfterLast('/'),
+                open = { source.open(exact) }, copyOwner = copyOwner, readAllowed = readAllowed)
+        }
+    }
+}
+
+private const val MEDIA_PICKER_PAGE_SIZE = 12
+
 /**
  * On-demand "Media details" for one completed *local* file (MEDIA-INSPECTION): nothing is read until
  * the user taps Inspect; reading is bounded and header-only; closing the screen cancels it.
@@ -100,7 +152,7 @@ private fun trackLine(t: MediaTrack): String {
 @Composable
 internal fun MediaTechnicalDetails(
     fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }
 ) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
@@ -163,9 +215,19 @@ internal fun MediaTechnicalDetails(
         if (!state.running && state.info == null) OutlinedButton(onClick = {
             state = MediaInspectionState(running = true)
             scope.launch {
-                val result = withContext(Dispatchers.IO) { runCatching { open()?.let { MediaTrackInspector.inspect(it) } }.getOrNull() }
-                state = MediaInspectionState(info = result, attempted = true)
+                val result = withContext(Dispatchers.IO) {
+                    if (!readAllowed()) return@withContext null
+                    val reviewed = runCatching(open).getOrNull() ?: return@withContext null
+                    MediaTrackInspector.inspect(object : MediaByteSource {
+                        override val size = reviewed.size
+                        override fun read(offset: Long, length: Int): ByteArray {
+                            check(readAllowed()) { "Media review expired" }
+                            return reviewed.read(offset, length)
+                        }
+                    })
+                }
+                state = MediaInspectionState(info = result.takeIf { readAllowed() }, attempted = true)
             }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
+        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
     }
 }
