@@ -55,6 +55,7 @@ printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 timeout 15s adb shell settings put system font_scale 2.0
 [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
 cases=(
+    'LocalNestedZipWitnessTest#exactUnicodeNestedFileUsesOnlyTheReviewedCompatibleDownloadsName'
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
     'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
 )
