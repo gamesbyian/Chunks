@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -102,11 +103,21 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
                 if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
             }
             val confirmed = transferConditionValues(savedConditions)
-            if (status != null || confirmed.isNotEmpty()) CopyableClientSettingValues(
-                owner = savedConditions, displayed = listOfNotNull(status) + confirmed,
-                copyLabel = "Copy saved transfer conditions", complete = confirmed.ifEmpty { listOfNotNull(status) },
-                current = { !saving && saved == savedConditions }
-            )
+            val copied = confirmed.ifEmpty { listOfNotNull(status) }
+            if (copied.isNotEmpty()) {
+                val revision = TransferPrivacyPolicyStore.revision
+                val clipboard = rememberInformationClipboard(savedConditions to revision, sensitive = true) {
+                    !saving && saved == savedConditions && TransferPrivacyPolicyStore.revision == revision
+                }
+                SelectableInformation(clipboard) {
+                    Column {
+                        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        confirmed.forEach { Text(it) }
+                    }
+                }
+                OutlinedButton(onClick = { clipboard.copy(copied.joinToString("\n")) }, enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy saved transfer conditions") }
+            }
             ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
             ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
             ConditionChoice("Require charging", charging, editable) { charging = it }
