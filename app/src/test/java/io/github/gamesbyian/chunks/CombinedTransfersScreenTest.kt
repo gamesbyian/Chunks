@@ -579,6 +579,7 @@ class CombinedTransfersScreenTest {
 
     @Test fun clearSearchRestoresAllMatchesWithoutChangingSelectedEnvironments() {
         show()
+        val originalScope = CombinedViewPreferences(context).load().scope
         rule.onNodeWithText("Search names or hashes").assertExists()
         openFilters()
         revealText("Search names or hashes")
@@ -595,8 +596,13 @@ class CombinedTransfersScreenTest {
         // variants must expose an accessible, 48dp-class real click target.
         val clearAction = hasText("Clear search") or hasContentDescription("Clear search")
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(clearAction)
-        rule.onNode(clearAction).assertIsDisplayed().performClick()
-        rule.onNodeWithText("2 transfers", substring = true).assertExists()
+        rule.onNode(clearAction).assertIsDisplayed()
+        LazyComposeActions.activateOnce(rule, clearAction)
+        val restored = hasText("2 transfers", substring = true) and
+            !hasText("1 of 2 transfers", substring = true)
+        reveal(restored)
+        rule.onNode(restored).assertExists()
+        assertEquals(originalScope, CombinedViewPreferences(context).load().scope)
         rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
             .assertDoesNotExist()
         assertTrue("Viewing and clearing a search must issue no server lifecycle commands",
