@@ -1,0 +1,36 @@
+name: Disposable BitComet vendor Linux probe
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/bitcomet-vendor-interop.yml"
+      - "experiments/remote-client-expansion/bitcomet_vendor_fixture.py"
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vendor-linux:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the exact official Linux package
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --max-time 90 --max-filesize 134217728 \
+            --proto '=https' --proto-redir '=https' \
+            'https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb' \
+            --output "$RUNNER_TEMP/bitcomet-vendor.deb"
+      - name: Verify binary provenance and authenticated read boundaries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 experiments/remote-client-expansion/bitcomet_vendor_fixture.py "$RUNNER_TEMP/bitcomet-vendor.deb"
+          printf 'CHUNKS_BITCOMET_SOURCE: sha=%s tree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
