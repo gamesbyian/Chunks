@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
+
 private val DELUGE_GLOBAL_RATE_KEYS = listOf("max_download_speed", "max_upload_speed")
 /** Ordered as [QueueField]: downloading, seeding, overall. */
 private val DELUGE_QUEUE_KEYS = listOf("max_active_downloading", "max_active_seeding", "max_active_limit")
@@ -672,7 +674,7 @@ internal class DelugeClientCore(
     private suspend fun requireDedicatedQueueHost() {
         connect()
         val status = selectedHostStatus()
-        if (!isConnected(status) || status.opt(2) != "2.2.0" ||
+        if (!isConnected(status) || status.opt(2) != DELUGE_REVIEWED_QUEUE_VERSION ||
             !daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.queue_top",
                 "core.queue_up", "core.queue_down", "core.queue_bottom")))
             throw IOException("This Deluge connection cannot verify native queue order")

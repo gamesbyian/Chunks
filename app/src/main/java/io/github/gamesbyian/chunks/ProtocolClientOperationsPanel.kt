@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.DELUGE_REVIEWED_QUEUE_VERSION
+import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -380,7 +382,8 @@ internal fun ProtocolClientOperationsPanel(
             if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
             val queueClient = operations.client as? ReviewedQueueClient
             val queueSupported = transmission != null ||
-                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION)
+                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION) ||
+                (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION)
             if (queueClient != null && queueSupported) {
                 ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
                     run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
