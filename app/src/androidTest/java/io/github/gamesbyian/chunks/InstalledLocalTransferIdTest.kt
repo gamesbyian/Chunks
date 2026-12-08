@@ -1,0 +1,73 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ClipboardManager
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.nio.file.Files
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
+
+@RunWith(AndroidJUnit4::class)
+class InstalledLocalTransferIdTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun canonicalDetailsLabelsPureV2LocatorAndCopiesItsSeparateFullDigest() {
+        val activity = rule.activity
+        val context = activity.applicationContext
+        val engine = LocalEngineHolder.get(context)
+        assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-transfer-id").toFile()
+        val bytes = ByteArray(32_769) { (it % 251).toByte() }
+        val source = root.resolve("Local v2 identifier 雪.bin").apply { writeBytes(bytes) }
+        val definition = TorrentBuilder().path(source).pieceSize(16_384).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val identity = TorrentMetainfoReader.inspectV2(definition).identity
+        val digest = requireNotNull(identity.v2)
+        val localId = identity.legacyLocator()
+        assertEquals(40, localId.length)
+        assertEquals(64, digest.length)
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        try {
+            val registered = engine.addStoppedChecked(definition, root, identity) as LocalAddResult.AddedStopped
+            assertEquals(localId, registered.status.infoHash)
+            assertTrue(registered.status.stopped)
+            fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            fun await(label: String) = rule.waitUntil(25_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
+            fun assertClipboard(expected: String) {
+                rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            }
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            LazyComposeActions.activateOnce(rule, hasContentDescription("Details for ${source.name} on", substring = true))
+            press("Show technical details")
+            await("Local transfer ID: $localId")
+            rule.onNode(hasText("Exact infohash: $localId")).assertDoesNotExist()
+            press("Copy transfer information")
+            press("Copy Local transfer ID")
+            assertClipboard(localId)
+            press("Check full infohashes")
+            await("v2 infohash · $digest")
+            rule.onNode(hasText("Copy v1 infohash")).assertDoesNotExist()
+            press("Copy v2 infohash")
+            assertClipboard(digest)
+            assertEquals(listOf(localId), engine.completeIdentityInventory())
+            assertEquals(registered.status.nativeReviewToken, engine.status(localId)?.nativeReviewToken)
+            assertTrue(engine.status(localId)?.stopped == true)
+            assertArrayEquals(bytes, source.readBytes())
+        } finally {
+            engine.removeKeepingData(localId)
+            root.deleteRecursively()
+        }
+    }
+}
