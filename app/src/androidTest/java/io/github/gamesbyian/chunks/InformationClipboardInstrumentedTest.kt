@@ -1,29 +1,46 @@
 package io.github.gamesbyian.chunks
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.Build
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
@@ -76,9 +93,64 @@ class InformationClipboardInstrumentedTest {
 
     @Test fun accessibleSelectionCopyWritesAnExactNativeSubstring() = copyProse("naïve", CopyAction.ACCESSIBILITY)
 
+    @Test fun androidAccessibilitySelectAllCopiesExactMultilineText() {
+        val text = "Before café 雪\nAfter naïve Ω"
+        rule.setContent {
+            ChunksTheme {
+                val clipboard = rememberInformationClipboard(text, sensitive = true) { true }
+                Column(Modifier.padding(48.dp)) { SelectableInformation(clipboard) { Text(text) } }
+            }
+        }
+        awaitClipboardFocus()
+        performAndroidAccessibilityAction("Select all text")
+        performAndroidAccessibilityAction("Copy selected text")
+        awaitClipboard(text)
+    }
+
     @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
 
-    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR }
+    @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
+
+    @Test fun editableComposeFieldKeepsCopyAndEditing() {
+        val text = "Before café after"
+        rule.setContent {
+            ChunksTheme {
+                var value by remember { mutableStateOf(TextFieldValue(text)) }
+                Column(Modifier.padding(48.dp)) {
+                    BasicTextField(value, { value = it }, Modifier.testTag("editable-fixture"))
+                }
+            }
+        }
+        val device = awaitClipboardFocus()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
+        }
+        val node = rule.onNodeWithTag("editable-fixture")
+        val start = text.indexOf("café")
+        longPressWord(node, start + 1)
+        assertEquals(TextRange(start, start + "café".length),
+            node.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            val copy = findNativeCopy(device)
+            assertNotNull("The editable field should expose the Android Copy action", copy)
+            copy!!.click()
+        } else {
+            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        }
+        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
+        node.assertTextEquals(text, includeEditableText = true)
+        val replacement = "Replaced résumé"
+        node.performTextReplacement(replacement)
+        node.assertTextEquals(replacement, includeEditableText = true)
+        assertEquals(TextRange(replacement.length),
+            node.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        awaitClipboardFocus()
+        assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        node.assertTextEquals(replacement + "café", includeEditableText = true)
+    }
+
+    private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
 
     private fun copyProse(expected: String, via: CopyAction) {
         val text = "Before $expected after"
@@ -94,9 +166,58 @@ class InformationClipboardInstrumentedTest {
         }
         val device = awaitClipboardFocus()
         val node = rule.onNodeWithTag("selectable-fixture")
+        longPressWord(node, text.indexOf(expected) + 1)
+        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
+            useUnmergedTree = true)
+        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .firstOrNull { it.label == "Copy selected text" }
+        assertNotNull("The installed long press must select the displayed word", action)
+        if (via == CopyAction.VISIBLE) {
+            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
+        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
+            val copy = findNativeCopy(device)
+            assertNotNull("Android should expose its selection Copy action", copy)
+            copy!!.click()
+        } else if (via == CopyAction.KEYBOARD) {
+            assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
+        } else {
+            performAndroidAccessibilityAction("Copy selected text")
+        }
+        awaitClipboard(expected)
+    }
+
+    private fun performAndroidAccessibilityAction(label: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val service = automation.serviceInfo
+        service.flags = service.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = service
+        val ownPackage = rule.activity.packageName
+
+        fun find(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo, Int>? {
+            node ?: return null
+            if (node.packageName?.toString() == ownPackage && node.isEnabled) {
+                node.actionList.firstOrNull { it.label?.toString() == label }?.let { return node to it.id }
+            }
+            repeat(node.childCount) { index ->
+                find(node.getChild(index))?.let { return it }
+            }
+            return null
+        }
+
+        var target: Pair<AccessibilityNodeInfo, Int>? = null
+        rule.waitUntil(10_000) {
+            target = find(automation.rootInActiveWindow)
+                ?: automation.windows.firstNotNullOfOrNull { find(it.root) }
+            target != null
+        }
+        val (node, actionId) = requireNotNull(target)
+        assertTrue("Android accessibility must dispatch the displayed action", node.performAction(actionId))
+    }
+
+    private fun longPressWord(node: SemanticsNodeInteraction, characterIndex: Int) {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        val midpoint = layouts.single().getBoundingBox(text.indexOf(expected) + 1).center
+        val midpoint = layouts.single().getBoundingBox(characterIndex).center
         // The installed Compose test dispatcher drives long-press time. Keep the pointer
         // down across the timeout before delivering the release and opening the toolbar.
         rule.mainClock.autoAdvance = false
@@ -107,27 +228,16 @@ class InformationClipboardInstrumentedTest {
         } finally {
             rule.mainClock.autoAdvance = true
         }
-        val selectionActions = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions),
-            useUnmergedTree = true)
-        val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            .firstOrNull { it.label == "Copy selected text" }
-        assertNotNull("The installed long press must select the displayed word", action)
-        if (via == CopyAction.VISIBLE) {
-            rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
-        } else if (via == CopyAction.PLATFORM_TOOLBAR) {
-            val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
-            val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                ?: device.findObject(By.desc(copyLabel))
-                ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
-                    overflow.click()
-                    device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                }
-            assertNotNull("Android should expose its selection Copy action", copy)
-            copy!!.click()
-        } else {
-            rule.runOnIdle { assertTrue(action!!.action()) }
-        }
-        awaitClipboard(expected)
+    }
+
+    private fun findNativeCopy(device: UiDevice): UiObject2? {
+        val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
+        return device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            ?: device.findObject(By.desc(copyLabel))
+            ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+                overflow.click()
+                device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            }
     }
 
     private fun awaitClipboardFocus(): UiDevice {

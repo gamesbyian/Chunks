@@ -26,16 +26,22 @@ internal data class LocalTransferConditions(
     val enabled get() = requireWifi || requireUnmetered || requireCharging || minimumBatteryPercent != null ||
         activityWindow != null
 
-    fun unmet(observed: DeviceTransferConditions, now: Instant = Instant.now()): List<String> = buildList {
-        if (requireWifi && observed.wifi != true) add("Wi-Fi")
-        if (requireUnmetered && observed.unmetered != true) add("an unmetered connection")
-        if (requireCharging && observed.charging != true) add("charging")
-        if (minimumBatteryPercent != null &&
-            (observed.batteryPercent == null || observed.batteryPercent < minimumBatteryPercent)) {
-            add("battery at $minimumBatteryPercent% or higher")
+    data class Check(val requirement: String, val meets: Boolean?, val observedValue: String? = null)
+
+    fun checks(observed: DeviceTransferConditions, now: Instant): List<Check> = buildList {
+        if (requireWifi) add(Check("Wi-Fi", observed.wifi))
+        if (requireUnmetered) add(Check("an unmetered connection", observed.unmetered))
+        if (requireCharging) add(Check("charging", observed.charging))
+        minimumBatteryPercent?.let { minimum ->
+            val battery = observed.batteryPercent
+            add(Check("battery at $minimum% or higher", battery?.let { it >= minimum },
+                battery?.let { "$it%" }))
         }
-        if (activityWindow != null && !activityWindow.allows(now)) add("the Local activity window")
+        activityWindow?.let { window -> add(Check("the Local activity window", window.allows(now), window.zone.id)) }
     }
+
+    fun unmet(observed: DeviceTransferConditions, now: Instant = Instant.now()): List<String> =
+        checks(observed, now).filter { it.meets != true }.map(Check::requirement)
 }
 
 internal data class LocalActivityWindow(
