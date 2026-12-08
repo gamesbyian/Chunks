@@ -2106,8 +2106,38 @@
       "id": "watchdog-sends-before-journal",
       "invariant": "A watchdog Start is sent only after its attempt mark is durable",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "            if (!store.write(next)) { next[hash] = w; break }\n",
+      "old": "        if (!store.write(current + (hash to pending))) return false\n",
       "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-dispatches-revoked-plan",
+      "invariant": "A watchdog plan cannot dispatch when its reviewed watch was removed or replaced",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "        if (current[hash] != reviewed) return false\n",
+      "new": "",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-restores-revoked-watch",
+      "invariant": "Settling a watchdog retry cannot restore a revoked watch",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "        if (latest[hash] == pending) {\n",
+      "new": "        if (true) {\n",
+      "tests": [
+        "*LocalWatchdogTest"
+      ]
+    },
+    {
+      "id": "watchdog-starts-after-network-changes",
+      "invariant": "An unmetered-only retry must recheck the connection at dispatch even after journaling",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
+      "old": "        if (reviewed.unmeteredOnly && !unmetered()) {\n",
+      "new": "        if (false) {\n",
       "tests": [
         "*LocalWatchdogTest"
       ]

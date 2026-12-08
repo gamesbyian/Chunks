@@ -29,6 +29,7 @@ import org.libtorrent4j.swig.bitfield
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.settings_pack
+import org.libtorrent4j.swig.sha256_hash
 import org.libtorrent4j.swig.torrent_flags_t
 
 @RunWith(AndroidJUnit4::class)
@@ -130,6 +131,21 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertEquals(fixture.place.absolutePath, handle.savePath())
                 assertEquals(fixture.identity, LocalResumeIdentity.verifyV2Definition(
                     fixture.metainfo, requireNotNull(handle.torrentFile()))?.identity)
+                val exactV2 = requireNotNull(fixture.identity.v2)
+                val alternateV2 = exactV2.dropLast(1) + (if (exactV2.endsWith("0")) "f" else "0")
+                val locator = sha256_hash.from_hex(alternateV2)
+                val located = native.swig().find_torrent(locator)
+                assertTrue(located.is_valid)
+                assertEquals(fixture.identity,
+                    LocalResumeIdentity.read(requireNotNull(TorrentHandle(located).torrentFile())))
+                val conflicting = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$alternateV2").apply {
+                    setSavePath(fixture.place.absolutePath)
+                    setFlags(TorrentFlags.PAUSED.or_(TorrentFlags.DUPLICATE_IS_ERROR))
+                }
+                val duplicateError = error_code()
+                assertFalse(native.swig().add_torrent(conflicting.swig(), duplicateError).is_valid)
+                assertTrue(duplicateError.value() != 0)
+                assertTrue(raw.is_valid)
                 val resume = Vectors.byte_vector2bytes(libtorrent.write_resume_data_buf_ex(
                     raw.get_resume_data(TorrentHandle.SAVE_INFO_DICT)))
                 fixture.store().use { store ->

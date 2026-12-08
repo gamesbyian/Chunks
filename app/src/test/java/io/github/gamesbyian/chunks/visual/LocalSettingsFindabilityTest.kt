@@ -40,7 +40,7 @@ class LocalSettingsFindabilityTest {
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
         rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.SEEDING.tag).performScrollTo().performClick()
-        rule.onNodeWithText("Now: unlimited download and upload (default).").performScrollTo().assertExists()
+        rule.onNodeWithText("Normal limits: unlimited download and upload (default).").performScrollTo().assertExists()
         rule.onNodeWithText("All options").performScrollTo().performClick()
         rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.ABOUT.tag).performScrollTo().performClick()
         rule.onNodeWithText("More local tools").performScrollTo().assertExists()
