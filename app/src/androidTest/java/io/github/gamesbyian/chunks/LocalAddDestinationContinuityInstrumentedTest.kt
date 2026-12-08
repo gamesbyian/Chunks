@@ -3,9 +3,13 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** Uses actual Android exclusive-file/write probes; Robolectric cannot grant this capability. */
 @RunWith(AndroidJUnit4::class)
@@ -75,4 +79,57 @@ class LocalAddDestinationContinuityInstrumentedTest {
             }.commit()
         }
     }
+    @Test fun pinAndRecentReopenOnlyTheExactVerifiedDeviceLocation() {
+        val context = rule.activity
+        val store = LocalPlaceShortcutStore(context)
+        val defaultPrefs = context.getSharedPreferences("local-download-place", android.content.Context.MODE_PRIVATE)
+        fun openLocations() {
+            if (rule.onAllNodesWithText("Done choosing location").fetchSemanticsNodes().isEmpty()) {
+                clickReady("Change download location")
+            }
+        }
+        val originalDefault = defaultPrefs.getString("default-kind", null)
+        val choices = LocalDownloadPlaces.choices(context)
+        val app = choices.single { it.place.kind == LocalPlaceKind.APP_STORAGE && it.verified }
+        val expectedKey = LocalPlaceShortcuts.key(app.place)
+        val sentinel = File.createTempFile("place-shortcut-", ".txt", app.place.root)
+        val bytes = "Original Place fixture".toByteArray()
+        sentinel.writeBytes(bytes)
+        try {
+            assertEquals(LocalPlaceShortcuts(), store.read())
+            assertNull(LocalEngineHolder.current())
+            rule.onNodeWithText("+ Add").performClick()
+            openLocations()
+            clickReady("Chunks app folder")
+            awaitPlace()
+            openLocations()
+            clickReady("Pin this download location")
+            rule.waitUntil(20_000) { store.read() == LocalPlaceShortcuts(expectedKey, listOf(expectedKey)) }
+            clickReady("Use local default for this Add")
+            rule.waitForIdle()
+            rule.activityRule.scenario.recreate()
+            openLocations()
+            clickReady("Use pinned location: Chunks app folder")
+            awaitPlace()
+            rule.onNodeWithText("Saves to: Chunks app folder").performScrollTo().assertIsDisplayed()
+            clickReady("Use local default for this Add")
+            openLocations()
+            clickReady("Use recently chosen location: Chunks app folder")
+            awaitPlace()
+            clickReady("Change download location")
+            clickReady("Clear recently chosen locations")
+            rule.waitUntil(20_000) { store.read() == LocalPlaceShortcuts(expectedKey) }
+            rule.onNodeWithText("Use recently chosen location: Chunks app folder").assertDoesNotExist()
+            clickReady("Use pinned location: Chunks app folder")
+            rule.onNodeWithText("Saves to: Chunks app folder").performScrollTo().assertIsDisplayed()
+            assertEquals(originalDefault, defaultPrefs.getString("default-kind", null))
+            assertTrue(sentinel.readBytes().contentEquals(bytes))
+            assertNull(LocalEngineHolder.current())
+        } finally {
+            sentinel.delete()
+            assertTrue(store.pin(null))
+            assertTrue(store.clearRecent())
+        }
+    }
+
 }
