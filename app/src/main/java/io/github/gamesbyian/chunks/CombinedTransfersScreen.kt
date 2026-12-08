@@ -1335,7 +1335,9 @@ internal fun CombinedTransfersScreen(
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
-                    if ((localMoveReadable && current && outbound.isNotEmpty()) ||
+                    val queueOnDevice = details.observation?.started == false &&
+                        focusedKey.infoHash.matches(V1_TRANSFER_HASH)
+                    if ((localMoveReadable && current && (queueOnDevice || outbound.isNotEmpty())) ||
                         (moveReceipt != null && localMoveSession)) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
@@ -1348,6 +1350,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound,
                             moveConnections = moveConnections,
                             moveOnly = true,
+                            queueOnDevice = queueOnDevice,
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },

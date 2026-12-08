@@ -1,6 +1,16 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalClientPlaces
+import io.github.gamesbyian.chunks.LocalTorrentClient
+import io.github.gamesbyian.chunks.LocalWriteFence
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,6 +31,49 @@ import org.libtorrent4j.swig.torrent_flags_t
 /** Probe the pinned Local JNI queue before admitting any UI command to it. */
 class LocalNativeStoppedQueueTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun sharedPortChecksTheFullLocalRosterAndJournalsOnlyOneNativeMove() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("reviewed-source")
+        val payload = temp.newFolder("reviewed-downloads")
+        val keep = File(payload, "keep.bin").apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val rows = (1..3).map { index ->
+                val file = File(source, "review-$index.bin").apply { writeBytes(ByteArray(17_111) { index.toByte() }) }
+                val torrent = TorrentBuilder().path(file).pieceSize(16_384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                (engine.addStoppedChecked(torrent, payload) as LocalAddResult.AddedStopped).status.infoHash
+            }
+            val noPlaces = object : LocalClientPlaces {
+                override fun defaultDirectory(): String? = error("Queue review does not read Places")
+                override fun resolve(directory: String?): File? = error("Queue review does not select a Place")
+            }
+            val client = LocalTorrentClient({ engine }, places = noPlaces, fence = LocalWriteFence.singleWriter)
+            val from = withTimeout(10_000) {
+                var result = try { client.queueRoster() } catch (_: java.io.IOException) { null }
+                while (result == null) {
+                    delay(30)
+                    result = try { client.queueRoster() } catch (_: java.io.IOException) { null }
+                }
+                result
+            }
+            val target = rows.last()
+            assertEquals(3, from.position(target))
+            assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+            var writes = 0
+            withContext(ClientOperationWriteBoundary { writes++ }) {
+                assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+                assertEquals(1, writes)
+                assertTrue(client.moveInStoppedQueue(rows.first(), from, QueueOrderMove.LATER) is ClientOperationOutcome.Refused)
+                assertEquals(1, writes)
+            }
+            assertEquals(listOf(2, 3, 1), rows.map { client.queueRoster().position(it) })
+            assertTrue(engine.list().all { it.stopped && it.doneBytes == 0L })
+            assertEquals(listOf(keep.name), payload.list()?.toList())
+            assertArrayEquals(byteArrayOf(4, 3, 2, 1), keep.readBytes())
+        }
+    }
 
     @Test fun pausedUnmanagedJobsHavePositionAndAllFourMovesPreserveBystanders() {
         DesktopLibtorrent.ensureLoaded()

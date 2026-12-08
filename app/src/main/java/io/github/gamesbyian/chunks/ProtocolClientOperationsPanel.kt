@@ -116,6 +116,8 @@ internal fun ProtocolClientOperationsPanel(
     moveConnections: Map<String, Any> = moveTargets.associate { it.id to it.connectionWitness },
     /** The rTorrent Details surface already owns its verified lifecycle/file controls. */
     moveOnly: Boolean = false,
+    /** Local uses this same receipt owner for native queue moves alongside its own lifecycle controls. */
+    queueOnDevice: Boolean = false,
     /** The client-reported original name, for a trackerless magnet when the client exports no definition. */
     transferName: String? = null,
     /** Smart Routing's advisory Move suggestion (target id to "why"); never acts by itself. */
@@ -349,7 +351,7 @@ internal fun ProtocolClientOperationsPanel(
     val enabled = current && !busy && !latched && activeSession != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
-        Text(if (moveOnly) "Copy or move from $clientLabel" else "Controls on $clientLabel",
+        Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
             style = MaterialTheme.typography.titleSmall)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
         if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
@@ -377,16 +379,19 @@ internal fun ProtocolClientOperationsPanel(
             ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
         }
         val transmission = operations.client as? TransmissionClient
-        if (!moveOnly && current && activeSession != null) {
-            if (transmission != null) TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
-            val queueClient = operations.client as? ReviewedQueueClient
-            val queueSupported = transmission != null ||
-                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION)
-            if (queueClient != null && queueSupported) {
-                ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, enabled, isOwnerCurrent) { reviewed, edge ->
-                    run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
-                        queueClient.moveInStoppedQueue(hash, reviewed, edge)
-                    }
+        if (!moveOnly && current && activeSession != null && transmission != null)
+            TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
+        val queueClient = operations.client as? ReviewedQueueClient
+        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient else
+            !moveOnly && activeSession != null && (transmission != null ||
+                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION))
+        if (current && queueClient != null && queueSupported) {
+            if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
+                style = MaterialTheme.typography.bodySmall)
+            val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
+            ReviewedQueueOrderActions(queueClient, hash, sourceGeneration, queueEnabled, isOwnerCurrent) { reviewed, edge ->
+                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                    queueClient.moveInStoppedQueue(hash, reviewed, edge)
                 }
             }
         }
