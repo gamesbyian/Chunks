@@ -223,6 +223,20 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }
 
+    @Test fun typedStatusNeedsTheRetainedOriginalDefinition() = withFixture { fixture ->
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
+            assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+            fixture.database().use { db ->
+                assertEquals(1, db.delete("resume_metainfo", "hash=?", arrayOf(fixture.key)))
+            }
+            assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+    }
+
     @Test fun livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes() {
         for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
             val incorrect = ByteArray(fixture.bytes.size) { (fixture.bytes[it].toInt() xor 0xff).toByte() }

@@ -3159,7 +3159,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             } finally { locator.delete() }
             return null
         }
-        if (store.boundIdentity(key) != reviewed)
+        if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
             throw java.io.IOException("The local transfer does not have the reviewed resume identity")
         requireReviewedNativeIdentity(handle, reviewed)
         return snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
