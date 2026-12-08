@@ -73,9 +73,10 @@ class InstalledPinnedTransferViewsTest {
                     runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToNode(filter) }
                 rule.onAllNodes(filter).fetchSemanticsNodes().size == 1
             }
-            val collapsed = filter and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
-            if (rule.onAllNodes(collapsed).fetchSemanticsNodes().isNotEmpty())
-                LazyComposeActions.activateOnce(rule, collapsed)
+            val expanded = filter and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded")
+            if (rule.onAllNodes(expanded).fetchSemanticsNodes().isEmpty())
+                LazyComposeActions.activateOnce(rule, filter)
+            rule.onNode(expanded).fetchSemanticsNode()
             val views = hasText("Saved views") or hasText("Hide saved views")
             rule.waitUntil(20_000) {
                 if (rule.onAllNodes(views).fetchSemanticsNodes().isEmpty())
@@ -104,8 +105,7 @@ class InstalledPinnedTransferViewsTest {
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
                 revealCount()
                 openViews()
-                LazyComposeActions.replaceText(rule, hasText("View name") and hasSetTextAction(), name,
-                    useUnmergedTree = true)
+                LazyComposeActions.replaceText(rule, hasText("View name") and hasSetTextAction(), name)
                 action("Save current view")
                 action("Pin $name")
                 val saved = requireNotNull(store.namedViews()).single()
