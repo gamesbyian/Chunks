@@ -1,22 +1,40 @@
 package io.github.gamesbyian.chunks.engine
 
-/** Point-in-time native have-bits only. This is not downloaded block
- * progress, peer availability, a disk/cache witness or operation authority. */
+/** Independent native observations for a bounded, exact transfer review. None
+ * of these counts supplies disk, payload or mutation authority. */
 internal data class LocalVerifiedPieceMap(
     val totalPieces: Int,
     val ranges: List<Range>
 ) {
-    data class Range(val first: Int, val count: Int, val verified: Int)
+    data class Range(
+        val first: Int,
+        val count: Int,
+        val verified: Int,
+        val received: Int? = null,
+        val requested: Int? = null,
+        val available: Int? = null,
+        val skippedOnly: Int? = null,
+        val shared: Int? = null
+    )
     val verifiedPieces: Int get() = ranges.sumOf { it.verified }
+
+    data class BlockState(val index: Int, val total: Int, val writing: Int, val finished: Int, val requested: Int)
 
     companion object {
         const val MAX_PIECES = 65_536
         const val MAX_RANGES = 64
 
-        /** Exact contiguous counts, not sampling or chronological progress.
-         * Reject oversize before invoking any bit reader. */
-        fun observe(count: Int, hasPiece: (Int) -> Boolean): LocalVerifiedPieceMap? {
+        /** Exact contiguous counts. An unavailable native observation must stay unknown. */
+        fun observe(
+            count: Int,
+            blocks: List<BlockState>? = null,
+            peerCopies: IntArray? = null,
+            layout: LocalPieceLayoutEvidence? = null,
+            hasPiece: (Int) -> Boolean
+        ): LocalVerifiedPieceMap? {
             if (count !in 1..MAX_PIECES) return null
+            val blockState = indexBlocks(count, blocks)
+            val availability = peerCopies?.takeIf { it.size == count && it.all { copies -> copies >= 0 } }
             val width = (count + MAX_RANGES - 1) / MAX_RANGES
             val ranges = ArrayList<Range>(MAX_RANGES)
             var start = 0
@@ -24,11 +42,40 @@ internal data class LocalVerifiedPieceMap(
                 if (Thread.currentThread().isInterrupted) return null
                 val end = minOf(count, start + width)
                 var verified = 0
-                for (index in start until end) if (hasPiece(index)) verified++
-                ranges += Range(start, end - start, verified)
+                var received = 0
+                var requested = 0
+                var available = 0
+                var skipped = 0
+                var shared = 0
+                for (index in start until end) {
+                    if (hasPiece(index)) verified++
+                    else blockState?.get(index)?.let {
+                        if (it.writing > 0 || it.finished > 0) received++
+                        if (it.requested > 0) requested++
+                    }
+                    if (availability != null && availability[index] > 0) available++
+                    if (layout?.skippedOnly(index) == true) skipped++
+                    if (layout?.shared(index) == true) shared++
+                }
+                ranges += Range(start, end - start, verified, received.takeIf { blockState != null },
+                    requested.takeIf { blockState != null }, available.takeIf { availability != null },
+                    skipped.takeIf { layout != null }, shared.takeIf { layout != null })
                 start = end
             }
             return LocalVerifiedPieceMap(count, ranges)
+        }
+
+        private fun indexBlocks(count: Int, blocks: List<BlockState>?): Array<BlockState?>? {
+            if (blocks == null || blocks.size > count) return null
+            val indexed = arrayOfNulls<BlockState>(count)
+            for (block in blocks) {
+                if (block.index !in 0 until count || block.total <= 0 || block.writing < 0 ||
+                    block.finished < 0 || block.requested < 0 ||
+                    block.writing.toLong() + block.finished + block.requested > block.total ||
+                    indexed[block.index] != null) return null
+                indexed[block.index] = block
+            }
+            return indexed
         }
     }
 }

@@ -3,10 +3,12 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -28,6 +31,24 @@ import io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+
+private enum class LocalPieceLayer(val label: String, val detail: String, val highlight: Color) {
+    VERIFIED("Verified", "Native pieces that passed their hash check.", ChunksColors.Green),
+    RECEIVED("Received blocks", "Unverified pieces with at least one block the engine reports received.", ChunksColors.Blue),
+    REQUESTED("Requested blocks", "Unverified pieces with a block currently requested by the engine.", ChunksColors.Purple),
+    AVAILABLE("Peer availability", "Pieces reported by at least one currently connected peer.", ChunksColors.Cyan),
+    SKIPPED("Skipped file pieces", "Pieces belonging only to files currently marked Skip.", ChunksColors.Orange),
+    SHARED("Shared boundaries", "Pieces shared by two or more real files, excluding padding.", ChunksColors.PurpleLight);
+
+    fun count(range: LocalVerifiedPieceMap.Range): Int? = when (this) {
+        VERIFIED -> range.verified
+        RECEIVED -> range.received
+        REQUESTED -> range.requested
+        AVAILABLE -> range.available
+        SKIPPED -> range.skippedOnly
+        SHARED -> range.shared
+    }
+}
 
 /** On-demand, exact-identity Local diagnostic. The textual ranges are an
  * accessible equivalent of the bounded visual map; no per-piece UI nodes. */
@@ -42,6 +63,7 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
         var observed by remember { mutableStateOf<LocalVerifiedPieceMap?>(null) }
         var failed by remember { mutableStateOf(false) }
         var page by remember { mutableStateOf(0) }
+        var layer by remember { mutableStateOf(LocalPieceLayer.VERIFIED) }
         fun read() {
             if (busy) return
             expanded = true
@@ -66,39 +88,59 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                 Text(if (expanded) "Hide verified piece map" else "Review verified piece map…")
             }
             if (!expanded) return@Column
-            Text("Piece order in the torrent, not download history. Green is hash-verified; the remaining portion is not confirmed verified. Downloaded blocks, requests, peer availability and skipped/shared-boundary pieces are not distinguished by this observation.",
-                style = MaterialTheme.typography.bodySmall)
+            Text("Piece order in the torrent at the last review.", style = MaterialTheme.typography.bodySmall)
             if (busy) Text("Reading native piece information…")
             if (failed) Text("Current verified-piece information is unavailable or exceeds the 65,536-piece review limit.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             observed?.let { map ->
-                Text("At last review: " + map.verifiedPieces + " of " + map.totalPieces + " pieces verified.",
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
-                    " consecutive pieces; exact verified count, not a sample.",
-                    style = MaterialTheme.typography.bodySmall)
-                val rows = (map.ranges.size + 7) / 8
-                val notConfirmed = MaterialTheme.colorScheme.outlineVariant
-                val verified = ChunksColors.Green
-                Canvas(Modifier.fillMaxWidth().height((rows * 18).dp)) {
-                    val width = size.width / 8f
-                    val height = size.height / rows
-                    map.ranges.forEachIndexed { index, range ->
-                        val left = (index % 8) * width
-                        val top = (index / 8) * height
-                        val gap = minOf(width, height) * 0.12f
-                        val cell = Size(width - gap, height - gap)
-                        drawRect(notConfirmed, Offset(left, top), cell)
-                        if (range.verified > 0) drawRect(verified, Offset(left, top),
-                            Size(cell.width * range.verified / range.count, cell.height))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LocalPieceLayer.entries.forEach { choice ->
+                        FilterChip(selected = layer == choice, onClick = { layer = choice },
+                            label = { Text(choice.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
+                }
+                val known = layer.count(map.ranges.first()) != null
+                Text(layer.detail, style = MaterialTheme.typography.bodySmall)
+                if (known) {
+                    val counted = map.ranges.sumOf { requireNotNull(layer.count(it)) }
+                    val summary = if (layer == LocalPieceLayer.VERIFIED)
+                        "$counted of ${map.totalPieces} pieces verified."
+                    else "${layer.label} in $counted of ${map.totalPieces} pieces."
+                    Text("At last review: $summary", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
+                        " consecutive pieces. The highlighted share shows the exact count.",
+                        style = MaterialTheme.typography.bodySmall)
+                    val rows = (map.ranges.size + 7) / 8
+                    val base = MaterialTheme.colorScheme.outlineVariant
+                    Canvas(Modifier.fillMaxWidth().height((rows * 18).dp)) {
+                        val width = size.width / 8f
+                        val height = size.height / rows
+                        map.ranges.forEachIndexed { index, range ->
+                            val left = (index % 8) * width
+                            val top = (index / 8) * height
+                            val gap = minOf(width, height) * 0.12f
+                            val cell = Size(width - gap, height - gap)
+                            val count = requireNotNull(layer.count(range))
+                            drawRect(base, Offset(left, top), cell)
+                            if (count > 0) drawRect(layer.highlight, Offset(left, top),
+                                Size(cell.width * count / range.count, cell.height))
+                        }
+                    }
+                } else {
+                    Text("${layer.label}: unknown for this observation.",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 val lastPage = (map.ranges.size - 1) / 8
                 map.ranges.drop(page * 8).take(8).forEach { range ->
                     val label = if (range.count == 1) "Piece " + (range.first + 1)
                         else "Pieces " + (range.first + 1) + "–" + (range.first + range.count)
-                    Text(label + ": " + range.verified + " of " + range.count + " verified",
-                        style = MaterialTheme.typography.bodySmall)
+                    val measured = layer.count(range)
+                    val fact = when {
+                        measured == null -> "unknown"
+                        layer == LocalPieceLayer.VERIFIED -> "$measured of ${range.count} verified"
+                        else -> "$measured of ${range.count} with ${layer.label.lowercase(java.util.Locale.ROOT)}"
+                    }
+                    Text("$label: $fact", style = MaterialTheme.typography.bodySmall)
                 }
                 if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { page-- }, enabled = page > 0,

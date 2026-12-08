@@ -3375,9 +3375,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
-     * F04.14 initial Local verified-piece diagnostic. One bounded native
-     * QUERY_PIECES snapshot, exact reviewed registration and Place on both
-     * sides. No writes, peer query, disk read or automatic polling.
+     * Bounded F04.14 diagnosis. Review the exact registration and Place on both
+     * sides. Optional reads are point-in-time native picker/layout evidence.
+     * No network requests, writes, disk reads or automatic polling.
      */
     @Synchronized
     internal fun readVerifiedPieceMap(infoHash: String, expectedToken: String,
@@ -3404,7 +3404,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         TorrentStatus.State.SEEDING)) return null
                 val bits = native.pieces()
                 if (bits.size() != count) return null
-                val observed = LocalVerifiedPieceMap.observe(count, bits::getBit) ?: return null
+                val blocks = LocalNativePieceEvidence.blocks(handle, native)
+                val available = LocalNativePieceEvidence.availability(handle, native)
+                val layout = LocalNativePieceEvidence.layout(handle, info, count)
+                val observed = LocalVerifiedPieceMap.observe(count, blocks, available, layout, bits::getBit)
+                    ?: return null
                 if (handles[key] !== handle || snapshot(key, handle)?.let(::matches) != true) null
                 else observed
             }
