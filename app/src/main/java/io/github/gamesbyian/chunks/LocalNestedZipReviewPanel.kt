@@ -203,7 +203,11 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                     }
                 }
             }
-            saved?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            saved?.let { message ->
+                SelectableInformation(clipboard) {
+                    Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
         }
     }
 }
@@ -255,6 +259,26 @@ private fun LocalNestedZipSetPicker(
             Text("Back to nested files")
         }
     } else {
+        outcome?.let { result ->
+            val lines = buildList {
+                add(result.message)
+                result.receipts.forEach { receipt ->
+                    add(receipt.publishedName)
+                    add("Verified size · ${receipt.sizeBytes} bytes")
+                    add("SHA-256 · ${receipt.sha256}")
+                }
+            }
+            val receiptClipboard = rememberInformationClipboard(result, sensitive = true,
+                authorized = { currentReview() && outcome === result && !reviewing && !saving })
+            SelectableInformation(receiptClipboard) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(lines.first(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    lines.drop(1).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            OutlinedButton(onClick = { receiptClipboard.copy(lines.joinToString("\n")) }, modifier = action,
+                enabled = !saving) { Text("Copy nested ZIP save receipt") }
+        }
         Text("Choose 2 to 8 files within ${Units.bytes(report.selectionBudget)}.")
         report.choices.forEachIndexed { index, choice ->
             val checked = choice in selected
@@ -278,13 +302,5 @@ private fun LocalNestedZipSetPicker(
             Text("Review selected nested files")
         }
         OutlinedButton(onClick = onClose, enabled = !saving, modifier = action) { Text("Close file selection") }
-        outcome?.let { result ->
-            Text(result.message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            val receiptClipboard = rememberInformationClipboard(result, sensitive = true,
-                authorized = { currentReview() && outcome === result })
-            SelectableInformation(receiptClipboard) {
-                Column { result.receipts.forEach { Text(it.publishedName) } }
-            }
-        }
     }
 }
