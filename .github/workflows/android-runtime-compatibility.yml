@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed Local Details activity boundary
 
 on:
+  push:
+    branches: [qualification/installed-checked-local-activity-boundary]
   pull_request:
     branches: [main]
     paths:
