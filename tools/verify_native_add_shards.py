@@ -122,6 +122,7 @@ REQUIRED_NATIVE_WITNESS_IDS = frozenset(
         ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
         ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
         ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
+        ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
     )
 )
 

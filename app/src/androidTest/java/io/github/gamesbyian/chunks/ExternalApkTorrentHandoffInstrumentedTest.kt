@@ -179,7 +179,7 @@ class ExternalApkTorrentHandoffInstrumentedTest {
         // The new external source cannot silently displace the first one.
         // This is the person's one deliberate replacement choice, never Add.
         LazyComposeActions.activateOnce(compose,
-            hasText("Use new source") and hasClickAction())
+            hasText("Use new source") and hasClickAction(), scrollToTarget = false)
         awaitSource(secondName, second, secondBytes)
         assertTrue("Chunks must still be resumed after replacement", withResumed { activity, owner ->
             assertEquals("Both external intents must stay in the Chunks task",

@@ -141,7 +141,8 @@ internal fun ProtocolClientOperationsPanel(
     listRefreshing: Boolean = false,
     /** The last list read failed; said in place so a refresh never looks like a no-op. */
     listRefreshFailed: Boolean = false,
-    remoteFolderPicker: RemotePathFolderPicker? = null
+    remoteFolderPicker: RemotePathFolderPicker? = null,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -565,7 +566,8 @@ internal fun ProtocolClientOperationsPanel(
         val shown = files
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
-            shown.sortedBy { it.index }.forEach { file ->
+            val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
+            if (!selectingText) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
                 OutlinedButton(
                     onClick = {
@@ -580,7 +582,7 @@ internal fun ProtocolClientOperationsPanel(
                 ) { Text(file.path.substringAfterLast('/') + " · " + priorityLabel(chosen)) }
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
-            Button(
+            if (!selectingText) Button(
                 onClick = {
                     run("File priorities", ProtocolOperationKind.FILE_PRIORITIES) {
                         operations.setReviewedFilePriorities(hash, shown, changed)
@@ -593,7 +595,7 @@ internal fun ProtocolClientOperationsPanel(
             // Finish in Order through the same shared workflow: one guarded,
             // verified priorities write per step, never retried.
             val levelsNow = session?.filePriorities
-            if (levelsNow != null && ClientCapability.FILE_PRIORITIES in caps &&
+            if (!selectingText && levelsNow != null && ClientCapability.FILE_PRIORITIES in caps &&
                 shown.none { it.completedBytes == null }) {
                 val asLocal = remember(shown) { shown.map(ClientFinishInOrderPort::asPlannerFile) }
                 val action = remember(operations, receiptOwner) {

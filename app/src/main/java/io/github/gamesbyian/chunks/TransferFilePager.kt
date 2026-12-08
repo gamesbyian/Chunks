@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteFile
@@ -60,7 +65,9 @@ internal fun TransferFilePager(
     snapshotStale: Boolean,
     mainView: Boolean,
     onMutationStarted: () -> Boolean,
-    onSettled: () -> Unit
+    onSettled: () -> Unit,
+    copyGeneration: Long? = null,
+    copyAuthorized: () -> Boolean = { false }
 ) {
     // Server readings change as progress and priorities change. A refresh is
     // not a new torrent, so it must not jump back to page one or close details.
@@ -74,6 +81,12 @@ internal fun TransferFilePager(
     val searchResult = rememberMatchingFileIndices(paths, fileSearch)
     val matchedIndices = searchResult.orEmpty()
     val current = FilePages.select(matchedIndices.size, requestedPage)
+    var selectText by remember(remote, hash, copyGeneration, snapshotStale, current.number, fileSearch) {
+        mutableStateOf(false)
+    }
+    val canSelect = copyGeneration != null && mainView && !snapshotStale && matchedIndices.isNotEmpty()
+    val selecting = canSelect && selectText
+    BackHandler(enabled = selecting) { selectText = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${files.size} client-reported files", fontWeight = FontWeight.Bold)
         if (files.isNotEmpty()) {
@@ -105,6 +118,12 @@ internal fun TransferFilePager(
             if (searchResult?.isEmpty() == true) Text(
                 "No files match this search. Clear it to see the full list.",
                 style = MaterialTheme.typography.bodySmall)
+            if (canSelect) OutlinedButton(
+                onClick = { selectText = !selectText },
+                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                    stateDescription = if (selecting) "Selecting file text" else "File list"
+                }
+            ) { Text(if (selecting) "Done selecting text" else "Select text") }
             for (pageIndex in current.firstIndex until current.endExclusive) {
                 // 'i' remains the original server file index for all read-only
                 // details and guarded priority actions, even after searching.
@@ -115,6 +134,23 @@ internal fun TransferFilePager(
                     1 -> "Normal"
                     2 -> "High"
                     else -> "Priority unknown"
+                }
+                if (selecting) {
+                    val clipboard = rememberInformationClipboard(
+                        generation = Triple(copyGeneration, i, file),
+                        sensitive = true,
+                        authorized = { selectText && copyAuthorized() }
+                    )
+                    SelectableInformation(clipboard) {
+                        Column {
+                            Text(file.path, style = MaterialTheme.typography.bodySmall)
+                            Text("File ${i + 1} · ${file.sizeBytes} bytes · $priority",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    OutlinedButton(onClick = { clipboard.copy(file.path) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy full file path") }
+                    continue
                 }
                 RemoteFilePageRow(
                     index = i, file = file, priorityLabel = priority,
