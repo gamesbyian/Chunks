@@ -14,6 +14,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -35,6 +37,7 @@ class InstalledLocalAvcProfileTest {
     @Test fun exactAvcDetailsAndSensitiveCopyFollowEachVerifiedSeedingFile() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-avc-profile").toFile()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         try {
@@ -65,6 +68,17 @@ class InstalledLocalAvcProfileTest {
             }
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
             fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            fun copyDisplayedReport() {
+                rule.waitUntil(12_000) {
+                    if (!rule.activity.hasWindowFocus() && listOf(
+                            "Pixel Launcher isn't responding", "Messages isn't responding"
+                        ).any { device.findObject(By.text(it)) != null }) {
+                        device.findObject(By.text("Wait"))?.click()
+                    }
+                    rule.activity.hasWindowFocus()
+                }
+                press("Copy displayed media details")
+            }
             val avc = hasText("AVC profile indication", substring = true)
             val showTracks = hasClickAction() and hasText("Show ", substring = true) and hasText(" tracks", substring = true)
             for ((hash, level, witness) in files) {
@@ -78,12 +92,11 @@ class InstalledLocalAvcProfileTest {
                 val shown = avc and hasText(expected, substring = true)
                 rule.waitUntil(15_000) { rule.onAllNodes(shown).fetchSemanticsNodes().size == 1 }
                 assertEquals(1, rule.onAllNodes(avc).fetchSemanticsNodes().size)
-                rule.waitUntil(12_000) { rule.activity.hasWindowFocus() }
-                press("Copy displayed media details")
+                copyDisplayedReport()
                 rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.contains(expected) == true }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 press("Hide tracks")
-                press("Copy displayed media details")
+                copyDisplayedReport()
                 rule.waitUntil(12_000) {
                     clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { "AVC profile indication" !in it } == true
                 }
