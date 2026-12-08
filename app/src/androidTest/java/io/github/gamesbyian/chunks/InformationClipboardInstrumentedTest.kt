@@ -1,8 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -24,7 +30,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -48,8 +57,26 @@ class InformationClipboardInstrumentedTest {
         rule.setContent {
             ChunksTheme { Column(Modifier.padding(32.dp)) { MagnetDraftSummary(check) } }
         }
+        awaitClipboardFocus()
         rule.onNodeWithText("Copy infohash").performClick()
-        rule.runOnIdle { assertClipboard(hash) }
+        awaitClipboard(hash)
+    }
+
+    @Test fun effectiveClientLimitsCopyExactBytesPerSecond() {
+        rule.setContent {
+            ChunksTheme {
+                NativeBandwidthSettings("Fixture client", "qBittorrent", EnvironmentId("fixture"), editor = null) {
+                    BandwidthReading.Effective(EffectiveBandwidth(false, 1025L, 0L))
+                }
+            }
+        }
+        rule.waitUntil(5_000L) {
+            runCatching { rule.onNodeWithText("Copy exact bandwidth limits").fetchSemanticsNode() }.isSuccess
+        }
+        awaitClipboardFocus()
+        rule.onNodeWithText("Copy exact bandwidth limits").performClick()
+        awaitClipboard("Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
+            "Saved limits for the inactive mode are unavailable from this client.")
     }
 
     @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
@@ -59,6 +86,46 @@ class InformationClipboardInstrumentedTest {
     @Test fun floatingToolbarCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.PLATFORM_TOOLBAR)
 
     @Test fun keyboardCopiesAnExactNativeSubstring() = copyProse("naïve", CopyAction.KEYBOARD)
+
+    @Test fun stockAndroidEditTextToolbarCopiesAnExactSubstring() {
+        val phrase = "Before café after"
+        lateinit var edit: EditText
+        rule.runOnUiThread {
+            edit = EditText(rule.activity).apply {
+                setText(phrase)
+                textSize = 20f
+                isSingleLine = true
+                showSoftInputOnFocus = false
+            }
+            rule.activity.setContentView(FrameLayout(rule.activity).apply {
+                addView(edit, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+            })
+        }
+        val device = awaitClipboardFocus()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        val (x, y) = rule.runOnIdle {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
+            val layout = requireNotNull(edit.layout)
+            val offset = phrase.indexOf("café") + 1
+            val location = IntArray(2).also(edit::getLocationOnScreen)
+            val horizontal = (layout.getPrimaryHorizontal(offset) + layout.getPrimaryHorizontal(offset + 1)) / 2
+            (location[0] + edit.totalPaddingLeft + horizontal.toInt() - edit.scrollX) to
+                (location[1] + edit.totalPaddingTop + (layout.getLineTop(0) + layout.getLineBottom(0)) / 2 - edit.scrollY)
+        }
+        assertTrue(device.swipe(x, y, x, y, (ViewConfiguration.getLongPressTimeout() + 250) / 5))
+        rule.runOnIdle {
+            val start = minOf(edit.selectionStart, edit.selectionEnd)
+            val end = maxOf(edit.selectionStart, edit.selectionEnd)
+            assertTrue("Stock Android must create a nonempty selection", start >= 0 && end > start)
+            assertEquals("Stock Android must select the same word on a real long press", "café",
+                edit.text.substring(start, end))
+        }
+        val copy = findNativeCopy(device)
+        assertNotNull("Stock Android EditText should expose its selection Copy action", copy)
+        copy!!.click()
+        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
+    }
 
     private enum class CopyAction { VISIBLE, ACCESSIBILITY, PLATFORM_TOOLBAR, KEYBOARD }
 
@@ -74,11 +141,7 @@ class InformationClipboardInstrumentedTest {
                 }
             }
         }
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        // The full native suite can leave Android's clipboard preview open
-        // from a preceding case. Start this gesture with unobscured, focused content.
-        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
-        rule.waitUntil(8_000L) { rule.activity.window.decorView.hasWindowFocus() }
+        val device = awaitClipboardFocus()
         val node = rule.onNodeWithTag("selectable-fixture")
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -101,13 +164,7 @@ class InformationClipboardInstrumentedTest {
         if (via == CopyAction.VISIBLE) {
             rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
         } else if (via == CopyAction.PLATFORM_TOOLBAR) {
-            val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
-            val copy = device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                ?: device.findObject(By.desc(copyLabel))
-                ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
-                    overflow.click()
-                    device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-                }
+            val copy = findNativeCopy(device)
             assertNotNull("Android should expose its selection Copy action", copy)
             copy!!.click()
         } else if (via == CopyAction.KEYBOARD) {
@@ -115,6 +172,39 @@ class InformationClipboardInstrumentedTest {
         } else {
             rule.runOnIdle { assertTrue(action!!.action()) }
         }
+        awaitClipboard(expected)
+    }
+
+    private fun findNativeCopy(device: UiDevice): UiObject2? {
+        val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
+        return device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            ?: device.findObject(By.desc(copyLabel))
+            ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+                overflow.click()
+                device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+            }
+    }
+
+    private fun awaitClipboardFocus(): UiDevice {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        // A previous instrumented case may leave Android's clipboard preview.
+        // Preserve the real foreground precondition before any gesture or write.
+        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+        var dismissedExactSystemAnr = false
+        var nextProbe = 0L
+        rule.waitUntil(15_000L) {
+            val focused = rule.activity.hasWindowFocus()
+            val now = SystemClock.elapsedRealtime()
+            if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
+                nextProbe = now + 500L
+                dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+            }
+            focused
+        }
+        return device
+    }
+
+    private fun awaitClipboard(expected: String) {
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
         rule.runOnIdle { assertClipboard(expected) }

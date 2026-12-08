@@ -177,8 +177,7 @@ class RemoteDestinationResolutionTest {
         server.metadataPending = true
         server.startStoppedLoads = true
         show(mutableStateOf(null), mutableStateOf(""), start = false)
-        reveal(ChunksSemantics.ADD_SUBMIT)
-        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_SUBMIT))
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("Fetching magnet metadata.", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()

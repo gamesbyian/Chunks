@@ -558,8 +558,7 @@ class CombinedTransfersScreenTest {
         revealDescription(exact)
         rule.onNodeWithContentDescription(exact).assertExists()
         revealText("Group by client")
-        rule.onNodeWithContentDescription("Group by client").assertExists()
-        rule.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        rule.onNodeWithContentDescription("Group by client").assertExists().performClick()
         revealText(serverEnvironmentLabel(aliasScope) + " · 2 shown")
         rule.onNodeWithText(serverEnvironmentLabel(aliasScope) + " · 2 shown").assertExists()
         val saved = CombinedViewPreferences(context).load()
@@ -568,6 +567,14 @@ class CombinedTransfersScreenTest {
         assertTrue(saved.scope is EnvironmentViewScope.Only)
         assertEquals(1, (saved.scope as EnvironmentViewScope.Only).ids.size)
         assertTrue(saved.groupByEnvironment)
+        revealText("Group by transfer status")
+        rule.onNodeWithContentDescription("Group by transfer status").performClick()
+        rule.waitUntil(10_000) { persisted.load().groupByStatus }
+        assertFalse(persisted.load().groupByEnvironment)
+        assertEquals(saved.scope, persisted.load().scope)
+        assertEquals(saved.sortKey, persisted.load().sortKey)
+        revealDescription(exact)
+        rule.onNodeWithContentDescription(exact).assertExists()
     }
 
     @Test fun clearSearchRestoresAllMatchesWithoutChangingSelectedEnvironments() {

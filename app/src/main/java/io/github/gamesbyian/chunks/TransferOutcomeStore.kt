@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import org.json.JSONException
 import org.json.JSONObject
@@ -14,6 +16,8 @@ import org.json.JSONObject
 internal class TransferOutcomeStore(context: Context) {
     companion object {
         private val lock = Any()
+        private val receiptsChanged = MutableStateFlow(0L)
+        val receiptRevision = receiptsChanged.asStateFlow()
         private val unverifiedKeys = mutableSetOf<String>()
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 
@@ -85,6 +89,7 @@ internal class TransferOutcomeStore(context: Context) {
     enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
     data class SaveResult(val status: SaveStatus, val observed: TransferOutcome?)
     data class Observation(val outcome: TransferOutcome?, val writeUnverified: Boolean)
+    data class ReviewedReceipt(val receipt: OutcomeReceipt, val revision: Long)
 
     private val prefs = context.applicationContext.getSharedPreferences(
         "chunks_transfer_outcomes_v1", Context.MODE_PRIVATE)
@@ -92,6 +97,12 @@ internal class TransferOutcomeStore(context: Context) {
     fun read(scope: String, hash: String): Observation = synchronized(lock) {
         val key = key(scope, hash)
         Observation(readKey(key), key in unverifiedKeys)
+    }
+
+    fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(lock) {
+        val key = key(scope, hash)
+        if (key in unverifiedKeys || readKey(key)?.dataVerified != expected) return@synchronized null
+        ReviewedReceipt(expected, receiptsChanged.value)
     }
 
     /** [proposed] null stops tracking: only this outcome record is removed. */
@@ -102,6 +113,7 @@ internal class TransferOutcomeStore(context: Context) {
             if (before != expected) return@synchronized SaveResult(SaveStatus.CONFLICT, before)
             if (before == proposed && key !in unverifiedKeys) return@synchronized SaveResult(SaveStatus.VERIFIED, before)
             unverifiedKeys.add(key)
+            receiptsChanged.value++
             val editor = prefs.edit()
             if (proposed == null) editor.remove(key) else editor.putString(key, encode(proposed))
             val committed = editor.commit()

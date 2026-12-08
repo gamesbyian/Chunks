@@ -29,9 +29,15 @@ await_uid() {
 restore_adb() {
     local status=$?
     if [[ "$initial_uid" != 0 ]]; then
-        if ! (timeout 15s adb unroot >/dev/null && await_uid "$initial_uid"); then
+        local unroot_status=0
+        # adbd can close its transport while applying unroot. The command
+        # exit code alone cannot say which identity the restarted daemon uses.
+        timeout 15s adb unroot >/dev/null || unroot_status=$?
+        if ! await_uid "$initial_uid"; then
             echo 'CHUNKS_LOCAL_DELETE_FIXTURE: could not restore the original ADB identity'
             status=1
+        elif (( unroot_status != 0 )); then
+            echo 'CHUNKS_LOCAL_DELETE_FIXTURE: observed the original ADB identity after transport interruption'
         fi
     fi
     exit "$status"

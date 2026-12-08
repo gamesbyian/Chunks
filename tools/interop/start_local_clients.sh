@@ -48,6 +48,17 @@ PYCONF
 qbittorrent-nox --profile="$ROOT/qb" >"$ROOT/qb.log" 2>&1 &
 
 if [ -n "$PY" ]; then
+  start_deluge_daemon() {
+    local fixture=$1 port=$2
+    # Keep the disposable daemon in a child we can wait on. With internal
+    # daemonization, a crash after the readiness check leaves no exit receipt.
+    (
+      status=0
+      PYTHONFAULTHANDLER=1 "$PY" /usr/bin/deluged -d -c "$ROOT/$fixture" -p "$port" \
+        -L warning -l "$ROOT/$fixture.log" || status=$?
+      printf 'CHUNKS_DELUGE_PROCESS: fixture=%s exit_status=%d\n' "$fixture" "$status"
+    ) >"$ROOT/$fixture-process.log" 2>&1 &
+  }
   echo "localclient:localpass:10" > "$ROOT/de/auth"
   # A fixed incoming peer port (Deluge defaults to a random one) so loopback
   # interop peers can dial it; Deluge merges its own defaults for other keys.
@@ -81,7 +92,7 @@ CORE
     ]
 }
 HOSTS
-  "$PY" /usr/bin/deluged -c "$ROOT/de" -p 58946 -L warning -l "$ROOT/de.log"
+  start_deluge_daemon de 58946
   sleep 3
   "$PY" /usr/bin/deluge-web -c "$ROOT/de" -p 18112 -i 127.0.0.1 -L warning -l "$ROOT/deweb.log" &
   # A SECOND daemon plus a SECOND Web UI whose host list registers both, so the
@@ -113,7 +124,7 @@ CORE2
     ]
 }
 HOSTS2
-  "$PY" /usr/bin/deluged -c "$ROOT/de2" -p 58947 -L warning -l "$ROOT/de2.log"
+  start_deluge_daemon de2 58947
   sleep 2
   "$PY" /usr/bin/deluge-web -c "$ROOT/de2web" -p 18113 -i 127.0.0.1 -L warning -l "$ROOT/deweb2.log" &
 else

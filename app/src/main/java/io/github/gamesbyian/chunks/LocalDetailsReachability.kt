@@ -39,16 +39,19 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalDetailsReachability(
     infoHash: String, engine: () -> LocalDetailsPort?,
-    readNetwork: (android.content.Context) -> LocalNetworkIdentity? = LocalNetworkIdentity::read
+    readNetwork: (android.content.Context) -> LocalNetworkIdentity? = LocalNetworkIdentity::read,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var request by remember(infoHash) { mutableIntStateOf(0) }
+    var observedRequest by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var facts by remember(infoHash) { mutableStateOf<LocalReachability?>(null) }
     var network by remember(infoHash) { mutableStateOf<LocalNetworkIdentity?>(null) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
-    LaunchedEffect(infoHash, request) {
-        if (request == 0) return@LaunchedEffect
+    val requested = request
+    LaunchedEffect(infoHash, requested) {
+        if (requested == 0) return@LaunchedEffect
         reading = true
         val read = withContext(Dispatchers.IO) {
             try { engine()?.reachability(infoHash) }
@@ -63,6 +66,7 @@ internal fun LocalDetailsReachability(
         }
         facts = read
         problem = if (read == null) "Incoming connections could not be read. The local engine may not be running." else null
+        observedRequest = requested
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -76,11 +80,27 @@ internal fun LocalDetailsReachability(
             else -> facts?.let { f -> localReachabilityLines(f).let { lines ->
                 lines.dropLast(1) + localNetworkLines(network, f.listenPort) + lines.last() } }.orEmpty()
         }
-        if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        val reviewed = facts != null && !reading && requested == observedRequest
+        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy connection check") {
+            request == requested && observedRequest == requested && !reading && facts != null
+        }
+    }
+}
+
+/** Use only after an exact successful review. Progress and raw errors have no copy authority. */
+@Composable
+internal fun ReviewedDetailLines(
+    lines: List<String>, owner: DetailCopyOwner?, request: Int, action: String, current: () -> Boolean
+) {
+    if (lines.isEmpty()) return
+    val copy = owner?.let { DetailCopyOwner(it.generation to request) { it.current() && current() } }
+    SelectableDetailText(copy, lines) {
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+    CopyDetailValue(copy, action, lines.joinToString("\n"))
 }
 
 /**
@@ -94,10 +114,11 @@ internal fun LocalDetailsReachability(
 internal fun LocalDetailsMetainfoReview(
     infoHash: String, engine: () -> LocalDetailsPort?,
     shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
-    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet
+    magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
+    copyOwner: DetailCopyOwner? = null
 ) = MetainfoReviewSection(infoHash, read = { engine()?.metainfo(infoHash) }, enabled = true,
     reviewTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_REVIEW, shareTag = ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE,
-    explainFailure = null, shareCopy = shareCopy, magnetAction = magnetAction)
+    explainFailure = null, shareCopy = shareCopy, magnetAction = magnetAction, copyOwner = copyOwner)
 
 /**
  * The shared review-and-share-copy section. [read] runs on Dispatchers.IO and returns the exact definition, or null
@@ -110,19 +131,22 @@ internal fun MetainfoReviewSection(
     explainFailure: ((Exception) -> String)?,
     shareCopy: suspend (android.content.Context, String, ByteArray) -> Unit = ::offerMetainfoShareCopy,
     magnetAction: (android.content.Context, String, Boolean) -> Unit = ::offerIdentityMagnet,
-    unavailableMessage: String? = null
+    unavailableMessage: String? = null,
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var request by remember(infoHash) { mutableIntStateOf(0) }
+    var observedRequest by remember(infoHash) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<MetainfoReview?>(null) }
     var sharing by remember(infoHash) { mutableStateOf(false) }
     var confirmFull by remember(infoHash) { mutableStateOf(false) }
     var shareLines by remember(infoHash) { mutableStateOf<List<String>>(emptyList()) }
     var problem by remember(infoHash) { mutableStateOf<String?>(null) }
-    LaunchedEffect(infoHash, request) {
-        if (request == 0) return@LaunchedEffect
+    val requested = request
+    LaunchedEffect(infoHash, requested) {
+        if (requested == 0) return@LaunchedEffect
         reading = true
         confirmFull = false
         shareLines = emptyList()
@@ -136,6 +160,7 @@ internal fun MetainfoReviewSection(
             }
         }
         problem = failure?.let { "The .torrent definition could not be read: $it" }
+        observedRequest = requested
         reading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -149,9 +174,9 @@ internal fun MetainfoReviewSection(
             review == MetainfoReview.NotAvailable && unavailableMessage != null -> listOf(unavailableMessage)
             else -> review?.let(::metainfoReviewLines).orEmpty()
         }
-        if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        val reviewed = enabled && review is MetainfoReview.Reviewed && !reading && requested == observedRequest
+        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy definition summary") {
+            request == requested && observedRequest == requested && !reading && review is MetainfoReview.Reviewed
         }
         if (shareTag != null && !reading && review is MetainfoReview.Reviewed) {
             Text("A shared copy keeps the name, every file name and size, and the info hash. It leaves out every " +
