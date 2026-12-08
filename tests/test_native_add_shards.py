@@ -87,10 +87,11 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
                 ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
                 ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
+                ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
             )
         }
         self.assertEqual(expected, REQUIRED_NATIVE_WITNESS_IDS)
-        self.assertEqual(8, self.check()["required_native_witnesses_passed"])
+        self.assertEqual(9, self.check()["required_native_witnesses_passed"])
         self.change(1, lambda d: d["test_cases"][-1].update(id_sha256="f" * 64))
         with self.assertRaisesRegex(ValueError, "required native witness"):
             self.check()
@@ -99,7 +100,7 @@ class ShardedNativeAddTests(unittest.TestCase):
         # Exercise the actual producer, not another copy of the hash formula.
         from ci_failure_digest import make_digest
         import xml.etree.ElementTree as ET
-        suite = ET.Element("testsuite", tests="8", failures="0", errors="0", skipped="0")
+        suite = ET.Element("testsuite", tests="9", failures="0", errors="0", skipped="0")
         for cls, method in (
             ("LocalArchiveInventoryInstrumentedTest", "actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt"),
             ("LocalArchiveInventoryInstrumentedTest", "canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps"),
@@ -109,6 +110,7 @@ class ShardedNativeAddTests(unittest.TestCase):
             ("LocalFileInspectionInstrumentedTest", "cancellingAHeldManifestPipeAllowsANewExactReviewBeforeTheProviderReleasesIt"),
             ("InstalledWatchedFolderPickerInstrumentedTest", "selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview"),
             ("InstalledWatchedFolderPickerInstrumentedTest", "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"),
+            ("InformationClipboardInstrumentedTest", "ordinaryProseCopiesAnExactNativeSubstring"),
         ):
             ET.SubElement(suite, "testcase", classname="io.github.gamesbyian.chunks." + cls, name=method)
         path = self.root / "witnesses.xml"
@@ -456,7 +458,8 @@ class ShardedNativeAddTests(unittest.TestCase):
 
 
 class NativeAddRunnerIsolationTest(unittest.TestCase):
-    def run_shard(self, *, media_exit=0, picker_exit=0, clear_exit=0, emulator="1", emulator_exit=0):
+    def run_shard(self, *, clipboard_exit=0, media_exit=0, picker_exit=0, clear_exit=0,
+                  emulator="1", emulator_exit=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prebuilt = root / "chunks-prebuilt"
@@ -473,8 +476,9 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             (tools_dir / "installed_second_add_media_consent.sh").write_text(
                 'echo media >> "$TRACE"\nexit "$MEDIA_EXIT"\n')
             fake_commands = {
-                "timeout": 'shift\nexec "$@"\n',
+                "timeout": 'while [[ "$1" == --kill-after=* ]]; do shift; done\nshift\nexec "$@"\n',
                 "python3": '''case "$*" in
+                    *--require-case*InformationClipboardInstrumentedTest*) exit "$CLIPBOARD_EXIT";;
                     *--require-case*) exit "$PICKER_EXIT";;
                 esac
                 ''',
@@ -492,6 +496,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         echo Success;;
                     "shell am force-stop"*)
                         echo "stop ${!#}" >> "$TRACE";;
+                    "shell am instrument"*" -e class "*InformationClipboardInstrumentedTest*)
+                        echo clipboard >> "$TRACE";;
                     "shell am instrument"*" -e class "*)
                         echo picker >> "$TRACE";;
                     "shell am instrument"*" -e numShards "*)
@@ -510,7 +516,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": directory,
                      "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2",
                      "CHUNKS_NATIVE_ADD_SHARD_INDEX": "0", "TRACE": str(trace),
-                     "MEDIA_EXIT": str(media_exit), "PICKER_EXIT": str(picker_exit),
+                     "CLIPBOARD_EXIT": str(clipboard_exit), "MEDIA_EXIT": str(media_exit),
+                     "PICKER_EXIT": str(picker_exit),
                      "CLEAR_EXIT": str(clear_exit), "IS_EMULATOR": emulator,
                      "EMULATOR_EXIT": str(emulator_exit)},
                 capture_output=True, text=True, check=False, timeout=12,
@@ -518,25 +525,27 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             return result, trace.read_text().splitlines()
 
     def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
-        for media_exit, picker_exit, expected in (
-            (1, 0, ["media", "clear", "picker", "clear", "broad"]),
-            (0, 1, ["media", "clear", "picker", "diagnostic", "stop com.google.android.documentsui",
+        for clipboard_exit, media_exit, picker_exit, expected in (
+            (1, 0, 0, ["media", "clear", "picker", "clear", "broad"]),
+            (0, 1, 0, ["media", "clear", "picker", "clear", "broad"]),
+            (0, 0, 1, ["media", "clear", "picker", "diagnostic", "stop com.google.android.documentsui",
                     "stop com.android.documentsui", "clear", "broad"]),
         ):
-            with self.subTest(media_exit=media_exit, picker_exit=picker_exit):
-                result, stages = self.run_shard(media_exit=media_exit, picker_exit=picker_exit)
-                self.assertEqual(["emulator", "resize", *expected], stages, result.stdout + result.stderr)
+            with self.subTest(clipboard_exit=clipboard_exit, media_exit=media_exit, picker_exit=picker_exit):
+                result, stages = self.run_shard(clipboard_exit=clipboard_exit, media_exit=media_exit, picker_exit=picker_exit)
+                self.assertEqual(["emulator", "resize", "clipboard", "clear", *expected], stages,
+                                 result.stdout + result.stderr)
                 self.assertEqual(1, result.returncode)
                 self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
 
     def test_failed_reset_still_blocks_the_following_invocation(self):
         result, stages = self.run_shard(media_exit=1, clear_exit=1)
-        self.assertEqual(["emulator", "resize", "media", "clear"], stages, result.stdout + result.stderr)
+        self.assertEqual(["emulator", "resize", "clipboard", "clear"], stages, result.stdout + result.stderr)
         self.assertNotEqual(0, result.returncode)
 
-    def test_all_green_uses_the_original_order_without_error_cleanup(self):
+    def test_all_green_uses_isolated_order_without_error_cleanup(self):
         result, stages = self.run_shard()
-        self.assertEqual(["emulator", "resize", "media", "clear", "picker", "clear", "broad"],
+        self.assertEqual(["emulator", "resize", "clipboard", "clear", "media", "clear", "picker", "clear", "broad"],
                          stages, result.stdout + result.stderr)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

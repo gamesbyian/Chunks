@@ -56,7 +56,8 @@ internal class LocalTorrentClient(
     /** Called after a verified payload Start (production: keep the foreground service up). */
     private val onPayloadStarted: () -> Unit = {},
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val deleteReadbackTimeoutMs: Long = 15_000L
+    private val deleteReadbackTimeoutMs: Long = 15_000L,
+    private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }
 ) : TorrentClient {
     override val kind = TorrentClientKind.LOCAL
     // removeChecked returns normally only after the native exact-file readback reports ABSENT.
@@ -123,6 +124,7 @@ internal class LocalTorrentClient(
                 if (request.directory == null) "No verified download location on this device"
                 else "That folder is not a verified download location on this device")
         write(forAdd = true) { running ->
+            if (request.startNow) requireStartLimits(running)
             fun refusedOrUncertain(added: LocalAddResult.Refused): Nothing {
                 // A Refused after the native write boundary (read-back or
                 // stop-enforcement failure) can leave a registered handle.
@@ -170,6 +172,7 @@ internal class LocalTorrentClient(
     override suspend fun setStarted(hash: String, started: Boolean) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
+            if (started) requireStartLimits(running)
             val result = if (started) running.resume(exact) else running.pause(exact)
             when (result.outcome) {
                 LocalCommandOutcome.VERIFIED -> if (started) notifyStarted()
@@ -178,11 +181,16 @@ internal class LocalTorrentClient(
                     else runCatching { running.saveResumeDataFor(exact) }
                 LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
                 LocalCommandOutcome.REFUSED -> throw ClientRefusedException(
-                    if (started) "The local engine refused Start; review this transfer's folder first"
+                    result.refusalReason ?: if (started) "The local engine refused Start; review this transfer's folder first"
                     else "The local engine refused Stop")
                 LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local lifecycle change not confirmed")
             }
         }
+    }
+
+    private fun requireStartLimits(running: LocalTorrentEngine) {
+        if (!speedConfirmedForStart(running)) throw ClientRefusedException(
+            "The Local speed limits could not be verified. Review Speed limits before starting.")
     }
 
     override suspend fun remove(hash: String, deleteData: Boolean) = removeChecked(hash, deleteData) {}
@@ -386,7 +394,8 @@ internal class LocalTorrentClient(
                 engine = { if (startForExplicitUse) LocalEngineHolder.get(app) else LocalEngineHolder.current() },
                 engineForAdd = { LocalEngineHolder.get(app) },
                 places = LocalClientPlaces.forApp(app),
-                onPayloadStarted = { LocalEngineService.start(app) }
+                onPayloadStarted = { LocalEngineService.start(app) },
+                speedConfirmedForStart = { live -> LocalEngineHolder.verifySpeedForStart(app, live) }
             )
         }
     }

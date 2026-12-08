@@ -31,6 +31,8 @@ class LocalEngineService : Service() {
         const val NOTIFICATION_ID = 4101
         const val ACTION_STOP_ALL = "io.github.gamesbyian.chunks.action.STOP_LOCAL_TRANSFERS"
         private const val TICK_MS = 2_000L
+        private const val CONDITIONS_NOTICE_ID = 4107
+        private val conditionsPauses = LocalConditionPauses()
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, LocalEngineService::class.java))
@@ -243,15 +245,21 @@ class LocalEngineService : Service() {
 
     private fun refresh() {
         if (stopping) return
+        val speedConfirmed = try { LocalEngineHolder.refreshSpeedCalendar(this) }
+        catch (_: Exception) { false }
         // A failed inventory read does not prove that all transfers stopped.
         // Shutting down the foreground service on a transient engine exception
         // could interrupt an active download without warning.
+        val liveEngine = LocalEngineHolder.current()
         val observed = try {
-            LocalEngineHolder.current()?.list().orEmpty()
+            liveEngine?.list().orEmpty()
         } catch (_: Exception) { null }
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null) {
+            LocalCompletionNotices.observe(this, observed) { key ->
+                liveEngine?.observeCompletion(key.hash, key.generation)
+            }
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
             }
@@ -283,13 +291,33 @@ class LocalEngineService : Service() {
                 }
             } catch (_: Exception) {}
         }
+        if (observed != null && liveEngine != null) try {
+            val outcome = conditionsPauses.observe(
+                observed = observed,
+                mayRun = { if (stopping) null else localConditionsPermitActivity(this) },
+                fresh = liveEngine::status,
+                pause = { current ->
+                    runCatching {
+                        liveEngine.pauseIfMatching(current, readbackTimeoutMs = 500L) { latest ->
+                            latest.canPauseForConditions() && !stopping && localConditionsPermitActivity(this) == false
+                        }.outcome
+                    }.getOrDefault(LocalCommandOutcome.UNCERTAIN)
+                }
+            )
+            if (outcome.confirmed > 0 || outcome.uncertain > 0) postConditionsNotice(outcome)
+        } catch (_: Exception) {}
         // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
         var retriesWaiting = 0
-        if (observed != null) try {
+        if (observed != null && speedConfirmed) try {
             LocalEngineHolder.current()?.let { engine ->
                 retriesWaiting = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { hash ->
-                    engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
-                }, observed, System.currentTimeMillis(), LocalWatchdog.online(this)).waiting
+                    if (localConditionsPermitActivity(this) == true)
+                        engine.resume(hash, readbackTimeoutMs = 2_000L).outcome
+                    else LocalCommandOutcome.REFUSED
+                }, observed, System.currentTimeMillis(),
+                    LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
+                    LocalWatchdog.unmetered(this)
+                }.waiting
             }
         } catch (_: Exception) {}
         val poll = LocalServicePoll.classify(observed, retriesWaiting)
@@ -404,6 +432,28 @@ class LocalEngineService : Service() {
         } catch (_: RuntimeException) {
             // The hold itself is already recorded and shown in Options.
         }
+    }
+
+    private fun postConditionsNotice(outcome: LocalConditionPauses.Receipt) {
+        val mode = privacyMode()
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = when {
+            mode != TransferLockMode.NEVER -> "Unlock Chunks to see transfer activity."
+            outcome.uncertain > 0 -> "A pause could not be confirmed. Check Transfers on this device."
+            else -> "Transfer conditions paused activity. Check Transfers to resume when ready."
+        }
+        getSystemService(NotificationManager::class.java).notify(CONDITIONS_NOTICE_ID,
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle("Local transfer conditions")
+                .setContentText(text)
+                .setVisibility(if (mode == TransferLockMode.NEVER) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(open)
+                .build())
     }
 
     private fun privacyMode(): TransferLockMode = try {
