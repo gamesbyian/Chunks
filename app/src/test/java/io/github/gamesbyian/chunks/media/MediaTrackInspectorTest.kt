@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.FactSource
+import io.github.gamesbyian.chunks.media.inspection.HevcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -53,6 +54,36 @@ class MediaTrackInspectorTest {
             assertEquals("H.264", info.video.single().codec)
             assertNull(info.video.single().avcConfiguration)
             assertTrue(info.audio.isNotEmpty())
+        }
+    }
+
+    @Test fun realHevcMp4AndMatroskaKeepTheirOwnProfileCompatibilityAndLevel() {
+        val mp4 = inspect("hevc-main.mp4").video.single()
+        val matroska = inspect("hevc-main10.mkv").video.single()
+        assertEquals("H.265", mp4.codec)
+        assertEquals("H.265", matroska.codec)
+        assertEquals(HevcConfigurationFacts(0, 1, false, 0x60000000, 63), mp4.hevcConfiguration)
+        assertEquals(HevcConfigurationFacts(0, 2, false, 0x20000000, 90), matroska.hevcConfiguration)
+        assertNull(mp4.avcConfiguration)
+        assertNull(matroska.avcConfiguration)
+        assertNull(inspect("tracks.mkv").video.single().hevcConfiguration)
+    }
+
+    @Test fun aContradictoryOrTruncatedHevcRecordCannotProduceAHeaderClaim() {
+        val original = bytes("hevc-main.mp4")
+        val type = "hvcC".encodeToByteArray()
+        val record = original.indices.single { at -> at >= 4 && at + type.size <= original.size &&
+            type.indices.all { original[at + it] == type[it] } } + type.size
+        val contradictions = listOf(
+            original.copyOf().apply { this[record + 12] = 90 },
+            original.copyOf().apply { this[record + 22] = 127 },
+            original.copyOf().apply { this[record + 21] = 2 },
+            original.copyOf().apply { this[record + 27] = 127 }
+        )
+        for (changed in contradictions) {
+            val video = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(changed))).video.single()
+            assertEquals("H.265", video.codec)
+            assertNull(video.hevcConfiguration)
         }
     }
 

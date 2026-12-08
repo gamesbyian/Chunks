@@ -36,6 +36,7 @@ import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
+import io.github.gamesbyian.chunks.media.inspection.HevcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -107,7 +108,8 @@ private fun trackLine(t: MediaTrack): String {
         "$rate fps nominal ($duration ns per frame from header)"
     }
     return listOfNotNull(t.codec ?: "unknown codec", if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
-        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing, t.avcConfiguration?.let(::avcLine),
+        t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing,
+        t.avcConfiguration?.let(::avcLine), t.hevcConfiguration?.let(::hevcLine),
         lang, t.name?.let { "“$it”" },
         "default".takeIf { t.isDefault == true },
         "forced subtitle flag".takeIf { t.forcedSubtitle == true },
@@ -129,6 +131,20 @@ private fun avcLine(facts: AvcConfigurationFacts): String {
     val namedProfile = profile?.let { " ($it)" }.orEmpty()
     val compatibility = "0x%02X".format(java.util.Locale.ROOT, facts.profileCompatibility)
     return "AVC profile indication ${facts.profileIdc}$namedProfile · Compatibility $compatibility · Level indication ${facts.levelIdc}"
+}
+
+private fun hevcLine(facts: HevcConfigurationFacts): String {
+    val profile = if (facts.profileSpace == 0) when (facts.profileIdc) {
+        1 -> "Main"
+        2 -> "Main 10"
+        3 -> "Main Still Picture"
+        else -> null
+    } else null
+    val namedProfile = profile?.let { " ($it)" }.orEmpty()
+    val compatibility = "0x%08X".format(java.util.Locale.ROOT, facts.profileCompatibility)
+    val tier = if (facts.highTier) "High tier" else "Main tier"
+    return "HEVC profile indication ${facts.profileIdc}$namedProfile · Profile space ${facts.profileSpace} · " +
+        "$tier · Compatibility $compatibility · Level indication ${facts.levelIdc}"
 }
 
 /** Choose one exact completed file before any header is read. */

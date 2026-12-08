@@ -24,7 +24,8 @@ data class MediaTrack(
     val forcedSubtitle: Boolean? = null,
     val hearingImpairedSubtitle: Boolean? = null,
     val defaultFrameDurationNs: Long? = null,
-    val avcConfiguration: AvcConfigurationFacts? = null
+    val avcConfiguration: AvcConfigurationFacts? = null,
+    val hevcConfiguration: HevcConfigurationFacts? = null
 )
 
 /** Raw H.264 decoder configuration indications verified against the contained SPS headers. */
@@ -62,7 +63,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 8
+    const val VERSION = 9
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -70,7 +71,7 @@ object MediaTrackInspector {
     private const val MKV_FLAG_FORCED = 0x55AAL
     private const val MKV_FLAG_HEARING_IMPAIRED = 0x55ABL
     private const val MKV_DEFAULT_DURATION = 0x23E383L
-    private const val MAX_AVC_CONFIGURATION_BYTES = 65_536
+    private const val MAX_VIDEO_CONFIGURATION_BYTES = 65_536
     private const val MP4_VISUAL_SAMPLE_CHILDREN = 86L
     private val avcExtendedProfiles = setOf(44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 144, 244)
     private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
@@ -264,7 +265,7 @@ object MediaTrackInspector {
                 0x88L -> def = e.uint(ds, n) != 0L
                 0x63A2L -> {
                     codecPrivateCount++
-                    codecPrivate = if (codecPrivateCount == 1 && n in 7L..MAX_AVC_CONFIGURATION_BYTES.toLong())
+                    codecPrivate = if (codecPrivateCount == 1 && n in 7L..MAX_VIDEO_CONFIGURATION_BYTES.toLong())
                         ds to n.toInt() else null
                 }
                 MKV_DEFAULT_DURATION -> {
@@ -305,9 +306,9 @@ object MediaTrackInspector {
         // Matroska's spec default language is "eng" when the element is absent: label it as a container default.
         val language = (ietf ?: lang)?.takeIf { it.isNotBlank() && it != "und" }
         val src = when { ietf != null || lang != null -> if (language == null) FactSource.MISSING else FactSource.DETECTED; else -> FactSource.CONTAINER_DEFAULT }
-        val avc = if (kind == TrackKind.VIDEO && codec == "V_MPEG4/ISO/AVC") {
+        val configuration = if (kind == TrackKind.VIDEO && (codec == "V_MPEG4/ISO/AVC" || codec == "V_MPEGH/ISO/HEVC")) {
             try {
-                codecPrivate?.let { (start, size) -> avcConfiguration(e.bytes(start, size)) }
+                codecPrivate?.let { (start, size) -> e.bytes(start, size) }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: IllegalStateException) { null }
         } else null
@@ -316,7 +317,9 @@ object MediaTrackInspector {
             colour.takeIf { kind == TrackKind.VIDEO },
             forcedSubtitle = subtitleFlags[MKV_FLAG_FORCED].takeIf { kind == TrackKind.SUBTITLE },
             hearingImpairedSubtitle = subtitleFlags[MKV_FLAG_HEARING_IMPAIRED].takeIf { kind == TrackKind.SUBTITLE },
-            defaultFrameDurationNs = defaultDuration.takeIf { kind == TrackKind.VIDEO }, avcConfiguration = avc)
+            defaultFrameDurationNs = defaultDuration.takeIf { kind == TrackKind.VIDEO },
+            avcConfiguration = if (codec == "V_MPEG4/ISO/AVC") avcConfiguration(configuration) else null,
+            hevcConfiguration = if (codec == "V_MPEGH/ISO/HEVC") readHevcConfiguration(configuration) else null)
     }
 
     private fun mkvColour(e: Ebml, start: Long, end: Long): VideoColourFacts? {
@@ -435,7 +438,7 @@ object MediaTrackInspector {
         var languageBoxCount = 0
         var extendedLanguage: String? = null
         var sampleDescriptionCount = 0
-        var avc: AvcConfigurationFacts? = null
+        var configuration: ByteArray? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null
         boxes(s, e) { t, ts, te ->
             when (t) {
@@ -457,26 +460,27 @@ object MediaTrackInspector {
                         "minf" -> boxes(ms, me) { n, ns, ne -> if (n == "stbl") boxes(ns, ne) { st, ss, se ->
                             if (st == "stsd") {
                                 sampleDescriptionCount++
-                                avc = null
+                                configuration = null
                                 val b = read(ss, minOf(64L, se - ss).toInt())
                                 if (b.size >= 16 && be(b, 4, 4) > 0) {
                                     val entrySize = be(b, 8, 4)
                                     if (entrySize >= 8 && entrySize <= se - ss - 8) {
                                         codec = String(b, 12, 4, Charsets.ISO_8859_1)
+                                        val configurationBox = videoConfigurationBox(codec)
                                         // Audio fields must be within this sample entry, not a sibling.
                                         if (entrySize >= 36 && b.size >= 44) {
                                             ch = be(b, 32, 2).toInt(); rate = (be(b, 40, 4) shr 16).toInt()
                                         }
                                         if (sampleDescriptionCount == 1 && be(b, 0, 4) == 0L && be(b, 4, 4) == 1L &&
-                                            (codec == "avc1" || codec == "avc3") && entrySize > MP4_VISUAL_SAMPLE_CHILDREN) {
+                                            configurationBox != null && entrySize > MP4_VISUAL_SAMPLE_CHILDREN) {
                                             val entry = ss + 8
                                             var configurations = 0
                                             boxes(entry + MP4_VISUAL_SAMPLE_CHILDREN, entry + entrySize) { type, first, last ->
-                                                if (type == "avcC") {
+                                                if (type == configurationBox) {
                                                     configurations++
                                                     val length = last - first
-                                                    avc = if (configurations == 1 && length in 7L..MAX_AVC_CONFIGURATION_BYTES.toLong())
-                                                        avcConfiguration(read(first, length.toInt()).takeIf { it.size.toLong() == length })
+                                                    configuration = if (configurations == 1 && length in 7L..MAX_VIDEO_CONFIGURATION_BYTES.toLong())
+                                                        read(first, length.toInt()).takeIf { it.size.toLong() == length }
                                                     else null
                                                 }
                                             }
@@ -496,11 +500,19 @@ object MediaTrackInspector {
             else -> TrackKind.OTHER
         }
         val language = extendedLanguage ?: lang
+        val configurationBox = videoConfigurationBox(codec).takeIf { kind == TrackKind.VIDEO }
         return MediaTrack(kind, codec?.let(::mp4Codec), language,
             if (language == null) FactSource.MISSING else FactSource.DETECTED,
             width = w?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 }, height = h?.takeIf { kind == TrackKind.VIDEO && it in 1..20_000 },
             channels = ch?.takeIf { kind == TrackKind.AUDIO && it in 1..64 }, sampleRate = rate?.takeIf { kind == TrackKind.AUDIO && it in 1..1_000_000 },
-            avcConfiguration = avc.takeIf { kind == TrackKind.VIDEO })
+            avcConfiguration = if (configurationBox == "avcC") avcConfiguration(configuration) else null,
+            hevcConfiguration = if (configurationBox == "hvcC") readHevcConfiguration(configuration) else null)
+    }
+
+    private fun videoConfigurationBox(codec: String?) = when (codec) {
+        "avc1", "avc3" -> "avcC"
+        "hvc1", "hev1" -> "hvcC"
+        else -> null
     }
 
     /** ISO/IEC 14496-15 AVCDecoderConfigurationRecord, without decoding video samples. */
