@@ -78,7 +78,7 @@ if [[ "$scope" == local-foundations ]]; then
         'LocalTorrentEngineInstrumentedTest#androidNativeV2PeerTransfersExactFilesAndRestoresStopped'
         'LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped'
         'LocalReattachmentBackingProofInstrumentedTest#reopensExactDocumentAndRefusesEqualCopyIndirectPathAndChangedPlace'
-        'engine.OwnedMediaStoreDescriptorInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity'
+        'LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
     )
 fi
