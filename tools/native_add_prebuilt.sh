@@ -106,8 +106,26 @@ adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 
 raw="$RUNNER_TEMP/chunks-prebuilt-status-$index.txt"
 junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-chunks-prebuilt-$index.xml"
+# The fixed-port witness requires a cold Local engine before it can prove
+# that saving the preference does not start one. A broad shard shares the
+# engine with earlier cases. Keep the exact witness in this shard's receipt.
+fixed_port_case='io.github.gamesbyian.chunks.LocalPeerListeningPortInstrumentedTest#savedPortAppliesOnNextEngineStartAndTheLiveSocketStaysOnItsReadBackPort'
 hardlink_case='io.github.gamesbyian.chunks.LocalEngineScreenInstrumentedTest#realHardlinkBlocksDeleteAtDispatchAndReviewWhileKeepPreservesBothNames'
 if (( index == 1 )); then
+  port_raw="$RUNNER_TEMP/chunks-native-fixed-port.txt"
+  port_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-native-fixed-port.xml"
+  port_adb_status=0
+  timeout --kill-after=10s 180s adb shell am instrument -w -r -e class "$fixed_port_case" \
+    io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$port_raw" 2>&1 ||
+    port_adb_status=$?
+  port_receipt_status=0
+  python3 tools/parse_instrumentation_stream.py --raw "$port_raw" --junit "$port_junit" \
+    --require-case "$fixed_port_case" || port_receipt_status=$?
+  if (( port_adb_status != 0 || port_receipt_status != 0 )); then
+    isolated_failed=1
+    echo "CHUNKS_PREBUILT_INSTRUMENT: fixed-port adb_exit=$port_adb_status receipt_exit=$port_receipt_status"
+  fi
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
   if ! bash tools/installed_local_hardlink_remove.sh \
       "app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-local-hardlink.xml"; then
     isolated_failed=1
@@ -119,7 +137,7 @@ fi
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case,$clipboard_toolbar" \
+  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case,$clipboard_toolbar,$fixed_port_case" \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?
