@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,7 +14,7 @@ class LocalDataBudgetPolicyTest {
     private fun at(y: Int, m: Int, d: Int, h: Int = 12) = LocalDate.of(y, m, d).atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
     private fun t(hash: String, down: Long, up: Long = 0, added: Long? = null, stopped: Boolean = false,
         state: LocalTransferState = LocalTransferState.DOWNLOADING) =
-        LocalTransferStatus(hash, "n", state, stopped, 0, 100, 0, down, up, 0, "/x", null, addedAtEpochMillis = added)
+        LocalTransferStatus(hash, "n", state, stopped, 0, 100, 0, down, up, 0, "/x", null, addedAtEpochMillis = added, nativeReviewToken = "generation-$hash")
     private val on = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = 1_000, meteredOnly = false)
 
     @Test fun periodsStartAtLocalMidnightOnTheResetDay() {
@@ -73,18 +74,35 @@ class LocalDataBudgetPolicyTest {
         var usage: LocalDataBudgetPolicy.Usage? = LocalDataBudgetPolicy.Usage(0, 0, emptyMap(), null, 0)
         var marks: Map<String, LocalDataBudgetPolicy.Mark> = emptyMap()
         override fun read() = LocalDataBudgetStore.State(settings, usage, marks)
-        override fun write(usage: LocalDataBudgetPolicy.Usage?, marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
-            if (failWrites) return false
+        override fun writeIfCurrent(expected: LocalDataBudgetStore.State, usage: LocalDataBudgetPolicy.Usage?,
+            marks: Map<String, LocalDataBudgetPolicy.Mark>): Boolean {
+            if (failWrites || read() != expected) return false
             this.usage = usage; this.marks = marks; return true
         }
+    }
+
+    @Test fun freshMeteringAndTheCurrentBillingPeriodGateThePendingPause() {
+        val now = at(2026, 12, 4)
+        val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)
+        val journal = Journal(on.copy(meteredOnly = true), failWrites = false)
+        journal.usage = LocalDataBudgetPolicy.Usage(period, 5000, emptyMap(), now, period)
+        val transfer = t("a", 5000)
+        assertFalse(LocalDataBudget.mayPause(journal, transfer, now, true, zone))
+        journal.marks = mapOf(transfer.infoHash to LocalDataBudgetPolicy.Mark.ATTEMPT)
+        assertTrue(LocalDataBudget.mayPause(journal, transfer, now, true, zone))
+        assertFalse(LocalDataBudget.mayPause(journal, transfer, now, false, zone))
+        assertFalse(LocalDataBudget.mayPause(journal, transfer, now, null, zone))
+        assertFalse(LocalDataBudget.mayPause(journal, transfer, at(2027, 1, 1), true, zone))
     }
 
     @Test fun aPauseIsSentOnlyAfterItsMarkIsDurableAndAnUncertainOneIsNeverResent() {
         val now = at(2026, 12, 4)
         val sent = ArrayList<String>()
         val uncertain = object : LocalDataBudget.Port {
-            override fun pause(infoHash: String): io.github.gamesbyian.chunks.engine.LocalCommandOutcome {
-                sent += infoHash; return io.github.gamesbyian.chunks.engine.LocalCommandOutcome.UNCERTAIN
+            override fun pause(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalCommandOutcome {
+                assertEquals("generation-a", reviewed.nativeReviewToken)
+                sent += reviewed.infoHash
+                return io.github.gamesbyian.chunks.engine.LocalCommandOutcome.UNCERTAIN
             }
         }
         val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)
