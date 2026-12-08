@@ -67,7 +67,7 @@ internal object LocalWatchdogPolicy {
         /** The live native registration the person chose. A hash can be added again. */
         val nativeRegistration: String? = null
     ) {
-        val waiting get() = ended == null && !pending && failingSince != null && attempts < MAX_ATTEMPTS
+        val waiting get() = ended == null && !pending && failingSince != null
 
         fun forRegistration(observed: String?): Watch =
             if (!observed.isNullOrBlank() && observed == nativeRegistration) this
@@ -99,10 +99,10 @@ internal object LocalWatchdogPolicy {
                         attempts = if (recovered) 0 else w.attempts, lastAttemptAt = if (recovered) null else w.lastAttemptAt)
                 }
                 failed(t) && w.armed -> when {
-                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped)
                     // Stopped after the failure: a Pause by the person or a rule, which the watchdog respects.
-                    t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
+                    w.failingSince != null && t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
                     w.attempts >= MAX_ATTEMPTS -> w.copy(ended = Ended.GAVE_UP)
+                    w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped)
                     !online -> w
                     now - maxOf(w.failingSince, w.lastAttemptAt ?: 0L) >= COOLDOWN_MS -> { start += hash; w }
                     else -> w
