@@ -10,6 +10,7 @@ import org.json.JSONObject
 internal enum class QueueOrderMove { FRONT, EARLIER, LATER, BACK }
 
 internal interface ReviewedQueueClient {
+    val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_ROWS
     suspend fun queueRoster(): ReviewedQueueRoster
     suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
@@ -26,7 +27,8 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         val stopped: Boolean,
         val place: String,
         val stagedPath: String? = null,
-        val completedBytes: Long? = null
+        val completedBytes: Long? = null,
+        val totalBytes: Long? = null
     )
 
     val size get() = rows.size
@@ -54,6 +56,7 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
 
     companion object {
         const val MAX_ROWS = 512
+        const val MAX_DELUGE_ROWS = 16
 
         fun transmission(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
             val ids = HashSet<Long>()
@@ -83,6 +86,33 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
                 Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
                     row.exactFilePath("save_path"), stagedPath, completed)
             }
+
+        fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {
+            if (torrents.length() > MAX_DELUGE_ROWS) throw IOException("Deluge queue exceeds review limit")
+            val ordered = arrayOfNulls<Row>(torrents.length())
+            for (reported in torrents.keys()) {
+                val hash = ClientHashes.requireHash(reported)
+                if (hash != reported) throw IOException("Invalid Deluge queue identifier")
+                val row = torrents.opt(reported) as? JSONObject ?: throw IOException("Unknown Deluge queue row")
+                val position = row.exactFileInteger("queue")?.takeIf { it in 0 until ordered.size.toLong() }
+                    ?.toInt() ?: throw IOException("Incomplete Deluge queue order")
+                if (ordered[position] != null) throw IOException("Ambiguous Deluge queue position")
+                val added = row.exactFileInteger("time_added")?.takeIf { it > 0 }
+                    ?: throw IOException("Unknown Deluge registration time")
+                val size = row.exactFileInteger("total_size")?.takeIf { it > 0 }
+                    ?: throw IOException("Deluge metadata size is unavailable")
+                val completed = row.exactFileInteger("total_done")?.takeIf { it in 0..size }
+                    ?: throw IOException("Unknown Deluge completed bytes")
+                val state = row.exactFilePath("state")
+                ordered[position] = Row(hash, added, state, state == "Paused",
+                    row.exactFilePath("download_location"), completedBytes = completed, totalBytes = size)
+            }
+            return ReviewedQueueRoster(owner, ordered.map { requireNotNull(it) })
+        }
+
+        fun hasOnlyReportedV1Topic(hash: String, magnet: String): Boolean =
+            runCatching { io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(magnet) }.getOrNull()
+                ?.let { it.btih == hash && it.btmh == null } == true
 
         private fun JSONObject.exactQueueHash(field: String): String = ClientHashes.requireHash(
             opt(field) as? String ?: throw IOException("Invalid queue hash"))

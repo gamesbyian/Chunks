@@ -62,7 +62,7 @@ internal fun ReviewedQueueOrderActions(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (currentOwner()) status = ("Could not read a complete native queue of up to ${ReviewedQueueRoster.MAX_ROWS} transfers. " +
+                if (currentOwner()) status = ("Could not read a complete native queue of up to ${client.queueReviewLimit} transfers. " +
                     "Check that native queueing is enabled and every transfer has a supported identity.")
             } finally {
                 checking = false

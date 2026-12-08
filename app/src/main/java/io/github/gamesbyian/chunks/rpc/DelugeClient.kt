@@ -40,7 +40,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient {
+) : TorrentClient, ReviewedQueueClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val kind = TorrentClientKind.DELUGE
@@ -55,6 +55,18 @@ internal class DelugeClient(
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
+    override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
+
+    override suspend fun queueRoster(): ReviewedQueueRoster = routed { core.queueRoster(this) }
+
+    override suspend fun moveInStoppedQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome = routed {
+        moveReviewedStoppedQueue(hash, reviewed, direction) { exact, beforeWrite ->
+            core.moveQueue(exact, direction, beforeWrite)
+        }
+    }
+
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
     override suspend fun nativeDownloads() = routed { core.nativeDownloads() }
@@ -622,6 +634,53 @@ internal class DelugeClientCore(
         }
     }
 
+    suspend fun queueRoster(owner: DelugeClient): ReviewedQueueRoster {
+        requireDedicatedQueueHost()
+        suspend fun readRows(): JSONObject {
+            val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added"))
+            return call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
+                searchBounded = true) as? JSONObject ?: throw IOException("Deluge queue unavailable")
+        }
+        val rows = readRows()
+        val roster = ReviewedQueueRoster.deluge(owner, rows)
+        if (!roster.allStopped) return roster
+        for (hash in rows.keys()) {
+            val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
+                ?: throw IOException("Deluge queue identity is unavailable")
+            if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
+                throw IOException("Deluge queue needs fully identified version-1 transfers")
+        }
+        if (ReviewedQueueRoster.deluge(owner, readRows()) != roster)
+            throw IOException("Deluge queue changed during identity review")
+        requireDedicatedQueueHost()
+        return roster
+    }
+
+    suspend fun moveQueue(hash: String, direction: QueueOrderMove, beforeWrite: () -> Unit) {
+        requireDedicatedQueueHost()
+        val method = when (direction) {
+            QueueOrderMove.FRONT -> "core.queue_top"
+            QueueOrderMove.EARLIER -> "core.queue_up"
+            QueueOrderMove.LATER -> "core.queue_down"
+            QueueOrderMove.BACK -> "core.queue_bottom"
+        }
+        call(method, JSONArray().put(JSONArray().put(hash)), mutating = true, reauthenticate = false,
+            beforeWrite = beforeWrite)
+    }
+
+    private suspend fun requireDedicatedQueueHost() {
+        connect()
+        val status = selectedHostStatus()
+        if (!isConnected(status) || status.opt(2) != "2.2.0" ||
+            !daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.queue_top",
+                "core.queue_up", "core.queue_down", "core.queue_bottom")))
+            throw IOException("This Deluge connection cannot verify native queue order")
+        val hosts = call("web.get_hosts", JSONArray()) as? JSONArray
+            ?: throw IOException("Deluge daemon roster is unavailable")
+        if (hosts.length() != 1 || hosts.optJSONArray(0)?.opt(0) != daemonHostId)
+            throw IOException("Deluge queue changes require a WebUI dedicated to the selected daemon")
+    }
+
     /** Login (once), confirm the exact registered host, and connect only it. */
     private suspend fun connect(): Unit = routing.bracket(daemonHostId) {
         if (daemonMethods != null) {
@@ -685,11 +744,13 @@ internal class DelugeClientCore(
     }
 
     private suspend fun call(
-        method: String, params: JSONArray, mutating: Boolean = false, searchBounded: Boolean = false, beforeWrite: () -> Unit = {}
-    ): Any? = routing.bracket(daemonHostId) { callBracketed(method, params, mutating, beforeWrite, searchBounded) }
+        method: String, params: JSONArray, mutating: Boolean = false, searchBounded: Boolean = false,
+        reauthenticate: Boolean = true, beforeWrite: () -> Unit = {}
+    ): Any? = routing.bracket(daemonHostId) { callBracketed(method, params, mutating, beforeWrite, searchBounded, reauthenticate) }
 
     private suspend fun callBracketed(
-        method: String, params: JSONArray, mutating: Boolean, beforeWrite: () -> Unit, searchBounded: Boolean
+        method: String, params: JSONArray, mutating: Boolean, beforeWrite: () -> Unit, searchBounded: Boolean,
+        reauthenticate: Boolean
     ): Any? =
         withContext(Dispatchers.IO) {
             var relogged = false
@@ -734,7 +795,7 @@ internal class DelugeClientCore(
                 val json = try {
                     // Keep the existing inventory capacity. An error envelope still
                     // needs strict parsing before it can authorize an auth retry.
-                    if (fullInventory) JSONObject(response.body).let {
+                    if (fullInventory && !searchBounded) JSONObject(response.body).let {
                         if (it.isNull("error")) it else ExactRpcJson.objectBody(response.body)
                     } else ExactRpcJson.objectBody(response.body, preserveDecimals = capObservation || globalRates)
                 } catch (e: CancellationException) {
@@ -758,7 +819,7 @@ internal class DelugeClientCore(
                     val code = exactWireInteger(error.opt("code"))
                     val message = error.opt("message") as? String
                     val authRejected = code == 1L && message == "Not authenticated"
-                    if (authRejected && !relogged) {
+                    if (authRejected && !relogged && reauthenticate) {
                         // Web session not authenticated: rejected before dispatch.
                         cookie = null
                         if (mutating && !(selectedHostStatus().opt(1) as? String).equals("connected", ignoreCase = true))
