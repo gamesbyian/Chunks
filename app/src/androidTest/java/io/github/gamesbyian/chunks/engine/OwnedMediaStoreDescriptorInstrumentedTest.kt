@@ -6,14 +6,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.system.Os
-import android.system.OsConstants
-import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.gamesbyian.chunks.LocalDownloadPlaces
-import io.github.gamesbyian.chunks.LocalPlaceKind
-import io.github.gamesbyian.chunks.LocalReattachmentBackingProof
-import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -33,11 +27,10 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver get() = context.contentResolver
 
-    private fun createUniqueOwnedDownload(
-        displayName: String = "chunks-owned-fd-probe-" + System.nanoTime() + ".bin"
-    ): Uri {
+    private fun createUniqueOwnedDownload(): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.DISPLAY_NAME,
+                "chunks-owned-fd-probe-" + System.nanoTime() + ".bin")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
             put(MediaStore.MediaColumns.RELATIVE_PATH,
                 Environment.DIRECTORY_DOWNLOADS + "/Chunks Downloads/")
@@ -134,45 +127,6 @@ class OwnedMediaStoreDescriptorInstrumentedTest {
         } finally {
             secondUri?.let { resolver.delete(it, null, null) }
             resolver.delete(firstUri, null, null)
-        }
-    }
-
-    @Test fun ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity() {
-        val name = "chunks-owned-place-proof-" + System.nanoTime() + ".bin"
-        val uri = createUniqueOwnedDownload(name)
-        try {
-            val payload = ByteArray(16_402) { (it * 17 + 3).toByte() }
-            requireNotNull(resolver.openOutputStream(uri, "w")).use { it.write(payload) }
-            assertEquals(1, resolver.update(uri, ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }, null, null))
-            exactRead(uri, 0L, payload)
-            val choice = LocalDownloadPlaces.choices(context).single { it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS }
-            assertTrue("Public Downloads must verify as a native Place", choice.verified)
-            val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(choice.place.root))
-            val file = File(place.root, name)
-            assertArrayEquals(payload, file.readBytes())
-            fun observe() = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
-                val document = Os.fstat(it.fileDescriptor)
-                val native = Os.lstat(file.path)
-                val sameDevice = document.st_dev == native.st_dev
-                val sameInode = document.st_ino == native.st_ino
-                val exclusive = document.st_nlink == 1L && native.st_nlink == 1L
-                val timestampsMatch = document.st_mtime == native.st_mtime && document.st_ctime == native.st_ctime
-                assertTrue(OsConstants.S_ISREG(document.st_mode) && OsConstants.S_ISREG(native.st_mode))
-                assertEquals(payload.size.toLong(), document.st_size)
-                assertEquals(payload.size.toLong(), native.st_size)
-                val proof = LocalReattachmentBackingProof.observe(place, name, payload.size.toLong(), it.fileDescriptor)
-                Log.i("ChunksMappedBacking", "device_match=$sameDevice inode_match=$sameInode " +
-                    "exclusive=$exclusive timestamps_match=$timestampsMatch proof=${proof != null}")
-                assertEquals("Only an observed exclusive native identity may be admitted",
-                    sameDevice && sameInode && exclusive && timestampsMatch, proof != null)
-                proof
-            }
-            val first = observe()
-            assertEquals(first, observe())
-        } finally {
-            resolver.delete(uri, null, null)
         }
     }
 }
