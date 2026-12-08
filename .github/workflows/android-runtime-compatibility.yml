@@ -1,6 +1,8 @@
-name: Android API 37 runtime comparison
+name: Installed full verified Local infohash clipboard
 
 on:
+  push:
+    branches: [qualification/installed-local-verified-infohash-copy]
   pull_request:
     branches: [main]
     paths:
