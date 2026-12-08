@@ -1,0 +1,34 @@
+name: Disposable aria2 protocol probe
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/aria2-interop-probe.yml"
+      - "experiments/remote-client-expansion/aria2_torrent_fixture.py"
+      - "tools/interop/loopback_tracker.py"
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-aria2-probe-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loopback:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision the reviewed Ubuntu daemon
+        run: |
+          bash tools/apt_install_retry.sh aria2
+          test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-1build3'
+      - name: Verify authenticated lifecycle and actual peer bytes
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 experiments/remote-client-expansion/aria2_torrent_fixture.py --aria2 /usr/bin/aria2c --version 1.37.0

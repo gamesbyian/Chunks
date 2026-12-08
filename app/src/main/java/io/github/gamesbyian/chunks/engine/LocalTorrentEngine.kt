@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Entry
@@ -1287,6 +1289,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val key = identity(info)
         if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+        // A refused cold definition cannot prove its backing is disjoint from
+        // a new hash. The native inventory has no handle for that durable row.
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         if (handles.containsKey(key) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
         if (reviewedIdentity != null || pendingVerifiedAdds.isNotEmpty()) {
@@ -1349,6 +1354,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // The unchecked seed-copy entry point does not survey competing Place
         // claims. It cannot run while a verified registration is unresolved.
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         return addStopped(info, torrentBytes, saveDirectory, peers, null)
     }
 
@@ -1475,6 +1481,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val hash = magnetIdentity(magnet) ?: return LocalAddResult.Refused("Use a magnet link with exactly one v1 info hash")
         if (hash in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
+        if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         if (handles.containsKey(hash)) return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
@@ -1533,8 +1540,44 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Survey, consent and native Start share the metadata callback's handle fence. */
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
-        command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = config.startHold) { handle ->
+        resumeWithReview(infoHash, readbackTimeoutMs)
+
+    /** Null records a proven policy deferral before the first native Start operation. */
+    internal fun resumeAfterWatchdogError(
+        review: LocalTransferStatus, readbackTimeoutMs: Long, conditionsPermit: () -> Boolean
+    ): LocalCommandResult? {
+        if (review.nativeReviewToken.isBlank() || !review.retryableError)
+            return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+        var deferred = false
+        var admitted = false
+        val result = resumeWithReview(review.infoHash, readbackTimeoutMs, review, startHold = {
+            config.startHold()?.also { deferred = true }
+        }, authorize = {
+            conditionsPermit().also { admitted = it; deferred = !it }
+        })
+        if (deferred) return null
+        val observed = result.status
+        return if (admitted && (observed == null || observed.nativeReviewToken != review.nativeReviewToken ||
+                observed.savePath != review.savePath))
+            LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
+    }
+
+    private fun resumeWithReview(
+        infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
+        startHold: () -> String? = config.startHold, authorize: () -> Boolean = { true }
+    ): LocalCommandResult =
+        command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = startHold) { handle ->
             val key = normal(infoHash)
+            if (unresolvedVerifiedRestores.isNotEmpty()) {
+                checkedStartProblems[key] = UNRESOLVED_VERIFIED_BACKING
+                return@command false
+            }
+            if (review != null) {
+                val current = snapshot(key, handle) ?: return@command false
+                if (current.nativeReviewToken != review.nativeReviewToken || current.savePath != review.savePath ||
+                    !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
+                    return@command false
+            }
             if (checkedPayloadReservations.isRebinding(key)) return@command false
             // status() caches metadata for 500 ms. Query the same fresh native
             // flags as snapshot(), including persisted upload-only on restart.
@@ -1588,7 +1631,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }.getOrDefault(false)
             // A storage inspection may have taken long enough for conditions to change.
             // Recheck before clearing metadata-only flags or submitting native Start.
-            config.startHold()?.let { throw StartHeld(it) }
+            startHold()?.let { throw StartHeld(it) }
+            if (!authorize()) return@command false
             if (releaseUploadMode) {
                 // Consume admission before native writes begin. A queued
                 // metadata alert must not resurvey our authorized payload.
@@ -1710,6 +1754,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val layout = try { stoppedJobLayout(key) } catch (_: Exception) { null }
                 ?: return ForeignPartialAddPlan.Adoption.Refused("The transfer is not stopped with known files")
             val (folder, paths) = layout
+            if (unresolvedVerifiedRestores.isNotEmpty())
+                return ForeignPartialAddPlan.Adoption.Refused(UNRESOLVED_VERIFIED_BACKING)
             val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed)
             if (adoption is ForeignPartialAddPlan.Adoption.Renamed) {
                 val queued = try { handles[key]?.forceRecheck(); handles[key] != null } catch (_: Exception) { false }
@@ -2485,6 +2531,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     /** Reject unsupported native path targets before priority-driven writes. */
     private fun checkedPriorityMutationProblem(key: String, handle: TorrentHandle): String? {
+        if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         if (checkedPayloadReservations.isRebinding(key)) return "The transfer has an unconfirmed folder change"
         if (!checkedPayloadReservations.hasReservation(key) ||
             checkedFirstStarts.containsKey(key)) return null
@@ -3065,6 +3112,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Called under the engine monitor for reviewed payload mutations. */
     private fun competingBackingProblem(key: String, selected: Set<String>): String? {
+        if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
         pendingVerifiedBackingProblem(key, selected)?.let { return it }
         // Other registered native jobs could reference the same backing
         // namespace through an OS-managed root alias or case/Unicode alias.
@@ -3157,6 +3205,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun status(infoHash: String): LocalTransferStatus? {
         val key = normal(infoHash)
         return snapshot(key, handles[key] ?: return null)
+    }
+
+    /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */
+    @Synchronized
+    internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
+        if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
+            retiredNativeHandles.values.any { it.isValid } || completeIdentityInventory() == null)
+            throw java.io.IOException("This device could not confirm the full native queue")
+        val rows = handles.map { (hash, handle) ->
+            val metadata = handle.torrentFile()?.takeIf { it.isValid }
+                ?: throw java.io.IOException("One Local transfer has no verified definition")
+            val observed = snapshot(hash, handle)
+                ?: throw java.io.IOException("One Local transfer was not observable")
+            val identity = LocalResumeIdentity.read(metadata)
+            if (identity.v1 != hash || identity.v2 != null || !observed.stopped ||
+                observed.uploadOnly || observed.stopsAfterCheck || observed.state == LocalTransferState.CHECKING ||
+                checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
+                !observed.savePath.startsWith("/") || observed.doneBytes < 0)
+                throw java.io.IOException("This device's queue needs confirmed stopped v1 downloads")
+            ReviewedQueueRoster.LocalRow(handle.queuePosition(), hash, observed.nativeReviewToken,
+                observed.state.name, observed.savePath, observed.doneBytes)
+        }
+        ReviewedQueueRoster.local(this, rows)
+    }
+
+    /** Hold the same native command monitor used by Start/Stop and registration through the one dispatch. */
+    @Synchronized
+    internal fun moveReviewedNativeQueue(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove, authorize: () -> Unit
+    ) = synchronized(handles) {
+        if (reviewed.move(hash, direction) == null || reviewedNativeQueue() != reviewed)
+            throw java.io.IOException("This device's queue changed. Review it again.")
+        val handle = handles[hash] ?: throw java.io.IOException("The transfer left the queue")
+        authorize()
+        when (direction) {
+            QueueOrderMove.FRONT -> handle.queuePositionTop()
+            QueueOrderMove.EARLIER -> handle.queuePositionUp()
+            QueueOrderMove.LATER -> handle.queuePositionDown()
+            QueueOrderMove.BACK -> handle.queuePositionBottom()
+        }
     }
 
     /** A missing native snapshot for a registered hash cannot prove absence. */
@@ -3863,6 +3951,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private companion object {
+        const val UNRESOLVED_VERIFIED_BACKING =
+            "A saved Local torrent could not be verified. Its download files are still reserved."
         const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000

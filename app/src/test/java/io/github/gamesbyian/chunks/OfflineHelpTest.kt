@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Intent
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -9,17 +11,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class OfflineHelpTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun topicsOpenOneAtATimeAndUseClientNotServerTerminology() {
         rule.setContent { ChunksTheme { OfflineHelpPanel() } }
@@ -33,6 +37,20 @@ class OfflineHelpTest {
         rule.onNodeWithText("Discovery is off until you enable it", substring = true).assertExists()
         // AGENTS terminology: a remote BitTorrent program is a remote client, never a "server".
         OfflineHelp.topics.forEach { assertFalse(it.title, (it.title + it.body).contains("server", ignoreCase = true)) }
+    }
+
+    @Test fun officialReleasesOpenExternallyOnlyAfterAnExplicitTap() {
+        rule.setContent { ChunksTheme { ProjectReleaseNotes() } }
+        rule.runOnIdle { assertNull(shadowOf(rule.activity).nextStartedActivity) }
+        rule.onNodeWithText("Open published releases in browser").assertHeightIsAtLeast(48.dp).performClick()
+        rule.runOnIdle {
+            val handoff = shadowOf(rule.activity).nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, handoff.action)
+            assertEquals("https://github.com/gamesbyian/Chunks/releases", handoff.dataString)
+            assertEquals(setOf(Intent.CATEGORY_BROWSABLE), handoff.categories)
+            assertNull(handoff.extras)
+            assertNull(handoff.type)
+        }
     }
 
     @Test fun whatsNewIsNewestFirstDatedAndCollapsedUntilOpened() {
