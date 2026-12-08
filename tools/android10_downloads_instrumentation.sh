@@ -217,7 +217,7 @@ set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
 fail_if_skipped_or_failed "$status" 'OK (2 tests)' "Android 10 pinned private journal recovery"
 # 6. Actual immutable resume generations and native Remove/re-Add must hold
-#    on Android 10 itself, including FIFO/hardlink collision and tombstones.
+#    on Android 10, along with the full identity upgrade and retained v2 metainfo.
 set +e
 timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r \
  -e class io.github.gamesbyian.chunks.engine.LocalResumeEventStoreInstrumentedTest \
@@ -225,7 +225,7 @@ timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (11 tests)' "Android 10 resume migration, EXTRA synchronous retention and real native Remove"
+fail_if_skipped_or_failed "$status" 'OK (13 tests)' "Android 10 resume migration, EXTRA synchronous retention and real native Remove"
 # 7. Remote server reads must run on the API 29 runtime itself (#1779):
 #    InputStream.readNBytes is API 33-only and threw NoSuchMethodError here.
 set +e
