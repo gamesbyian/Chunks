@@ -69,7 +69,8 @@ class InstalledLocalSocks5RouteTest {
 
         try {
             seeder.start()
-            assertTrue(seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 48 * 1024)))
+            val seedLimits = LocalRateLimits(uploadBytesPerSecond = 48 * 1024)
+            assertEquals(seedLimits, seeder.setRateLimits(seedLimits))
             val firstName = "proxied-bytes.bin"
             val (payload, torrent) = seed(firstName, 1)
             val peer = InetSocketAddress("127.0.0.2", seeder.listenPort())
