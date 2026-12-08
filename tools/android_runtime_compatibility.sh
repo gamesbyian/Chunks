@@ -122,7 +122,7 @@ for name in "${cases[@]}"; do
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
         timeout 10s adb logcat -d -s CHUNKS_NESTED_ZIP:I |
-            rg -o 'phase=[A-Z_]+ mime=[a-z/-]+ exactName=(true|false) size=-?[0-9]+ pending=-?[0-9]+' || true
+            grep -Eo 'phase=[A-Z_]+ mime=[a-z/-]+ exactName=(true|false) size=-?[0-9]+ pending=-?[0-9]+' || true
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then

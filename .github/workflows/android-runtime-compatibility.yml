@@ -1,6 +1,8 @@
 name: Android API 37 runtime comparison
 
 on:
+  push:
+    branches: [qualification/installed-nested-zip-subtitle-output]
   pull_request:
     branches: [main]
     paths:
