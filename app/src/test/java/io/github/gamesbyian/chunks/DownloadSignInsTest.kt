@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -183,7 +185,7 @@ class DownloadSignInsTest {
         val port = Port()
         rule.setContent { DownloadSignInOptions(portFactory = { port }, clock = { 0L }) }
         waitText("No sign-ins saved.")
-        rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.site").performTextInput("https://Tracker.Example/login")
+        rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.site").performTextInput("https://Tracker.Example:8443/login?transient=1")
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.name").performTextInput("Host")
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.value").performTextInput(secret)
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.save").assertHeightIsAtLeast(48.dp).performClick()
@@ -191,13 +193,19 @@ class DownloadSignInsTest {
         assertTrue(port.saved.isEmpty())
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.kind.cookie").assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.save").performClick()
-        waitText("Saved for tracker.example.")
-        assertEquals(DownloadSignIn("https://tracker.example", DownloadSignIn.Kind.COOKIE, "Host", secret), port.saved.values.single())
-        waitText("tracker.example · cookie Host · no end date")
+        waitText("Saved for tracker.example:8443.")
+        val origin = "https://tracker.example:8443"
+        assertEquals(DownloadSignIn(origin, DownloadSignIn.Kind.COOKIE, "Host", secret), port.saved.values.single())
+        waitText("cookie Host · no end date")
+        rule.onNodeWithText("Copy site address for tracker.example:8443").assertHeightIsAtLeast(48.dp).performClick()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        rule.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == origin }
+        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
         assertTrue("the secret is never shown", rule.onAllNodesWithText(secret, substring = true, useUnmergedTree = true)
             .fetchSemanticsNodes().isEmpty())
-        rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.remove.tracker.example").assertHeightIsAtLeast(48.dp).performClick()
-        waitText("Removed the sign-in for tracker.example.")
+        rule.onNodeWithTag("$DOWNLOAD_SIGNIN_TAG.remove.tracker.example:8443").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Removed the sign-in for tracker.example:8443.")
+        rule.onNodeWithText("Copy site address for tracker.example:8443").assertDoesNotExist()
         assertTrue(port.saved.isEmpty())
     }
 

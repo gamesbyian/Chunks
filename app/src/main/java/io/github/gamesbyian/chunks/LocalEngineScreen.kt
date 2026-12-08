@@ -3083,7 +3083,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
-            DownloadSignInOptions()
+            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {

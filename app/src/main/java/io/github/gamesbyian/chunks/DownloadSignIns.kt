@@ -201,7 +201,8 @@ internal fun describeLinkSignIn(source: DownloadSignInSource, uri: java.net.URI,
 @androidx.compose.runtime.Composable
 internal fun DownloadSignInOptions(
     portFactory: (Context) -> DownloadSignInPort = ::StoreDownloadSignInPort,
-    clock: () -> Long = System::currentTimeMillis
+    clock: () -> Long = System::currentTimeMillis,
+    showSiteCopy: () -> Boolean = { true }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val port = androidx.compose.runtime.remember(context) { portFactory(context) }
@@ -248,15 +249,36 @@ internal fun DownloadSignInOptions(
                 else -> "no end date"
             }
             val what = when (entry.kind) { DownloadSignIn.Kind.HEADER -> "header ${entry.name}"; DownloadSignIn.Kind.COOKIE -> "cookie ${entry.name}"; null -> "sign-in" }
+            val origin = entry.origin.takeIf { DownloadSignIn.origin(it) == it }
+            val canCopy = origin != null && !busy && showSiteCopy() && list?.count { it.origin == origin } == 1
+            val clipboard = if (canCopy) rememberInformationClipboard(entry, sensitive = true) {
+                !busy && showSiteCopy() && entries === list
+            } else null
             androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Text("${entry.origin.removePrefix("https://")} · $what · $state",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, modifier = androidx.compose.ui.Modifier.weight(1f))
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
+                    if (origin != null) {
+                        if (clipboard != null) {
+                            SelectableInformation(clipboard) { androidx.compose.material3.Text(origin) }
+                        } else androidx.compose.material3.Text(origin)
+                    }
+                    androidx.compose.material3.Text("$what · $state", style = small)
+                }
                 androidx.compose.material3.TextButton(onClick = { change {
                     if (port.remove(entry.origin)) "Removed the sign-in for ${entry.origin.removePrefix("https://")}."
                     else "The sign-in could not be removed." } }, enabled = !busy,
                     modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp).testTag("$DOWNLOAD_SIGNIN_TAG.remove.${entry.origin.removePrefix("https://")}")) {
                     androidx.compose.material3.Text("Remove")
+                }
+            }
+            if (origin != null && clipboard != null) {
+                androidx.compose.material3.TextButton(onClick = {
+                    scope.launch {
+                        val saved = io(emptyList()) { port.entries() }
+                        if (saved.singleOrNull { it.origin == origin } == entry) clipboard.copy(origin)
+                    }
+                }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)) {
+                    androidx.compose.material3.Text("Copy site address for ${origin.removePrefix("https://")}")
                 }
             }
         }
