@@ -56,7 +56,7 @@ jobs:
           CHUNKS_SOURCE_SHA: ${{ github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gradle --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon --init-script tools/android_runtime_compatibility.init.gradle \
             :app:dependencyInsight --configuration debugAndroidTestRuntimeClasspath --dependency espresso-core \
             :app:assembleDebug :app:assembleDebugAndroidTest
           apks="$RUNNER_TEMP/shared-debug-apks"
