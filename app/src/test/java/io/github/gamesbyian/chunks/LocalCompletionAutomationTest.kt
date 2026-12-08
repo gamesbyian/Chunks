@@ -19,6 +19,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +72,12 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Unmetered connection · Android status unknown", substring = true).assertExists()
             assertEquals(0, manager.activeNotifications.size)
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            compose.onNodeWithText("Any condition").performScrollTo().performClick()
+            compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Check current rule conditions").performScrollTo().performClick()
+            awaitText("Selected condition group confirmed now", substring = true)
+            assertEquals(0, manager.activeNotifications.size)
+            compose.onNodeWithText("All conditions").performScrollTo().performClick()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
@@ -83,6 +90,23 @@ class LocalCompletionAutomationTest {
             LocalCompletionNotices.watches.cancel(key)
             LocalCompletionNotices.watches.clearHistory()
         }
+    }
+
+    @Test fun conditionGroupsDistinguishKnownMismatchesFromMissingAndroidState() {
+        val all = LocalCompletionWatches.Rule("Group", requireCharging = true, requireWifi = true)
+        val any = all.copy(match = LocalCompletionWatches.Rule.Match.ANY)
+        val none = all.copy(match = LocalCompletionWatches.Rule.Match.NONE)
+        val chargingPossible = DeviceTransferConditions(null, null, true, null)
+        assertEquals(null, all.evaluate(all.checks(chargingPossible)))
+        assertTrue(any.permits { chargingPossible })
+        assertFalse(none.permits { chargingPossible })
+        val routeUnknown = DeviceTransferConditions(null, null, false, null)
+        assertEquals(null, none.evaluate(none.checks(routeUnknown)))
+        assertFalse(none.permits { routeUnknown })
+        val bothFalse = DeviceTransferConditions(false, null, false, null)
+        assertTrue(none.permits { bothFalse })
+        assertFalse(any.permits { bothFalse })
+        assertFalse(all.permits { bothFalse })
     }
 
     @Test fun anonymousRulesAndTerminalHistoryStayBoundedAndCancelTheExactGeneration() {
