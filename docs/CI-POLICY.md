@@ -78,6 +78,8 @@ Write and change tests by [TEST-ARCHITECTURE](TEST-ARCHITECTURE.md): stable sema
 
 **Draft PRs skip the native, R8 and installed-magnet jobs; skipped is not passed.** Mark a PR ready so every gate runs on the current head, then run `python3 tools/pr_acceptance_report.py --sha <exact head> --profile integration` (`integration-real-peer` when Add, source intake or remote Add changed). It exits non-zero unless every gate in [`tools/acceptance_gates.json`](../tools/acceptance_gates.json) executed and passed on that exact commit; waivers need `--waive GATE=REASON`. Evidence from another head, a parent PR or a different workflow mode does not qualify this commit. Adding or removing a native screenshot producer requires the matching entry in [`tools/native_atlas_manifest.json`](../tools/native_atlas_manifest.json).
 
+Use `--native-execution RUN_ID` when an exact-source manual native campaign executed a gate and a later routed workflow only emitted a skipped job. The report verifies the workflow, source, complete job inventory and executed step and names the run and attempt it used. Newer pending, failed or canceled jobs still block attribution. Use the existing narrow pre-build duplicate exclusion only when its official checks prove no APK or installed execution started.
+
 ## Merge and release acceptance
 
 The integrator must independently review PR diffs, source ancestry/overlap and required check execution. Green on an older parent does not qualify a rebased dependent. Use current GitHub state, not a dated handoff, before merging.
