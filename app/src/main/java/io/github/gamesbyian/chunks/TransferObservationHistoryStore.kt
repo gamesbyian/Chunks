@@ -60,7 +60,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     /** Read-only visibility check for text copied from an already displayed history. */
     fun confirmsReview(scope: String, hash: String, reviewed: History): Boolean = synchronized(lock) {
         val now = clock()
-        val current = readKey(key(scope, hash)) ?: return@synchronized false
+        val current = readKey(transferObservationHistoryKey(scope, hash)) ?: return@synchronized false
         !current.expired(now) && current.recent(now) == reviewed
     }
 
