@@ -92,6 +92,7 @@ internal fun DiscoverScreen(
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
+    var signInUpdating by remember { mutableStateOf<Set<String>>(emptySet()) }
     var notice by remember { mutableStateOf<String?>(null) }
     var filterText by rememberSaveable { mutableStateOf("") }
     var showHidden by rememberSaveable { mutableStateOf(false) }
@@ -210,7 +211,7 @@ internal fun DiscoverScreen(
     }
 
     fun refresh(sub: FeedSubscription) {
-        if (jobs[sub.id]?.isActive == true) return
+        if (sub.id in signInUpdating || jobs[sub.id]?.isActive == true) return
         val previous = when (val s = DiscoveryResults.states[sub.id].fromCurrentSource(sub)) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
@@ -281,7 +282,8 @@ internal fun DiscoverScreen(
         }
         if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
         item {
-            FeedsSection(subs, enabled, jobs.keys, gate = gate, sourceTicket = { store?.ticket(it) },
+            FeedsSection(subs, enabled, jobs.keys, signInUpdating, gate = gate,
+                sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
                 jobs.remove(sub.id)?.cancel()
@@ -331,21 +333,30 @@ internal fun DiscoverScreen(
                 }
             }, onChangeSignIn = { sub, signIn, done ->
                 val s = store ?: return@FeedsSection
+                if (sub.id in signInUpdating) return@FeedsSection
+                signInUpdating = signInUpdating + sub.id
                 jobs.remove(sub.id)?.cancel()
                 DiscoveryResults.states.remove(sub.id)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     withContext(NonCancellable) {
-                        val (saved, current) = withContext(Dispatchers.IO) { s.changeFeedSignIn(sub, signIn) to s.list() }
-                        notice = when (saved) {
-                            is FeedSubscriptionStore.Saved.Persisted -> if (signIn == null)
-                                "Sign-in removed. Reads for this feed are held until it is reconnected."
-                                else "The sign-in for ${sub.label} was saved."
-                            is FeedSubscriptionStore.Saved.MemoryOnly ->
-                                "The sign-in changed for this session. Chunks could not confirm the change on disk."
-                            is FeedSubscriptionStore.Saved.Refused -> saved.message
+                        try {
+                            val (saved, current) = withContext(Dispatchers.IO) { s.changeFeedSignIn(sub, signIn) to s.list() }
+                            val replacement = current.singleOrNull { it.id == sub.id }
+                            if (replacement == null || DiscoveryResults.states[sub.id].fromCurrentSource(replacement) == null)
+                                DiscoveryResults.states.remove(sub.id)
+                            subscriptions = current
+                            notice = when (saved) {
+                                is FeedSubscriptionStore.Saved.Persisted -> if (signIn == null)
+                                    "Sign-in removed. Reads for this feed are held until it is reconnected."
+                                    else "The sign-in for ${sub.label} was saved."
+                                is FeedSubscriptionStore.Saved.MemoryOnly ->
+                                    "The sign-in changed for this session. Chunks could not confirm the change on disk."
+                                is FeedSubscriptionStore.Saved.Refused -> saved.message
+                            }
+                            if (saved !is FeedSubscriptionStore.Saved.Refused) done()
+                        } finally {
+                            signInUpdating = signInUpdating - sub.id
                         }
-                        if (saved !is FeedSubscriptionStore.Saved.Refused) done()
-                        subscriptions = current
                     }
                 }
             }, clock = clock)
@@ -504,6 +515,7 @@ internal fun DiscoverScreen(
                 if (viewTicket == null || gate?.stillAllowed(viewTicket) != true ||
                     DiscoveryResults.changingEnabled.value) return false
                 val owner = listing.authority ?: return false
+                if (owner.source.id in signInUpdating) return false
                 val states = if (activeQuery == null) DiscoveryResults.states else DiscoveryResults.searchStates
                 val state = states[owner.source.id].fromCurrentSource(owner.source)
                 return when (state) {
@@ -641,6 +653,7 @@ private fun FeedsSection(
     subs: List<FeedSubscription>,
     enabled: Boolean,
     refreshing: Set<String>,
+    signInUpdating: Set<String>,
     gate: DiscoveryGate?,
     sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
@@ -722,7 +735,7 @@ private fun FeedsSection(
                         }, style = MaterialTheme.typography.bodySmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!indexer) Button(onClick = { onRefresh(sub) },
-                                enabled = enabled && sub.id !in refreshing && !expired && !needsSignIn,
+                                enabled = enabled && sub.id !in refreshing && sub.id !in signInUpdating && !expired && !needsSignIn,
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
                                 Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
                             }
