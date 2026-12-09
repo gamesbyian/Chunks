@@ -25,7 +25,7 @@ One register of 224 independently named current-specification outcomes, using st
 | U | 4 | Unresolved trace/qualification/conditional feasibility; explicitly owned, not presumed absent |
 | Total | 224 | Single current-specification outcome register |
 
-Integrated bounded outcomes: 45/224; named prior installed case evidence independently inspected: 16/224; branch-only: 0/224; 179/224 partial, missing, blocked or unresolved. **Full exact assembled release acceptance: 0/212 established by this audit** (not a claim that historical accepted cases do not exist). A final release candidate was not frozen/tested. I/Q mean the explicitly bounded outcome stated in that row, not full feature family or final certification. Do not divide these counts into historical "original" and "expanded" completion estimates. Do not interpret unknown as unimplemented.
+Integrated bounded outcomes: 45/224; named prior installed case evidence independently inspected: 16/224; branch-only: 0/224; 179/224 partial, missing, blocked or unresolved. **Full exact assembled release acceptance: 0/224 established by this audit** (not a claim that historical accepted cases do not exist). A final release candidate was not frozen/tested. I/Q mean the explicitly bounded outcome stated in that row, not full feature family or final certification. Do not divide these counts into historical "original" and "expanded" completion estimates. Do not interpret unknown as unimplemented.
 
 ## Detailed verification and dispatch evidence
 
