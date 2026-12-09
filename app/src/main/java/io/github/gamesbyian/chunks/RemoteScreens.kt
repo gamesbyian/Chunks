@@ -136,6 +136,8 @@ import kotlinx.coroutines.withContext
 internal sealed interface NativeClientSettingsTarget {
     data class Protocol(val profileId: String) : NativeClientSettingsTarget
     data class RTorrent(val remote: RTorrentRemote) : NativeClientSettingsTarget
+    /** One saved connection chosen by its immutable ID: its settings open only if it is the verified connection. */
+    data class Saved(val profileId: String) : NativeClientSettingsTarget
 
     companion object {
         fun capture(protocolId: String?, remote: RTorrentRemote?, verified: Boolean): NativeClientSettingsTarget? =
@@ -300,12 +302,27 @@ internal fun ConnectionScreen(
                     connectedSessionVerified && remoteForDefaultFolder === request.remote &&
                     request.remote.readAuthenticationEvidence() == RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
             }
+            is NativeClientSettingsTarget.Saved -> request.profileId.takeIf { id ->
+                managedProtocolIds.count { it == id } + savedProfiles.count { it.id == id } == 1
+            }
         }
         if (target != null) {
             showNewConnectionForm = false
             pendingForget = null
             managedProfileId = target
-            settingsOpenFor = request
+            // A saved profile opens its own Manage panel. Its settings section opens only when
+            // that exact profile is the current verified connection; nothing connects here.
+            settingsOpenFor = when (request) {
+                is NativeClientSettingsTarget.Saved -> when {
+                    readOnlyConnectedProfileId == target -> NativeClientSettingsTarget.Protocol(target)
+                    readOnlyConnectedProfileId == null && activeCardId == target && connectedSessionName != null &&
+                        connectedSessionVerified && remoteForDefaultFolder?.readAuthenticationEvidence() ==
+                        RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED ->
+                        remoteForDefaultFolder?.let { NativeClientSettingsTarget.RTorrent(it) }
+                    else -> null
+                }
+                else -> request
+            }
         }
         onClientSettingsOpened()
     }
@@ -636,6 +653,9 @@ internal fun ConnectionScreen(
                     if (readOnlyConnectedProfileId == profile.id)
                         ProtocolBandwidthSettingsEntry(profile,
                             initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id)
+                    else
+                        Text("This client is not the connected client now. Its settings appear here once it is connected.",
+                            style = MaterialTheme.typography.bodySmall)
                     if (pendingForget == profile.id) {
                         Text("Forget this connection's saved login? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)

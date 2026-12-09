@@ -243,6 +243,9 @@ internal fun LocalEngineScreen(
     onConnections: (() -> Unit)? = null,
     /** Opens the connected remote client's settings directly; Connections when none is connected. */
     onRemoteClientSettings: (() -> Unit)? = null,
+    /** Saved connections whose own settings a search result can open in Connections. */
+    savedClientSettings: List<SavedClientSettingsShortcut> = emptyList(),
+    onSavedClientSettings: ((String) -> Unit)? = null,
     /** Existing authenticated rTorrent destinations; null when no exact current account. */
     remoteEnvironmentLabel: String? = null,
     onRemotePlaces: (() -> Unit)? = null,
@@ -2932,7 +2935,11 @@ internal fun LocalEngineScreen(
                     else -> true
                 }
             }
-            if (results.isEmpty() && OptionsCategory.entries.none { it.matches(localOptionsSearch) })
+            val savedSettingsResults = if (onSavedClientSettings == null) emptyList() else savedClientSettings
+                .filter { it.matches(localOptionsSearch, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in results) }
+                .take(SavedClientSettingsShortcut.MAX_RESULTS)
+            if (results.isEmpty() && savedSettingsResults.isEmpty() &&
+                OptionsCategory.entries.none { it.matches(localOptionsSearch) })
                 Text("No matching option. Clear search to see all settings and tools.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
@@ -3010,6 +3017,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
                 }
             }
+            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults, onSavedClientSettings)
         }
         // Search is a filtered destination view: unrelated settings and their
         // duplicate headings must not remain below matching shortcut cards.

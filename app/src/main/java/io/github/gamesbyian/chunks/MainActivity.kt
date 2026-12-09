@@ -1502,6 +1502,14 @@ internal fun ChunksApp(
                     clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
                     section = Section.SERVER
                 },
+                savedClientSettings = remember(savedProfiles, savedProtocolProfiles) {
+                    savedProtocolProfiles.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
+                        savedProfiles.map { SavedClientSettingsShortcut(it.id, it.label, "rTorrent") }
+                },
+                onSavedClientSettings = { profileId ->
+                    clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
+                    section = Section.SERVER
+                },
                 onOpenAdd = { selectLocalAddTarget() },
                 onShowLocalSnapshotReview = {
                     // Select Local for the recovery review WITHOUT routing

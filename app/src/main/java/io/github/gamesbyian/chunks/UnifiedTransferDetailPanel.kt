@@ -332,6 +332,12 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
             style = MaterialTheme.typography.bodyMedium)
         Text("A reported folder does not confirm those files exist, are accessible, or may be deleted.",
             style = MaterialTheme.typography.bodySmall)
+        // A remote client's own completed payload can be handed to Sonarr or Radarr as a Copy-only scan.
+        val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
+        if (reportedFolder != null && transfer.progressPpm == 1_000_000 &&
+            transfer.key.environment != EnvironmentSnapshots.LOCAL)
+            io.github.gamesbyian.chunks.MediaManagerDetailsHandoff(reportedFolder, transfer.originalName,
+                transfer.key.infoHash.takeIf { it.length == 40 })
         Text("Download rate: " + (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
         } ?: "not reported"), style = MaterialTheme.typography.bodyMedium)
