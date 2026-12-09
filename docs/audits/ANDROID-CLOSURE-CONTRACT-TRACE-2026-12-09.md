@@ -1400,7 +1400,7 @@ State and cohort are those in the one register. Every referenced issue was obser
 
 ## Native adoption trace delta (2026-12-09)
 
-The [binding native contract](../NATIVE-ENGINE-CAPABILITIES.md) maps full-queue selection to O030/O214 and native capabilities to O215–O225. The [source audit](LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) inventories tagged settings and wrappers; each new row links the actual current Local engine and existing issue owner. This is an appended scope delta to the pinned historical range index, not a claim that all 218 keys or all application callers have already been semantically verified. Reconcile exact native binaries and current branch changes via O225.
+The [binding native contract](../NATIVE-ENGINE-CAPABILITIES.md) maps full-queue selection (including mixed Pause/Stop/Return/Remove/Remove & delete data, existing removal owners and separate destructive consent) to O030/O214 and native capabilities to O215–O225. The [source audit](LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) inventories tagged settings and wrappers; each new row links the actual current Local engine and existing issue owner. This is an appended scope delta to the pinned historical range index, not a claim that all 218 keys or all application callers have already been semantically verified. Reconcile exact native binaries and current branch changes via O225.
 
 ## 7. Evidence and decision boundary
 
