@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Pre-install one pinned API35 emulator image, with bounded retries for
-# transient Google SDK download truncation ("Premature EOF"). No test is
-# skipped or considered successful without a verified SDK package receipt.
+# Pre-install the API35 image or Android Emulator package with bounded retries
+# for truncated SDK downloads. A package receipt must exist before tests start.
 set -euo pipefail
 
 : "${ANDROID_HOME:?Missing Android SDK root}"
@@ -10,30 +9,48 @@ set -euo pipefail
     exit 2
 }
 sdkmanager="${CHUNKS_SDKMANAGER:-$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager}"
-package="system-images;android-35;google_apis;x86_64"
-image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
-receipt="$image_dir/package.xml"
+case "${1:-api35-image}" in
+    api35-image)
+        package="system-images;android-35;google_apis;x86_64"
+        install_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+        ;;
+    emulator)
+        package="emulator"
+        install_dir="$ANDROID_HOME/emulator"
+        ;;
+    *)
+        echo "CHUNKS_ANDROID_IMAGE: unsupported SDK package" >&2
+        exit 2
+        ;;
+esac
 
-if [[ -f "$receipt" ]]; then
+package_ready() {
+    [[ -f "$install_dir/package.xml" ]] &&
+        [[ "$package" != emulator || -x "$install_dir/emulator" ]]
+}
+
+if [[ "$package" != emulator ]] && package_ready; then
     echo "CHUNKS_ANDROID_IMAGE: pinned image already installed"
     exit 0
 fi
 
 for attempt in 1 2 3; do
-    echo "CHUNKS_ANDROID_IMAGE: installing pinned API35 image (attempt $attempt/3)" >&2
+    echo "CHUNKS_ANDROID_IMAGE: installing $package (attempt $attempt/3)" >&2
     # A failed download must not be treated as installed merely because the
     # SDK manager returned success; the exact pinned package must exist.
     if printf 'y\n' | timeout "${CHUNKS_SDK_TIMEOUT:-240s}" "$sdkmanager" \
-        --channel=0 --install "$package" && [[ -f "$receipt" ]]; then
+        --channel=0 --install "$package" && package_ready; then
         echo "CHUNKS_ANDROID_IMAGE: package.xml verified, attempt=$attempt"
         exit 0
     fi
     if (( attempt < 3 )); then
-        echo "CHUNKS_ANDROID_IMAGE: incomplete SDK package; removing ONLY the failed image" >&2
-        rm -rf -- "$image_dir"
+        if ! package_ready; then
+            echo "CHUNKS_ANDROID_IMAGE: removing incomplete $package installation" >&2
+            rm -rf -- "$install_dir"
+        fi
         sleep "${CHUNKS_SDK_RETRY_DELAY:-3}"
     fi
 done
 
-echo "::error::Pinned Android API35 Google APIs x86_64 system image unavailable after 3 bounded attempts" >&2
+echo "::error::Android SDK package $package unavailable after 3 bounded attempts" >&2
 exit 1
