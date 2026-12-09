@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +30,7 @@ import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.net.InetAddress
+import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -136,6 +138,108 @@ class InstalledDiscoveryWatchInstrumentedTest {
             subscriptions.forEach { sources.remove(it) }
             DebugTorrentLinkTransportOverride.fixture = originalTransport
             gate.setEnabled(originallyEnabled)
+            DiscoveryWatch.sync(context)
+        }
+    }
+
+    @Test fun installedFeedSignInSurvivesReloadAndRevokesWithoutAnAnonymousRetry() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val gate = DiscoveryRuntime.gate(context)
+        val sources = DiscoveryRuntime.sources(context)
+        val oldGate = gate.enabled
+        val oldTransport = DebugTorrentLinkTransportOverride.fixture
+        val url = "https://signed-rss-installed.example/rss"
+        val host = requireNotNull(URI(url).host)
+        val otherHost = "signed-rss-redirect.example"
+        val address = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val paths = ConcurrentLinkedQueue<String>()
+        val anonymous = AtomicInteger()
+        val unexpected = AtomicInteger()
+        val redirect = AtomicBoolean()
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop {
+                anonymous.incrementAndGet()
+                error("Unexpected unsigned discovery request")
+            }
+
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                   headers: Map<String, String>): TorrentLinkHop {
+                if (uri.toString() != url || addresses != listOf(address) ||
+                    headers != mapOf("Authorization" to "Bearer signed-feed-fixture")) {
+                    unexpected.incrementAndGet()
+                    error("Unexpected signed discovery request")
+                }
+                paths.add(uri.path)
+                val statusCode = if (redirect.get()) 302 else 200
+                val bytes = "<rss><channel><title>Installed signed feed</title></channel></rss>".toByteArray()
+                return object : TorrentLinkHop {
+                    override val status = statusCode
+                    override val contentLength = bytes.size.toLong()
+                    override fun header(name: String) = if (name.equals("Location", ignoreCase = true))
+                        "https://$otherHost/rss".takeIf { statusCode == 302 } else null
+                    override fun body() = bytes.inputStream()
+                    override fun close() = Unit
+                }
+            }
+        }
+        fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
+        fun enter(tag: String, text: String) {
+            rule.onNodeWithTag("chunks.discover").performScrollToNode(hasTestTag(tag))
+            rule.onNodeWithTag(tag).performTextInput(text)
+        }
+        fun readSource() = sources.list().singleOrNull { it.url == url }
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        try {
+            assertTrue(gate.setEnabled(false))
+            DiscoveryWatch.sync(context)
+            DiscoveryResults.clear()
+            DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(transport) {
+                if (it == host || it == otherHost) listOf(address) else throw UnknownHostException()
+            }
+            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                tap(ChunksSemantics.FOOTER_ADD)
+                tap("chunks.add.discover")
+                tap("chunks.discover.enabled")
+                rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
+                enter("chunks.discover.feed_url", url)
+                tap("chunks.discover.require_feed_signin")
+                enter("chunks.discover.feed_signin_name", "Authorization")
+                enter("chunks.discover.feed_signin_value", "Bearer signed-feed-fixture")
+                tap("chunks.discover.save_feed")
+                rule.waitUntil(10_000) { readSource()?.signIn != null }
+                val id = requireNotNull(readSource()).id
+                assertTrue(paths.isEmpty())
+                scenario.recreate()
+                // Discovery is a transient tool. Return through its public Add entry after a recreation.
+                if (rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().isEmpty()) {
+                    tap(ChunksSemantics.FOOTER_ADD)
+                    tap("chunks.add.discover")
+                }
+                tap("chunks.discover.refresh")
+                rule.waitUntil(15_000) { DiscoveryResults.states[id] is FeedRefreshState.Updated }
+                redirect.set(true)
+                tap("chunks.discover.refresh")
+                rule.waitUntil(15_000) {
+                    (DiscoveryResults.states[id] as? FeedRefreshState.Failed)?.message == DiscoveryFeedFetcher.CROSS_SITE
+                }
+                action("Remove sign-in…")
+                action("Remove feed sign-in")
+                rule.waitUntil(10_000) { readSource()?.let { it.requiresSignIn && it.signIn == null } == true &&
+                    DiscoveryResults.states[id] == null && runCatching {
+                        rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
+                    }.isSuccess }
+                assertEquals(listOf("/rss", "/rss"), paths.toList())
+                assertEquals(0, anonymous.get())
+                assertEquals(0, unexpected.get())
+            }
+        } finally {
+            gate.setEnabled(false)
+            DiscoveryResults.clear()
+            readSource()?.let { sources.remove(it.id) }
+            DebugTorrentLinkTransportOverride.fixture = oldTransport
+            gate.setEnabled(oldGate)
             DiscoveryWatch.sync(context)
         }
     }
