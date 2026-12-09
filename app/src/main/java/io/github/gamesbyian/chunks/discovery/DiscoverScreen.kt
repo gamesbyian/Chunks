@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.rememberInformationClipboard
@@ -204,7 +205,7 @@ internal fun DiscoverScreen(
         if (DiscoveryResults.changingEnabled.value) return
         val source = store?.ticket(sub) ?: return
         scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source) { ticket, active ->
-            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, active) }
+            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active) }
         }
     }
 
@@ -296,10 +297,10 @@ internal fun DiscoverScreen(
                         notice = if (removed) null else "The feed’s removal could not be confirmed on disk."
                     }
                 }
-            }, onAdd = { label, url, kind, apiKey, done ->
+            }, onAdd = { label, url, kind, apiKey, signIn, done ->
                 val s = store ?: return@FeedsSection
                 scope.launch {
-                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey) }
+                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey, signIn = signIn) }
                     notice = when (saved) {
                         is FeedSubscriptionStore.Saved.Persisted -> null
                         is FeedSubscriptionStore.Saved.MemoryOnly ->
@@ -328,7 +329,26 @@ internal fun DiscoverScreen(
                         subscriptions = current
                     }
                 }
-            })
+            }, onChangeSignIn = { sub, signIn, done ->
+                val s = store ?: return@FeedsSection
+                jobs.remove(sub.id)?.cancel()
+                DiscoveryResults.states.remove(sub.id)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) {
+                        val (saved, current) = withContext(Dispatchers.IO) { s.changeFeedSignIn(sub, signIn) to s.list() }
+                        notice = when (saved) {
+                            is FeedSubscriptionStore.Saved.Persisted -> if (signIn == null)
+                                "Sign-in removed. Reads for this feed are held until it is reconnected."
+                                else "The sign-in for ${sub.label} was saved."
+                            is FeedSubscriptionStore.Saved.MemoryOnly ->
+                                "The sign-in changed for this session. Chunks could not confirm the change on disk."
+                            is FeedSubscriptionStore.Saved.Refused -> saved.message
+                        }
+                        if (saved !is FeedSubscriptionStore.Saved.Refused) done()
+                        subscriptions = current
+                    }
+                }
+            }, clock = clock)
         }
         item {
             ProwlarrConnectSection(enabled = enabled && !changingEnabled,
@@ -625,8 +645,10 @@ private fun FeedsSection(
     sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
     onRemove: (FeedSubscription) -> Unit,
-    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit,
-    onReplaceKey: (FeedSubscription, String, () -> Unit) -> Unit = { _, _, _ -> }
+    onAdd: (String, String, FeedSubscription.Kind, String?, DownloadSignIn?, () -> Unit) -> Unit,
+    onReplaceKey: (FeedSubscription, String, () -> Unit) -> Unit,
+    onChangeSignIn: (FeedSubscription, DownloadSignIn?, () -> Unit) -> Unit,
+    clock: () -> Long
 ) {
     var label by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
@@ -637,6 +659,10 @@ private fun FeedsSection(
     // F06.08: a replacement key is typed here, kept in memory only and sent nowhere until a search.
     var replacing by remember { mutableStateOf<String?>(null) }
     var newKey by remember { mutableStateOf("") }
+    var newFeedSignIn by remember { mutableStateOf<FeedSignInDraft?>(null) }
+    var editingSignIn by remember { mutableStateOf<String?>(null) }
+    var signInDraft by remember { mutableStateOf(FeedSignInDraft()) }
+    var revokeSignIn by remember { mutableStateOf<String?>(null) }
     var copyReview by remember { mutableStateOf<SourceStatusReview?>(null) }
     val savedReview = copyReview
     val reviewing = savedReview?.takeIf { it.current(gate, sourceTicket) }
@@ -687,8 +713,16 @@ private fun FeedsSection(
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review source status for ${sub.label}") }
                     }
                     if (review == null) {
+                        val expired = sub.signIn?.expiresAt?.let { clock() >= it } == true
+                        val needsSignIn = sub.requiresSignIn && sub.signIn == null
+                        if (!indexer && sub.requiresSignIn) Text(when {
+                            expired -> DiscoveryFeedFetcher.SIGN_IN_EXPIRED
+                            needsSignIn -> DiscoveryFeedFetcher.SIGN_IN_REQUIRED
+                            else -> "Uses a sign-in saved only for this feed."
+                        }, style = MaterialTheme.typography.bodySmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
+                            if (!indexer) Button(onClick = { onRefresh(sub) },
+                                enabled = enabled && sub.id !in refreshing && !expired && !needsSignIn,
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
                                 Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
                             }
@@ -703,6 +737,38 @@ private fun FeedsSection(
                             if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
                                     .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
+                            if (!indexer && editingSignIn != sub.id) OutlinedButton(onClick = {
+                                editingSignIn = sub.id
+                                signInDraft = FeedSignInDraft()
+                            }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.edit_feed_signin")) {
+                                Text(if (sub.signIn == null) "Set feed sign-in" else "Replace feed sign-in")
+                            }
+                            if (sub.signIn != null && revokeSignIn != sub.id) OutlinedButton(onClick = { revokeSignIn = sub.id },
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove sign-in…") }
+                        }
+                        if (revokeSignIn == sub.id) {
+                            Text("This feed stays saved. Chunks stops reading it until you save a new sign-in.")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onChangeSignIn(sub, null) { revokeSignIn = null } },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove feed sign-in") }
+                                OutlinedButton(onClick = { revokeSignIn = null },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                            }
+                        }
+                        if (editingSignIn == sub.id) {
+                            FeedSignInFields(signInDraft) { signInDraft = it }
+                            val origin = remember(sub.url) { DownloadSignIn.origin(sub.url) }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    if (origin != null && signInDraft.valid) onChangeSignIn(sub, signInDraft.signIn(origin, clock())) {
+                                        editingSignIn = null
+                                        signInDraft = FeedSignInDraft()
+                                    }
+                                }, enabled = origin != null && signInDraft.valid,
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Save feed sign-in") }
+                                OutlinedButton(onClick = { editingSignIn = null; signInDraft = FeedSignInDraft() },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                            }
                         }
                         if (indexer && replacing == sub.id) {
                             Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
@@ -745,10 +811,18 @@ private fun FeedsSection(
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))
+        val feedDraft = newFeedSignIn.takeUnless { indexerForm }
+        if (!indexerForm) {
+            OutlinedButton(onClick = { newFeedSignIn = if (feedDraft == null) FeedSignInDraft() else null },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.require_feed_signin")) {
+                Text(if (feedDraft == null) "This feed requires sign-in" else "Use public feed access")
+            }
+            feedDraft?.let { FeedSignInFields(it) { draft -> newFeedSignIn = draft } }
+        }
         val check = remember(url) { TorrentLinkCheck.inspect(url) }
         when (check) {
             is TorrentLinkCheck.Fetchable -> Text(
-                "Chunks will contact ${check.uri.host} only when you tap " + (if (indexerForm) "Search" else "Refresh") +
+                "Chunks will contact ${check.uri.host} " + (if (indexerForm) "when you search" else "when you refresh or turn on background feed checks") +
                     " while Discovery is on. The address" + (if (indexerForm) " and API key are" else ", including any key in it, is") +
                     " stored encrypted on this device, used only for this source and never shown in full.",
                 style = MaterialTheme.typography.bodySmall)
@@ -758,8 +832,14 @@ private fun FeedsSection(
             TorrentLinkCheck.NotALink -> if (url.isNotBlank()) Text(DiscoveryFeedFetcher.NOT_HTTPS,
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = { onAdd(label, url, kind, apiKey.takeIf { indexerForm }) { label = ""; url = ""; apiKey = "" } },
-            enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())),
+        val signInOrigin = (check as? TorrentLinkCheck.Fetchable)?.let { DownloadSignIn.origin(it.uri) }
+        Button(onClick = {
+            val signIn = feedDraft?.let { draft -> signInOrigin?.let { draft.signIn(it, clock()) } }
+            onAdd(label, url, kind, apiKey.takeIf { indexerForm }, signIn) {
+                label = ""; url = ""; apiKey = ""; newFeedSignIn = null
+            }
+        }, enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())) &&
+            (feedDraft == null || (signInOrigin != null && feedDraft.valid)),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.discover.save_feed")) {
             Text(if (indexerForm) "Save indexer" else "Save feed")
         }

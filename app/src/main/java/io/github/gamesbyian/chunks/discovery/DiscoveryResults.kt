@@ -7,7 +7,7 @@ import kotlinx.coroutines.Job
 import java.util.Locale
 
 /** What one feed's last manual refresh produced, held in process memory only. */
-sealed class FeedRefreshState {
+internal sealed class FeedRefreshState {
     object Refreshing : FeedRefreshState()
     data class Updated(
         val feedTitle: String?,
@@ -353,7 +353,7 @@ data class DiscoveryFilter(
 
 enum class DiscoverSort(val label: String) { NEWEST("Newest"), SEEDERS("Most seeders") }
 
-object DiscoveryResults {
+internal object DiscoveryResults {
     /** Subscription id → last feed refresh. Process memory only; turning Discovery off clears it. */
     val states = mutableStateMapOf<String, FeedRefreshState>()
     /** Indexer id → result of the current search ([searchQuery]); cleared with the search. */
