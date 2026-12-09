@@ -238,6 +238,35 @@ class DiscoveryWatchTest {
         assertEquals(listOf("/public" to emptyMap<String, String>()), requests)
     }
 
+    @Test fun notificationOptOutKeepsCurrentResultsAndDoesNotReplayThemAfterReenable() {
+        val store = DiscoveryWatchStore(context)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        val notices = mutableListOf<Int>()
+        var body = rss("Before opting in")
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {}, { now }) },
+            subscriptions = { listOf(feed) }, savedFilters = { emptyList() }, notifier = { notices += it })
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertEquals(0, pass(0))
+        assertTrue(store.setNotifications(false))
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertTrue(!DiscoveryWatchStore(context).settings().notifyNewItems)
+        body = rss("Previously seen", "Review without notification")
+        assertEquals(2, pass(hour))
+        val updated = DiscoveryResults.states.getValue(feed.id) as FeedRefreshState.Updated
+        assertTrue(updated.entries.any { it.title == "Review without notification" })
+        assertTrue(notices.isEmpty())
+        assertTrue(store.setNotifications(true))
+        assertEquals(0, pass(2 * hour))
+        assertTrue(notices.isEmpty())
+        body = rss("Previously seen", "Review without notification", "Later notification")
+        assertEquals(1, pass(3 * hour))
+        assertEquals(listOf(1), notices)
+        assertEquals(4, requests.size)
+    }
+
     @Test fun notificationsCountMatchingHashesOnceAndProviderIdsSeparately() {
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         val duplicateHash = "a".repeat(40)
