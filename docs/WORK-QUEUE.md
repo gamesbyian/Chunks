@@ -186,8 +186,8 @@ These compatibility links preserve old citations; their archived assignments are
 <a id="cross-environment-delivery-and-shared-acceptance-optimization-owner-direction-2026-11-02"></a>
 - [2026-11-02 shared acceptance direction](WORK-QUEUE-HISTORY-2026-11-09.md#cross-environment-delivery-and-shared-acceptance-optimization-owner-direction-2026-11-02).
 
-## Independent original-v1 closure checkpoint (2026-12-09)
 
-[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 126 provisional original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 73 partial, 3 no end-to-end path identified, 3 blocked, 18 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 (#2665) and E1–E4 separately. No new deferrals.
+## Unified current-specification closure audit (2026-12-09)
 
-Use D0–D7 in the register as dependencies within the existing R0/R5/R2/R4 priority order, not a second queue. Reconcile the retained-foundations decision D-A2611-04-FOUNDATIONS-20261203; no new owner decision is needed to retain those seven foundations, but production usage remains to verify.
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), anchor `6006700a`: all 58 advanced IDs mapped; 200 registered outcomes in one denominator, including C1 and E1–E4. 15 bounded integrated with inspected named historical cases, 23 integrated evidence pending, 137 partial, 2 branch-only, 13 missing path/refusal, 7 blocked, 3 unresolved. These are registered outcome counts, not a proven exhaustive atomization or release-acceptance percentage. #2176 owns outstanding verification; #2665/#2667/#2668/#2669 own copyability/identity/swarm/client residuals within the same queue. No new deferral. Full release remains HOLD.
+Use D0–D7 as shared technical dependencies within the existing queue; no chronology-based execution priority or release split. Reconcile the retained-foundations decision D-A2611-04-FOUNDATIONS-20261203; no new owner decision is needed to retain those seven foundations, but production usage remains to verify.

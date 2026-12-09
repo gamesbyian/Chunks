@@ -1,10 +1,10 @@
-**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is a separate follow-on milestone. Its functional and accessibility gates apply to the eligible screens it covers.
+**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
-**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal. The [work queue](WORK-QUEUE.md) sets execution order.
 
 # Chunks technical capability index
 
-**Current capability boundaries, not a second queue.** Integration-boundary review against main `8a8fd61a4f401dfb2aea596de188bf4e5d55490c` on 2026-12-09; earlier production audit remains the baseline for untouched rows. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
+**Current capability boundaries, not a second queue.** Integration-boundary review and continuation audit against main `6006700aa85efc3eadeaf47a41029eabf8ad9bf3` on 2026-12-09; earlier production audit remains the baseline for untouched rows. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
 
 The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5a886851b26ceaed957703899fc3cc9d88/docs/TECHNICAL-COMPLETENESS-LEDGER.md) and [earlier technical ledger](TECHNICAL-COMPLETENESS-LEDGER-HISTORY-2026-11-25.md) retain prior measurements and failures. Their dated missing-work columns are historical; do not reimplement capabilities already present in current code. Pending candidates and their qualification are identified in the [current handoff](NEXT-PUSH-HANDOFF-2026-11-08.md).
 
@@ -41,7 +41,7 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 
 Historical subjective estimates superseded for closure decisions by the outcome register below; no measured release-acceptance percentage established.
 
-## Explicit separate scope
+## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
 
@@ -49,6 +49,7 @@ Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer w
 
 Revalidate only affected rows when choosing work. Change this index for a material capability-boundary change, not every PR or run. Record exact source, tests, failures, limitations and independent functional/experience proof in the owning PR/issue; update queue disposition only when it changes.
 
-## Independent original-v1 closure checkpoint (2026-12-09)
 
-[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 126 provisional original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 73 partial, 3 no end-to-end path identified, 3 blocked, 18 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 (#2665) and E1–E4 separately. No new deferrals.
+## Unified current-specification closure audit (2026-12-09)
+
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), anchor `6006700a`: all 58 advanced IDs mapped; 200 registered outcomes in one denominator, including C1 and E1–E4. 15 bounded integrated with inspected named historical cases, 23 integrated evidence pending, 137 partial, 2 branch-only, 13 missing path/refusal, 7 blocked, 3 unresolved. These are registered outcome counts, not a proven exhaustive atomization or release-acceptance percentage. #2176 owns outstanding verification; #2665/#2667/#2668/#2669 own copyability/identity/swarm/client residuals within the same queue. No new deferral. Full release remains HOLD.

@@ -1,6 +1,6 @@
-**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is a separate follow-on milestone. Its functional and accessibility gates apply to the eligible screens it covers.
+**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
-**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal. The [work queue](WORK-QUEUE.md) sets execution order.
 
 # Chunks acceptance and specification coverage
 
@@ -78,6 +78,7 @@ Apply [storage extraction contract](STORAGE-AND-EXTRACTION.md#archive-extraction
 <a id="research-derived-ux-friction-acceptance-gaps-2026-10-30"></a>
 The [2026-10-30 research-derived acceptance gaps](SPEC-COVERAGE-HISTORY-2026-11-09.md#research-derived-ux-friction-acceptance-gaps-2026-10-30) remain preserved as historical evidence; use the current matrix and queue for live disposition.
 
-## Independent original-v1 closure checkpoint (2026-12-09)
 
-[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 126 provisional original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 73 partial, 3 no end-to-end path identified, 3 blocked, 18 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 (#2665) and E1–E4 separately. No new deferrals.
+## Unified current-specification closure audit (2026-12-09)
+
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), anchor `6006700a`: all 58 advanced IDs mapped; 200 registered outcomes in one denominator, including C1 and E1–E4. 15 bounded integrated with inspected named historical cases, 23 integrated evidence pending, 137 partial, 2 branch-only, 13 missing path/refusal, 7 blocked, 3 unresolved. These are registered outcome counts, not a proven exhaustive atomization or release-acceptance percentage. #2176 owns outstanding verification; #2665/#2667/#2668/#2669 own copyability/identity/swarm/client residuals within the same queue. No new deferral. Full release remains HOLD.

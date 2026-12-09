@@ -1,6 +1,6 @@
 # Chunks next-push handoff
 
-Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and the [live closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [previous checkpoint](https://github.com/gamesbyian/Chunks/blob/0b074b535b4a3713d9ae2caecccc29efe9b45dd7/docs/NEXT-PUSH-HANDOFF-2026-11-08.md) and [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
+Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and the [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
 
 ## December 9 integration checkpoint
 
