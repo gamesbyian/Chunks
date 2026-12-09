@@ -1343,7 +1343,7 @@ internal fun CombinedTransfersScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (current && details.observation?.started == false) {
                         LocalStoppedRecheckControl(focusedKey.infoHash)
-                        LocalForeignPartialStartRecovery(focusedKey.infoHash)
+                        LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
                         LocalMovedFolderRecovery(focusedKey.infoHash)
                         if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                     }
