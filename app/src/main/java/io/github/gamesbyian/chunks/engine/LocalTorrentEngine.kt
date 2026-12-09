@@ -114,6 +114,8 @@ data class LocalEngineConfig(
      * proxy, its listen socket closed and DHT off, so nothing runs directly even for a moment.
      */
     val peerProxy: LocalPeerProxy? = null,
+    /** A fixed listening port must never fall back to a nearby or kernel-selected port. */
+    val allowListenPortFallback: Boolean = true,
     /** A fresh, safe-to-display reason to hold peer activity, or null when conditions allow Start. */
     val startHold: () -> String? = { null }
 )
@@ -817,6 +819,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
         val pack = SettingsPack().listenInterfaces(config.listenInterfaces)
+        if (!config.allowListenPortFallback) {
+            pack.setInteger(settings_pack.int_types.max_retry_port_bind.swigValue(), 0)
+            pack.setBoolean(settings_pack.bool_types.listen_system_port_fallback.swigValue(), false)
+        }
         pack.setEnableDht(config.enableDht && config.peerProxy == null)
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
