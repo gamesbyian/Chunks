@@ -10,6 +10,10 @@ The owner states that the specification has evolved during development but Chunk
 
 
 
+## D-NATIVE-ENGINE-CAPABILITIES-20261209 | Owner, binding
+
+Adopt [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) following the exact-tag audit (#2679): meaningful native engine controls, not raw unsafe parameters, with evidence-backed capability limits. On full-queue Start, the person may select any or all active jobs, even more than required, and independently Pause/Stop or Return to queue. Every reviewed choice must be honored, never silently reduced to one victim. Queue/force alternatives retain distinct semantics. This is part of the one current product and completion gate, not a future milestone. Existing safety restrictions and deliberate exclusions remain binding.
+
 ## D-APP-WIDE-COPYABILITY-20261207 | Owner, binding; implementation pending
 
 Information reasonably useful elsewhere is selectable or directly copyable. Native selection where safe, full exact values, temporary contextual Select text mode for gesture conflicts, accessible actions and existing privacy/consent fences. [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) defines behavior and acceptance for the C1 work package in the unified goalpost.
