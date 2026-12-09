@@ -3459,7 +3459,7 @@ internal fun LocalEngineScreen(
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
         LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
-        LocalDataBudgetOptions()
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
         }
