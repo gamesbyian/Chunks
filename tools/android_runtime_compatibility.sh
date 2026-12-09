@@ -190,7 +190,7 @@ record_aligned_create_focus() {
     timeout 12s adb logcat -d -v brief -s ChunksFocusWitness:I '*:S' |
         awk '
             /CHUNKS_ALIGNED_CREATE_BEGIN$/ { marked = 1; witness = ""; next }
-            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
+            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy|after-aligned-clipboard-sentinel) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
                 witness = substr($0, RSTART, RLENGTH)
             }
             END { if (witness != "") print witness }
