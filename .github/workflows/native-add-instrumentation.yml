@@ -185,6 +185,7 @@ on:
       - ".github/workflows/storage-owned-mediastore-documents.yml"
       - "tools/ci_shared_debug_routes.json"
       - "tools/ci_shared_debug_routes.py"
+      - "app/native/libtorrent4j-native.properties"
     # Drafts are implementation batches; run this costly acceptance only when
     # marked ready, then on every subsequent change. Converting back to draft
     # cancels obsolete in-flight work through the PR concurrency group.
