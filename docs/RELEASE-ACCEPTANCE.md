@@ -26,6 +26,8 @@ All apply regardless of cosmetic readiness:
 - [ ] Network/privacy/credential invariants: private trackers/magnet URLs and authenticators absent from CI/logs, default-online artwork behavior gated by user consent and persisted OFF, encrypted saved credentials, no background provider calls without authorization.
 - [ ] Source-file Keep/Archive/Delete, remote folder browsing, default folder and verified-typed creation tested with grants, malformed and restricted providers; disabled unsafe ZIP/library writers remain disabled unless independently proven safe.
 
+- [ ] Third-party assurance per [SECURITY](SECURITY.md#third-party-dependency-and-vendored-code-assurance): source- and artifact-bound inventory/SBOM (including embedded native components and optional workers), fresh advisory and upstream defect review, applicable corrections and tested mitigations, provenance/patch ledger and explicit residual risk dispositions. Confirmed reachable critical/high vulnerabilities, unresolved material applicability/provenance and unmitigated destructive/data-integrity defects hold release; no scanner-only acceptance.
+
 ## Required functional integration
 
 - [ ] For the full approved Android release, every required [detailed product requirement](TECHNICAL-COMPLETENESS-REQUIREMENTS.md), including all 58 advanced IDs and specialist outcomes, has a source-linked disposition: accepted, proven intrinsically capability-limited with truthful fallback, or explicitly owner-deferred. No undisposed/partial/acceptance-pending required item is silently treated as complete. Record the narrower scope of any daily-use preview separately.
