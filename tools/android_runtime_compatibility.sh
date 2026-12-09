@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|reviewed-aria2-queue) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -51,6 +51,11 @@ fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
+if [[ "$scope" == reviewed-aria2-queue ]]; then
+    python3 experiments/remote-client-expansion/aria2_installed_queue.py /usr/bin/aria2c \
+        bash tools/installed_aria2_queue_case.sh "$out" "$scratch"
+    exit
+fi
 if [[ "$scope" == additional-client-inspection ]]; then
     bash tools/installed_additional_client_inspection.sh "$out" "$scratch"
     exit

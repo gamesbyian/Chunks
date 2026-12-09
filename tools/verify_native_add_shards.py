@@ -92,6 +92,7 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
         ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
         ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
         ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
+        ("InstalledAria2QueueTest", "reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent"),
         ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
         # Enlarged system text is configured by the dedicated paired saved-views scope.
         ("InstalledPinnedTransferViewsTest", "mainTransfersPinsAndReopensTheExactViewAtLargeText"),
