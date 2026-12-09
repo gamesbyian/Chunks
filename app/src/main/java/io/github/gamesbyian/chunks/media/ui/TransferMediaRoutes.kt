@@ -64,6 +64,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var alternativesLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
     var posters by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
     var postersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var banners by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
+    var bannersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -100,6 +102,15 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         },
         posters = posters, postersLoading = postersLoading,
         onChoosePoster = { controller.choosePoster(key, it) },
+        onLoadBanners = {
+            bannersLoading = true
+            scope.launch {
+                banners = controller.bannerAlternatives(key)
+                bannersLoading = false
+            }
+        },
+        banners = banners, bannersLoading = bannersLoading,
+        onChooseBanner = { controller.chooseBanner(key, it) },
         onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { readLocalFile!!(cover) }.getOrNull() }
@@ -116,7 +127,8 @@ fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files
     val context = LocalContext.current
     val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    MediaMetadataSummary(state, onChange, modifier, showChangeAction = showChangeAction, onRequestPoster = { controller.requestPoster(key) })
+    MediaMetadataSummary(state, onChange, modifier, showChangeAction = showChangeAction,
+        onRequestPoster = { controller.requestPoster(key) }, onRequestBanner = { controller.requestBanner(key) })
 }
 
 /** Options → Media artwork & info, wired to [ChunksMedia]. */

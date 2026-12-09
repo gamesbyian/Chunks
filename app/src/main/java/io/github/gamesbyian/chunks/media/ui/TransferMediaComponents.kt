@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,12 +58,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.media.ArtworkCandidate
+import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.MediaAssignmentState
 import io.github.gamesbyian.chunks.media.MediaCandidate
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaPrivacySettings
 import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.ProviderAttempt
+import io.github.gamesbyian.chunks.media.TransferMediaController
 import io.github.gamesbyian.chunks.media.TransferMediaUiState
 import io.github.gamesbyian.chunks.media.preferredArtworkRole
 import io.github.gamesbyian.chunks.media.artworkBounds
@@ -134,7 +138,7 @@ internal fun candidateSubtitle(c: MediaCandidate): String = listOfNotNull(
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modifier: Modifier = Modifier,
                          showArtwork: Boolean = true, onRequestPoster: (() -> Unit)? = null,
-                         showChangeAction: Boolean = true) {
+                         showChangeAction: Boolean = true, onRequestBanner: (() -> Unit)? = null) {
     val match = state.match
     // A verified work can gain a same-identity poster later (e.g. another provider
     // recovered after a cooldown). Key the effect by the eligible poster sources
@@ -150,8 +154,19 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
             (state.displayKind.preferredArtworkRole == io.github.gamesbyian.chunks.media.ArtworkRole.POSTER ||
                 state.assignment?.userPosterUrl != null)) onRequestPoster()
     }
+    val bannerUrl = state.assignment?.userBannerUrl
+    val banner = state.banner?.takeIf { showArtwork && state.mayShowRealArt && bannerUrl != null }
+    if (onRequestBanner != null) LaunchedEffect(match?.ref, bannerUrl, banner, showArtwork, state.mayShowRealArt) {
+        if (showArtwork && state.mayShowRealArt && bannerUrl != null && banner == null) onRequestBanner()
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (banner != null) {
+            val image = remember(banner) { banner.asImageBitmap() }
+            Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp).clearAndSetSemantics {})
+        }
     // Narrow screen with large text: art above the words, so the title is not squeezed beside it.
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     val stacked = maxWidth < 360.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
     val content: @Composable () -> Unit = {
         val usePoster = state.assignment?.userPosterUrl != null ||
@@ -206,6 +221,7 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     if (stacked) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) { content() }
     }
+    }
 }
 
 /** Explicit, isolated identification/correction surface. Every action is local presentation only. */
@@ -250,7 +266,11 @@ fun MediaIdentifyPanel(
     onLoadPosters: (() -> Unit)? = null,
     posters: List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>? = null,
     postersLoading: Boolean = false,
-    onChoosePoster: ((io.github.gamesbyian.chunks.media.ArtworkCandidate) -> Unit)? = null
+    onChoosePoster: ((io.github.gamesbyian.chunks.media.ArtworkCandidate) -> Unit)? = null,
+    onLoadBanners: (() -> Unit)? = null,
+    banners: List<TransferMediaController.ArtworkAlternative>? = null,
+    bannersLoading: Boolean = false,
+    onChooseBanner: ((ArtworkCandidate?) -> Unit)? = null
 ) {
     var showWhy by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -351,6 +371,36 @@ fun MediaIdentifyPanel(
                                 .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}" })
                     }
                 }
+            }
+        }
+
+        val selectedBanner = state.assignment?.userBannerUrl
+        val hasBanners = settings.showArtwork && posterMatch?.artwork?.any { it.role == ArtworkRole.BANNER &&
+            (it.season == null || it.season == posterMatch.season) } == true
+        if (onLoadBanners != null && onChooseBanner != null && state.displayKind != MediaKind.ADULT && (hasBanners || selectedBanner != null)) {
+            Text("Detail banner", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text,
+                modifier = Modifier.semantics { heading() })
+            if (hasBanners) when {
+                banners == null -> OutlinedButton(onClick = onLoadBanners, enabled = !bannersLoading,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (bannersLoading) "Loading banners…" else "Show banners")
+                }
+                banners.isEmpty() -> Text("No detail banners are available right now.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    banners.forEachIndexed { index, alternative ->
+                        val selected = selectedBanner == alternative.candidate.url
+                        val image = remember(alternative.bitmap) { alternative.bitmap.asImageBitmap() }
+                        Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(width = 120.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
+                                .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
+                                .selectable(selected, role = Role.RadioButton) { onChooseBanner(alternative.candidate) }
+                                .semantics { contentDescription = "Detail banner ${index + 1} of ${banners.size}" })
+                    }
+                }
+            }
+            if (selectedBanner != null) TextButton(onClick = { onChooseBanner(null) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Remove detail banner")
             }
         }
 

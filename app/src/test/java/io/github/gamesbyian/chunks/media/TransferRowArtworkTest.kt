@@ -76,14 +76,15 @@ class TransferRowArtworkTest {
     private val local = UnifiedTransferKey.of(EnvironmentId("local"), hash)
     private val server = UnifiedTransferKey.of(EnvironmentId("rtorrent:seedbox-2"), hash)
 
-    private fun jpeg(): ByteArray {
-        val b = Bitmap.createBitmap(680, 1000, Bitmap.Config.ARGB_8888); Canvas(b).drawColor(Color.rgb(30, 60, 160))
+    private fun jpeg(width: Int = 680, height: Int = 1000): ByteArray {
+        val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888); Canvas(b).drawColor(Color.rgb(30, 60, 160))
         return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
     private val http = FakeMediaHttp().on("/search/shows", body = fixture("tvmaze-search-babylon5.json"))
         .on("/shows/475/episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
         .on("/shows/57926/episodebynumber", status = 404)
+        .onBytes("/details-banner.jpg", jpeg(900, 360), headers = mapOf("Content-Type" to "image/jpeg"))
         .onBytes("static.tvmaze.com", jpeg(), headers = mapOf("Content-Type" to "image/jpeg"))
 
     private fun controller(): TransferMediaController {
@@ -395,6 +396,59 @@ class TransferRowArtworkTest {
             .assertIsSelected()
         rule.onNodeWithContentDescription("Poster 1 of 2 from TVmaze").performScrollTo().performClick()
         assertEquals(a, picked)
+    }
+
+    @Test fun detailsBannerSurvivesOfflineReopenAndKeepsPosterAndOtherTransferSeparate() {
+        val c = controller()
+        val key = MediaTransferKey.of(local)
+        val flow = c.observe(key, name)
+        c.lookup(key)
+        val match = requireNotNull(flow.value.match)
+        val poster = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/details-poster.jpg", ArtworkRole.POSTER)
+        val banner = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/details-banner.jpg", ArtworkRole.BANNER, season = match.season)
+        val wrongSeason = banner.copy(url = "https://static.tvmaze.com/other-season.jpg", season = 23)
+        c.choose(key, match.copy(artwork = listOf(poster, banner, wrongSeason)))
+        c.choosePoster(key, poster)
+        val other = c.observe(MediaTransferKey.of(server), name)
+        val before = http.requests.size
+
+        rule.setContent {
+            CompositionLocalProvider(LocalTransferMediaController provides c) {
+                ChunksTheme { Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                        io.github.gamesbyian.chunks.media.ui.TransferMediaIdentifyRoute(key, name, artworkOnly = true)
+                    }
+                } }
+            }
+        }
+        rule.onNodeWithText("Show banners").performScrollTo().assertIsDisplayed()
+        assertEquals("Opening the picker does not fetch a banner", before, http.requests.size)
+        rule.onNodeWithText("Show banners").performClick()
+        rule.onNodeWithContentDescription("Detail banner 1 of 1").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Detail banner 1 of 1").assertIsSelected()
+        assertEquals(banner.url, flow.value.assignment?.userBannerUrl)
+        val selected = requireNotNull(flow.value.banner)
+        assertEquals(2.5f, selected.width.toFloat() / selected.height, 0.02f)
+        assertEquals(poster.url, flow.value.assignment?.userPosterUrl)
+        assertNull(flow.value.userArtwork)
+        assertNull(other.value.assignment?.userBannerUrl)
+        c.chooseBanner(key, wrongSeason)
+        assertEquals(banner.url, flow.value.assignment?.userBannerUrl)
+        assertTrue(http.requests.none { "/other-season.jpg" in it })
+
+        http.offline = true
+        val requests = http.requests.size
+        val reopened = controller()
+        val saved = reopened.observe(key, name)
+        reopened.requestBanner(key)
+        assertEquals(banner.url, saved.value.assignment?.userBannerUrl)
+        assertNotNull(saved.value.banner)
+        assertEquals(requests, http.requests.size)
+
+        rule.onNodeWithText("Remove detail banner").performScrollTo().performClick()
+        assertNull(flow.value.banner)
+        assertNull(controller().observe(key, name).value.assignment?.userBannerUrl)
+        assertEquals(poster.url, flow.value.assignment?.userPosterUrl)
     }
 
     @Test fun galleryShowsOnlyOnRequestAndRespectsDownloadSettings() {
