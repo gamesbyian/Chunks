@@ -14,10 +14,14 @@ import org.json.JSONArray
  * irreversibly fingerprinted before becoming a preference key. Paths are
  * device-private Chunks UI metadata; no passwords, magnets or torrent names.
  */
-internal class RecentRemotePlaceStore(context: Context) {
+internal class RecentRemotePlaceStore(
+    context: Context,
+    private val validParent: (String) -> Boolean = { isValidParent(it) }
+) {
     companion object {
         const val MAX_RECENT = 8
         private val lock = Any()
+        private val failedPinCommits = mutableMapOf<String, String?>()
         private const val PREFS = "chunks_recent_remote_places_v1"
         private const val VALIDATION_MAGNET =
             "magnet:?xt=urn:btih:0000000000000000000000000000000000000000"
@@ -33,9 +37,31 @@ internal class RecentRemotePlaceStore(context: Context) {
         decode(prefs.getString(key(scope), null))
     }
 
+    fun pinned(scope: String): String? = synchronized(lock) {
+        val prefKey = key(scope) + "_pin"
+        if (failedPinCommits.containsKey(prefKey)) failedPinCommits[prefKey]
+        else prefs.getString(prefKey, null)?.takeIf(validParent)
+    }
+
+    /** A favorite must come from this account's independently verified recent folders. */
+    fun replacePin(scope: String, expected: String?, parent: String?, authorized: () -> Boolean): Boolean =
+        synchronized(lock) {
+            if (pinned(scope) != expected || (parent != null && parent !in places(scope)) || !authorized()) return false
+            val prefKey = key(scope) + "_pin"
+            val editor = prefs.edit()
+            if (parent == null) editor.remove(prefKey) else editor.putString(prefKey, parent)
+            if (!editor.commit()) {
+                failedPinCommits[prefKey] = expected
+                return false
+            }
+            failedPinCommits.remove(prefKey)
+            pinned(scope) == parent
+        }
+
     /** Clear only this account's recent suggestions. Its saved default has a separate key. */
-    fun clearRecent(scope: String): Boolean = synchronized(lock) {
+    fun clearRecent(scope: String, authorized: () -> Boolean = { true }): Boolean = synchronized(lock) {
         val prefKey = key(scope)
+        if (!authorized()) return false
         try {
             prefs.edit().remove(prefKey).commit() && !prefs.contains(prefKey)
         } catch (_: SecurityException) {
@@ -47,8 +73,9 @@ internal class RecentRemotePlaceStore(context: Context) {
      * Called only after exact-hash/destination readback of a custom Add.
      * Return false on persistence failure; no optimistic phantom recent.
      */
-    fun recordVerifiedCustom(scope: String, parent: String): Boolean = synchronized(lock) {
+    fun recordVerifiedCustom(scope: String, parent: String, authorized: () -> Boolean = { true }): Boolean = synchronized(lock) {
         require(validParent(parent)) { "Invalid remote parent Place" }
+        if (!authorized()) return false
         val prefKey = key(scope)
         val newList = (listOf(parent) + decode(prefs.getString(prefKey, null)))
             .distinct().take(MAX_RECENT)
@@ -62,7 +89,7 @@ internal class RecentRemotePlaceStore(context: Context) {
      * sent as an explicit `d.directory.set` with the ordinary exact readback.
      */
     fun savedDefault(scope: String): String? = synchronized(lock) {
-        prefs.getString(key(scope) + "_default", null)?.takeIf(::validParent)
+        prefs.getString(key(scope) + "_default", null)?.takeIf(validParent)
     }
 
     /** Null clears it. Returns false on an invalid path or persistence failure. */
@@ -74,19 +101,17 @@ internal class RecentRemotePlaceStore(context: Context) {
     }
 
     private fun decode(value: String?): List<String> {
-        if (value == null || value.length !in 2..(MAX_RECENT * 1150)) return emptyList()
+        if (value == null || value.length !in 2..(MAX_RECENT * (4096 * 6 + 4) + 2)) return emptyList()
         return try {
             val array = JSONArray(value)
             if (array.length() > 64) emptyList()
             else (0 until array.length()).mapNotNull { index ->
-                array.optString(index).takeIf(::validParent)
+                array.optString(index).takeIf(validParent)
             }.distinct().take(MAX_RECENT)
         } catch (_: Exception) {
             emptyList()
         }
     }
-
-    private fun validParent(value: String): Boolean = isValidParent(value)
 
     private fun key(scope: String): String {
         require(scope.isNotBlank() && scope.length <= 8192) { "Invalid remote profile scope" }

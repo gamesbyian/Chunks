@@ -1408,6 +1408,7 @@ internal fun ChunksApp(
                 profileId = profile.id,
                 clientLabel = profile.label,
                 createOperations = requireNotNull(profile.operations),
+                placeShortcutScope = protocolPrivacyScope?.takeIf { savedOwner != null },
                 isSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE &&
                         addDestination == UniversalAddRouteTarget.Protocol(profile.id) &&
@@ -1671,9 +1672,20 @@ internal fun ChunksApp(
                 onMutationSettled = settledRemoteMutation,
                 mutationReady = canBeginRemoteAdd(),
                 recentPlaces = recentPlaces,
+                pinnedPlace = remember(aliasScope, recentPlaceRevision) {
+                    runCatching { recentPlaceStore.pinned(exactScope) }.getOrNull()
+                },
+                onChangePinnedPlace = { expected, path, authorized ->
+                    val saved = currentRemoteDraft() && withContext(Dispatchers.IO) {
+                        runCatching { recentPlaceStore.replacePin(exactScope, expected, path, authorized) }
+                            .getOrDefault(false)
+                    }
+                    if (saved && currentRemoteDraft()) recentPlaceRevision++
+                    saved
+                },
                 onClearRecentPlaces = {
                     val cleared = currentRemoteDraft() && withContext(Dispatchers.IO) {
-                        recentPlaceStore.clearRecent(exactScope)
+                        recentPlaceStore.clearRecent(exactScope, ::currentRemoteDraft)
                     }
                     if (cleared) recentPlaceRevision++
                     cleared

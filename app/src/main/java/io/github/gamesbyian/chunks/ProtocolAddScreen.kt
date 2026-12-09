@@ -204,7 +204,9 @@ internal fun ProtocolAddScreen(
      * Saves a Chunks-only display name for a verified NEW exact registration under this
      * exact profile's alias scope; never overwrites an existing name, never calls the client.
      */
-    saveVerifiedAlias: ((hash: String, alias: String) -> Boolean)? = null
+    saveVerifiedAlias: ((hash: String, alias: String) -> Boolean)? = null,
+    /** Device-only shortcuts for the verified saved client principal, if one owns this form. */
+    placeShortcutScope: String? = null
 ) {
     val controller = attemptController ?: remember(attemptScope) { UniversalAddAttemptController { attemptScope } }
     val context = LocalContext.current
@@ -218,8 +220,30 @@ internal fun ProtocolAddScreen(
     val operations = remember(profileId, createOperations) { createOperations() }
     var session by remember(operations) { mutableStateOf<ClientSessionInfo?>(null) }
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
-    var customFolder by remember(profileId) { mutableStateOf("") }
-    var useCustom by remember(profileId) { mutableStateOf(false) }
+    var customFolder by remember(operations) { mutableStateOf("") }
+    var useCustom by remember(operations) { mutableStateOf(false) }
+    val placeOwner = RemoteAddPlaceCopyOwner(operations) { isSourceOwnerCurrent() }
+    val shortcutStore = remember(context, placeShortcutScope) {
+        placeShortcutScope?.let { RecentRemotePlaceStore(context) { path ->
+            runCatching { ClientHashes.requireDirectory(path) }.isSuccess
+        } }
+    }
+    var folderShortcutRevision by remember(operations) { mutableStateOf(0) }
+    var recentFolders by remember(operations) { mutableStateOf<List<String>>(emptyList()) }
+    var favoriteFolder by remember(operations) { mutableStateOf<String?>(null) }
+    var showFolderShortcuts by remember(operations) { mutableStateOf(false) }
+    LaunchedEffect(operations, placeShortcutScope, folderShortcutRevision, placeOwner.generation) {
+        val shortcutScope = placeShortcutScope ?: return@LaunchedEffect
+        val store = shortcutStore ?: return@LaunchedEffect
+        val (recent, favorite) = withContext(Dispatchers.IO) {
+            runCatching { store.places(shortcutScope) to store.pinned(shortcutScope) }
+                .getOrDefault(emptyList<String>() to null)
+        }
+        if (placeOwner.current()) {
+            recentFolders = recent
+            favoriteFolder = favorite
+        }
+    }
     var fileError by remember { mutableStateOf<String?>(null) }
     var readingTorrent by remember { mutableStateOf(false) }
     var linkFetching by remember { mutableStateOf(false) }
@@ -403,6 +427,37 @@ internal fun ProtocolAddScreen(
             isError = !folderValid, singleLine = true, enabled = !attempt.busy,
             modifier = Modifier.fillMaxWidth()
         )
+        if (capabilities.customFolder && placeShortcutScope != null && shortcutStore != null &&
+            (recentFolders.isNotEmpty() || favoriteFolder != null)) {
+            OutlinedButton(onClick = { if (placeOwner.current()) showFolderShortcuts = !showFolderShortcuts },
+                enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (showFolderShortcuts) "Hide remote folder shortcuts" else "Choose a recent or pinned folder")
+            }
+            if (showFolderShortcuts) RemoteAddFolderText(recentFolders, emptyList(), placeOwner,
+                available = !attempt.busy, pinned = favoriteFolder) {
+                fun choose(path: String) {
+                    if (!placeOwner.current() || attempt.busy) return
+                    customFolder = path
+                    useCustom = true
+                }
+                RemotePlaceFavorite(favoriteFolder, folder?.takeIf { it in recentFolders }, !attempt.busy, placeOwner,
+                    onChange = { expected, path, authorized ->
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching { shortcutStore.replacePin(placeShortcutScope, expected, path, authorized) }
+                                .getOrDefault(false)
+                        }
+                        if (saved && placeOwner.current()) folderShortcutRevision++
+                        saved
+                    }, onChoose = ::choose)
+                if (recentFolders.isNotEmpty()) RecentRemotePlaces(recentFolders, !attempt.busy, onClear = {
+                    val cleared = withContext(Dispatchers.IO) {
+                        runCatching { shortcutStore.clearRecent(placeShortcutScope, placeOwner.current) }.getOrDefault(false)
+                    }
+                    if (cleared && placeOwner.current()) folderShortcutRevision++
+                    cleared
+                }, onChoose = ::choose)
+            }
+        }
         },
         start = UniversalAddToggle(startState.value, !attempt.busy) { startState.value = it },
         files = { options ->
@@ -538,6 +593,17 @@ internal fun ProtocolAddScreen(
                         if (settled is ClientOperationOutcome.Verified &&
                             attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value))
                             automaticArtwork = true
+                        if (settled is ClientOperationOutcome.Verified && folder != null &&
+                            settled.hash.equals(hash, ignoreCase = true) &&
+                            ClientHashes.sameDirectory(folder, settled.observed?.downloadDirectory) &&
+                            coordinator.phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED &&
+                            placeShortcutScope != null && shortcutStore != null && placeOwner.current()) {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching { shortcutStore.recordVerifiedCustom(placeShortcutScope, folder, placeOwner.current) }
+                                    .getOrDefault(false)
+                            }
+                            if (saved && placeOwner.current()) folderShortcutRevision++
+                        }
                     } finally {
                         attempt.outcome = settled
                     }
