@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -73,7 +74,14 @@ class LocalOptionsSearchTest {
         val text = "Create empty collection"
         rule.onNodeWithText("Rename or remove collection names · in Options").performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText(text).assertIsDisplayed()
+        try {
+            rule.onNodeWithText(text).assertIsDisplayed()
+        } catch (failure: AssertionError) {
+            val targets = rule.onAllNodesWithText(text).fetchSemanticsNodes()
+            println("CHUNKS_OPTIONS_DIAGNOSTIC targetCount=${targets.size} " +
+                "targetBounds=${targets.map { it.boundsInRoot }} rootBounds=${rule.onRoot().fetchSemanticsNode().boundsInRoot}")
+            throw failure
+        }
     }
 
     @Test fun dhtSearchOpensTheSingleDeviceSettingInOptions() {
