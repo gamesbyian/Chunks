@@ -108,7 +108,7 @@ if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views || "$sco
         'InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain'
     )
 fi
-if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
+if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=('InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText')
 fi
 if [[ "$scope" == storage ]]; then
