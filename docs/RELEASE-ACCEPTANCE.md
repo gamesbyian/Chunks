@@ -40,6 +40,8 @@ All apply regardless of cosmetic readiness:
 - [ ] Portable snapshots export/restore only known safe definitions; interrupted journal recovery and provider errors do not replay a possibly accepted Add. Mark remote/physical provider limits explicitly.
 - [ ] Settings, artwork identity/manual overrides and cache maintain their correct global/per-client/per-job ownership, persistence and privacy boundaries after process death and source replacement.
 
+- [ ] [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) (O214–O225 plus extended existing F outcomes): complete the exact packaged ABI/JNI inventory and qualify meaningful controls or evidence-backed intrinsic limitations. Full-queue Start tests select one, many, all and surplus, mixed manual holds/queue returns, all reviewed dispositions, no unselected changes, actual capacity, native order, persistence, policy/race/uncertainty/cancel negatives and accessible selection. Prove operating modes, discovery/trackers/web seeds, statistics, metadata/certificates, privacy and advanced settings by actual native/real-peer effect and no safety regression. No raw verification bypass, no wrapper-only support claim.
+
 ## Testing and experience tiers
 
 - [ ] Affected JVM/Gradle checks, Android foundation, R8 minified smoke and native Add API29/API35 shards/verifier pass on the release source. Keep original red/flaky receipts and exact test counts; no empty or skipped acceptance.
