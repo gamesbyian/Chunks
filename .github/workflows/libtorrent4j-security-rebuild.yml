@@ -1,0 +1,185 @@
+name: libtorrent4j native security rebuild
+# Dependency assurance #2660/#2662: rebuild the pinned upstream libtorrent4j
+# 2.1.0-39 native library from its own tagged source and build recipe with
+# exactly two changes: OpenSSL 3.5.10 (current 3.5 LTS security release) and
+# OpenSSL thread support (upstream builds with `no-threads`; open upstream
+# PR aldenml/libtorrent4j#315). No Java, SWIG, libtorrent, Boost or
+# libdatachannel source change; no fork. This workflow only builds and
+# compares candidate artifacts; adopting them in the app is a separate,
+# separately qualified change.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/libtorrent4j-security-rebuild.yml"
+      - "tools/compare_libtorrent4j_native.py"
+permissions:
+  contents: read
+concurrency:
+  group: libtorrent4j-security-rebuild-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: aldenml/libtorrent4j
+  UPSTREAM_TAG: v2.1.0-39
+  UPSTREAM_COMMIT: da7d2403f06a0939bc2c51a88e67a6c4a85512ef
+  UPSTREAM_MAVEN_VERSION: 2.1.0-39
+  BOOST_DOT_VERSION: "1.90.0"
+  BOOST_VERSION: "1_90_0"
+  NDK_VERSION: "r29"
+  OPENSSL_VERSION: "3.5.10"
+  # Upstream OPENSSL_NO_OPTS at the tag, minus `no-threads` only.
+  OPENSSL_NO_OPTS: "no-deprecated no-shared no-makedepend no-static-engine no-stdio no-posix-io no-ui-console no-zlib no-zlib-dynamic -fno-strict-aliasing -fvisibility=hidden -O3"
+
+jobs:
+  build:
+    name: build ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: android-arm64
+            openssl_target: linux-aarch64
+            openssl_extra: "-march=armv8-a+crypto"
+            clang: aarch64-linux-android28
+            jam: android-arm64-config.jam
+            toolset: clang-arm64
+            target_os: android
+            out: bin/release/android/arm64-v8a
+            maven: libtorrent4j-android-arm64
+            maven_so: lib/arm64-v8a/libtorrent4j.so
+          - abi: android-x86_64
+            openssl_target: linux-x86_64
+            openssl_extra: ""
+            clang: x86_64-linux-android28
+            jam: android-x86_64-config.jam
+            toolset: clang-x86_64
+            target_os: android
+            out: bin/release/android/x86_64
+            maven: libtorrent4j-android-x86_64
+            maven_so: lib/x86_64/libtorrent4j.so
+            lib64: "true"
+          - abi: linux-x86_64
+            openssl_target: linux-x86_64
+            openssl_extra: ""
+            jam: linux-x86_64-config.jam
+            toolset: gcc-x86_64
+            target_os: linux
+            out: bin/release/linux/x86_64
+            maven: libtorrent4j-linux
+            maven_so: lib/x86_64/libtorrent4j.so
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: chunks
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_TAG }}
+          path: upstream
+          submodules: recursive
+          persist-credentials: false
+      - name: pin upstream source
+        working-directory: upstream
+        run: |
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "$UPSTREAM_COMMIT" || { echo "::error::tag $UPSTREAM_TAG resolves to $actual, expected $UPSTREAM_COMMIT"; exit 1; }
+          git submodule status --recursive | tee ../submodules.txt
+          # The recipe this rebuild reproduces must still be the tag's own.
+          grep -q 'OPENSSL_VERSION: "3.5.5"' .github/workflows/android.yml
+          grep -q 'no-threads' .github/workflows/android.yml
+      - name: fetch and verify OpenSSL source
+        run: |
+          base=https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}
+          wget -nv -O openssl.tar.gz "$base/openssl-${OPENSSL_VERSION}.tar.gz"
+          wget -nv -O release.sha256 "$base/openssl-${OPENSSL_VERSION}.tar.gz.sha256"
+          wget -nv -O site.sha256 "https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz.sha256"
+          actual=$(sha256sum openssl.tar.gz | cut -d' ' -f1)
+          release=$(grep -oE '[0-9a-f]{64}' release.sha256 | head -1)
+          site=$(grep -oE '[0-9a-f]{64}' site.sha256 | head -1)
+          echo "openssl-${OPENSSL_VERSION}.tar.gz sha256=$actual release=$release site=$site" | tee openssl-source.txt
+          test -n "$actual" && test "$actual" = "$release" && test "$actual" = "$site"
+      - name: setup boost
+        run: |
+          wget -nv -O boost.tar.gz https://archives.boost.io/release/${BOOST_DOT_VERSION}/source/boost_${BOOST_VERSION}.tar.gz
+          tar xzf boost.tar.gz
+          mv boost_${BOOST_VERSION} upstream/boost
+          cd upstream/boost && ./bootstrap.sh > /dev/null
+      - name: setup ndk
+        if: matrix.target_os == 'android'
+        run: |
+          wget -nv -O android-ndk.zip https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip
+          unzip -qq android-ndk.zip
+          mv android-ndk-${NDK_VERSION} upstream/android-ndk
+      - name: setup gcc
+        if: matrix.target_os == 'linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq gcc-10 g++-10
+      - name: build openssl (threads enabled)
+        working-directory: upstream
+        run: |
+          if [ "${{ matrix.target_os }}" = android ]; then
+            export TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+            export CC=${TOOLCHAIN}/bin/${{ matrix.clang }}-clang
+            export AR=${TOOLCHAIN}/bin/llvm-ar LD=${TOOLCHAIN}/bin/ld RANLIB=${TOOLCHAIN}/bin/llvm-ranlib
+          fi
+          tar xzf ../openssl.tar.gz
+          cd openssl-${OPENSSL_VERSION}
+          ./Configure ${{ matrix.openssl_target }} ${OPENSSL_NO_OPTS} ${{ matrix.openssl_extra }} -fPIC --prefix=${PWD}/../openssl
+          make -j4 > /dev/null
+          make install_sw > /dev/null
+          cd ..
+          if [ "${{ matrix.lib64 }}" = true ]; then mv openssl/lib64 openssl/lib; fi
+          grep -q "define OPENSSL_THREADS" openssl/include/openssl/configuration.h
+          grep -q "OPENSSL_VERSION_TEXT.*${OPENSSL_VERSION}" openssl/include/openssl/opensslv.h
+      - name: build libtorrent4j native
+        working-directory: upstream
+        run: |
+          export BOOST_ROOT=${PWD}/boost OPENSSL_ROOT=${PWD}/openssl LIBTORRENT_ROOT=${PWD}/swig/deps/libtorrent
+          if [ "${{ matrix.target_os }}" = android ]; then
+            export ANDROID_TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+            export CXX=${ANDROID_TOOLCHAIN}/bin/${{ matrix.clang }}-clang++ CC=${ANDROID_TOOLCHAIN}/bin/${{ matrix.clang }}-clang
+            export AR=${ANDROID_TOOLCHAIN}/bin/llvm-ar LD=${ANDROID_TOOLCHAIN}/bin/ld RANLIB=${ANDROID_TOOLCHAIN}/bin/llvm-ranlib
+          fi
+          cd swig
+          ${BOOST_ROOT}/b2 -j4 --user-config=config/${{ matrix.jam }} variant=release toolset=${{ matrix.toolset }} target-os=${{ matrix.target_os }} location=${{ matrix.out }}
+      - name: strip
+        working-directory: upstream/swig
+        run: |
+          if [ "${{ matrix.target_os }}" = android ]; then
+            T="${GITHUB_WORKSPACE}/upstream/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            OBJCOPY=$T/llvm-objcopy STRIP=$T/llvm-strip
+          else OBJCOPY=objcopy STRIP=strip; fi
+          $OBJCOPY --only-keep-debug ${{ matrix.out }}/libtorrent4j.so ${{ matrix.out }}/libtorrent4j.so.debug
+          $STRIP --strip-unneeded -x ${{ matrix.out }}/libtorrent4j.so
+      - name: fetch shipped upstream artifact
+        run: |
+          wget -nv -O shipped.jar "https://repo1.maven.org/maven2/org/libtorrent4j/${{ matrix.maven }}/${UPSTREAM_MAVEN_VERSION}/${{ matrix.maven }}-${UPSTREAM_MAVEN_VERSION}.jar"
+          mkdir shipped && unzip -q shipped.jar -d shipped
+      - name: compare against shipped artifact
+        run: |
+          python3 -I chunks/tools/compare_libtorrent4j_native.py \
+            --shipped "shipped/${{ matrix.maven_so }}" \
+            --candidate "upstream/swig/${{ matrix.out }}/libtorrent4j.so" \
+            --openssl "${OPENSSL_VERSION}" --abi "${{ matrix.abi }}" | tee comparison.txt
+      - name: receipt
+        run: |
+          {
+            echo "abi=${{ matrix.abi }}"
+            echo "upstream=${UPSTREAM_REPO}@${UPSTREAM_COMMIT} (${UPSTREAM_TAG})"
+            echo "chunks_sha=${GITHUB_SHA}"
+            cat openssl-source.txt
+            echo "openssl_options=${OPENSSL_NO_OPTS} ${{ matrix.openssl_extra }}"
+            echo "submodules:"; cat submodules.txt
+            echo "candidate_sha256=$(sha256sum upstream/swig/${{ matrix.out }}/libtorrent4j.so | cut -d' ' -f1)"
+            echo "shipped_sha256=$(sha256sum shipped/${{ matrix.maven_so }} | cut -d' ' -f1)"
+            cat comparison.txt
+          } | tee receipt.txt
+          mkdir out && cp upstream/swig/${{ matrix.out }}/libtorrent4j.so upstream/swig/${{ matrix.out }}/libtorrent4j.so.debug receipt.txt out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtorrent4j-security-rebuild-${{ matrix.abi }}
+          path: out/
+          retention-days: 30
