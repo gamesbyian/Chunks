@@ -350,6 +350,11 @@ internal fun CreateTorrentScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
             }
         }
+        val feedCandidate = created
+        PublicShareFeedPanel(feedCandidate?.metainfo,
+            canReviewCurrent = { feedCandidate != null && isSourceCurrent() &&
+                created === feedCandidate && sourceHolder.value === feedCandidate.source },
+            isCreateCurrent = isSourceCurrent)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Back") }
     }
