@@ -371,6 +371,13 @@ class ShardedNativeAddTests(unittest.TestCase):
 
         def reviewed_skips(d):
             skipped = 34 + len(installed_fault_ids)
+            # Dedicated opt-ins enlarge a real inventory without replacing any
+            # executed baseline cases. Give this synthetic inventory the same room.
+            minimum = max(BASELINE_JUNIT_TESTS, BASELINE_EXECUTED_TESTS + skipped)
+            extra = max(0, minimum - len(d["test_cases"]) - self.receipt(1)[1]["junit"]["executed"])
+            d["test_cases"].extend({"id_sha256": f"{1000 + index:064x}", "outcome": "passed"}
+                                   for index in range(extra))
+            d["junit"]["tests"] = len(d["test_cases"])
             for case in d["test_cases"][:skipped]:
                 case["outcome"] = "skipped"
             for case, identity in zip(d["test_cases"][34:skipped], sorted(installed_fault_ids)):
