@@ -37,7 +37,7 @@ import java.util.UUID
 class OwnedDiagnosticExportProvider : ContentProvider() {
     companion object {
         private const val MAX_BYTES = 64 * 1024 * 1024
-        private val VALID_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,159}\\.(json|chunksnap|torrent|txt)")
+        private val VALID_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,159}\\.(json|chunksnap|torrent|txt|atom)")
 
         fun authority(context: Context) = context.packageName + ".owned-exports"
         fun folder(context: Context) = File(context.cacheDir, "owned-diagnostic-exports")
@@ -47,6 +47,7 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             name.endsWith(".json") -> "application/json"
             name.endsWith(".torrent") -> "application/x-bittorrent"
             name.endsWith(".txt") -> "text/plain"
+            name.endsWith(".atom") -> "application/atom+xml"
             else -> null
         }
 

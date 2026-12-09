@@ -5,12 +5,18 @@ import android.provider.OpenableColumns
 import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.create.PublicShareFeed
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.discovery.FeedParse
+import io.github.gamesbyian.chunks.discovery.FeedParser
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.FileSystemException
 import java.nio.file.LinkOption
+import java.time.Instant
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -56,7 +62,7 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
     @Test fun maximumAcceptedNameAlwaysReturnsReadableUniqueContentUri() {
         // Before the bounded-name fix a valid 160-character stem + UUID made
         // a file which the same provider refused to reopen.
-        for (extension in listOf("json", "chunksnap", "torrent", "txt")) {
+        for (extension in listOf("json", "chunksnap", "torrent", "txt", "atom")) {
             val name = "A" + "b".repeat(159) + "." + extension
             val firstBytes = byteArrayOf(3, 8, 13)
             val secondBytes = byteArrayOf(21, 34)
@@ -81,6 +87,27 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
                     })
             }
         }
+    }
+
+    @Test fun publicSubscriptionFeedReopensAsAtomAndRoundTripsOnlyItsReviewedMagnetIdentity() {
+        val file = "Alice & Bob <Episode>.txt"
+        val payload = byteArrayOf(1, 3, 5, 7)
+        val entry = TorrentMetainfoBuilder.Entry(listOf(file), payload.size.toLong()) { ByteArrayInputStream(payload) }
+        val trackers = listOf(listOf("https://fixture.example/announce?passkey=fixture-secret"))
+        val built = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(file, listOf(entry), trackers))
+        val selected = requireNotNull(PublicShareFeed.fromCreated(built))
+        val now = Instant.parse("2026-01-01T12:34:56Z")
+        val draft = PublicShareFeed.Draft(UUID.randomUUID(), now, listOf(PublicShareFeed.Item(selected, now)))
+        val uri = OwnedDiagnosticExportProvider.publish(context, PublicShareFeed.FILE_NAME, PublicShareFeed.encode(draft))
+        val exported = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+        val parsed = FeedParser.parse(exported) as FeedParse.Parsed
+        assertEquals(PublicShareFeed.MIME, context.contentResolver.getType(uri))
+        assertEquals(file, parsed.entries.single().title)
+        assertEquals(built.infoHashV1, parsed.entries.single().infoHash)
+        assertEquals("magnet:?xt=urn:btih:${built.infoHashV1}", parsed.entries.single().magnet)
+        assertTrue("No tracker details or credentials may leave via the Atom file", !exported.decodeToString().contains("fixture"))
+        val privateResult = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(file, listOf(entry), trackers, private = true))
+        assertEquals(null, PublicShareFeed.fromCreated(privateResult))
     }
 
     @Test fun repeatedNameAndForeignExistingBytesDoNotReplace() {
