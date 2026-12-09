@@ -45,7 +45,9 @@ data class FeedEntry(
     internal val magnetIdentity: String? = magnet?.let {
         try {
             val topics = TorrentMagnetTopics.parse(it)
-            topics.btih?.let { hash -> "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "") }
+            topics.btih?.takeIf { it == infoHash && !conflictingIdentity }?.let { hash ->
+                "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "")
+            }
         } catch (_: IllegalArgumentException) {
             null
         }

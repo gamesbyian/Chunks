@@ -85,7 +85,6 @@ internal fun VerifiedAddScreen(
     onMagnet: (String) -> Unit,
     onDestination: (String) -> Unit,
     onBack: () -> Unit,
-    onDiscover: (() -> Unit)? = null,
     onComplete: () -> Unit,
     onMutationStarted: () -> Boolean,
     onMutationSettled: () -> Unit,
@@ -158,7 +157,8 @@ internal fun VerifiedAddScreen(
         withContext(Dispatchers.IO) { TorrentLinkFetcher().fetch(link) }
     },
     /** Isolated Compose race tests supply actual foreground focus as a fixture; ordinary app uses Android window focus. */
-    testForegroundClipboardFocus: Boolean? = null
+    testForegroundClipboardFocus: Boolean? = null,
+    onDiscover: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
