@@ -18,6 +18,7 @@ on:
       - "*.gradle.kts"
       - "gradle.properties"
       - "tools/ci_jvm_two_forks.init.gradle"
+      - "tools/retry_gradle_maven_central_429.sh"
       - "tools/prefetch_robolectric_sdk.py"
       - "tools/ci_catalog_measurement.py"
       - "tests/test_ci_catalog_measurement.py"
