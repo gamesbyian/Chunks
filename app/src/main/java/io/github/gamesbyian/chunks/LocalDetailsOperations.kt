@@ -253,7 +253,7 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(infoHash)
+            LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
             LocalDetailsRemove(infoHash, locked, engine, ::change)

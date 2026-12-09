@@ -46,6 +46,8 @@ internal enum class OptionsCategory(
         R.drawable.chunks_ic_file_video_on_dark, "media intelligence cover image lookup consent provider tmdb cache"),
     NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664),
         R.drawable.chunks_ic_options_notifications, "alerts completion background channel permission"),
+    AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74),
+        R.drawable.chunks_ic_options_notifications, "automation when then completion notify rule history dry run"),
     APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E),
         R.drawable.chunks_ic_options_appearance, "theme font motion larger touch targets colour color palette density widget display"),
     PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70),
@@ -94,8 +96,10 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> OptionsCategory.CONNECTIONS
     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET, LocalOptionsShortcut.SEEDING_RULES -> OptionsCategory.SEEDING
     LocalOptionsShortcut.MEDIA -> OptionsCategory.ARTWORK
-    LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.PEER_LISTEN_PORT, LocalOptionsShortcut.DOWNLOAD_SIGNINS,
-    LocalOptionsShortcut.PRIVACY -> OptionsCategory.PRIVACY
+    LocalOptionsShortcut.AUTOMATION -> OptionsCategory.AUTOMATION
+    LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PEER_BLOCKLIST,
+    LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.PEER_LISTEN_PORT,
+    LocalOptionsShortcut.DOWNLOAD_SIGNINS, LocalOptionsShortcut.PRIVACY -> OptionsCategory.PRIVACY
     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.TRANSFER_CONDITIONS, LocalOptionsShortcut.SNAPSHOT_RESTORE,
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES, LocalOptionsShortcut.WATCHED_FOLDER, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS,

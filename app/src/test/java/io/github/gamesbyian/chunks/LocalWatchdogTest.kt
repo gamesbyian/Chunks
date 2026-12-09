@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalWatchdogPolicy.Watch
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,12 +20,24 @@ import org.junit.Test
 class LocalWatchdogTest {
     private val hash = "a".repeat(40)
     private val min = 60_000L
+    private val registration = "fixture-generation"
+
+    @Test fun reportUsesExactUtcTimesAndWithholdsADeadlineAfterTheWatchEnds() {
+        val last = Instant.parse("2026-12-08T12:12:34.567Z").toEpochMilli()
+        val watch = Watch(armed = true, attempts = 1, failingSince = last - min, lastAttemptAt = last,
+            unmeteredOnly = true, notifyWhenEnded = true)
+        assertEquals("Waiting for opportunity\nRetries used · 1 of 3\nNetwork requirement · Unmetered connection\n" +
+            "End notice preference · On\nLast retry · 2026-12-08T12:12:34.567Z\n" +
+            "Earliest retry assessment · 2026-12-08T12:22:34.567Z", watchdogReceipt(watch, "Waiting for opportunity"))
+        assertFalse(watchdogReceipt(watch.copy(ended = Ended.UNCERTAIN), "Unconfirmed").contains("Earliest"))
+        assertFalse(watchdogReceipt(watch.copy(pending = true), "Pending").contains("Earliest"))
+    }
 
     private fun status(stopped: Boolean, error: String? = null, retryable: Boolean = error != null, uploadOnly: Boolean = false) =
         LocalTransferStatus(infoHash = hash, name = "fixture", state = LocalTransferState.DOWNLOADING, stopped = stopped,
             progressPpm = 100_000, wantedBytes = 100, doneBytes = 10, payloadDownloadedBytes = 10, payloadUploadedBytes = 0,
             peers = 1, savePath = "/data", error = error, uploadOnly = uploadOnly, retryableError = retryable,
-            nativeReviewToken = "fixture-generation")
+            nativeReviewToken = registration)
 
     private class Journal(var saved: Map<String, Watch> = emptyMap(), var failWrites: Int = 0) : LocalWatchdogJournal {
         val writes = ArrayList<Map<String, Watch>>()
@@ -39,10 +52,10 @@ class LocalWatchdogTest {
     private val failed = status(stopped = true, error = "Not a directory")
 
     @Test fun aWatchArmsOnlyWhenSeenRunningAndWaitsTheCooldown() {
-        var w = LocalWatchdogPolicy.plan(mapOf(hash to Watch()), listOf(failed), 0, true)
+        var w = LocalWatchdogPolicy.plan(mapOf(hash to Watch(nativeRegistration = registration)), listOf(failed), 0, true)
         assertTrue("never retried before it was seen running", w.start.isEmpty())
         assertFalse(w.next.getValue(hash).armed)
-        w = LocalWatchdogPolicy.plan(mapOf(hash to Watch()), listOf(running), 0, true)
+        w = LocalWatchdogPolicy.plan(mapOf(hash to Watch(nativeRegistration = registration)), listOf(running), 0, true)
         assertTrue(w.next.getValue(hash).armed)
         w = LocalWatchdogPolicy.plan(w.next, listOf(failed), 1_000, true)
         assertEquals(1_000L, w.next.getValue(hash).failingSince)
@@ -53,7 +66,7 @@ class LocalWatchdogTest {
     }
 
     @Test fun aSafetyRefusalOrAPauseIsNeverUndone() {
-        val armed = mapOf(hash to Watch(armed = true))
+        val armed = mapOf(hash to Watch(nativeRegistration = registration, armed = true))
         val refusal = status(stopped = true, error = "Restored path admission: changed", retryable = false)
         var plan = LocalWatchdogPolicy.plan(armed, listOf(refusal), 0, true)
         assertFalse(plan.next.getValue(hash).armed)
@@ -72,7 +85,7 @@ class LocalWatchdogTest {
     }
 
     @Test fun theTickJournalsBeforeSendingAndEndsOnAnythingButAVerifiedStart() {
-        val failing = Watch(armed = true, failingSince = 0, failedStopped = true)
+        val failing = Watch(nativeRegistration = registration, armed = true, failingSince = 0, failedStopped = true)
         for ((outcome, ended) in listOf(LocalCommandOutcome.UNCERTAIN to Ended.UNCERTAIN, LocalCommandOutcome.REFUSED to Ended.REFUSED)) {
             val journal = Journal(mapOf(hash to failing))
             var sent = 0
@@ -98,28 +111,73 @@ class LocalWatchdogTest {
         assertFalse(recovered.saved.getValue(hash).pending)
     }
 
+    @Test fun onlyNewDurablyEndedOptedInWatchesRequestNotification() {
+        val due = Watch(nativeRegistration = registration, armed = true, failingSince = 0, failedStopped = true, notifyWhenEnded = true)
+        fun tick(journal: Journal, outcome: LocalCommandOutcome = LocalCommandOutcome.REFUSED) =
+            LocalWatchdog.tick(journal, { _, _ -> outcome }, listOf(failed), 11 * min, true)
+        for ((initial, reason) in listOf(due to Ended.REFUSED, due.copy(pending = true) to Ended.UNCERTAIN,
+            due.copy(attempts = LocalWatchdogPolicy.MAX_ATTEMPTS) to Ended.GAVE_UP)) {
+            val journal = Journal(mapOf(hash to initial))
+            assertEquals(1, tick(journal).endedWithNotice)
+            assertEquals(reason, journal.saved.getValue(hash).ended)
+            assertEquals(0, tick(Journal(journal.saved)).endedWithNotice)
+        }
+        assertEquals(0, tick(Journal(mapOf(hash to due.copy(notifyWhenEnded = false)))).endedWithNotice)
+        assertEquals(0, tick(Journal(mapOf(hash to due.copy(pending = true)), failWrites = 1)).endedWithNotice)
+        assertEquals(0, tick(Journal(mapOf(hash to due)), LocalCommandOutcome.NOT_FOUND).endedWithNotice)
+        val journal = Journal(mapOf(hash to due))
+        val uncertainWrite = LocalWatchdog.tick(journal, { _, _ ->
+            journal.failWrites = 1
+            LocalCommandOutcome.UNCERTAIN
+        }, listOf(failed), 11 * min, true)
+        assertEquals(0, uncertainWrite.endedWithNotice)
+        assertTrue(journal.saved.getValue(hash).pending)
+        assertEquals(1, tick(journal).endedWithNotice)
+    }
+
+    @Test fun sameHashReplacementAndOlderUnboundWatchesCannotInheritRetryAuthority() {
+        val replacement = failed.copy(nativeReviewToken = "new-live-registration")
+        for ((original, pending) in listOf(registration to false, registration to true, null to false)) {
+            val prior = Watch(nativeRegistration = original, armed = true, failingSince = 0, failedStopped = true,
+                pending = pending, attempts = 1, lastAttemptAt = min, notifyWhenEnded = true)
+            val journal = Journal(mapOf(hash to prior))
+            var dispatched = false
+            val blocked = LocalWatchdog.tick(journal, { _, _ -> dispatched = true; LocalCommandOutcome.VERIFIED },
+                listOf(replacement), 20 * min, online = true)
+            assertEquals(LocalWatchdog.TickResult(0, 0), blocked)
+            assertFalse(dispatched)
+            assertEquals(Ended.REVIEW_REQUIRED, journal.saved.getValue(hash).ended)
+            assertEquals("Unresolved previous attempt remains visible", pending, journal.saved.getValue(hash).pending)
+            assertEquals(min, journal.saved.getValue(hash).lastAttemptAt)
+            assertFalse(LocalWatchdog.unwatch(journal, hash, "stale-registration"))
+            assertTrue(LocalWatchdog.watch(journal, hash, replacement.nativeReviewToken))
+            assertEquals(Watch(notifyWhenEnded = true, nativeRegistration = replacement.nativeReviewToken),
+                journal.saved.getValue(hash))
+        }
+    }
+
     @Test fun aRevokedWatchCannotBeDispatchedOrResurrectedDuringAnotherRetry() {
         val other = "b".repeat(40)
         val added = "c".repeat(40)
-        val due = Watch(armed = true, failingSince = 0, failedStopped = true)
+        val due = Watch(nativeRegistration = registration, armed = true, failingSince = 0, failedStopped = true)
         val journal = Journal(linkedMapOf(hash to due, other to due))
         val sent = ArrayList<String>()
         LocalWatchdog.tick(journal, { review, _ ->
             val exact = review.infoHash
             sent += exact
             if (exact == hash) {
-                assertTrue(LocalWatchdog.unwatch(journal, other))
-                assertTrue(LocalWatchdog.unwatch(journal, hash))
-                assertTrue(LocalWatchdog.watch(journal, added))
+                assertTrue(LocalWatchdog.unwatch(journal, other, registration))
+                assertTrue(LocalWatchdog.unwatch(journal, hash, registration))
+                assertTrue(LocalWatchdog.watch(journal, added, registration))
             }
             LocalCommandOutcome.VERIFIED
         }, listOf(failed, failed.copy(infoHash = other)), 11 * min, true)
         assertEquals(listOf(hash), sent)
-        assertEquals(mapOf(added to Watch()), journal.saved)
+        assertEquals(mapOf(added to Watch(nativeRegistration = registration)), journal.saved)
     }
 
     @Test fun unmeteredWatchWaitsWithoutSpendingAnAttemptAndRechecksAtDispatch() {
-        val due = Watch(armed = true, failingSince = 0, failedStopped = true, unmeteredOnly = true)
+        val due = Watch(nativeRegistration = registration, armed = true, failingSince = 0, failedStopped = true, unmeteredOnly = true)
         val journal = Journal(mapOf(hash to due))
         var sent = 0
         val port = LocalWatchdog.Port { _, _ -> sent++; LocalCommandOutcome.VERIFIED }
@@ -147,7 +205,7 @@ class LocalWatchdogTest {
     }
 
     @Test fun attemptsAreCappedThenResetAfterAStableHour() {
-        val journal = Journal(mapOf(hash to Watch(armed = true)))
+        val journal = Journal(mapOf(hash to Watch(nativeRegistration = registration, armed = true)))
         var now = 0L
         var sent = 0
         repeat(LocalWatchdogPolicy.MAX_ATTEMPTS) {
@@ -159,22 +217,21 @@ class LocalWatchdogTest {
         }
         assertEquals(3, sent)
         LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(running), now, true)
-        LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(failed), now + min, true)
-        val result = LocalWatchdog.tick(journal, { _, _ -> sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now + 30 * min, true)
+        val result = LocalWatchdog.tick(journal, { _, _ -> sent++; LocalCommandOutcome.VERIFIED }, listOf(failed), now + min, true)
         assertEquals("capped", 3, sent)
         assertEquals(Ended.GAVE_UP, journal.saved.getValue(hash).ended)
         assertEquals(0, result.waiting)
 
-        val stable = Journal(mapOf(hash to Watch(armed = true, attempts = 3, lastAttemptAt = 0)))
+        val stable = Journal(mapOf(hash to Watch(nativeRegistration = registration, armed = true, attempts = 3, lastAttemptAt = 0)))
         LocalWatchdog.tick(stable, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(running), LocalWatchdogPolicy.STABLE_MS, true)
         assertEquals("an hour running counts as recovered", 0, stable.saved.getValue(hash).attempts)
     }
 
     @Test fun aRemovedTransferTakesItsWatchAndAWaitingRetryKeepsTheServiceUp() {
-        val journal = Journal(mapOf(hash to Watch(armed = true)))
+        val journal = Journal(mapOf(hash to Watch(nativeRegistration = registration, armed = true)))
         LocalWatchdog.tick(journal, { _, _ -> LocalCommandOutcome.VERIFIED }, emptyList(), 0, true)
         assertEquals(emptyMap<String, Watch>(), journal.saved)
-        val waiting = Journal(mapOf(hash to Watch(armed = true)))
+        val waiting = Journal(mapOf(hash to Watch(nativeRegistration = registration, armed = true)))
         val result = LocalWatchdog.tick(waiting, { _, _ -> LocalCommandOutcome.VERIFIED }, listOf(failed), 0, true)
         assertEquals(1, result.waiting)
         assertEquals(LocalServicePoll.Waiting(1), LocalServicePoll.classify(listOf(failed), result.waiting))
