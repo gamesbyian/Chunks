@@ -19,6 +19,7 @@ internal class TransferOutcomeStore(context: Context) {
         private val receiptsChanged = MutableStateFlow(0L)
         val receiptRevision = receiptsChanged.asStateFlow()
         private val unverifiedKeys = mutableSetOf<String>()
+        private const val TASK_KEY = "multi_transfer_tasks_v1"
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 
         internal fun encode(outcome: TransferOutcome): String = JSONObject().apply {
@@ -98,6 +99,31 @@ internal class TransferOutcomeStore(context: Context) {
         val key = key(scope, hash)
         Observation(readKey(key), key in unverifiedKeys)
     }
+
+    fun readTasks(): List<TransferTaskCheckpoint>? = synchronized(lock) {
+        if (TASK_KEY in unverifiedKeys) return@synchronized null
+        try { readTasksLocked() } catch (_: Exception) { null }
+    }
+
+    /** CAS against the reviewed library. After an uncertain commit, hide it until a fresh process can read disk. */
+    fun saveTasks(expected: List<TransferTaskCheckpoint>, next: List<TransferTaskCheckpoint>,
+                  authorized: () -> Boolean): Boolean = synchronized(lock) {
+        if (expected != readTasks() || next.size > TransferTaskCheckpoint.MAX_TASKS || !authorized())
+            return@synchronized false
+        if (next == expected) return@synchronized true
+        try {
+            val encoded = TransferTaskCheckpoint.encode(next)
+            unverifiedKeys.add(TASK_KEY)
+            val saved = prefs.edit().putString(TASK_KEY, encoded).commit() && readTasksLocked() == next
+            if (saved) unverifiedKeys.remove(TASK_KEY)
+            saved
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun readTasksLocked(): List<TransferTaskCheckpoint> = prefs.getString(TASK_KEY, null)
+        ?.let { TransferTaskCheckpoint.decode(it) }.orEmpty()
 
     fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(lock) {
         val key = key(scope, hash)
