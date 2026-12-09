@@ -317,3 +317,8 @@ No mandatory accounts, **undisclosed or unstoppable** tracker/content search, pi
 ## Per-transfer home-screen widgets (deferred)
 
 Users may pin an independently movable/resizable Android home-screen widget for **one specific transfer**. Its artwork-backed progress/status and tap-to-open behavior are shared across local and remote environments. The owner wants the indicator gone automatically when the transfer job is removed; launcher-enforced widget removal limitations make this a documented unresolved compatibility/UX requirement, rather than a guarantee. The canonical [per-transfer widget contract](PER-TRANSFER-HOME-WIDGETS.md) covers identity, security, offline states and rollout after foundational gates.
+
+
+## Native engine capability and full-queue Start (owner 2026-12-09)
+
+[Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) is binding within the single Android product gate. When a Start encounters a full client queue, let the person select any or all currently active jobs (even more than needed) for explicit Pause, Stop, Return to queue, Remove (keep data), or Remove & delete data before starting the target, with separate scoped destructive consent and verified exclusive payload ownership. Also provide qualified nonpreempting queue and explicit force-start alternatives. Adopt the specified native operating, discovery, tracker/web-seed, network, resource, creation, privacy and statistics capabilities without unsafe raw controls or duplicated implementation.
