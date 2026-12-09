@@ -44,6 +44,8 @@
 -keep class io.github.gamesbyian.chunks.EngineLocalDetailsPort { public <init>(...); }
 -keep interface io.github.gamesbyian.chunks.LocalDetailsPort { public *; }
 -keep class io.github.gamesbyian.chunks.LocalDetailsOperationsKt { public *** LocalDetailsOperations(...); }
+# Separately compiled Compose archive instrumentation reads this stability field.
+-keep class io.github.gamesbyian.chunks.DetailCopyOwner { public static int $stable; }
 -keep class io.github.gamesbyian.chunks.LocalDetailsRuns { public *; }
 -keep class io.github.gamesbyian.chunks.LocalMutationFence { public *; }
 -keep class io.github.gamesbyian.chunks.LocalScreenObservationRevision { public *; }
