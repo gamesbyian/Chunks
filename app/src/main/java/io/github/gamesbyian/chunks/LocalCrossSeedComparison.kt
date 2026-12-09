@@ -513,7 +513,7 @@ internal fun LocalCrossSeedDefinitionPicker(
         } else scope.launch {
             result = withContext(Dispatchers.IO) {
                 val candidate = try {
-                    SharedTorrentDocument.read(context.contentResolver, document)
+                    SharedTorrentDocument.readV1(context.contentResolver, document)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -545,7 +545,7 @@ internal fun LocalCrossSeedDefinitionPicker(
                 try {
                     batch = LocalCrossSeedComparison.compareSelectedBatch({ currentEngine() }, infoHash, source,
                         documents.size) { index ->
-                        SharedTorrentDocument.read(context.contentResolver, documents[index])
+                        SharedTorrentDocument.readV1(context.contentResolver, documents[index])
                     }
                 } finally {
                     working = false

@@ -81,12 +81,21 @@ internal object SharedTorrentDocument {
 
     data class Reviewed(val preview: TorrentMetainfoPreview, val bytes: ByteArray)
 
+    /** Remote clients keep their qualified v1 contract; a verified hybrid is refused before any request. */
+    const val REMOTE_HYBRID_REFUSED = "This is a BitTorrent v2 or hybrid torrent. Chunks adds hybrid " +
+        "torrents on This device only for now. Nothing was sent to this client."
+
     /** Bounded document read, with a defensive no-progress limit for providers. */
     fun read(resolver: ContentResolver, uri: Uri): Reviewed {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
         val input = resolver.openInputStream(uri)
             ?: throw IOException("The source app did not grant access to the torrent document")
         return readStream(input)
+    }
+
+    /** The strict v1 read for consumers whose contract has not been widened (offline cross-seed). */
+    fun readV1(resolver: ContentResolver, uri: Uri): Reviewed = read(resolver, uri).also {
+        require(it.preview.v2InfoHash == null) { "Only v1 metainfo is compared" }
     }
 
     /** Shared bounded parser for Android VIEW, SEND and the remote file picker. */
@@ -110,6 +119,8 @@ internal object SharedTorrentDocument {
             }
             output.toByteArray()
         }
-        return Reviewed(TorrentMetainfoReader.preview(bytes), bytes)
+        // v1, or a hybrid whose v2 definition and v1 layout verified to agree.
+        // Each client's own submission boundary decides whether it accepts it.
+        return Reviewed(TorrentMetainfoReader.reviewForAdd(bytes), bytes)
     }
 }

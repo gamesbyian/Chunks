@@ -303,6 +303,50 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
     }
 
+    /**
+     * Public E1 Add: the shared Universal Add executor re-derives both digests from
+     * the exact frozen hybrid bytes, registers through the verified path, starts only
+     * when asked, survives restart with its bound identity, and refuses a duplicate.
+     */
+    @Test fun publicHybridAddThroughTheSharedExecutorIsVerifiedDurableAndExact() = withFixture(hybrid = true) { fixture ->
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        val reviewed = TorrentMetainfoReader.reviewForAdd(fixture.metainfo)
+        assertEquals(fixture.identity, reviewed.hybridIdentity())
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val execution = kotlinx.coroutines.runBlocking {
+                io.github.gamesbyian.chunks.LocalAddExecution.torrent(engine, fixture.metainfo, fixture.place,
+                    skipsRequested = false, reviewedSkips = { null }, startNow = false)
+            }
+            val added = execution.added as LocalAddResult.AddedStopped
+            assertEquals(fixture.key, added.status.infoHash)
+            assertNull(execution.start)
+            assertEquals(fixture.identity, requireNotNull(engine.readVerifiedInfohashes(fixture.key)).identity)
+            assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+            val again = kotlinx.coroutines.runBlocking {
+                io.github.gamesbyian.chunks.LocalAddExecution.torrent(engine, fixture.metainfo, fixture.place,
+                    skipsRequested = false, reviewedSkips = { null }, startNow = true)
+            }
+            assertTrue(again.added is LocalAddResult.Refused)
+            assertNull(again.start)
+            assertEquals(1, engine.list().size)
+        }
+        fixture.store().use { store ->
+            assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+            assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertEquals(fixture.identity, requireNotNull(engine.readVerifiedInfohashes(fixture.key)).identity)
+            val recheck = engine.recheckStopped(fixture.key)
+            assertEquals(LocalCommandOutcome.VERIFIED, recheck.outcome)
+            assertEquals(1_000_000, recheck.status?.progressPpm)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
+            assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped.not())
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+    }
+
     private fun awaitTransfer(observe: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {

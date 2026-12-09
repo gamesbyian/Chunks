@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalCommandResult
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
  * The ONE native Local `.torrent` Add sequence, shared by the device screen's
@@ -48,7 +49,21 @@ internal object LocalAddExecution {
          */
         reviewedPriorities: ((List<LocalTransferFile>) -> Map<Int, Int>?)? = null
     ): TorrentResult {
-        val added = engine.addStoppedChecked(bytes, folder).also(onAdded)
+        // A hybrid registers through the engine's verified path with both full
+        // digests re-derived from these exact frozen bytes; v1 is unchanged. A
+        // definition that no longer reviews is refused before the engine is entered.
+        val reviewedIdentity = try {
+            if (TorrentMetainfoReader.declaresV2(bytes))
+                requireNotNull(TorrentMetainfoReader.reviewForAdd(bytes).hybridIdentity())
+            else null
+        } catch (_: Exception) {
+            val refused = LocalAddResult.Refused(
+                "This torrent definition could not be verified as v1 or hybrid metainfo. Nothing added.")
+            onAdded(refused)
+            return TorrentResult(refused, null, !skipsRequested, null, false)
+        }
+        val added = (if (reviewedIdentity == null) engine.addStoppedChecked(bytes, folder)
+            else engine.addStoppedChecked(bytes, folder, reviewedIdentity)).also(onAdded)
         if (added !is LocalAddResult.AddedStopped)
             return TorrentResult(added, null, !skipsRequested, null, false)
         val hash = added.status.infoHash
