@@ -234,8 +234,7 @@ internal fun MetainfoReviewSection(
                 Text("Share copy without trackers")
             }
             val reviewed = exactReview.preview
-            // TRANSFER-SHARING: the full definition, trackers included, only after a separate confirmation that
-            // names the tracker hosts and the passkey risk. Shared byte-for-byte from a fresh, identity-checked read.
+            // The original tracker and Web Seed entries require a separate confirmation and a fresh exact read.
             if (reviewed.trackerCount > 0 || reviewed.webSeedFieldsPresent) {
                 if (!confirmFull) OutlinedButton(onClick = { confirmFull = true }, enabled = enabled && !sharing,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$shareTag.full")) {
@@ -249,8 +248,9 @@ internal fun MetainfoReviewSection(
                             "A tracker address can contain a personal passkey; anyone who gets the file can use it. ") +
                         "Share it only with someone you trust.", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    Text(webSeedReviewLine(reviewed))
-                    if (reviewed.webSeedFieldsPresent) Text("The full file includes the Web Seed addresses and any access tokens they contain.")
+                    if (reviewed.webSeedFieldsPresent) Text("The full file includes the Web Seed addresses and any access tokens they contain. " +
+                        webSeedReviewLine(reviewed), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error)
                     Text("The export removes client resume settings. Other original metadata stays in the definition.")
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -271,8 +271,10 @@ internal fun MetainfoReviewSection(
                                     }
                                     when (fresh) {
                                         is MetainfoReview.Reviewed -> {
-                                            if (fresh.completeDefinitionSha256 != exactReview.completeDefinitionSha256)
+                                            if (fresh.completeDefinitionSha256 != exactReview.completeDefinitionSha256) {
+                                                if (currentReview(exactReview)) review = null
                                                 listOf("The complete definition changed. Review it again before sharing.")
+                                            }
                                             else if (share("chunks-${fresh.preview.infoHashV1.lowercase()}.torrent", requireNotNull(bytes)) {
                                                 currentReview(exactReview)
                                             }) listOf("Prepared the exact reviewed full .torrent with its existing info hash (${fresh.preview.infoHashV1}).")
