@@ -40,7 +40,7 @@ internal class PlexLibraryScan(
     suspend fun request(reviewed: Snapshot, library: Library, token: String,
                         authorized: () -> Boolean): RequestStatus = runInterruptible(Dispatchers.IO) {
         val headers = headers(token) ?: return@runInterruptible RequestStatus.NOT_SENT
-        val baseline = library.scannedAtSeconds ?: return@runInterruptible RequestStatus.NOT_SENT
+        val baseline = library.scannedAtSeconds ?: 0L
         if (!authorized() || library.scanning != false || library !in reviewed.libraries)
             return@runInterruptible RequestStatus.NOT_SENT
         val current = snapshot(reviewed.endpoint, headers)
@@ -49,7 +49,8 @@ internal class PlexLibraryScan(
             return@runInterruptible RequestStatus.NOT_SENT
         val receipt = receiptKey(reviewed, library)
         val (previouslyRequested, previousObservation) = receipts.lookup(receipt)
-        if (previouslyRequested && (previousObservation == null || baseline <= previousObservation))
+        if (previouslyRequested && (previousObservation == null ||
+                (!receipts.activityObserved(receipt) && (previousObservation == 0L || baseline <= previousObservation))))
             return@runInterruptible RequestStatus.ALREADY_RECORDED
         if (!authorized()) return@runInterruptible RequestStatus.NOT_SENT
         val claimed = if (previouslyRequested) receipts.claimAfterObserved(receipt, requireNotNull(previousObservation))
@@ -77,8 +78,12 @@ internal class PlexLibraryScan(
         val observed = current.libraries.singleOrNull { it.key == library.key && it.uuid == library.uuid }
             ?: return@runInterruptible ScanStatus.CHECK_FAILED
         when {
-            observed.scanning == true -> ScanStatus.SCAN_RUNNING
-            observed.scanning == false && observed.scannedAtSeconds?.let { it > baseline } == true -> ScanStatus.NEW_SCAN_REPORTED
+            observed.scanning == true -> {
+                receipts.observeActivity(receiptKey(reviewed, library))
+                ScanStatus.SCAN_RUNNING
+            }
+            observed.scanning == false && (receipts.activityObserved(receiptKey(reviewed, library)) ||
+                (baseline > 0 && observed.scannedAtSeconds?.let { it > baseline } == true)) -> ScanStatus.NEW_SCAN_REPORTED
             else -> ScanStatus.WAITING_FOR_SCAN
         }
     }
