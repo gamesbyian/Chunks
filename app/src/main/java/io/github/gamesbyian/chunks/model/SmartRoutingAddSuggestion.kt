@@ -58,11 +58,12 @@ internal object SmartRoutingAddSuggestion {
         fileNames: List<String>,
         candidates: List<Candidate>,
         trackerHosts: List<String>? = null,
-        sizeBytes: Long? = null
+        sizeBytes: Long? = null,
+        sourcePresent: Boolean = !sourceTitle.isNullOrBlank()
     ): Result {
         if (policy == null || !policy.enabled || (policy.rules.isEmpty() && policy.fallback == RoutingFallback.Ask)) return Result.Disabled
-        val title = sourceTitle?.takeIf { it.isNotBlank() }?.take(2048)?.filterNot { it.isISOControl() }
-            ?: return Result.NoSource
+        if (!sourcePresent) return Result.NoSource
+        val title = sourceTitle.orEmpty().take(2048).filterNot(Char::isISOControl)
         val evidence = SmartRoutingPreview.Evidence(title,
             fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
             trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
