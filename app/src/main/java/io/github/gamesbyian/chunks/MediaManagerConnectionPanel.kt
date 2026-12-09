@@ -101,7 +101,10 @@ internal fun mediaManagerPathSuggestion(reportedFolder: String, torrentName: Str
 internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: String, infoHash: String?, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val adapter = remember(kind) { MediaManagerImport(kind) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val adapter = remember(kind) {
+        MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(appContext))
+    }
     val name = kind.title
     var address by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
@@ -191,7 +194,7 @@ internal fun mediaManagerImportReport(name: String, outcome: MediaManagerImport.
         "$name may have received the request, but Chunks could not confirm it. It will not be sent again. " +
             "Use Check the earlier request."
     is MediaManagerImport.Outcome.AlreadyRequested ->
-        "An import request for this folder was already sent in this app session" +
+        "An import request for this folder was already sent from this device" +
             (outcome.commandId?.let { " ($name command $it)" } ?: "") + ". Use Check the earlier request; nothing was sent."
     is MediaManagerImport.Outcome.Observed -> buildString {
         append("$name command ${outcome.commandId}: ")

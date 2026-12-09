@@ -8,7 +8,9 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * F12.08 completion handoff: one authenticated, copy-only scan command per
@@ -16,6 +18,7 @@ import org.junit.Test
  * resolution, and definite refusals that send nothing.
  */
 class MediaManagerImportTest {
+    @get:Rule val temp = TemporaryFolder()
     private val key = "0123456789abcdef0123456789abcdef"
     private val path = "/downloads/complete/Example Show S01"
 
@@ -78,6 +81,79 @@ class MediaManagerImportTest {
         assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L), adapter.request("https://manager.example", key, path, null))
         val checked = adapter.check("https://manager.example", key, path)
         assertTrue(checked is MediaManagerImport.Outcome.Observed)
+        assertEquals(1, fake.posts.size)
+    }
+
+    /**
+     * Process death after dispatch: the claim was recorded before the request, so a fresh
+     * process reopening the same store reports the folder as already requested, never sends
+     * again, and resolves it only by the read-only lookup. A final state clears the record.
+     */
+    @Test fun anAmbiguousDispatchSurvivesProcessDeathAndIsNeverResent() = runBlocking {
+        val dir = temp.newFolder("receipts")
+        val fake = Fake(MediaManagerKind.SONARR)
+        fake.postReply = { throw IOException("process killed while the request was in flight") }
+        fun reopened() = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
+        assertEquals(MediaManagerImport.Outcome.Uncertain, reopened().request("https://manager.example", key, path, null))
+        assertEquals(1, fake.posts.size)
+        // A record names no address, folder or key in its file name.
+        assertTrue(dir.list()!!.none { it.contains("manager") || it.contains("downloads") || it.contains(key) })
+        val restarted = reopened()
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
+            restarted.request("https://manager.example", key, path, null))
+        assertEquals(MediaManagerImport.Outcome.Uncertain, restarted.check("https://manager.example", key, path))
+        assertEquals(1, fake.posts.size)
+        // The read-only lookup finds the one matching command: its ID is then durable too.
+        fake.listReply = { "[${fake.command(41, "queued")}]" }
+        fake.statuses = ArrayDeque(listOf("started"))
+        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.STARTED, "Scan started"),
+            reopened().check("https://manager.example", key, path))
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L),
+            reopened().request("https://manager.example", key, path, null))
+        // Completed: nothing is ambiguous, so the next process may ask again.
+        fake.statuses = ArrayDeque(listOf("completed"))
+        assertTrue(reopened().check("https://manager.example", key, path) is MediaManagerImport.Outcome.Observed)
+        assertEquals(0, dir.list()!!.size)
+        assertEquals(1, fake.posts.size)
+    }
+
+    @Test fun anAcceptedCommandSurvivesProcessDeathByItsIdAndAFailedFinalStateReleasesIt() = runBlocking {
+        val dir = temp.newFolder("receipts")
+        val fake = Fake(MediaManagerKind.RADARR)
+        fake.statuses = ArrayDeque(listOf("queued"))
+        val first = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0, polls = 1)
+        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.QUEUED, "Scan queued"),
+            first.request("https://manager.example", key, path, null))
+        val restarted = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L),
+            restarted.request("https://manager.example", key, path, null))
+        fake.statuses = ArrayDeque(listOf("failed"))
+        assertTrue(restarted.check("https://manager.example", key, path) is MediaManagerImport.Outcome.Observed)
+        assertEquals(0, dir.list()!!.size)
+        assertEquals(1, fake.posts.size)
+    }
+
+    @Test fun aClaimThatCannotBeRecordedIsNeverSent() = runBlocking {
+        val blocked = temp.newFile("not-a-directory")
+        val fake = Fake(MediaManagerKind.SONARR)
+        val adapter = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(blocked), pollDelayMs = 0)
+        assertEquals(MediaManagerImport.Outcome.Refused(MediaManagerImport.NOT_RECORDED),
+            adapter.request("https://manager.example", key, path, null))
+        assertEquals(0, fake.posts.size)
+    }
+
+    @Test fun aCorruptCommandRecordStaysUncertainAndBlocksASecondSend() = runBlocking {
+        val dir = temp.newFolder("receipts")
+        val fake = Fake(MediaManagerKind.SONARR)
+        fake.postReply = { throw IOException("lost") }
+        MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
+            .request("https://manager.example", key, path, null)
+        val claim = dir.listFiles()!!.single()
+        java.io.File(dir, claim.name.removeSuffix(".claim") + ".id").writeText("not-a-number")
+        claim.writeBytes(byteArrayOf(-1, -2, -3))
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
+            MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
+                .request("https://manager.example", key, path, null))
         assertEquals(1, fake.posts.size)
     }
 

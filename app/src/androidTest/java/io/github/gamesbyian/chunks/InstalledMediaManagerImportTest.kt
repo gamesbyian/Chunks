@@ -110,7 +110,7 @@ class InstalledMediaManagerImportTest {
             // The same folder is never sent twice; the read-only check reads the same command.
             set("$manager API key", fixtureKey)
             press("Send one import request")
-            awaitContaining("was already sent in this app session")
+            awaitContaining("was already sent from this device")
             set("$manager API key", fixtureKey)
             press("Check the earlier request")
             awaitContaining("Chunks did not check which files $manager imported.")
