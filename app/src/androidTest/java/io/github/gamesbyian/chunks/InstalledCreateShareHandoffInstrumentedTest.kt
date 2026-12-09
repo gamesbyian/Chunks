@@ -131,9 +131,17 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 waitText("Not seeding yet")
                 assertEquals(before, exportFolder.list()?.toSet().orEmpty())
                 picker.requireForeground("before-aligned-hash-copy", ::focused)
+                val sentinel = "before copy"
                 scenario.onActivity {
                     it.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("aligned Create test", "before copy"))
+                        .setPrimaryClip(InformationClipboard.plainTextClip(sentinel, sensitive = true))
+                }
+                // Even a fixture clipboard write may open the Android preview.
+                // Re-establish the actual app focus before the single Copy click.
+                picker.requireForeground("after-aligned-clipboard-sentinel", ::focused)
+                scenario.onActivity {
+                    val clipboard = it.getSystemService(ClipboardManager::class.java)
+                    assertEquals(sentinel, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 }
                 activate("Copy created info hash")
                 var copiedHash: String? = null

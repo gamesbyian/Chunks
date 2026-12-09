@@ -1,9 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -13,6 +18,9 @@ import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.TransmissionQueueActivity
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -30,7 +38,11 @@ class NativeQueueEditTest {
     private class Daemon(var value: NativeQueue) : TorrentClient {
         override val kind = TorrentClientKind.DELUGE
         val writes = mutableListOf<Pair<QueueField, QueueTarget>>()
-        override suspend fun nativeQueue() = value
+        val onNextRead = AtomicReference<(() -> Unit)?>()
+        override suspend fun nativeQueue(): NativeQueue {
+            onNextRead.getAndSet(null)?.invoke()
+            return value
+        }
         override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
             writes += field to target
             value = value.copy(seeds = NativeQueue.Limit(true, (target as QueueTarget.Slots).count))
@@ -70,5 +82,37 @@ class NativeQueueEditTest {
         waitForText("Changed: the client now reports the new active seed limit.")
         waitForText("Active seeds · 4")
         assertEquals(listOf(QueueField.SEEDS to QueueTarget.Slots(4)), daemon.writes)
+    }
+
+    @Test fun transmissionReviewsExactWaitingJobsAndRefusesAChangedRosterBeforeWriting() {
+        val daemon = Daemon(NativeQueue(null, NativeQueue.Limit(true, 3), NativeQueue.Limit(true, 2), null))
+        fun roster(waitState: Int) = TransmissionQueueActivity.read(JSONArray("""[
+            {"hashString":"${"a".repeat(40)}","id":1,"queuePosition":0,"name":"Active seed","status":6},
+            {"hashString":"${"b".repeat(40)}","id":2,"queuePosition":1,"name":"Café  waiting seed","status":$waitState},
+            {"hashString":"${"c".repeat(40)}","id":3,"queuePosition":2,"name":"Waiting download","status":3}
+        ]"""))
+        val current = AtomicReference(roster(5))
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeQueueSettings("Studio", "Transmission", ClientQueueEditor(daemon, 2, 0),
+                        queueActivity = { current.get() }) { daemon.nativeQueue() }
+                }
+            }
+        }
+        waitForText("Active seeds · 2")
+        rule.onNodeWithText("Change active seed limit").performScrollTo().performClick()
+        rule.onNodeWithText("New active seed limit (transfers)").performScrollTo().performTextInput("4")
+        rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        waitForText("Queue position 2 · Café  waiting seed")
+        rule.onNodeWithText("Queue position 3 · Waiting download").assertDoesNotExist()
+        rule.onNodeWithText("Copy queue limit review").assertExists()
+        assertTrue(daemon.writes.isEmpty())
+        // The native limits remain the same, but the reviewed jobs change during the fresh limits read.
+        daemon.onNextRead.set { current.set(roster(6)) }
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        waitForText("No change sent: the waiting or active jobs changed since this review.")
+        assertTrue(daemon.writes.isEmpty())
+        assertEquals(2L, daemon.value.seeds.slots)
     }
 }

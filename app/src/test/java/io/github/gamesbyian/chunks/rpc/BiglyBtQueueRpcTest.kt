@@ -1,0 +1,142 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BiglyBtQueueRpcTest {
+    @Test fun exactRosterAndExactSelectedRegistrationGateOneWriteAndFullReadback() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val reviewed = client.reviewQueue()
+        assertTrue(reviewed.roster.allStoppedAndKnown)
+        assertEquals(listOf(65L, 66L, 67L), reviewed.roster.rows.map { it.id })
+        val row = reviewed.roster.rows.last()
+        var boundaries = 0
+        val moved = withContext(ClientOperationWriteBoundary { boundaries++ }) {
+            client.moveInStoppedQueue(reviewed, row, BiglyBtQueueMove.EARLIER)
+        }
+        assertTrue(moved is ClientOperationOutcome.Verified)
+        assertEquals(1, boundaries)
+        assertEquals(listOf("queue-move-up" to row.id), fixture.writes)
+        assertEquals(listOf(65L, 67L, 66L), client.reviewQueue().roster.rows.map { it.id })
+    }
+
+    @Test fun changedNativeIdentityAndMissingPermissionRefuseBeforeWrite() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        val row = review.roster.rows.last()
+        val target = BiglyBtQueueMove.FRONT
+        assertTrue(client.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+        val sameAccount = fixture.client()
+        withContext(ClientOperationWriteBoundary { error("Wrong review cannot dispatch") }) {
+            assertTrue(sameAccount.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+            fixture.changedDuringSelectedRead = true
+            assertTrue(client.moveInStoppedQueue(review, row, target) is ClientOperationOutcome.Refused)
+        }
+        assertTrue(fixture.writes.isEmpty())
+    }
+
+    @Test fun uncertainOrUnexpectedReadbackNeverRetries() = runBlocking {
+        for (loseReply in listOf(true, false)) {
+            val fixture = Fixture(lostAcknowledgement = loseReply, changeBystander = !loseReply)
+            val client = fixture.client()
+            val review = client.reviewQueue()
+            val row = review.roster.rows.last()
+            val moved = withContext(ClientOperationWriteBoundary { }) {
+                client.moveInStoppedQueue(review, row, BiglyBtQueueMove.FRONT)
+            }
+            if (loseReply) assertTrue(moved is ClientOperationOutcome.Uncertain)
+            else assertTrue(moved is ClientOperationOutcome.Pending)
+            assertEquals(listOf("queue-move-top" to row.id), fixture.writes)
+        }
+    }
+
+    @Test fun pendingMetadataAndAmbiguousNativeOrderCannotAuthorizeAWrite() = runBlocking {
+        val fixture = Fixture(firstActive = true)
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        assertTrue(!review.roster.allStoppedAndKnown)
+        val outcome = withContext(ClientOperationWriteBoundary { error("Active client cannot dispatch") }) {
+            client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+        }
+        assertTrue(outcome is ClientOperationOutcome.Refused)
+        assertTrue(fixture.writes.isEmpty())
+        val duplicate = JSONArray().put(fixture.row('A', 1)).put(fixture.row('B', 1))
+        assertTrue(runCatching { BiglyBtQueueRoster.read(duplicate) }.exceptionOrNull() is IOException)
+    }
+
+    private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
+        val firstActive: Boolean = false) {
+        private val order = mutableListOf('A', 'B', 'C')
+        val writes = mutableListOf<Pair<String, Long>>()
+        var changedDuringSelectedRead = false
+
+        fun client() = BiglyBtRpc(RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral"),
+            TransmissionReadOnlyRpc.Wire { request ->
+                val body = JSONObject(request.body.toString(Charsets.UTF_8))
+                val method = body.getString("method")
+                val tag = body.getInt("tag")
+                val args = body.getJSONObject("arguments")
+                when {
+                    request.authorization == null -> TransmissionReadOnlyRpc.Response(401,
+                        mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
+                    request.csrfSession == null -> TransmissionReadOnlyRpc.Response(409,
+                        mapOf("X-Transmission-Session-Id" to listOf("fixture-challenge")), "")
+                    method == "session-get" -> reply(tag, JSONObject("""{
+                        "biglybt-version":"4.2.0.0","version":"1.3.3","rpc-version":17,"az-rpc-version":8}"""))
+                    method == "torrent-get" -> {
+                        val ids = args.optJSONArray("ids")
+                        val rows = order.mapIndexed { index, name -> row(name, index + 1) }.filter {
+                            ids == null || (ids.length() == 1 && ids.getLong(0) == it.getLong("id"))
+                        }
+                        if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
+                        if (changeBystander && writes.isNotEmpty()) rows.single {
+                            it.getLong("id") == 'B'.code.toLong()
+                        }.put("uploadedEver", 1)
+                        reply(tag, JSONObject().put("torrents", JSONArray(rows)))
+                    }
+                    else -> {
+                        val ids = args.getJSONArray("ids")
+                        assertEquals(1, ids.length())
+                        val selected = ids.getLong(0)
+                        writes += method to selected
+                        val letter = selected.toInt().toChar()
+                        val position = order.indexOf(letter)
+                        order.removeAt(position)
+                        order.add(if (method == "queue-move-up") position - 1 else 0, letter)
+                        if (lostAcknowledgement) throw IOException("Fixture response lost")
+                        reply(tag, JSONObject())
+                    }
+                }
+            })
+
+        fun row(letter: Char, position: Int) = JSONObject().apply {
+            put("queuePosition", position)
+            put("hashString", letter.toString().repeat(40))
+            put("id", letter.code)
+            put("name", "Synthetic $letter")
+            put("metadataPercentComplete", if (firstActive && letter == 'A') 0.0 else 1.0)
+            put("status", if (firstActive && letter == 'A') 4 else 0)
+            put("downloadDir", "/fixture/payload")
+            put("torrentFile", "/fixture/private/$letter.torrent")
+            put("addedDate", 1)
+            put("downloadedEver", 0)
+            put("uploadedEver", 0)
+        }
+
+        private fun reply(tag: Int, result: JSONObject) = TransmissionReadOnlyRpc.Response(200, emptyMap(),
+            JSONObject().put("tag", tag).put("result", "success").put("arguments", result).toString())
+    }
+}

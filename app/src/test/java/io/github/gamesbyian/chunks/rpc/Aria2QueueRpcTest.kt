@@ -1,0 +1,136 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class Aria2QueueRpcTest {
+    @Test fun checkedAdjacentMoveKeepsTheHeldOtherDownloadInTheCompleteOrder() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        assertTrue(review.roster.mayChange)
+        assertEquals(4, review.roster.rows.size)
+        assertEquals(null, review.roster.rows.first().torrent)
+        val selected = review.roster.rows.last()
+        var writes = 0
+        val result = withContext(ClientOperationWriteBoundary { writes++ }) {
+            client.moveInPausedQueue(review, selected, Aria2QueueMove.EARLIER)
+        }
+        assertTrue(result is ClientOperationOutcome.Verified)
+        assertEquals(1, writes)
+        assertEquals(listOf(selected.gid to 2), fixture.requests)
+        assertEquals(listOf(1, 2, 4, 3).map { Fixture.gid(it) }, client.reviewQueue().roster.rows.map { it.gid })
+    }
+
+    @Test fun staleGidAndOtherClientReviewRefuseBeforeTheWriteBoundary() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        val selected = review.roster.rows.last()
+        assertTrue(client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+        withContext(ClientOperationWriteBoundary { error("Stale GID must not reach the write boundary") }) {
+            assertTrue(fixture.client().moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+            fixture.changedSelected = true
+            assertTrue(client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT) is ClientOperationOutcome.Refused)
+        }
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test fun activeOrUnpausedBystanderAndIncompleteMembershipPreventWrites() = runBlocking {
+        for (fixture in listOf(Fixture(active = 1), Fixture(bystanderPaused = false))) {
+            val client = fixture.client()
+            val review = client.reviewQueue()
+            val result = withContext(ClientOperationWriteBoundary { error("Ineligible queue must not dispatch") }) {
+                client.moveInPausedQueue(review, review.roster.rows.last(), Aria2QueueMove.EARLIER)
+            }
+            assertTrue(result is ClientOperationOutcome.Refused)
+            assertTrue(fixture.requests.isEmpty())
+        }
+        val short = Fixture(falsifyCount = true).client()
+        assertTrue(runCatching { short.reviewQueue() }.exceptionOrNull() is IOException)
+    }
+
+    @Test fun lostAcknowledgementOrBystanderDriftIsNeverBlindlyRepeated() = runBlocking {
+        for (loseReply in listOf(false, true)) {
+            val fixture = Fixture(loseReply = loseReply, bystanderDrift = !loseReply)
+            val client = fixture.client()
+            val review = client.reviewQueue()
+            val selected = review.roster.rows.last()
+            val result = withContext(ClientOperationWriteBoundary {}) {
+                client.moveInPausedQueue(review, selected, Aria2QueueMove.FRONT)
+            }
+            if (loseReply) assertTrue(result is ClientOperationOutcome.Uncertain)
+            else assertTrue(result is ClientOperationOutcome.Pending)
+            assertEquals(listOf(selected.gid to 0), fixture.requests)
+        }
+    }
+
+    private class Fixture(val active: Int = 0, val bystanderPaused: Boolean = true, val falsifyCount: Boolean = false,
+        val loseReply: Boolean = false, val bystanderDrift: Boolean = false) {
+        private val order = mutableListOf(1, 2, 3, 4)
+        val requests = mutableListOf<Pair<String, Int>>()
+        var changedSelected = false
+
+        fun client() = Aria2Rpc("https://example.invalid/jsonrpc", "ephemeral", Aria2Rpc.Wire { _, bytes ->
+            val request = JSONObject(bytes.decodeToString())
+            val params = request.getJSONArray("params")
+            val body = JSONObject().put("id", request.getString("id")).put("jsonrpc", "2.0")
+            val method = request.getString("method")
+            if (params.length() == 0) {
+                assertEquals("aria2.getVersion", method)
+                body.put("error", JSONObject().put("code", 1).put("message", "Unauthorized"))
+            } else {
+                assertEquals("token:ephemeral", params.getString(0))
+                val result: Any = when (method) {
+                    "aria2.getVersion" -> JSONObject("""{"version":"1.37.0","enabledFeatures":["BitTorrent"]}""")
+                    "aria2.getGlobalStat" -> JSONObject().put("numActive", "$active")
+                        .put("numWaiting", if (falsifyCount) "5" else "4").put("numStopped", "0")
+                    "aria2.tellWaiting" -> JSONArray(order.map(::row))
+                    "aria2.tellStatus" -> row(params.getString(1).toInt()).apply {
+                        if (changedSelected) put("infoHash", "f".repeat(40))
+                    }
+                    "aria2.changePosition" -> {
+                        assertEquals("POS_SET", params.getString(3))
+                        val selected = params.getString(1)
+                        val target = params.getInt(2)
+                        requests += selected to target
+                        val item = selected.toInt()
+                        order.remove(item)
+                        order.add(target, item)
+                        if (loseReply) throw IOException("Fixture lost write reply")
+                        target
+                    }
+                    else -> error("Unreviewed fixture request")
+                }
+                body.put("result", result)
+            }
+            Aria2Rpc.Reply(200, body.toString())
+        })
+
+        private fun row(index: Int) = JSONObject().apply {
+            put("gid", gid(index)).put("status", if (index == 1 && !bystanderPaused) "waiting" else "paused")
+            put("dir", "/fixture/safe").put("totalLength", "100").put("completedLength", "0")
+            put("downloadSpeed", "0").put("uploadSpeed", "0")
+            put("uploadLength", if (index == 1 && bystanderDrift && requests.isNotEmpty()) "1" else "0")
+            if (index > 1) {
+                put("infoHash", index.toString().repeat(40))
+                put("bittorrent", JSONObject().put("info", JSONObject().put("name", "Fixture $index")))
+            }
+        }
+
+        companion object {
+            fun gid(index: Int) = index.toString().padStart(16, '0')
+        }
+    }
+}

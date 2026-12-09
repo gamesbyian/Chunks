@@ -78,8 +78,8 @@ class BiglyBtReadOnlyRpcTest {
         val chosen = client.inspect().jobs.single()
         val files = client.inspectFiles(chosen)
         assertEquals(listOf(
-            BiglyBtReadOnlyRpc.FileFact("Folder/Café.bin", 512, 64, true),
-            BiglyBtReadOnlyRpc.FileFact("Folder/skipped.bin", 512, 0, false)
+            BiglyBtRpc.FileFact("Folder/Café.bin", 512, 64, true),
+            BiglyBtRpc.FileFact("Folder/skipped.bin", 512, 0, false)
         ), files)
         assertEquals(3, calls.count { it == "torrent-get" })
     }
@@ -133,7 +133,7 @@ class BiglyBtReadOnlyRpcTest {
     @Test fun stopsAtAnonymousSuccessOrRedirectAndKeepsNoCrossOriginCredentials() = runBlocking {
         for (status in listOf(200, 302)) {
             var requests = 0
-            val client = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+            val client = BiglyBtRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
                 requests++
                 assertNull(request.authorization)
                 assertNull(request.csrfSession)
@@ -150,9 +150,9 @@ class BiglyBtReadOnlyRpcTest {
         val valid = RemoteCredentials(endpoint, "chunks-fixture",
             requireNotNull(System.getenv("CHUNKS_BIGLY_DISPOSABLE_PASSWORD")))
         assertRefused {
-            BiglyBtReadOnlyRpc(valid.copy(password = "wrong-disposable-credential")).inspect()
+            BiglyBtRpc(valid.copy(password = "wrong-disposable-credential")).inspect()
         }
-        val snapshot = BiglyBtReadOnlyRpc(valid).inspect()
+        val snapshot = BiglyBtRpc(valid).inspect()
         assertEquals(listOf("1.3.3", "4.2.0.0"), listOf(snapshot.webUiVersion, snapshot.engineVersion))
         assertEquals(3, snapshot.jobs.size)
         assertEquals(setOf(25600L, 25856L), snapshot.jobs.filter { it.metadataKnown }.map { it.totalBytes }.toSet())
@@ -161,7 +161,7 @@ class BiglyBtReadOnlyRpcTest {
         assertEquals(listOf(1, 2, 3), snapshot.jobs.mapNotNull { it.queuePosition }.sorted())
         assertNull(pending.totalBytes)
         assertNull(pending.reportedDirectory)
-        val next = BiglyBtReadOnlyRpc(valid).inspect()
+        val next = BiglyBtRpc(valid).inspect()
         assertEquals(snapshot.jobs.toSet(), next.jobs.toSet())
         println("CHUNKS_BIGLY_INVENTORY: authenticated exact and metadata-pending jobs; partial directory withheld")
     }
@@ -179,7 +179,7 @@ class BiglyBtReadOnlyRpcTest {
         inventory: String = """{"torrents":[]}""",
         files: ((Int) -> String)? = null,
         selected: ((Int) -> String)? = null
-    ): BiglyBtReadOnlyRpc = BiglyBtReadOnlyRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
+    ): BiglyBtRpc = BiglyBtRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
         assertEquals(credentials.endpoint, request.endpoint.toString())
         assertTrue(request.searchBounded)
         val json = JSONObject(request.body.toString(Charsets.UTF_8))
