@@ -10,6 +10,10 @@ The [2026-12-07 Android functionality and entry-point audit](audits/ANDROID-V1-F
 
 E1 versioned v2/hybrid identity and full lifecycle; E2 verified swarm merging with independent backing and coordinated writers; E3 extensible remote onboarding and staged candidate adapters; E4 reproducible real-client qualification. E1 private registration and full-identity verification are integrated; E2 remains comparison/verification without coordinated swarm writing; E3/E4 have qualified temporary aria2/BiglyBT inspection and queue increments plus staged client fixtures. All remain partial at full milestone scope. [Normative requirements and exit tests](PROTOCOL-AND-CLIENT-EXPANSION.md); [WORK-QUEUE](WORK-QUEUE.md) ranks execution. Preserve all 58 previously adopted requirements.
 
+## Dependency assurance (owner 2026-12-09)
+
+Binding nonfunctional completion requirement: inventory shipped and copied third-party code, audit advisories and unresolved upstream correctness/security defects, qualify applicable fixes or safe explicit dispositions, maintain patch provenance and recurring surveillance. [Security contract](SECURITY.md#third-party-dependency-and-vendored-code-assurance) and [release gate](RELEASE-ACCEPTANCE.md) define acceptance; [WORK-QUEUE](WORK-QUEUE.md) ranks work. Initial disposition P (first native version investigation [#2660](https://github.com/gamesbyian/Chunks/issues/2660)); no full inventory, remediation or release acceptance claimed.
+
 ## Product and specialist outcomes
 
 [Search matching](SEARCH-MATCHING.md) now covers Options and the per-torrent and selected-transfer file paths through a shared offline matcher ([#2378](https://github.com/gamesbyian/Chunks/pull/2378)). Exact-head integration and real-peer gates passed. Individual and Combined Transfers use the shared matcher ([#2380](https://github.com/gamesbyian/Chunks/pull/2380)). Exact hash lookup and private profile boundaries remain authoritative. The revised candidate passed the installed Android, DEX and real-peer gates. Physical accessibility qualification remains open.
