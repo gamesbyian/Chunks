@@ -24,11 +24,11 @@ class CiJvmTwoForkTest(unittest.TestCase):
     def test_full_unit_suite_and_apk_remain_in_one_verified_gradle_invocation(self):
         source = FOUNDATION.read_text(encoding="utf-8")
         self.assertIn(
-            "gradle --no-daemon --init-script tools/ci_jvm_two_forks.init.gradle "
-            ":app:testDebugUnitTest :app:assembleDebug", source
+            "if ! bash tools/retry_gradle_maven_central_429.sh "
+            "--no-daemon --init-script tools/ci_jvm_two_forks.init.gradle "
+            ":app:testDebugUnitTest :app:assembleDebug; then", source
         )
         self.assertIn('      - "tools/ci_jvm_two_forks.init.gradle"', source)
-        self.assertIn("if ! gradle ", source)
         self.assertIn("--require-executed", source)
         # Never silently drop failed tests or turn off exact-source APK stamping.
         self.assertNotIn("--tests ", source)
