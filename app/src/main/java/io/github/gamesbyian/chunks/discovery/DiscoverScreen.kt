@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -255,9 +256,13 @@ internal fun DiscoverScreen(
         }
     }
 
+    val sourcesLoaded = subscriptions != null
+    // Loading and privacy changes replace the list's available sections. Start at the heading
+    // when that happens so measured positions cannot refer to the previous sections.
+    key(sourcesLoaded, enabled) {
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
+        item(key = "section:heading") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
                     if (activeSelection != null) selectionTicket = null else onBack()
@@ -280,8 +285,8 @@ internal fun DiscoverScreen(
                 }
             }
         }
-        if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
-        item {
+        if (!sourcesLoaded) { item(key = "section:loading") { Text("Loading…") }; return@LazyColumn }
+        item(key = "section:feeds") {
             FeedsSection(subs, enabled, jobs.keys, signInUpdating, gate = gate,
                 sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
@@ -361,7 +366,7 @@ internal fun DiscoverScreen(
                 }
             }, clock = clock)
         }
-        item {
+        item(key = "section:prowlarr") {
             ProwlarrConnectSection(enabled = enabled && !changingEnabled,
                 check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
                 import = { base, key, picked ->
@@ -374,10 +379,10 @@ internal fun DiscoverScreen(
         }
         if (!enabled) return@LazyColumn
         val currentWatch = watch
-        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item {
+        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:watch") {
             BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
         }
-        if (indexers.isNotEmpty()) item {
+        if (indexers.isNotEmpty()) item(key = "section:indexers") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 if (indexers.size > 1 || selectedIndexers.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,7 +433,7 @@ internal fun DiscoverScreen(
                 }
             }
         }
-        item {
+        item(key = "section:filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -509,7 +514,7 @@ internal fun DiscoverScreen(
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
             }
         }
-        items(shownRows, key = { it.key }) { row ->
+        items(shownRows, key = { "result:${it.key}" }) { row ->
             val viewTicket = gate?.begin()
             fun current(listing: DiscoverListing): Boolean {
                 if (viewTicket == null || gate?.stillAllowed(viewTicket) != true ||
@@ -540,6 +545,7 @@ internal fun DiscoverScreen(
                 }
             })
         }
+    }
     }
 }
 
