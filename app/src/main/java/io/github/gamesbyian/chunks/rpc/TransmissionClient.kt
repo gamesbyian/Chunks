@@ -158,7 +158,8 @@ internal class TransmissionClient(
 
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
     override suspend fun nativeNetwork(): NativeNetwork? {
-        val fields = JSONArray(listOf("peer-port", "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",
+        val fields = JSONArray(listOf("peer-port", "peer-port-random-on-start",
+            "encryption", "dht-enabled", "pex-enabled", "lpd-enabled",
             "port-forwarding-enabled", "peer-limit-global", "peer-limit-per-torrent"))
         val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
         fun flag(key: String) = args.opt(key) as? Boolean
@@ -175,7 +176,7 @@ internal class TransmissionClient(
             flag("dht-enabled") ?: return null, flag("pex-enabled") ?: return null,
             flag("lpd-enabled") ?: return null, flag("port-forwarding-enabled") ?: return null,
             peers("peer-limit-global") ?: return null, peers("peer-limit-per-torrent") ?: return null,
-            unlimitedPeersExpressible = false)
+            unlimitedPeersExpressible = false, randomPortOnRestart = flag("peer-port-random-on-start"))
     }
 
     /** One `session-set` of exactly one network key. */
@@ -328,6 +329,18 @@ internal class TransmissionClient(
             mutating = false, searchBounded = true, exactResponse = true)
         return ReviewedQueueRoster.transmission(this, args.optJSONArray("torrents")
             ?: throw IOException("Transmission queue unavailable"))
+    }
+
+    /** Confirm exact active/waiting categories and order through two complete observations. */
+    suspend fun queueLimitActivity(): TransmissionQueueActivity? {
+        suspend fun read(): TransmissionQueueActivity {
+            val reply = call("torrent-get", JSONObject().put("fields", JSONArray(TransmissionQueueActivity.fields)),
+                mutating = false, searchBounded = true, exactResponse = true)
+            return TransmissionQueueActivity.read(reply.optJSONArray("torrents")
+                ?: throw IOException("Transmission did not report a complete queue"))
+        }
+        val first = read()
+        return read().takeIf { it == first }
     }
 
     override suspend fun moveInStoppedQueue(

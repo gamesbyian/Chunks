@@ -47,13 +47,16 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
     private val readbackAttempts: Int = 6,
     private val readbackDelayMillis: Long = 500
 ) {
-    suspend fun apply(reviewed: S, field: F, target: T): SettingEditOutcome<S> {
+    suspend fun apply(
+        reviewed: S, field: F, target: T, checkBeforeWrite: (suspend () -> String?)? = null
+    ): SettingEditOutcome<S> {
         family.representable(reviewed, field, target)?.let { return SettingEditOutcome.Refused(it) }
         val fresh = read() ?: return SettingEditOutcome.ChangedSinceReview(null)
         if (fresh != reviewed) return SettingEditOutcome.ChangedSinceReview(fresh)
         if (family.satisfies(fresh, field, target)) return SettingEditOutcome.Unchanged(fresh)
         try {
             val context = currentCoroutineContext()
+            checkBeforeWrite?.invoke()?.let { return SettingEditOutcome.Refused(it) }
             context.ensureActive()
             RemoteWriteOwnerFence.check()
             context[ClientOperationWriteBoundary]?.beforeWrite()
