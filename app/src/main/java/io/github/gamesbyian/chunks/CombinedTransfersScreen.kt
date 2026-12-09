@@ -1024,6 +1024,13 @@ internal fun CombinedTransfersScreen(
     val sources = rememberCombinedObservedInventory(
         context, rawSources, aliasScopes, batchIdentity,
         "$privacyRevision/$policyRevision", batchScope, now)
+    fun taskViewCurrent(): Boolean = localReaderMounted.get() && latestBatchIdentity.value == batchIdentity &&
+        privacyVisibilityRevision == TransferPrivacyRuntime.visibilityRevision &&
+        privacyEvidence?.current(requestedPrivacyScopes, TransferPrivacyPolicyStore.revision,
+            TransferPrivacyRuntime.lifecycleRevision) == true
+    fun resolveTaskMember(key: UnifiedTransferKey): UnifiedTransferObservation? =
+        if (!taskViewCurrent() || key.environment !in aliasScopes) null
+        else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
     val searched = rememberCombinedTransferSearch(sources, query, mediaTitles)
     val result = searched ?: remember(sources, query.scope) {
@@ -1912,6 +1919,13 @@ internal fun CombinedTransfersScreen(
                 label = { environment -> labels[environment] ?: "Client" },
                 onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) }
             )
+            key(batchIdentity) {
+                TransferTaskCheckpointControls(
+                    current = { disclosures.showingViewOptions && !textSelection.value && taskViewCurrent() },
+                    mayShow = { it in aliasScopes }, resolve = ::resolveTaskMember,
+                    label = { labels[it] ?: "Client" },
+                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) })
+            }
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
                     batchControls.selecting = false
@@ -2001,6 +2015,13 @@ internal fun CombinedTransfersScreen(
                     }
                 }
             )
+            if (batchControls.selecting && !batchControls.batchRunning && batchControls.quickRunning == null) {
+                val selection = batchControls.selected
+                TransferTaskCheckpointControls(creationSelection = selection,
+                    current = { taskViewCurrent() && disclosures.showingBatchTools && batchControls.selecting &&
+                        !batchControls.batchRunning && batchControls.quickRunning == null && batchControls.selected == selection },
+                    mayShow = { it in aliasScopes }, resolve = ::resolveTaskMember, label = { labels[it] ?: "Client" })
+            }
             }
         }
         }
