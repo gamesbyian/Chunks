@@ -7,7 +7,7 @@
       "invariant": "An exact client's reported folder does not verify physical relocation of the reviewed files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientOperations.kt",
       "old": "moveData && result is ClientOperationOutcome.Verified",
-      "new": "false && result is ClientOperationOutcome.Verified",
+      "new": "result is ClientOperationOutcome.Verified && false",
       "tests": [
         "*ClientOperationsTest.reportedFolderVerifiesOnlyTheSettingWithoutFileMove"
       ]
