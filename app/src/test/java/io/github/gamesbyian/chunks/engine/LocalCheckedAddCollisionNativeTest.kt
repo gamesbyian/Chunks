@@ -71,4 +71,27 @@ class LocalCheckedAddCollisionNativeTest {
         assertTrue(receiver.list().single().stopped)
         assertFalse(File(target, "Fixture/file.bin").exists())
     }
+
+    /**
+     * Dependency assurance #2662 (libtorrent#8523, #7607): the pinned libtorrent keeps case-only
+     * distinct names distinct, which on case-insensitive Android shared storage or FAT/exFAT would
+     * make two torrent files one file. Checked Add refuses such a definition before any native
+     * registration or file creation; the unchecked path is not reachable from the app.
+     */
+    @Test fun caseOnlyDistinctNamesAreRefusedBeforeAnythingIsRegisteredOrWritten() {
+        val root = File(temp.newFolder("case-source"), "Case pack").apply { mkdirs() }
+        File(root, "ReadMe.txt").writeBytes(ByteArray(40_000) { 1 })
+        File(root, "readme.txt").writeBytes(ByteArray(50_000) { 2 })
+        for (v1Only in listOf(true, false)) {
+            val bytes = TorrentBuilder().path(root).pieceSize(16 * 1024)
+                .let { if (v1Only) it.flags(TorrentBuilder.V1_ONLY) else it }.generate().entry().bencode()
+            val destination = temp.newFolder()
+            val receiver = engine()
+            val result = receiver.addStoppedChecked(bytes, destination)
+            assertTrue(result.toString(), result is LocalAddResult.Refused)
+            assertTrue((result as LocalAddResult.Refused).reason, result.reason.contains("aliased"))
+            assertTrue(receiver.list().isEmpty())
+            assertEquals(emptyList<String>(), destination.walkTopDown().filter { it != destination }.map { it.name }.toList())
+        }
+    }
 }

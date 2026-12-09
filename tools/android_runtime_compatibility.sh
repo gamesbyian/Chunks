@@ -144,6 +144,8 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#oversizedVerifiedSnapshotIsSavedWithoutLeafHashesAndRestoresBoundWithoutRecheck'
+        'engine.LibtorrentAlertLoopShutdownInstrumentedTest#repeatedStopWithActiveAlertsLeaksNoUncaughtExceptionAndTheGuardIsInstalled'
         'engine.LocalVerifiedRegistrationInstrumentedTest#publicHybridAddThroughTheSharedExecutorIsVerifiedDurableAndExact'
     )
 fi

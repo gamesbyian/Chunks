@@ -118,8 +118,17 @@ data class LocalEngineConfig(
     /** A fixed listening port must never fall back to a nearby or kernel-selected port. */
     val allowListenPortFallback: Boolean = true,
     /** A fresh, safe-to-display reason to hold peer activity, or null when conditions allow Start. */
-    val startHold: () -> String? = { null }
-)
+    val startHold: () -> String? = { null },
+    /**
+     * Largest resume snapshot written to the resume store; never above the store's own limit.
+     * Tests lower it to exercise oversized v2 Merkle-tree resume data (libtorrent#8012).
+     */
+    val resumeSnapshotLimitBytes: Int = LocalResumeDatabase.MAX_PAYLOAD_BYTES
+) {
+    init {
+        require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
+    }
+}
 
 /**
  * F13.01: one SOCKS5 proxy for this device's peer and tracker connections. [host] is a literal address or a DNS
@@ -299,6 +308,14 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    // Set only once close() has begun stopping the native session (dependency assurance #2662).
+    @Volatile private var nativeStopping = false
+    private val alertLoopShutdownGuard = LibtorrentAlertLoopShutdownGuard { nativeStopping }
+    /** Diagnostic: whether the libtorrent4j alert-loop shutdown guard is attached to this session. */
+    internal var alertLoopGuardInstallation: LibtorrentAlertLoopShutdownGuard.Installation? = null
+        private set
+    /** Diagnostic: alert-loop shutdown races absorbed by this engine. */
+    internal val alertLoopShutdownRacesAbsorbed: Int get() = alertLoopShutdownGuard.absorbed.get()
     // Guarded by its own monitor so the alert thread never needs the engine lock.
     private val handles: MutableMap<String, TorrentHandle> = Collections.synchronizedMap(LinkedHashMap())
     private val reviewSessionId = java.util.UUID.randomUUID().toString()
@@ -472,14 +489,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             try {
                 // A magnet without metadata has nothing restorable yet; never persist it half-known.
                 if (alert is SaveResumeDataAlert && alert.params().torrentInfo?.isValid == true) {
-                    val bytes = AddTorrentParams.writeResumeDataBuf(alert.params())
-                    // The handle may have been removed while the alert was being decoded.
-                    // Lock across both identity recheck and disk commit; Remove uses this
-                    // same fence before recording durable retirement state.
-                    LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
-                        writeResume(key, bytes)
-                        persisted = true
-                        bindMetadataIdentity(key, bytes, alert.params())
+                    // Null: even without its leaf hashes the snapshot exceeds the store
+                    // limit. Keep the previous verified snapshot; this is not a save.
+                    val bytes = persistableResume(alert.params())
+                    if (bytes == null) {
+                        oversizedResumeRefusals.incrementAndGet()
+                    } else {
+                        // The handle may have been removed while the alert was being decoded.
+                        // Lock across both identity recheck and disk commit; Remove uses this
+                        // same fence before recording durable retirement state.
+                        LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
+                            writeResume(key, bytes)
+                            persisted = true
+                            bindMetadataIdentity(key, bytes, alert.params())
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -839,7 +862,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val params = SessionParams(pack)
         if (config.diskIoMode == LocalDiskIoMode.POSIX) params.setPosixDiskIO()
         session.addListener(engineListener)
+        nativeStopping = false
         session.start(params)
+        alertLoopGuardInstallation = alertLoopShutdownGuard.install(session)
         if (config.rateLimitLocalPeers) {
             // Every address in the global peer class only, dropping the exempt local class.
             val filter = ip_filter()
@@ -1508,6 +1533,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
             return LocalAddResult.Refused("This magnet link could not be read")
         }
+        admitNativeTrackersOnly(params)
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
             .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
@@ -3747,6 +3773,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedFirstStarts.clear()
         restoredNativeJobs.clear()
         checkedStartProblems.clear()
+        nativeStopping = true
         session.stop()
         pendingVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
@@ -3801,6 +3828,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
                         .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
+                    // Resume data written by an earlier build may still carry
+                    // a ws:// or wss:// tracker from a magnet.
+                    admitNativeTrackersOnly(params)
                     val addError = error_code()
                     val handle = session.swig().add_torrent(params.swig(), addError)
                     if (addError.value() != 0 || !handle.is_valid) null
@@ -3921,6 +3951,68 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Resume snapshots refused because they stay above the store limit without leaf hashes. */
+    private val oversizedResumeRefusals = java.util.concurrent.atomic.AtomicInteger()
+    internal val oversizedResumeRefusalCount: Int get() = oversizedResumeRefusals.get()
+    /** Snapshots that were saved without their v2 Merkle leaf hashes to fit the store. */
+    private val trimmedResumeSaves = java.util.concurrent.atomic.AtomicInteger()
+    internal val trimmedResumeSaveCount: Int get() = trimmedResumeSaves.get()
+
+    /**
+     * libtorrent#8012: libtorrent persists every verified 16 KiB block hash of a v2 or hybrid
+     * torrent (about 2 KiB of resume data per MiB of payload), so a fully verified torrent of
+     * roughly 8 GiB or more exceeds the resume store's snapshot limit and could not be saved.
+     * When, and only when, a snapshot is over [LocalEngineConfig.resumeSnapshotLimitBytes], drop
+     * the stored Merkle hashes of files whose every piece is already verified. Their piece-level
+     * verification ("pieces") stays; incomplete files keep theirs, so pieces still to download
+     * are verified exactly as before. A restored seed is not rechecked and still serves v2 peers
+     * (proven by LocalLargeV2ResumeTest). Returns null when the snapshot still does not fit; the
+     * caller then keeps the previous verified snapshot.
+     */
+    internal fun persistableResume(params: AddTorrentParams): ByteArray? {
+        val limit = config.resumeSnapshotLimitBytes
+        val full = AddTorrentParams.writeResumeDataBuf(params)
+        if (full.size <= limit) return full
+        val info = params.torrentInfo?.takeIf { it.isValid } ?: return null
+        val swig = params.swig()
+        val trees = swig.get_merkle_trees()
+        if (trees.isEmpty()) return null
+        val masks = swig.get_merkle_tree_mask()
+        val verified = swig.get_verified_leaf_hashes()
+        val have = swig.get_have_pieces()
+        val files = info.files()
+        val pieceLength = info.pieceLength().toLong()
+        if (trees.size != files.numFiles() || pieceLength <= 0) return null
+        val outTrees = org.libtorrent4j.swig.sha256_hash_vector_vector()
+        val outMasks = org.libtorrent4j.swig.bitfield_vector()
+        val outVerified = org.libtorrent4j.swig.bitfield_vector()
+        var dropped = 0
+        for (file in 0 until files.numFiles()) {
+            val size = files.fileSize(file)
+            val first = (files.fileOffset(file) / pieceLength).toInt()
+            val last = ((files.fileOffset(file) + size - 1) / pieceLength).toInt()
+            val complete = size > 0 && last < have.size() && (first..last).all { have.get_bit(it) }
+            if (complete && trees.get(file).size > 0) {
+                outTrees.add(org.libtorrent4j.swig.sha256_hash_vector())
+                outMasks.add(org.libtorrent4j.swig.bitfield())
+                outVerified.add(org.libtorrent4j.swig.bitfield())
+                dropped++
+            } else {
+                outTrees.add(trees.get(file))
+                outMasks.add(if (file < masks.size) masks.get(file) else org.libtorrent4j.swig.bitfield())
+                outVerified.add(if (file < verified.size) verified.get(file) else org.libtorrent4j.swig.bitfield())
+            }
+        }
+        if (dropped == 0) return null
+        swig.set_merkle_trees(outTrees)
+        swig.set_merkle_tree_mask(outMasks)
+        swig.set_verified_leaf_hashes(outVerified)
+        val trimmed = AddTorrentParams.writeResumeDataBuf(params)
+        if (trimmed.size > limit) return null
+        trimmedResumeSaves.incrementAndGet()
+        return trimmed
+    }
+
     private fun writeResume(key: String, bytes: ByteArray) {
         if (config.stateDirectory == null) return
         checkNotNull(resumeEvents) { "Resume store is not initialized" }.save(key, bytes)
@@ -3993,8 +4085,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun trackerTiers(torrentBytes: ByteArray): Pair<List<String>, List<Int>> = try {
         val root = Entry.bdecode(torrentBytes).dictionary()
-        fun usable(url: String) = url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
-            (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("udp://"))
+        fun usable(url: String) = nativeTrackerUrlAdmitted(url)
         val tiers: List<List<String>> = root["announce-list"]
             ?.takeIf { it.swig().type() == entry.data_type.list_t }
             ?.list()?.mapNotNull { tier ->
@@ -4014,6 +4105,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         urls to indexes
     } catch (_: RuntimeException) { emptyList<String>() to emptyList() }
+
+    /**
+     * The only tracker transports Chunks hands to the native engine: http(s)
+     * and udp. libtorrent4j 2.1.0-39 compiles in WebTorrent (ws/wss trackers
+     * signalling WebRTC data channels over DTLS) against its embedded
+     * OpenSSL 3.5.5; DTLS fixes since then (3.5.8, 3.5.9) are not in that
+     * artifact, so a WebTorrent tracker would expose that stack to any remote
+     * peer. Keeping WebRTC off also matches what Chunks reviews and shows at
+     * Add. Remove only with a native build carrying a current OpenSSL
+     * (issue #2660) and an owner decision to support WebTorrent peers.
+     */
+    internal fun nativeTrackerUrlAdmitted(url: String): Boolean =
+        url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
+            (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("udp://"))
+
+    /** Applies [nativeTrackerUrlAdmitted] to [params] in place, keeping tiers aligned. */
+    internal fun admitNativeTrackersOnly(params: AddTorrentParams) {
+        val urls = params.trackers
+        if (urls.all(::nativeTrackerUrlAdmitted)) return
+        val tiers = params.trackerTiers
+        val kept = urls.indices.filter { nativeTrackerUrlAdmitted(urls[it]) }
+        params.trackers = kept.map { urls[it] }
+        params.trackerTiers = if (tiers.size == urls.size) kept.map { tiers[it] } else emptyList()
+    }
 
     /** Only plain http(s) web seeds, bounded in number and length. */
     private fun webSeeds(torrentBytes: ByteArray): List<String> = try {
