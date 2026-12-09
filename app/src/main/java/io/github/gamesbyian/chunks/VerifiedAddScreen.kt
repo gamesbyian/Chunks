@@ -85,6 +85,7 @@ internal fun VerifiedAddScreen(
     onMagnet: (String) -> Unit,
     onDestination: (String) -> Unit,
     onBack: () -> Unit,
+    onDiscover: (() -> Unit)? = null,
     onComplete: () -> Unit,
     onMutationStarted: () -> Boolean,
     onMutationSettled: () -> Unit,
@@ -527,6 +528,7 @@ internal fun VerifiedAddScreen(
             // The one shared source-first intake (as Local and the protocol clients).
             UniversalAddSourceSection(
                 text = sourceText,
+                onDiscover = onDiscover,
                 onTextChange = {
                     if (!alreadyAttempted) {
                         onMagnet(it)

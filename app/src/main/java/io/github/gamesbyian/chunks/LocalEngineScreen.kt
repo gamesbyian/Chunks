@@ -1475,6 +1475,7 @@ internal fun LocalEngineScreen(
                     // The one shared source-first intake (as rTorrent and the protocol clients).
                     UniversalAddSourceSection(
                         text = magnet,
+                        onDiscover = onDiscover,
                         onTextChange = { selectTextSource(it.trim()) },
                         enabled = sourceEnabled,
                         onOpenTorrent = { picker.launch(arrayOf("*/*")) },

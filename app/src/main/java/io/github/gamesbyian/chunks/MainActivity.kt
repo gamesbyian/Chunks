@@ -1427,6 +1427,7 @@ internal fun ChunksApp(
                 aliasState = addAliasDraft,
                 artworkExpandedState = artworkExpanded,
                 onBack = ::returnFromAdd,
+                onDiscover = { openTool(Section.DISCOVER, Section.ADD_CHOOSE) },
                 externalSourceReading = sharedTorrentReading,
                 onViewTransfer = { hash ->
                     viewAddedTransfer(io.github.gamesbyian.chunks.model.EnvironmentId(profile.id), hash)
@@ -1476,8 +1477,7 @@ internal fun ChunksApp(
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onSmartRouting = { openTool(Section.ROUTING,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
-                onDiscover = { openTool(Section.DISCOVER,
-                    if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
+                onDiscover = { openTool(Section.DISCOVER, section) },
                 onReviewFolderTorrent = retainedAddOwner::offerAdd,
                 isQrSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE && addDestination == UniversalAddRouteTarget.Local &&
@@ -1606,6 +1606,7 @@ internal fun ChunksApp(
                 addDestination == UniversalAddRouteTarget.RTorrent(exactScope) && section == Section.ADD_CHOOSE
             VerifiedAddScreen(
                 remote = connectedRemote, magnet = magnet, destination = addSession.destination,
+                onDiscover = { openTool(Section.DISCOVER, Section.ADD_CHOOSE) },
                 session = addSession,
                 isSourceOwnerCurrent = ::currentRemoteDraft,
                 // Configuration-retained owner, never a disposable
@@ -1804,6 +1805,7 @@ internal fun ChunksApp(
             }
             CombinedTransfersScreen(
                 showNavigationFooter = false,
+                onDiscover = { openTool(Section.DISCOVER, Section.COMBINED) },
                 scopeFocusRequest = savedProfileCatalogFocus,
                 onScopeFocusConsumed = { savedProfileCatalogFocus = null },
                 returnToCatalogRevision = returnToCatalogRevision,
