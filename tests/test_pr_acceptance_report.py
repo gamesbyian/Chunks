@@ -159,6 +159,8 @@ class AcceptanceReportTest(unittest.TestCase):
             ("API 29 shared Downloads write, resume and seed", "needs-diagnosis"),
             ("Downloads permission readback", "needs-diagnosis"),
             ("Download Android SDK package", "environment/dependency"),
+            ("Retry pinned API35 Google APIs system-image installation before emulator boot",
+             "environment/dependency"),
             ("Run actions/checkout@v4", "environment/dependency"),
         ):
             with self.subTest(name=name):
