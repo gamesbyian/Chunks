@@ -1,0 +1,121 @@
+package io.github.gamesbyian.chunks
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * TRANSFER-FILE-RECOVERY per-file reattachment on Android: a file of a stopped Local job is
+ * renamed in its own folder; the canonical renamed-file check selects it through a real
+ * DocumentsProvider, the explicit confirmation reattaches it in place, the native recheck
+ * verifies it, and the SQLite-backed engine restores the exact layout after a cold reopen.
+ */
+@RunWith(AndroidJUnit4::class)
+class InstalledLocalFileReattachTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
+        val place = Files.createTempDirectory(base.toPath(), "reattach-place-").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "reattach-state-").toFile()
+        val bytes = Random(77).nextBytes(150_001)
+        val declared = File(place, "Show.S01E02.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
+        val renamed = File(place, "Show - S01E02.720p.x264-GRP.mkv")
+        val definition = TorrentBuilder().path(declared).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val request = AtomicInteger(-1)
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                                         input: I, options: ActivityOptionsCompat?) { request.set(requestCode) }
+        }
+        val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        fun uri(file: File): Uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context),
+            "root/${file.relativeTo(base).invariantSeparatorsPath}")
+        fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = state)).also { it.start() }
+        var first: LocalTorrentEngine? = engine()
+        var second: LocalTorrentEngine? = null
+        try {
+            val device = requireNotNull(first)
+            val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(declared.renameTo(renamed))
+            val canary = ByteArray(bytes.size) { 0x33 }
+            declared.writeBytes(canary)
+            rule.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    ChunksTheme { Column { LocalRenamedFileReview(hash, engine = { EngineLocalDetailsPort(device) }) } }
+                }
+            }
+            rule.onNodeWithText("Check a renamed file…").performClick()
+            rule.waitUntil(20_000) { request.get() != -1 }
+            rule.runOnIdle {
+                registry.dispatchResult(request.getAndSet(-1), Activity.RESULT_OK, Intent().setData(uri(renamed)))
+            }
+            rule.waitUntil(30_000) {
+                rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText("Use this file for the transfer…").performClick()
+            rule.onNodeWithText("Use this file").performClick()
+            rule.waitUntil(60_000) {
+                rule.onAllNodesWithText("Reattached.", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText("every piece of it verified", substring = true).assertExists()
+            assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
+            assertEquals(1_000_000, device.status(hash)?.progressPpm)
+            assertTrue(device.status(hash)!!.stopped)
+            assertArrayEquals(canary, declared.readBytes())
+            assertArrayEquals(bytes, renamed.readBytes())
+
+            device.close()
+            first = null
+            val reopened = engine().also { second = it }
+            assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
+            assertEquals(listOf(renamed.name), reopened.files(hash)?.map { it.path })
+            assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
+            val end = System.currentTimeMillis() + 30_000
+            while (reopened.status(hash)?.state != LocalTransferState.SEEDING) {
+                assertTrue("seeding after reopen", System.currentTimeMillis() < end)
+                Thread.sleep(100)
+            }
+            assertArrayEquals(canary, declared.readBytes())
+            assertArrayEquals(bytes, renamed.readBytes())
+        } finally {
+            first?.close()
+            second?.close()
+            place.deleteRecursively()
+            state.deleteRecursively()
+        }
+    }
+}
