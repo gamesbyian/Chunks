@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
+import io.github.gamesbyian.chunks.routing.RoutingFallback
+import io.github.gamesbyian.chunks.routing.canonicalHost
+
 /**
  * Smart Routing's first integration with Universal Add: a *suggestion* for
  * the shared target picker, computed from the persisted policy, the reviewed
@@ -25,16 +29,24 @@ internal object SmartRoutingAddSuggestion {
     data class Suggestion(
         val environmentId: String,
         val label: String,
-        val ruleId: String,
-        val kind: SmartRoutingPreview.Kind,
-        val confidence: Int
-    )
+        val ruleId: String?,
+        val kind: SmartRoutingPreview.Kind?,
+        val confidence: Int,
+        val conditionCount: Int = 0
+    ) {
+        val basis: String get() = when {
+            ruleId == null -> "saved fallback"
+            kind == null -> "matching conditions"
+            conditionCount > 0 -> kindLabel(kind).lowercase() + " and additional conditions"
+            else -> kindLabel(kind).lowercase() + " rule"
+        }
+    }
 
     sealed interface Result {
         data object Disabled : Result
         data object NoSource : Result
         /** Ask: ambiguous/unknown content or no confident rule. */
-        data class Ask(val reason: String) : Result
+        data class Ask(val reason: String, val missingEvidence: Set<RoutingEvidenceField> = emptySet()) : Result
         /** A rule matched, but its exact client cannot take the Add now. */
         data class Unavailable(val ruleId: String, val reason: String) : Result
         data class Suggested(val suggestion: Suggestion) : Result
@@ -44,31 +56,36 @@ internal object SmartRoutingAddSuggestion {
         policy: SmartRoutingPolicyStore.Policy?,
         sourceTitle: String?,
         fileNames: List<String>,
-        candidates: List<Candidate>
+        candidates: List<Candidate>,
+        trackerHosts: List<String>? = null,
+        sizeBytes: Long? = null
     ): Result {
-        if (policy == null || !policy.enabled || policy.rules.isEmpty()) return Result.Disabled
+        if (policy == null || !policy.enabled || (policy.rules.isEmpty() && policy.fallback == RoutingFallback.Ask)) return Result.Disabled
         val title = sourceTitle?.takeIf { it.isNotBlank() }?.take(2048)?.filterNot { it.isISOControl() }
             ?: return Result.NoSource
         val evidence = SmartRoutingPreview.Evidence(title,
-            fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) })
+            fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
+            trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
+            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 })
         val byId = candidates.groupBy { it.environmentId }
         val destinations = candidates.map {
             SmartRoutingPreview.Destination(it.environmentId, it.live, it.acceptsAdd, it.placeKnown)
         }.distinctBy { it.environmentId }
         // Two candidates claiming the same ID are ambiguous: never usable.
         val safe = destinations.filter { (byId[it.environmentId]?.size ?: 0) == 1 }
-        val decision = SmartRoutingPreview.decide(evidence, policy.rules, safe)
+        val decision = SmartRoutingPreview.decide(evidence, policy.rules, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
         return when (decision.outcome) {
             SmartRoutingPreview.Outcome.PROPOSED -> {
                 val id = requireNotNull(decision.proposedEnvironmentId)
                 val label = byId[id]?.singleOrNull()?.label ?: return Result.Ask("ambiguous-target")
-                Result.Suggested(Suggestion(id, label, requireNotNull(decision.ruleId),
-                    requireNotNull(decision.classification.kind), decision.classification.confidence))
+                val rule = policy.rules.firstOrNull { it.id == decision.ruleId }
+                Result.Suggested(Suggestion(id, label, decision.ruleId, rule?.kind, decision.classification.confidence,
+                    rule?.conditions?.size ?: 0))
             }
             SmartRoutingPreview.Outcome.TARGET_UNAVAILABLE,
             SmartRoutingPreview.Outcome.EXPLICIT_TARGET_UNAVAILABLE ->
                 Result.Unavailable(decision.ruleId.orEmpty(), decision.reason)
-            SmartRoutingPreview.Outcome.ASK -> Result.Ask(decision.reason)
+            SmartRoutingPreview.Outcome.ASK -> Result.Ask(decision.reason, decision.missingEvidence)
         }
     }
 
@@ -129,12 +146,14 @@ internal object SmartRoutingAddSuggestion {
         currentEnvironmentId: String,
         targets: List<Candidate>,
         /** The job's own file paths when already read (read-only); empty = name only. */
-        fileNames: List<String> = emptyList()
+        fileNames: List<String> = emptyList(),
+        sizeBytes: Long? = null
     ): Suggestion? {
         if (metadataPending == true || originalName.isNullOrBlank() ||
             (metadataPending == null && fileNames.isEmpty())) return null
         val here = Candidate(currentEnvironmentId, "current", live = true, acceptsAdd = true, placeKnown = true)
-        val result = evaluate(policy, originalName, fileNames, targets.filter { it.environmentId != currentEnvironmentId } + here)
+        val result = evaluate(policy?.copy(fallback = RoutingFallback.Ask), originalName, fileNames,
+            targets.filter { it.environmentId != currentEnvironmentId } + here, sizeBytes = sizeBytes)
         val suggestion = (result as? Result.Suggested)?.suggestion ?: return null
         return suggestion.takeIf { it.environmentId != currentEnvironmentId }
     }
@@ -145,7 +164,8 @@ internal object SmartRoutingAddSuggestion {
      * files). Pure and offline; it explains the rules, not whether a client is
      * connected right now. Every configured target counts as available.
      */
-    fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>): String? {
+    fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
+        trackerHosts: List<String>? = null, sizeBytes: Long? = null): String? {
         val lines = text.lineSequence().map { it.trim().filterNot(Char::isISOControl) }
             .filter { it.isNotEmpty() }.take(2000).map { it.take(4096) }.toList()
         if (lines.isEmpty()) return null
@@ -157,15 +177,18 @@ internal object SmartRoutingAddSuggestion {
             found.kind == null -> "Unrecognised content"
             else -> "Recognised as " + kindLabel(found.kind).lowercase() + " (" + found.confidence + "% sure)"
         }
-        fun ruleNumber(id: String) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
+        fun ruleNumber(id: String?) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
         val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
-        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates)) {
+        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes)) {
             Result.Disabled -> if (policy?.enabled == true) "There are no rules yet, so Add asks."
                 else "Smart Routing is off, so Add asks."
             Result.NoSource -> "Add asks."
-            is Result.Ask -> "No rule is sure enough, so Add asks."
-            is Result.Unavailable -> "Rule ${ruleNumber(result.ruleId)} matches, but its client is no longer set up, so Add asks."
-            is Result.Suggested -> "Rule ${ruleNumber(result.suggestion.ruleId)} suggests ${result.suggestion.label}."
+            is Result.Ask -> if (result.missingEvidence.isEmpty()) "No rule is sure enough, so Add asks."
+                else "Add asks. Missing evidence: " + result.missingEvidence.joinToString(", ") { it.name.lowercase() } + "."
+            is Result.Unavailable -> if (result.ruleId.isEmpty()) "The saved fallback client is unavailable, so Add asks."
+                else "Rule ${ruleNumber(result.ruleId)} matches, but its client is no longer set up, so Add asks."
+            is Result.Suggested -> if (result.suggestion.ruleId == null) "The saved fallback is ${result.suggestion.label}."
+                else "Rule ${ruleNumber(result.suggestion.ruleId)} suggests ${result.suggestion.label}."
         }
     }
 
