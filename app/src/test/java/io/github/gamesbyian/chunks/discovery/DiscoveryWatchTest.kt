@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.discovery
 
 import android.app.job.JobScheduler
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.io.ByteArrayInputStream
@@ -197,6 +198,44 @@ class DiscoveryWatchTest {
         onRequest = { DiscoveryRuntime.gate(context).setEnabled(false) }
         assertEquals(0, pass(2 * hour)); assertEquals(listOf(1), notified)
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
+    }
+
+    @Test fun scheduledReadUsesOnlyTheFeedGrantAndHoldsAfterRevocation() {
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<Pair<String, Map<String, String>>>()
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                getSigned(uri, addresses, timeoutMs, emptyMap())
+
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>): TorrentLinkHop {
+                requests += uri.path to headers
+                return object : TorrentLinkHop {
+                    override val status = 200
+                    override val contentLength = -1L
+                    override fun header(name: String): String? = null
+                    override fun body() = rss("Witness").byteInputStream()
+                    override fun close() = Unit
+                }
+            }
+        }
+        val privateFeed = feed.copy(requiresSignIn = true, signIn = DownloadSignIn("https://feeds.example",
+            DownloadSignIn.Kind.HEADER, "Authorization", "Bearer feed-only"))
+        val publicFeed = other.copy(url = "https://feeds.example/public")
+        var current = privateFeed
+        fun run(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport, { now }) },
+            subscriptions = { listOf(current, publicFeed) }, savedFilters = { emptyList() },
+            notifier = { error("A source sign-in edit cannot notify an old listing") })
+
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 60))
+        assertEquals(0, run(0))
+        assertEquals(listOf("/rss" to mapOf("Authorization" to "Bearer feed-only"), "/public" to emptyMap()), requests)
+        requests.clear()
+        current = privateFeed.copy(signIn = null)
+        assertEquals(0, run(hour))
+        assertEquals(listOf("/public" to emptyMap<String, String>()), requests)
     }
 
     @Test fun notificationsCountMatchingHashesOnceAndProviderIdsSeparately() {

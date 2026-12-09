@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
@@ -266,6 +267,65 @@ class DiscoveryFeedTest {
         assertTrue(gate.setEnabled(true))
         val fetched = f.refresh("https://feeds.example/rss?key=SECRET") as FeedFetch.Fetched
         assertEquals(4, fetched.parse.entries.size); assertEquals(1, requests.size)
+    }
+
+    @Test fun aSignedFeedKeepsItsHeadersOnTheExactOriginAndNeverFallsBack() {
+        val gate = DiscoveryGate(MemoryGateStore()).also { it.setEnabled(true) }
+        val dns = mutableListOf<String>()
+        val sends = mutableListOf<Pair<URI, Map<String, String>>>()
+        var otherOrigin = false
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unexpected anonymous read")
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>): TorrentLinkHop {
+                sends += uri to headers
+                return if (uri.path == "/new") Hop(200, rss.toByteArray()) else
+                    Hop(302, headers = mapOf("Location" to if (otherOrigin) "https://feed.example:8443/new" else "/new"))
+            }
+        }
+        val f = DiscoveryFeedFetcher(gate, { host -> dns += host; listOf(publicIp) }, transport, { 1000L })
+        val auth = DownloadSignIn("https://feed.example", DownloadSignIn.Kind.COOKIE, "feed-session", "fixture-value", 2000L)
+        val source = FeedSubscription("private", "Private", "https://feed.example/old", 1,
+            requiresSignIn = true, signIn = auth)
+        fun read(sub: FeedSubscription) = f.refresh(sub.url, requireNotNull(gate.begin()), sub)
+        assertTrue(read(source) is FeedFetch.Fetched)
+        assertEquals(listOf("/old", "/new"), sends.map { it.first.path })
+        assertTrue(sends.all { it.second == mapOf("Cookie" to "feed-session=fixture-value") })
+        sends.clear(); dns.clear()
+        otherOrigin = true
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.CROSS_SITE), read(source))
+        assertEquals(1, sends.size)
+        assertEquals(listOf("feed.example"), dns)
+        sends.clear(); dns.clear()
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.SIGN_IN_REQUIRED), read(source.copy(signIn = null)))
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.SIGN_IN_REQUIRED), read(source.copy(url = "https://other.example/old")))
+        assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.SIGN_IN_EXPIRED), read(source.copy(signIn = auth.copy(expiresAt = 1000L))))
+        assertTrue(dns.isEmpty() && sends.isEmpty())
+    }
+
+    @Test fun feedSignInSealingRotationAndRevocationRetainExactAuthorityAcrossStoreReload() {
+        val keys = TestKeys()
+        val store = FeedSubscriptionStore(context, keys)
+        val auth = DownloadSignIn("https://feed.example", DownloadSignIn.Kind.HEADER, "Authorization", "Bearer feed-secret")
+        val user = (store.add("Private", "https://feed.example/rss", signIn = auth) as FeedSubscriptionStore.Saved.Persisted).subscription
+        val public = (store.add("Public", "https://feed.example/public") as FeedSubscriptionStore.Saved.Persisted).subscription
+        val publicTicket = requireNotNull(store.ticket(public))
+        val oldTicket = requireNotNull(store.ticket(user))
+        assertFalse(context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0).all.toString().contains("feed-secret"))
+        val reopened = FeedSubscriptionStore(context, keys)
+        assertEquals(auth, reopened.list().single { it.id == user.id }.signIn)
+        assertNull(reopened.list().single { it.id == public.id }.signIn)
+        val newAuth = auth.copy(value = "Bearer another-token")
+        val rotated = (store.changeFeedSignIn(user, newAuth) as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertFalse(oldTicket.current)
+        assertTrue(store.changeFeedSignIn(user, null) is FeedSubscriptionStore.Saved.Refused)
+        val rotatedTicket = requireNotNull(store.ticket(rotated))
+        assertTrue(store.changeFeedSignIn(rotated, null) is FeedSubscriptionStore.Saved.Persisted)
+        val revoked = reopened.list().single { it.id == user.id }
+        assertTrue(revoked.requiresSignIn)
+        assertNull(revoked.signIn)
+        assertFalse(rotatedTicket.current)
+        assertTrue(publicTicket.current)
     }
 
     @Test fun turningOffDuringAFetchDiscardsTheReplyAndStopsRedirects() {
