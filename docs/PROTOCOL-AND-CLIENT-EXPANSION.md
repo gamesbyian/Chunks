@@ -1,6 +1,6 @@
 # BitTorrent protocol and client expansion
 
-Owner-authorized planning expansion, 2026-12-07. These requirements form a later milestone. The current refinement entry gate is functional completeness of the originally approved five-client Android v1 scope, including its settings and entry points. [WORK-QUEUE](WORK-QUEUE.md) sets the execution order. Additional adapters ship in independently qualified increments.
+Owner-authorized protocol and client requirements, adopted 2026-12-07 and governed by the unified completion decision 2026-12-09. E1–E4 are dependency-ordered engineering work packages within the same Android product goal, not later release scope. [WORK-QUEUE](WORK-QUEUE.md) sets execution order. Qualify additional adapters in independent increments; do not advertise an unqualified capability.
 
 ## E1. BitTorrent v2 and hybrid support
 
@@ -73,4 +73,4 @@ For every candidate, prove exact endpoint/authentication, complete and partial i
 
 ## Scope and exit
 
-Consolidate pending work and complete the originally approved Android v1 functionality first. E1–E4 have their own functional and entry-point acceptance before any refinement of those features. E2 active execution depends on verified writer safety. Deliver additional adapters as independent qualified increments. Report original and expanded completion separately. Full expanded completion requires a verified, proven capability-limited or explicit owner-deferred disposition for each adopted requirement. Existing release, physical, privacy, safety and accessibility requirements stand. The visual atlas remains deferred.
+Complete the currently adopted Android specification as one goal. E1–E4 have feature-specific functional and entry-point acceptance, but share the final completion gate with all other binding outcomes. E2 active execution depends on verified writer safety. Deliver each additional adapter in independently qualified increments, respecting its documented feasibility conditions. Report one deduplicated implementation and acceptance denominator. A binding requirement is accepted only from evidence, proven capability limitation with truthful fallback or an explicit owner-approved deferral. Existing release, physical, privacy, safety and accessibility requirements stand. The visual atlas remains explicitly deferred.

@@ -6,9 +6,9 @@ The [2026-12-07 Android functionality and entry-point audit](audits/ANDROID-V1-F
 
 **Initial dispositions:** P = existing slice or foundation, remaining scope or evidence not established; U = no end-to-end implementation identified in initial inventory (not proven absent); V = targeted verification needed before deciding. For each row, before implementation inspect live production callers, exact engine/OS support, tests and owning issue/PR; refine to absent, partial, integrated/acceptance-pending, accepted, proven capability-limited or explicitly owner-deferred. P/U/V do not authorize rebuilding working code or unsupported writes. Add exact source path/entrypoint, evidence tier and remaining scope to the owning issue; update this inventory only on material disposition changes. Evidence resides in PR/issue; no progress diary. A cohort ID is a pointer to the ranked R5 sequence, not a fixed agent lane.
 
-## Adopted expansion requirements (2026-12-07)
+## Protocol, swarm and adopted client requirements (E1–E4)
 
-E1 versioned v2/hybrid identity and full lifecycle; E2 verified swarm merging with independent backing and coordinated writers; E3 extensible remote onboarding and staged candidate adapters; E4 reproducible real-client qualification. E1 private registration and full-identity verification are integrated; E2 remains comparison/verification without coordinated swarm writing; E3/E4 have qualified temporary aria2/BiglyBT inspection and queue increments plus staged client fixtures. All remain partial at full milestone scope. [Normative requirements and exit tests](PROTOCOL-AND-CLIENT-EXPANSION.md); [WORK-QUEUE](WORK-QUEUE.md) ranks execution. Preserve all 58 previously adopted requirements.
+E1 versioned v2/hybrid identity and full lifecycle; E2 verified swarm merging with independent backing and coordinated writers; E3 extensible remote onboarding and staged candidate adapters; E4 reproducible real-client qualification. E1 private registration and full-identity verification are integrated; E2 remains comparison/verification without coordinated swarm writing; E3/E4 have qualified temporary aria2/BiglyBT inspection and queue increments plus staged client fixtures. All remain partial at full contract scope; no separate release goalpost. [Normative requirements and exit tests](PROTOCOL-AND-CLIENT-EXPANSION.md); [WORK-QUEUE](WORK-QUEUE.md) ranks execution. Preserve all 58 previously adopted requirements.
 
 ## Dependency assurance (owner 2026-12-09)
 
@@ -120,10 +120,15 @@ These are the individually adopted Fxx.yy identifiers in the three canonical con
 
 ## Cross-cutting copyability requirement (2026-12-07)
 
-C1: [App-wide text selection and copying](TEXT-SELECTION-AND-COPYING.md). Planned; inventory current callers and prove shared selection/copy authority, contextual mode, exact values, privacy, gesture regression and installed accessibility before functional closure.
+C1: [App-wide text selection and copying](TEXT-SELECTION-AND-COPYING.md), #2665. Shared production selection/clipboard in 58 caller files; remaining eligible surfaces, exact scope/privacy and gesture/accessibility qualification in unified outcome register. E1–E4 tracked by #2667/#2668/#2669.
 
 ## Scope and closure
 
 Preserve explicit future platform/optional expansion: Android TV (#663), other engines beyond five (#660), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), font lab (#347), visual atlas, Expository integration and artwork-sharing bundle until their governing prerequisites/owner promotion. Do not use future expansion as a blanket reason to defer ordinary Android functionality. Resolve ambiguity with the owner; an unavailable safe capability requires actual proof and truthful fallback, not a silent drop. Generic SAF writers/Replace remain disabled until independently qualified; remote folder rename is unsupported under current typed File Manager contract.
 
 Every required row must have a traceable disposition and proof, with functional and experience acceptance separate. Report daily-use preview separately from full approved Android release. Do not claim complete based on empty queue, a screenshot, a model, settings persistence or a green mock. Track newly discovered explicit or implied requirements here and rank their work through the existing queue. No blanket feature promotion outside owner-approved product contracts.
+
+
+## Unified current-specification closure audit (2026-12-09)
+
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), census anchor `6006700a`, live delta `d0936a2d`: all 58 advanced IDs mapped; 212 registered outcomes in one denominator, including C1 and E1–E4. 15 bounded integrated with inspected named historical cases, 27 integrated evidence pending, 145 partial, 3 branch-only, 13 missing, 7 blocked, 2 unresolved/qualification or conditional feasibility. [Exact contract-range, client-variant, branch-delta and issue-owner crosswalk](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) assigns all outcomes to 32 owners and preserves exact evidence scope. No assembled candidate acceptance inferred. WORK-QUEUE remains sole dispatch authority; #2176 tracks fulfillment and release-gate reconciliation.

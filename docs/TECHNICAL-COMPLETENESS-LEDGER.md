@@ -1,10 +1,10 @@
-**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is a separate follow-on milestone. Its functional and accessibility gates apply to the eligible screens it covers.
+**Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
-**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Existing five-client correctness remains the baseline; additions are capability-qualified and unimplemented until evidenced. The [work queue](WORK-QUEUE.md) sets execution order.
+**2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal. The [work queue](WORK-QUEUE.md) sets execution order.
 
 # Chunks technical capability index
 
-**Current capability boundaries, not a second queue.** Integration-boundary review against main `8a8fd61a4f401dfb2aea596de188bf4e5d55490c` on 2026-12-09; earlier production audit remains the baseline for untouched rows. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
+**Current capability boundaries, not a second queue.** Integration-boundary review and continuation audit against main `6006700aa85efc3eadeaf47a41029eabf8ad9bf3` on 2026-12-09; earlier production audit remains the baseline for untouched rows. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
 
 The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5a886851b26ceaed957703899fc3cc9d88/docs/TECHNICAL-COMPLETENESS-LEDGER.md) and [earlier technical ledger](TECHNICAL-COMPLETENESS-LEDGER-HISTORY-2026-11-25.md) retain prior measurements and failures. Their dated missing-work columns are historical; do not reimplement capabilities already present in current code. Pending candidates and their qualification are identified in the [current handoff](NEXT-PUSH-HANDOFF-2026-11-08.md).
 
@@ -39,12 +39,17 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 | Archives and media | Nested ZIP selected/batch publication, encrypted 7z selected member, generation-scoped automatic archive approval, verified media inspection and bounded Plex-named copies. Remaining format/destination breadth, worker packaging, ARM64, external imports and physical acceptance. [#2639](https://github.com/gamesbyian/Chunks/pull/2639) [#2644](https://github.com/gamesbyian/Chunks/pull/2644). |
 | Policies, organization, diagnostics | Local calendar/override, network/power/time holds, native stopped queues, named expert views, pins, typed annotations, observed history, five-client piece maps and Local notification rules. Remaining native settings breadth, active queue/slot policy, remote parity, VPN/interface enforcement, portable preferences and general automation. [#2640](https://github.com/gamesbyian/Chunks/pull/2640) [#2643](https://github.com/gamesbyian/Chunks/pull/2643). |
 
-Owner-facing planning estimate at this checkpoint: original functional scope ~99%, expanded functional scope ~96%, expanded overall completion ~93%. These are subjective continuity estimates, not measured requirements coverage or acceptance; major incomplete workflows above remain blockers to their respective scope. Do not use percentages to waive gates.
+Historical subjective estimates superseded for closure decisions by the outcome register below; no measured release-acceptance percentage established.
 
-## Explicit separate scope
+## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
 
 ## Update discipline
 
 Revalidate only affected rows when choosing work. Change this index for a material capability-boundary change, not every PR or run. Record exact source, tests, failures, limitations and independent functional/experience proof in the owning PR/issue; update queue disposition only when it changes.
+
+
+## Unified current-specification closure audit (2026-12-09)
+
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), census anchor `6006700a`, live delta `d0936a2d`: all 58 advanced IDs mapped; 212 registered outcomes in one denominator, including C1 and E1–E4. 15 bounded integrated with inspected named historical cases, 27 integrated evidence pending, 145 partial, 3 branch-only, 13 missing, 7 blocked, 2 unresolved/qualification or conditional feasibility. [Exact contract-range, client-variant, branch-delta and issue-owner crosswalk](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) assigns all outcomes to 32 owners and preserves exact evidence scope. No assembled candidate acceptance inferred. WORK-QUEUE remains sole dispatch authority; #2176 tracks fulfillment and release-gate reconciliation.

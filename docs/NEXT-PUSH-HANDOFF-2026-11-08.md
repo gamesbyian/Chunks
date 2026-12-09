@@ -1,6 +1,6 @@
 # Chunks next-push handoff
 
-Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and the [Android v1 functional audit](audits/ANDROID-V1-FUNCTIONAL-AUDIT-2026-12-07.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [previous checkpoint](https://github.com/gamesbyian/Chunks/blob/0b074b535b4a3713d9ae2caecccc29efe9b45dd7/docs/NEXT-PUSH-HANDOFF-2026-11-08.md) and [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
+Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
 
 ## December 9 integration checkpoint
 
@@ -12,10 +12,10 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## Active verification priorities
 
-Integration backlog cleared through `8a8fd61a`; only #2596 remains, blocked on vendor permission/maintenance. Resume implementation. Prioritize original five-client missing workflows/settings and public E1 intake; advance E2 independently verified reuse and staged E3 adapters when their prerequisites are satisfied. Do not reopen integrated bounded slices. The [capability index](TECHNICAL-COMPLETENESS-LEDGER.md) records the remaining boundaries; the queue alone ranks tasks.
+Live checkpoint: #2663 remains open with exact saved-profile settings, completed remote Details and durable manager receipt work; native Add instrumentation failed at d95b16ff. #2659 is README-only; #2596 remains license/maintenance-gated. #2176 governs one current spec (including C1 and E1–E4); resolve audit gaps before ordinary feature work. Safety/qualification may continue.
 
 1. Qualify per-file reattachment with a compatible provider on ARM64 Android. Keep exact descriptor-to-Place proof, both mapped modes, path canaries, the stopped-registration journal, and separate native cleanup and payload-absence receipts. Hosted ARM64 built the native library and lacked guest KVM. [Recovery contract](TRANSFER-FILE-RECOVERY.md) · [Joint JNI](https://github.com/gamesbyian/Chunks/actions/runs/47941085305)
-2. Use the qualified private v2/hybrid registration as the basis for subsequent public intake work. Public Add uses v1. Preserve the exact Place, stopped registration, durable definition, hybrid piece checks and uncertainty fence. [E1/E2 contract](PROTOCOL-AND-CLIENT-EXPANSION.md)
+2. Use the qualified private v2/hybrid registration as the basis for subsequent public intake work. Reviewed Local hybrid metainfo and hybrid identity binding now ship (#2657/#2658); pure v2/btmh and remote parity remain binding. Preserve the exact Place, stopped registration, durable definition, hybrid piece checks and uncertainty fence. [E1/E2 contract](PROTOCOL-AND-CLIENT-EXPANSION.md)
 3. Keep routine API 29 and 35 coverage, paired API 35 and 37 comparisons, cold process death, and source-bound R8 receipts. Keep single external VIEW and same-task recovery, the isolated watched-folder picker, and the controlled Local Add and late-hardlink witnesses. [Previous checkpoint and merged receipts](https://github.com/gamesbyian/Chunks/blob/e937e309e102f04d09842098607d35475a8a32dd/docs/NEXT-PUSH-HANDOFF-2026-11-08.md)
 
 ## Preserve existing evidence
