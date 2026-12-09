@@ -85,6 +85,7 @@ if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
         'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
         'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
         'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+        'InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain'
     )
 fi
 if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
