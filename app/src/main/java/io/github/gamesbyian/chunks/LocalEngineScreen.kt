@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -517,7 +518,7 @@ internal fun LocalEngineScreen(
         UniversalAddAttemptController { UniversalAddExecutionScope.select(addAttemptScope, scope) }
     }
     val addKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val addFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun selectTextSource(value: String) {
         cancelSourceRead()
         initialTorrentUri?.let(onTorrentConsumed)
@@ -969,7 +970,7 @@ internal fun LocalEngineScreen(
                 // Submitting closes the keyboard, so the form's collapse is not
                 // racing an IME animation (see the Connect transition fix).
                 addKeyboard?.hide()
-                addFocus.clearFocus()
+                focusManager.clearFocus()
                 val selectedDraft = addFolderDraft
                 val selectedPlace = place
                 val checkedMagnet = magnetCheck as? MagnetDraftCheck.Valid ?: return@addMagnet
@@ -2976,7 +2977,10 @@ internal fun LocalEngineScreen(
                     }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
-                    LocalOptionsShortcut.COLLECTION_NAMES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.namesRequester.bringIntoView() }
+                    LocalOptionsShortcut.COLLECTION_NAMES -> {
+                        focusManager.clearFocus()
+                        optionsNavigation.requestCollectionNames()
+                    }
                     LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
@@ -3464,7 +3468,12 @@ internal fun LocalEngineScreen(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
             registry = nameRegistry,
             registeredNames = registeredNames,
-            createActionModifier = Modifier.bringIntoViewRequester(scrollTargets.namesRequester),
+            createActionModifier = Modifier.bringIntoViewRequester(scrollTargets.namesRequester)
+                .onGloballyPositioned { coordinates ->
+                    if (coordinates.size.height > 0) {
+                        optionsNavigation.onCollectionActionPlaced(scrollTargets.namesRequester)
+                    }
+                },
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
@@ -3628,9 +3637,24 @@ private class LocalOptionsNavigation(
     private val scroll: ScrollState,
     private val scope: CoroutineScope
 ) {
+    private var collectionNamesPending = false
+
     fun showsIndex() = category.value == null || search.value.isNotBlank()
 
+    fun requestCollectionNames() {
+        collectionNamesPending = true
+    }
+
+    fun onCollectionActionPlaced(requester: BringIntoViewRequester) {
+        if (!collectionNamesPending || category.value != OptionsCategory.DOWNLOADS || search.value.isNotBlank()) return
+        collectionNamesPending = false
+        // The search result may be clicked while the Downloads controls still
+        // occupy their hidden layout. Scroll only after the action is placed.
+        scope.launch { requester.bringIntoView() }
+    }
+
     fun returnToIndex() {
+        collectionNamesPending = false
         launchError.value = null
         category.value = null
         search.value = returnQuery.value
@@ -3641,6 +3665,7 @@ private class LocalOptionsNavigation(
     }
 
     fun openCategory(target: OptionsCategory, resetScroll: Boolean = true) {
+        collectionNamesPending = false
         launchError.value = null
         indexScroll.value = scroll.value
         returnQuery.value = search.value
