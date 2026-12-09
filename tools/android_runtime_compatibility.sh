@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -114,9 +114,9 @@ if [[ "$scope" == e1-registration ]]; then
     )
 fi
 protocol_args=()
+b64() { printf '%s' "$1" | base64 -w 0; }
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
-    b64() { printf '%s' "$1" | base64 -w 0; }
     protocol_args=(
         -e chunks_protocol_queue authorized
         -e chunks_protocol_kind_b64 "$(b64 QBITTORRENT)"
@@ -125,6 +125,21 @@ if [[ "$scope" == reviewed-qbit-queue ]]; then
         -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_QUEUE_PASSWORD:?}")"
     )
     cases=('ProtocolClientInstalledJourneyTest#installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster')
+fi
+if [[ "$scope" == remote-piece-maps ]]; then
+    timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
+    timeout 20s adb reverse tcp:19092 tcp:19092 >/dev/null
+    protocol_args=(
+        -e chunks_protocol_piece_map "${CHUNKS_TEST_PIECE_HASH:?}"
+        -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/)"
+        -e chunks_protocol_user_b64 "$(b64 admin)"
+        -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_QUEUE_PASSWORD:?}")"
+    )
+    cases=(
+        'ProtocolClientInstalledJourneyTest#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport'
+        'ProtocolClientInstalledJourneyTest#transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece'
+        'ProtocolClientInstalledJourneyTest#delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport'
+    )
 fi
 record_platform_failure() {
     # Platform and Compose setup failures may occur before any Chunks test
@@ -185,6 +200,24 @@ for name in "${cases[@]}"; do
     fi
     case_name="$pkg.$name"
     method="${name#*#}"
+    if [[ "$method" == transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        protocol_args=(
+            -e chunks_protocol_transmission_pieces "${CHUNKS_TEST_TRANSMISSION_HASH:?}"
+            -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19092/transmission/rpc)"
+            -e chunks_protocol_user_b64 "$(b64 chunks-fixture)"
+            -e chunks_protocol_pass_b64 "$(b64 "${CHUNKS_TEST_TRANSMISSION_PASSWORD:?}")"
+        )
+    fi
+    if [[ "$method" == delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        timeout 20s adb reverse tcp:19102 tcp:18112 >/dev/null
+        protocol_args=(
+            -e chunksDelugePieceReport authorized
+            -e chunksDelugePieceHash "${CHUNKS_DELUGE_PIECE_HASH:?}"
+            -e chunksDelugePieceTokenB64 "${CHUNKS_DELUGE_PIECE_TOKEN_B64:?}"
+        )
+    fi
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
     aligned_create_marked=0
     if [[ "$name" == InstalledCreateShareHandoffInstrumentedTest\#* ]] &&
@@ -206,6 +239,11 @@ for name in "${cases[@]}"; do
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
     printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" >> "$out/cases.txt"
+    if [[ "$scope" == remote-piece-maps ]]; then
+        timeout 5s adb logcat -d -s 'ChunksPieceWitness:I' '*:S' 2>/dev/null |
+            grep -Eo 'CHUNKS_SAFE_DIAG remote-piece-focus focused=(true|false) foregroundIsChunks=(true|false) waitClicked=(true|false)$' |
+            tail -n 1 || true
+    fi
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
@@ -218,6 +256,12 @@ for name in "${cases[@]}"; do
         exit 1
     fi
 done
+if [[ "$scope" == remote-piece-maps ]]; then
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    mkdir -p "$out/rtorrent"
+    python3 experiments/remote-client-expansion/rtorrent_piece_witness.py \
+        bash tools/installed_rtorrent_piece_case.sh "$out/rtorrent" "$scratch" || failed=1
+fi
 if [[ "$scope" == remote ]] && (( failed == 0 )); then
     # The paired job already verified both installed APKs and the guest API.
     # The established runner reuses those APKs and independently checks each

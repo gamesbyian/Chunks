@@ -1840,6 +1840,24 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return files
     }
 
+    /** Read only the bitfield of an already checked, stopped v1 registration. */
+    internal suspend fun readPieceMap(hash: String): ReportedPieceMap? {
+        if (!Regex("[0-9a-fA-F]{40}").matches(hash) || version() != RTorrentPieceStates.VERSION) return null
+        val fields = listOf("d.hash", "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing",
+            "d.is_meta", "d.directory", "d.size_chunks", "d.completed_chunks")
+        val before = pagedRows(listOf(hash), fields).single()
+        if (!(before[0] as? String).equals(hash, ignoreCase = true) ||
+            before.subList(1, 7) != listOf(0L, 0L, 1L, 1L, 0L, 0L)) return null
+        val place = before[7] as? String ?: return null
+        if (!place.startsWith("/") || place.length > 4096) return null
+        val count = (before[8] as? Long)?.takeIf { it in 1L..ReportedPieceMap.MAX_PIECES.toLong() } ?: return null
+        val completed = (before[9] as? Long)?.takeIf { it in 0L..count } ?: return null
+        val bitmap = call("d.bitfield", listOf(hash)) as? String ?: return null
+        val result = RTorrentPieceStates.map(count.toInt(), completed.toInt(), bitmap) ?: return null
+        val after = pagedRows(listOf(hash), fields + "d.bitfield").single()
+        return result.takeIf { after == before + bitmap }
+    }
+
     /**
      * Change exactly one file's download priority after independently reading
      * and checking its index, path, byte length and expected old priority.
@@ -2802,7 +2820,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             "network.listen.port", "d.hash", "d.name", "d.size_bytes",
             "d.completed_bytes", "d.state", "d.directory", "d.down.rate",
             "d.up.rate", "d.ratio", "d.is_multi_file", "d.size_chunks", "d.size_files",
-            "d.bitfield", "d.is_private", "d.is_active", "d.is_open",
+            "d.bitfield", "d.is_private", "d.is_active", "d.is_open", "d.is_hash_checked", "d.completed_chunks",
             "d.peers_connected", "d.down.total", "d.up.total", "d.complete",
             "d.timestamp.finished", "d.throttle_name", "d.tracker_size",
             // Explicit rTorrent read-only diagnostic getters. Never classify

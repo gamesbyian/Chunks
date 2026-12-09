@@ -413,6 +413,10 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
+        val pieceMapVersion = session?.version
+        if (!moveOnly && current && pieceMapVersion != null) {
+            ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
+        }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps) {
                 val start = observedStarted != true
