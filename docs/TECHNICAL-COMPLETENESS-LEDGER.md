@@ -43,7 +43,7 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 ## Native engine adoption (2026-12-09)
 
-[Source audit](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) inventories 218 settings and 12 tagged wrappers. [Binding contract](NATIVE-ENGINE-CAPABILITIES.md) adds O214–O225 to the unified register, with existing settings/policy requirements extended. No new shipping functionality or native acceptance claimed. Full-queue selection allows any/all active jobs with mixed dispositions and no arbitrary cap on selected victims. Actual packaged JNI/callers/effects remain to prove.
+[Source audit](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) inventories 218 settings and 12 tagged wrappers. [Binding contract](NATIVE-ENGINE-CAPABILITIES.md) adds O214–O225 to the unified register, with existing settings/policy requirements extended. No new shipping functionality or native acceptance claimed. Full-queue selection allows any/all active jobs with mixed Pause/Stop/Return/Remove/Remove & delete data dispositions, separate destructive review and no arbitrary cap on selected victims. Actual packaged JNI/callers/effects remain to prove.
 
 ## Explicit owner deferrals and conditional boundaries
 
