@@ -2927,7 +2927,8 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_BACKUP)
                 if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
                         LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.DISCOVER))
-                    optionsNavigation.openCategory(shortcut.category)
+                    optionsNavigation.openCategory(shortcut.category,
+                        resetScroll = shortcut != LocalOptionsShortcut.COLLECTION_NAMES)
                 when (shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
@@ -3458,11 +3459,12 @@ internal fun LocalEngineScreen(
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.namesRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CollectionNameManager(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
             registry = nameRegistry,
             registeredNames = registeredNames,
+            createActionModifier = Modifier.bringIntoViewRequester(scrollTargets.namesRequester),
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
@@ -3638,13 +3640,13 @@ private class LocalOptionsNavigation(
         }
     }
 
-    fun openCategory(target: OptionsCategory) {
+    fun openCategory(target: OptionsCategory, resetScroll: Boolean = true) {
         launchError.value = null
         indexScroll.value = scroll.value
         returnQuery.value = search.value
         search.value = ""
         category.value = target
-        scope.launch { scroll.scrollTo(0) }
+        if (resetScroll) scope.launch { scroll.scrollTo(0) }
     }
 }
 
