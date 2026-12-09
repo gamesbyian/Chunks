@@ -1,0 +1,108 @@
+package io.github.gamesbyian.chunks.rpc
+
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RTorrentPieceStatesTest {
+    private val hash = "a4".repeat(20)
+    private val fields = listOf("d.hash", "d.state", "d.is_active", "d.is_open", "d.is_hash_checked", "d.hashing",
+        "d.is_meta", "d.directory", "d.size_chunks", "d.completed_chunks")
+
+    @Test fun highBitsKeepTheirExactPositionsAndMustMatchCheckedCount() {
+        assertEquals(listOf(1, 0, 1), RTorrentPieceStates.map(3, 2, "A0")?.ranges?.map { it.downloaded })
+        assertEquals(listOf(1, 1, 0, 1, 1, 1, 1, 1, 1),
+            RTorrentPieceStates.map(9, 8, "dF80")?.ranges?.map { it.downloaded })
+        for (invalid in listOf("A", "A000", "A1", "Aé", "Ａ0", " A", "GF")) {
+            assertNull(RTorrentPieceStates.map(3, 2, invalid))
+        }
+        assertNull(RTorrentPieceStates.map(3, 1, "A0"))
+        assertNull(RTorrentPieceStates.map(ReportedPieceMap.MAX_PIECES + 1, 0, ""))
+    }
+
+    @Test fun exactStoppedMapUsesOnlyReadsThroughAnAuthenticatingGateway() = withServer { remote, seen ->
+        assertEquals(listOf(1, 0, 1), remote.readPieceMap(hash)?.ranges?.map { it.downloaded })
+        assertEquals(listOf("system.client_version", "system.multicall", "d.bitfield", "system.multicall"), seen.toList())
+    }
+
+    @Test fun anUncheckedJobCannotSupplyABitfieldAndChangedPositionsAreRefused() {
+        withServer(checked = 0L) { remote, seen ->
+            assertNull(remote.readPieceMap(hash))
+            assertEquals(listOf("system.client_version", "system.multicall"), seen.toList())
+        }
+        withServer(afterBitmap = "C0") { remote, _ -> assertNull(remote.readPieceMap(hash)) }
+        withServer(afterPlace = "/another-place") { remote, _ -> assertNull(remote.readPieceMap(hash)) }
+        withServer(afterHash = "dc".repeat(20)) { remote, _ -> assertNull(remote.readPieceMap(hash)) }
+        withServer(version = "0.9.7") { remote, seen ->
+            assertNull(remote.readPieceMap(hash))
+            assertEquals(listOf("system.client_version"), seen.toList())
+        }
+    }
+
+    private fun withServer(
+        checked: Long = 1L,
+        afterBitmap: String = "A0",
+        afterPlace: String = "/fixture",
+        afterHash: String = hash,
+        version: String = "0.9.8",
+        test: suspend (RTorrentRemote, List<String>) -> Unit
+    ): Unit = runBlocking {
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val authenticated = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/RPC2") { exchange ->
+            assertEquals("No write preauthorization", "POST", exchange.requestMethod)
+            val request = exchange.requestBody.bufferedReader().use { it.readText() }
+            val method = Regex("<methodName>([^<]+)</methodName>").find(request)!!.groupValues[1]
+            requested += method
+            if (exchange.requestHeaders.getFirst("Authorization") == null) {
+                exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"Fixture\"")
+                exchange.sendResponseHeaders(401, -1)
+                exchange.close()
+                return@createContext
+            }
+            authenticated += method
+            val value = when (method) {
+                "system.client_version" -> xmlValue(version)
+                "d.bitfield" -> {
+                    assertTrue(request.contains(hash))
+                    xmlValue("A0")
+                }
+                "system.multicall" -> {
+                    val getters = Regex("<name>methodName</name><value><string>([^<]+)</string></value>")
+                        .findAll(request).map { it.groupValues[1] }.toList()
+                    val after = getters.lastOrNull() == "d.bitfield"
+                    assertEquals(if (after) fields + "d.bitfield" else fields, getters)
+                    assertTrue(request.contains(hash))
+                    val facts = listOf(if (after) afterHash else hash, 0L, 0L, 1L, checked, 0L, 0L,
+                        if (after) afterPlace else "/fixture", 3L, 2L)
+                    val values = if (after) facts + afterBitmap else facts
+                    values.joinToString("", "<value><array><data>", "</data></array></value>") {
+                        "<value><array><data>${xmlValue(it)}</data></array></value>"
+                    }
+                }
+                else -> error("Unexpected RPC request")
+            }
+            val body = "<methodResponse><params><param>$value</param></params></methodResponse>".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:${server.address.port}/RPC2", "fixture", "test-secret"))
+            test(remote, authenticated)
+            assertEquals(authenticated.flatMap { listOf(it, it) }, requested.toList())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun xmlValue(value: Any): String = when (value) {
+        is Long -> "<value><i8>$value</i8></value>"
+        else -> "<value><string>$value</string></value>"
+    }
+}

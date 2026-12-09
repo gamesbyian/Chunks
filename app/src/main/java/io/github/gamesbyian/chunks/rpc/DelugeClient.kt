@@ -60,6 +60,10 @@ internal class DelugeClient(
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
     override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
 
+    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
+        if (sessionVersion == DelugePieceStates.VERSION) core.readPieceMap(hash) else null
+    }
+
     override suspend fun queueRoster(): ReviewedQueueRoster = routed { core.queueRoster(this) }
 
     override suspend fun moveInStoppedQueue(
@@ -635,6 +639,27 @@ internal class DelugeClientCore(
                 downloadDirectory = row.optString("save_path").takeIf { it.startsWith("/") }
             )
         }
+    }
+
+    suspend fun readPieceMap(hash: String): ReportedPieceMap? {
+        val exact = ClientHashes.requireHash(hash)
+        connect()
+        suspend fun exactDaemonIsCurrent(): Boolean {
+            val hosts = call("web.get_hosts", JSONArray()) as? JSONArray ?: return false
+            val selected = selectedHostStatus()
+            return hosts.length() == 1 && hosts.optJSONArray(0)?.opt(0) == daemonHostId &&
+                isConnected(selected) && selected.opt(2) == DelugePieceStates.VERSION
+        }
+        if (!exactDaemonIsCurrent() || "core.get_magnet_uri" !in daemonMethods.orEmpty()) return null
+        val before = DelugePieceStates.read(readFileRow(exact, DelugePieceStates.fields, searchBounded = true), exact)
+            ?: return null
+        val magnet = call("core.get_magnet_uri", JSONArray().put(exact), searchBounded = true) as? String ?: return null
+        if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(exact, magnet)) return null
+        val report = readFileRow(exact, DelugePieceStates.fields + listOf("pieces", "total_done"), searchBounded = true)
+        if (DelugePieceStates.read(report, exact) != before) return null
+        val pieces = before.map(report) ?: return null
+        val after = DelugePieceStates.read(readFileRow(exact, DelugePieceStates.fields, searchBounded = true), exact)
+        return pieces.takeIf { after == before && exactDaemonIsCurrent() }
     }
 
     suspend fun queueRoster(

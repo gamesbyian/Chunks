@@ -1,9 +1,12 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.FactSource
+import io.github.gamesbyian.chunks.media.inspection.HevcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
+import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
 import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
@@ -29,6 +32,86 @@ class MediaTrackInspectorTest {
         assertEquals("H.264 320×180 · AAC 2.0 (eng), AC-3 5.1 (jpn) · Subtitles: eng, spa", MediaTrackInspector.summary(i))
     }
 
+    @Test fun realMatroskaAndMp4KeepAvcIndicationsOnTheExactVideoTrack() {
+        for ((name, level) in listOf("tracks.mkv" to 11, "tracks.mp4" to 22)) {
+            val info = inspect(name)
+            assertEquals(AvcConfigurationFacts(244, 0, level), info.video.single().avcConfiguration)
+            assertTrue((info.audio + info.subtitles).all { it.avcConfiguration == null })
+        }
+    }
+
+    @Test fun contradictoryAvcConfigurationLeavesTheIndependentVideoFactsReadable() {
+        for ((name, level) in listOf("tracks.mkv" to 11, "tracks.mp4" to 22)) {
+            val altered = bytes(name)
+            val prefix = byteArrayOf(1, 244.toByte(), 0, level.toByte(), 255.toByte(), 225.toByte())
+            val records = (0..altered.size - prefix.size).filter { offset ->
+                prefix.indices.all { altered[offset + it] == prefix[it] }
+            }
+            val offset = records.single()
+            // Change the record's profile indication while leaving the contained SPS header intact.
+            altered[offset + 1] = 100.toByte()
+            val info = MediaTrackInspector.inspect(ByteArrayMediaByteSource(altered))!!
+            assertEquals("H.264", info.video.single().codec)
+            assertNull(info.video.single().avcConfiguration)
+            assertTrue(info.audio.isNotEmpty())
+        }
+    }
+
+    @Test fun realHevcMp4AndMatroskaKeepTheirOwnProfileCompatibilityAndLevel() {
+        val mp4 = inspect("hevc-main.mp4").video.single()
+        val matroska = inspect("hevc-main10.mkv").video.single()
+        assertEquals("H.265", mp4.codec)
+        assertEquals("H.265", matroska.codec)
+        assertEquals(HevcConfigurationFacts(0, 1, false, 0x60000000, 63), mp4.hevcConfiguration)
+        assertEquals(HevcConfigurationFacts(0, 2, false, 0x20000000, 90), matroska.hevcConfiguration)
+        assertNull(mp4.avcConfiguration)
+        assertNull(matroska.avcConfiguration)
+        assertNull(inspect("tracks.mkv").video.single().hevcConfiguration)
+    }
+
+    @Test fun aContradictoryOrTruncatedHevcRecordCannotProduceAHeaderClaim() {
+        val original = bytes("hevc-main.mp4")
+        val type = "hvcC".encodeToByteArray()
+        val record = original.indices.single { at -> at >= 4 && at + type.size <= original.size &&
+            type.indices.all { original[at + it] == type[it] } } + type.size
+        val contradictions = listOf(
+            original.copyOf().apply { this[record + 12] = 90 },
+            original.copyOf().apply { this[record + 22] = 127 },
+            original.copyOf().apply { this[record + 21] = 2 },
+            original.copyOf().apply { this[record + 27] = 127 }
+        )
+        for (changed in contradictions) {
+            val video = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(changed))).video.single()
+            assertEquals("H.265", video.codec)
+            assertNull(video.hevcConfiguration)
+        }
+    }
+
+    @Test fun matroskaReportsOnlyTheVideosDeclaredFrameDuration() {
+        val tracks = inspect("tracks.mkv")
+        assertEquals(100_000_000L, tracks.video.single().defaultFrameDurationNs)
+        assertTrue(tracks.audio.all { it.defaultFrameDurationNs == null })
+        assertTrue(tracks.subtitles.all { it.defaultFrameDurationNs == null })
+        assertEquals(200_000_000L, inspect("pq-colour.mkv").video.single().defaultFrameDurationNs)
+        assertNull(inspect("tracks.mp4").video.single().defaultFrameDurationNs)
+    }
+
+    @Test fun absentOrZeroMatroskaDefaultDurationDoesNotInventVideoTiming() {
+        val file = bytes("tracks.mkv")
+        val element = byteArrayOf(0x23, 0xe3.toByte(), 0x83.toByte(), 0x84.toByte(), 0x05, 0xf5.toByte(), 0xe1.toByte(), 0x00)
+        val video = file.indices.single { at -> at + element.size <= file.size &&
+            element.indices.all { file[at + it] == element[it] } }
+        val absent = file.copyOf().apply { this[video + 2] = 0x84.toByte() }
+        val zero = file.copyOf().apply { fill(0, video + 4, video + element.size) }
+        val absentInfo = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(absent)))
+        assertTrue(!absentInfo.partial)
+        assertNull(absentInfo.video.single().defaultFrameDurationNs)
+        val invalidInfo = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(zero)))
+        assertTrue(invalidInfo.partial)
+        assertNull(invalidInfo.video.single().defaultFrameDurationNs)
+        assertEquals("H.264", invalidInfo.video.single().codec)
+    }
+
     @Test fun reportsRealMatroskaChapterBoundariesAndUnicodeTitles() {
         // ffprobe reports 0–200 ms and 200–450 ms for this ffmpeg remux of the synthetic track fixture.
         val info = inspect("chapters.mkv")
@@ -36,6 +119,28 @@ class MediaTrackInspectorTest {
             info.chapters)
         assertEquals(2, info.subtitles.size)
         assertTrue(inspect("tracks.mkv").chapters.isEmpty())
+    }
+
+    @Test fun matroskaKeepsForcedAndHearingImpairedFlagsWithTheirExactSubtitleTracks() {
+        val info = inspect("subtitle-dispositions.mkv")
+        assertEquals(listOf("eng", "spa"), info.subtitles.map { it.language })
+        assertEquals(listOf(true, null), info.subtitles.map { it.forcedSubtitle })
+        assertEquals(listOf(null, true), info.subtitles.map { it.hearingImpairedSubtitle })
+        assertTrue(inspect("tracks.mkv").subtitles.all { it.forcedSubtitle != true && it.hearingImpairedSubtitle != true })
+        assertNull(inspect("tracks.mp4").video.single().forcedSubtitle)
+    }
+
+    @Test fun malformedMatroskaSubtitleFlagDoesNotCreateAForcedOrHearingImpairedClaim() {
+        val fixture = bytes("subtitle-dispositions.mkv")
+        val flag = fixture.indices.single { at ->
+            at + 3 < fixture.size && fixture[at] == 0x55.toByte() && fixture[at + 1] == 0xaa.toByte() &&
+                fixture[at + 2] == 0x81.toByte() && fixture[at + 3] == 1.toByte()
+        }
+        fixture[flag + 3] = 2
+        val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
+        assertTrue(info.partial)
+        assertNull(info.subtitles.first().forcedSubtitle)
+        assertEquals(true, info.subtitles.last().hearingImpairedSubtitle)
     }
 
     @Test fun matroskaColourReportsObservedPqAndBt2020WithoutGuessingBitDepth() {
@@ -55,6 +160,25 @@ class MediaTrackInspectorTest {
         val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
         assertTrue(info.partial)
         assertNull(info.video.single().colour)
+    }
+
+    @Test fun reportsRealMp4ChapterStartsWithoutInventingEndTimes() {
+        val info = inspect("chapters.mp4")
+        assertEquals(listOf(MediaChapter(0, null, "Ouverture café"), MediaChapter(200, null, "Second movement")),
+            info.chapters)
+        assertTrue(inspect("tracks.mp4").chapters.isEmpty())
+    }
+
+    @Test fun anMp4ChapterTitleCannotReadPastItsBox() {
+        val fixture = bytes("chapters.mp4")
+        val table = fixture.indices.single { offset ->
+            offset + 4 <= fixture.size && String(fixture, offset, 4, Charsets.US_ASCII) == "chpl"
+        }
+        fixture[table + 4 + 9 + Long.SIZE_BYTES] = 0xff.toByte()
+        val info = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(fixture)))
+        assertTrue(info.partial)
+        assertTrue(info.chapters.isEmpty())
+        assertEquals("H.264", info.video.single().codec)
     }
 
     @Test fun mp4TracksWithIsoLanguage() {
@@ -87,11 +211,54 @@ class MediaTrackInspectorTest {
         assertEquals(TrackKind.OTHER, result.tracks.single().kind)
     }
 
+    @Test fun mp4AndQuickTimeReportSubtitleFormatAndExactExtendedLanguage() {
+        val first = inspectMp4TimedText("clcp", "c608", "und", ByteArray(4) + "es-419\u0000".toByteArray())
+        val track = first.subtitles.single()
+        assertEquals("CEA-608", track.codec)
+        assertEquals("es-419", track.language)
+        assertEquals(FactSource.DETECTED, track.languageSource)
+        assertEquals("Subtitles: es-419", MediaTrackInspector.summary(first))
+
+        val absent = inspectMp4TimedText("clcp", "c708", "und").subtitles.single()
+        assertEquals("CEA-708", absent.codec)
+        assertEquals(FactSource.MISSING, absent.languageSource)
+        assertEquals("TTML", inspectMp4TimedText("subt", "stpp", "fra").subtitles.single().codec)
+        assertTrue(inspectMp4TimedText("hint", "c608", "eng").subtitles.isEmpty())
+    }
+
+    @Test fun malformedOrDuplicateMp4ExtendedLanguageKeepsTheIndependentMediaHeader() {
+        fun elng(value: String) = ByteArray(4) + value.toByteArray()
+        val malformed = listOf(elng("en-US"), elng("en\u0000-US\u0000"), elng("und-x-test\u0000"),
+            elng("a".repeat(100) + "\u0000"), byteArrayOf(1, 0, 0, 0) + "fr-CA\u0000".toByteArray())
+        malformed.forEach {
+            assertEquals("fra", inspectMp4TimedText("sbtl", "tx3g", "fra", it).subtitles.single().language)
+        }
+        assertEquals("eng", inspectMp4TimedText("sbtl", "wvtt", "eng",
+            elng("es-419\u0000"), elng("pt-BR\u0000")).subtitles.single().language)
+    }
+
+    private fun inspectMp4TimedText(
+        handler: String, codec: String, language: String, vararg extendedLanguages: ByteArray
+    ): MediaTechnicalInfo {
+        fun box(kind: String, body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(8 + body.size)
+            .putInt(8 + body.size).put(kind.toByteArray(Charsets.US_ASCII)).put(body).array()
+        val packed = ((language[0].code - 96) shl 10) or ((language[1].code - 96) shl 5) or (language[2].code - 96)
+        val mdhd = box("mdhd", java.nio.ByteBuffer.allocate(24).putShort(20, packed.toShort()).array())
+        val hdlr = box("hdlr", ByteArray(8) + handler.toByteArray(Charsets.US_ASCII))
+        val description = java.nio.ByteBuffer.allocate(24).putInt(0).putInt(1).putInt(16)
+            .put(codec.toByteArray(Charsets.US_ASCII)).array()
+        val minf = box("minf", box("stbl", box("stsd", description)))
+        val extended = extendedLanguages.fold(ByteArray(0)) { result, bytes -> result + box("elng", bytes) }
+        val movie = box("ftyp", "qt  ".toByteArray() + ByteArray(4)) +
+            box("moov", box("trak", box("mdia", mdhd + extended + hdlr + minf)))
+        return requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(movie)))
+    }
+
     @Test fun nonContainersAndHostileInputAreBounded() {
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes("cover.jpg"))))
         assertNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(ByteArray(0))))
         val rnd = Random(1302)
-        for (n in listOf("tracks.mkv", "tracks.mp4", "chapters.mkv")) {
+        for (n in listOf("tracks.mkv", "tracks.mp4", "chapters.mkv", "chapters.mp4")) {
             val good = bytes(n)
             for (cut in listOf(4, 8, 40, good.size / 4, good.size / 2)) MediaTrackInspector.inspect(ByteArrayMediaByteSource(good.copyOf(cut)))
             repeat(400) {

@@ -25,6 +25,42 @@ class LocalVerifiedPieceMapTest {
         observed.ranges.zipWithNext().forEach { (a, b) -> assertEquals(a.first + a.count, b.first) }
     }
 
+    @Test fun eachPieceLayerKeepsItsSourceAndUnknownState() {
+        val layout = requireNotNull(LocalPieceLayoutEvidence.from(
+            LocalSharedPieces.Layout(16, 4, longArrayOf(0, 20, 32, 48),
+                longArrayOf(20, 12, 16, 16), booleanArrayOf(false, false, false, true))
+        ) { it == 0 })
+        val blocks = listOf(
+            LocalVerifiedPieceMap.BlockState(0, 4, 1, 0, 1),
+            LocalVerifiedPieceMap.BlockState(1, 4, 0, 1, 2),
+            LocalVerifiedPieceMap.BlockState(2, 4, 0, 0, 0)
+        )
+        val observed = requireNotNull(LocalVerifiedPieceMap.observe(4, blocks, intArrayOf(0, 2, 1, 0), layout) {
+            it == 0
+        })
+        assertEquals(listOf(1, 0, 0, 0), observed.ranges.map { it.verified })
+        assertEquals(listOf(0, 1, 0, 0), observed.ranges.map { it.received })
+        assertEquals(listOf(0, 1, 0, 0), observed.ranges.map { it.requested })
+        assertEquals(listOf(0, 1, 1, 0), observed.ranges.map { it.available })
+        assertEquals(listOf(0, 0, 1, 0), observed.ranges.map { it.skippedOnly })
+        assertEquals(listOf(0, 1, 0, 0), observed.ranges.map { it.shared })
+        val invalid = requireNotNull(LocalVerifiedPieceMap.observe(4, blocks + blocks[0], intArrayOf(-1), layout) {
+            it == 0
+        })
+        assertEquals(1, invalid.verifiedPieces)
+        assertTrue(invalid.ranges.all { it.received == null && it.requested == null && it.available == null })
+        assertEquals(listOf(0, 1, 0, 0), invalid.ranges.map { it.shared })
+    }
+
+    @Test fun invalidGeometryCannotProduceAPieceOwnershipClaim() {
+        assertNull(LocalPieceLayoutEvidence.from(
+            LocalSharedPieces.Layout(16, 2, longArrayOf(0L, 12L), longArrayOf(16L, 12L), BooleanArray(2))
+        ) { true })
+        assertNull(LocalPieceLayoutEvidence.from(
+            LocalSharedPieces.Layout(16, 2, longArrayOf(0L, Long.MAX_VALUE), longArrayOf(16L, 1L), BooleanArray(2))
+        ) { true })
+    }
+
     @Test fun invalidOrOversizedRefusedBeforeNativeBitReads() {
         for (size in listOf(-1, 0, LocalVerifiedPieceMap.MAX_PIECES + 1, Int.MAX_VALUE)) {
             assertNull(LocalVerifiedPieceMap.observe(size) { error("must not read") })

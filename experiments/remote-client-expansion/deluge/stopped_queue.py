@@ -158,5 +158,6 @@ def qualify(root, stack):
     print("CHUNKS_DELUGE_QUEUE: authenticated stopped queue, exact front/back readback, all bystanders unchanged; v2 returns only a truncated native ID")
 
 
-with tempfile.TemporaryDirectory(prefix="chunks-deluge-") as path, ExitStack() as stack:
-    qualify(Path(path), stack)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="chunks-deluge-") as path, ExitStack() as stack:
+        qualify(Path(path), stack)

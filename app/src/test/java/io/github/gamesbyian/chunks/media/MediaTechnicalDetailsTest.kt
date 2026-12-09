@@ -15,12 +15,22 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksTheme
+import io.github.gamesbyian.chunks.LocalCompletedMediaFiles
+import io.github.gamesbyian.chunks.LocalMediaReadPort
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
+import io.github.gamesbyian.chunks.media.ui.LocalMediaInspectionPicker
 import io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails
+import io.github.gamesbyian.chunks.media.ui.mediaFilenameReviewText
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.rules.TemporaryFolder
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -30,7 +40,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h900dp-xxhdpi")
 class MediaTechnicalDetailsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val temp = TemporaryFolder()
     private val mkv = javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")!!.readBytes()
+
+    @Test fun filenameReviewKeepsFilenameTagsAndCheckedVideoFactsSeparate() {
+        val path = "Series/Serie.Cafe\u0301.1x01.1080p.x265.mkv"
+        val media = requireNotNull(MediaTrackInspector.inspect(ByteArrayMediaByteSource(mkv)))
+        val lines = mediaFilenameReviewText(path, media).lines()
+        assertEquals("File name · $path", lines[0])
+        assertEquals("Filename tags · 1080p, x265", lines[1])
+        assertEquals("Video 1 header · H.264 · 320×180", lines[2])
+        assertTrue("Suggested file name · Series/Serie.Cafe\u0301.s01e01.1080p.x265.mkv" in lines)
+    }
 
     @Test fun nothingIsReadUntilInspectIsTappedThenTracksShow() {
         var opens = 0
@@ -70,6 +91,40 @@ class MediaTechnicalDetailsTest {
         rule.onNodeWithText("PQ transfer (SMPTE ST 2084)", substring = true).assertExists()
         rule.onNodeWithText("BT.2020 primaries", substring = true).assertExists()
         rule.onNodeWithText("bits per channel", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun mediaPickerReadsOnlyTheChosenCompletedPathAndRetiresThePreviousResult() {
+        val root = temp.newFolder("same-media-basenames")
+        val paths = listOf("Disc A/video.mkv", "Disc B/video.mkv")
+        val chapters = javaClass.classLoader!!.getResource("media-fixtures/embedded/chapters.mkv")!!.readBytes()
+        val files = listOf(mkv, chapters).mapIndexed { index, bytes ->
+            File(root, paths[index]).apply { parentFile.mkdirs(); writeBytes(bytes) }
+            LocalTransferFile(index, paths[index], bytes.size.toLong(), bytes.size.toLong(), true)
+        }
+        val opened = ConcurrentLinkedQueue<String>()
+        val reads = object : LocalMediaReadPort by HostMediaReadPort {
+            override fun <T> withPinned(path: File, block: (LocalMediaReadPort.Pinned) -> T): T {
+                opened += path.relativeTo(root).path
+                return HostMediaReadPort.withPinned(path, block)
+            }
+        }
+        val local = LocalCompletedMediaFiles(root.path, files, reads)
+        rule.setContent { ChunksTheme { LocalMediaInspectionPicker(local, readAllowed = { true }) } }
+        rule.onNodeWithText("Inspect media").assertDoesNotExist()
+        rule.onNodeWithText("Choose file for media details").performClick()
+        rule.onNodeWithText(paths[1]).performClick()
+        assertEquals(emptyList<String>(), opened.toList())
+        rule.onNodeWithText("Inspect media").performClick()
+        rule.waitUntil(5_000) {
+            runCatching { rule.onNodeWithText("Show 2 chapters").assertExists() }.isSuccess
+        }
+        assertEquals(setOf(paths[1]), opened.toSet())
+
+        rule.onNodeWithText("Choose file for media details").performClick()
+        rule.onNodeWithText(paths[0]).performClick()
+        rule.onNodeWithText("Show 2 chapters").assertDoesNotExist()
+        rule.onNodeWithText("Inspect media").assertExists()
+        assertEquals(setOf(paths[1]), opened.toSet())
     }
 
     @Test fun unreadableFileSaysUnavailable() {

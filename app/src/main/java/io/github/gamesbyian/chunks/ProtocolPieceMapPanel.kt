@@ -1,0 +1,185 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.DelugeClient
+import io.github.gamesbyian.chunks.rpc.DelugePieceStates
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionPieceStates
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+@Composable
+internal fun ProtocolPieceMapPanel(
+    client: TorrentClient, sessionVersion: String, exactHash: String,
+    generation: String, ownerCurrent: () -> Boolean
+) {
+    val source = when {
+        client is QBittorrentClient && sessionVersion == QBittorrentClient.PIECE_MAP_VERSION -> PieceSource.QBITTORRENT
+        client is TransmissionClient && sessionVersion == TransmissionPieceStates.VERSION -> PieceSource.TRANSMISSION
+        client is DelugeClient && sessionVersion == DelugePieceStates.VERSION -> PieceSource.DELUGE
+        else -> return
+    }
+    key(client, sessionVersion, exactHash, generation) {
+        RemotePieceMapReport(source, ownerCurrent) {
+            when (client) {
+                is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
+                is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
+                is DelugeClient -> client.readPieceMap(exactHash, sessionVersion)
+                else -> null
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ownerCurrent: () -> Boolean) {
+    key(remote, exactHash) {
+        RemotePieceMapReport(PieceSource.RTORRENT, ownerCurrent) { remote.readPieceMap(exactHash) }
+    }
+}
+
+private enum class PieceSource(
+    val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
+) {
+    QBITTORRENT("qBittorrent", true, "Current piece states are unavailable for this exact v1 transfer."),
+    TRANSMISSION("Transmission", false,
+        "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data."),
+    DELUGE("Deluge", true,
+        "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
+        includesAvailability = true),
+    RTORRENT("rTorrent", false,
+        "Piece states are unavailable. rTorrent 0.9.8 needs a stopped v1 transfer with a completed data check.")
+}
+
+@Composable
+private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolean, load: suspend () -> ReportedPieceMap?) {
+    val includesRequests = source.includesRequests
+    val lease by rememberUpdatedState(ownerCurrent)
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(false) }
+    var observed by remember { mutableStateOf<ReportedPieceMap?>(null) }
+    var page by remember { mutableStateOf(0) }
+    val target = Modifier.heightIn(min = 48.dp)
+
+    fun check() {
+        if (!lease() || busy) return
+        opened = true
+        busy = true
+        observed = null
+        page = 0
+        scope.launch {
+            try {
+                val map = withTimeoutOrNull(25_000) { load() }
+                if (lease()) observed = map
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                observed = null
+            } finally {
+                busy = false
+            }
+        }
+    }
+    OutlinedButton(onClick = {
+        if (opened) { opened = false; observed = null } else check()
+    }, enabled = !busy, modifier = target) { Text(if (opened) "Hide piece states" else "Review piece states…") }
+    if (opened) {
+        val map = observed
+        if (map == null) Text(if (busy) "Reading ${source.title} piece states…" else source.unavailable,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        else {
+            val from = page * 8
+            val shown = map.ranges.drop(from).take(8)
+            val title = "${source.title} reported ${map.ranges.sumOf { it.downloaded }} of ${map.pieceCount} " +
+                if (includesRequests && !source.includesAvailability) "pieces downloaded." else "verified pieces."
+            val lines = shown.map { range ->
+                val name = if (range.size == 1) "Piece ${range.start + 1}"
+                    else "Pieces ${range.start + 1}–${range.start + range.size}"
+                when {
+                    source.includesAvailability -> "$name · ${range.downloaded} verified · ${range.inProgress} downloading · " +
+                        "${range.availableNotDownloaded} known available · " +
+                        "${range.notDownloaded - range.availableNotDownloaded} missing with no known source"
+                    includesRequests -> "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · " +
+                        "${range.notDownloaded} not downloaded"
+                    else -> "$name · ${range.downloaded} reported verified · ${range.notDownloaded} absent"
+                }
+            }
+            val selectedPage = page
+            val clipboard = rememberInformationClipboard(map to selectedPage, sensitive = true) {
+                lease() && observed === map && page == selectedPage
+            }
+            SelectableInformation(clipboard) {
+                Column {
+                    Text(title, style = MaterialTheme.typography.bodySmall)
+                    lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            val empty = MaterialTheme.colorScheme.outlineVariant
+            val downloading = MaterialTheme.colorScheme.tertiary
+            val downloaded = MaterialTheme.colorScheme.primary
+            val available = MaterialTheme.colorScheme.secondary
+            Text(when {
+                source.includesAvailability -> "Ranges are in torrent order. Deluge reports checked pieces, downloads in progress, " +
+                    "pieces available from known peers and missing pieces. Peer availability can change."
+                includesRequests -> "Ranges are in torrent order. Bars show downloaded, requested or downloading, and not downloaded pieces."
+                else -> "Ranges are in torrent order. ${source.title} reports present and absent pieces from its stopped job. Peer availability is unknown."
+            },
+                style = MaterialTheme.typography.bodySmall)
+            Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+                val width = size.width / 8
+                shown.forEachIndexed { index, range ->
+                    val offset = index * width
+                    val space = width * 0.9f
+                    val done = space * range.downloaded / range.size
+                    val active = space * range.inProgress / range.size
+                    val waiting = space * range.availableNotDownloaded / range.size
+                    drawRect(empty, Offset(offset, 0f), Size(space, size.height))
+                    drawRect(downloaded, Offset(offset, 0f), Size(done, size.height))
+                    drawRect(downloading, Offset(offset + done, 0f), Size(active, size.height))
+                    if (range.availableNotDownloaded > 0) {
+                        drawRect(available, Offset(offset + done + active, 0f), Size(waiting, size.height))
+                    }
+                }
+            }
+            OutlinedButton(onClick = { clipboard.copy((listOf(title) + lines).joinToString("\n")) },
+                modifier = target) { Text("Copy reviewed piece states") }
+            if (map.ranges.size > 8) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { page-- }, enabled = page > 0,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous ranges") }
+                OutlinedButton(onClick = { page++ }, enabled = from + 8 < map.ranges.size,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next ranges") }
+            }
+        }
+        OutlinedButton(onClick = ::check, enabled = !busy, modifier = target) { Text("Refresh piece states") }
+    }
+}

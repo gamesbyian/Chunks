@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalResumeDatabase
 import io.github.gamesbyian.chunks.engine.LocalResumeDirectoryInventory
 import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
@@ -318,6 +319,8 @@ class LocalTorrentEngineInstrumentedTest {
         assertEquals(4, map.totalPieces)
         assertEquals(3, map.verifiedPieces)
         assertEquals(listOf(1, 0, 1, 1), map.ranges.map { it.verified })
+        assertTrue(map.ranges.all { it.requested == null && it.received == null && it.available == null })
+        assertTrue(map.ranges.all { it.skippedOnly == 0 && it.shared == 0 })
         assertEquals(null, instance.readVerifiedPieceMap(current.infoHash, "wrong", current.savePath))
         assertEquals(null, instance.readVerifiedPieceMap(current.infoHash, current.nativeReviewToken, "/wrong"))
         assertEquals(null, instance.readVerifiedPieceMap("0".repeat(40), current.nativeReviewToken, current.savePath))
@@ -326,6 +329,49 @@ class LocalTorrentEngineInstrumentedTest {
         assertTrue(after.stopped)
         assertEquals(0L, after.payloadDownloadedBytes)
         assertEquals(current.nativeReviewToken, after.nativeReviewToken)
+    }
+
+    @Test fun nativePieceMapObservesRequestsAndReceiptsFromARealLoopbackPeer() {
+        val pieceSize = 256 * 1024
+        val source = File(work, "piece-peer/Peer map fixture").apply { mkdirs() }
+        val bytes = ByteArray(4 * pieceSize).also { Random(77).nextBytes(it) }
+        val original = File(source, "payload.bin").apply { writeBytes(bytes) }
+        val torrent = TorrentBuilder().path(source).pieceSize(pieceSize).generate().entry().bencode()
+        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+        assertEquals(32 * 1024, seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 32 * 1024)).uploadBytesPerSecond)
+        val seed = (seeder.addStopped(torrent, requireNotNull(source.parentFile)) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed.infoHash).outcome)
+        waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
+
+        val destination = File(work, "piece-peer-download").apply { mkdirs() }
+        val leecher = engine()
+        val job = (leecher.addStopped(torrent, destination,
+            listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(job.infoHash).outcome)
+        var sawAvailable = false
+        var sawRequested = false
+        var sawReceived = false
+        val observationDeadline = System.nanoTime() + 70_000_000_000L
+        while (!sawAvailable || !sawRequested || !sawReceived) {
+            val state = leecher.status(job.infoHash)
+            val map = state?.let { leecher.readVerifiedPieceMap(it.infoHash, it.nativeReviewToken, it.savePath) }
+            if (map != null) {
+                sawAvailable = sawAvailable || map.ranges.all { it.available == it.count }
+                sawRequested = sawRequested || map.ranges.any { (it.requested ?: 0) > 0 && it.verified == 0 }
+                sawReceived = sawReceived || map.ranges.any { (it.received ?: 0) > 0 && it.verified == 0 }
+            }
+            if (System.nanoTime() > observationDeadline)
+                fail("Native review omitted a real observation: availability=$sawAvailable requests=$sawRequested received=$sawReceived")
+            Thread.sleep(50)
+        }
+
+        seeder.setRateLimits(LocalRateLimits())
+        waitFor { leecher.status(job.infoHash)?.progressPpm == 1_000_000 }
+        assertTrue(leecher.flushCompletedForLibraryRead(job.infoHash))
+        val downloaded = File(destination, "${source.name}/payload.bin")
+        assertArrayEquals(bytes, downloaded.readBytes())
+        assertArrayEquals(bytes, original.readBytes())
     }
 
     @Test fun nativeCompletedTorrentFlushesDiskCacheBeforeIndependentLibraryRead() {
