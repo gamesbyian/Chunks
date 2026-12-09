@@ -15,7 +15,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tools/ci_shared_debug_routes.json"
-LANES = ("native", "protocol", "combined", "remove", "api29", "resume")
+LANES = ("native", "protocol", "combined", "remove", "api29", "resume", "owned_documents")
 CROSS_SEED_PATH = "app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt"
 
 

@@ -156,6 +156,7 @@ class CiDispatchRelevance(unittest.TestCase):
                 route = {"installed-combined-two-servers.yml": "combined",
                          "installed-remote-delete-data.yml": "remove",
                          "android10-downloads-instrumentation.yml": "api29",
+                         "storage-owned-mediastore-documents.yml": "owned_documents",
                          "installed-partial-resume-death.yml": "resume"}.get(owner_name)
                 self.assertTrue(dispatches_for_changed_paths(shared_route_source(route) if route else owner, (path,)))
                 self.assertIn("android-emulator-runner@v2", owner)
