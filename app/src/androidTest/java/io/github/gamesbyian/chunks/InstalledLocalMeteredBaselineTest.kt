@@ -68,15 +68,20 @@ class InstalledLocalMeteredBaselineTest {
         }
 
         val network = "AndroidWifi"
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+        fun defaultNetworkIsWifi() = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
 
         try {
-            shell("cmd wifi set-wifi-enabled enabled")
-            shell("cmd wifi connect-network $network open")
-            rule.waitUntil(25_000) {
-                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
-                manager.getNetworkCapabilities(manager.activeNetwork)
-                    ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            // Leave an already usable emulator network associated. An unnecessary
+            // reconnect can interrupt the initial default-network observation.
+            val alreadyConnected = defaultNetworkIsWifi()
+            if (!alreadyConnected) {
+                shell("cmd wifi set-wifi-enabled enabled")
+                shell("cmd wifi connect-network $network open")
             }
+            android.util.Log.i("ChunksMeteredFixture", "preexisting-default-wifi=$alreadyConnected")
+            rule.waitUntil(25_000) { defaultNetworkIsWifi() }
             shell("cmd netpolicy set metered-network $network false")
             rule.waitUntil(20_000) { LocalDataBudget.metered(context) == false }
             assertTrue(store.setSettings(configured))
