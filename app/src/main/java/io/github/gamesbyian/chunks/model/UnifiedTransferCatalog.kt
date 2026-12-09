@@ -131,11 +131,31 @@ sealed class EnvironmentViewScope {
     data class Only(val ids: Set<EnvironmentId>) : EnvironmentViewScope()
 }
 
-enum class UnifiedTransferFilter { ALL, STARTED, STOPPED, COMPLETE, TRANSFERRING, ATTENTION }
-enum class UnifiedSortKey { NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS }
+enum class UnifiedTransferFilter(val label: String) {
+    ALL("All transfers"), STARTED("Started"), STOPPED("Stopped"), COMPLETE("Complete"),
+    TRANSFERRING("Transferring"), ATTENTION("Needs attention"),
+    WAITING_METADATA("Waiting for metadata"), CHECKING_DATA("Checking existing data"),
+    NATIVE_DOWNLOAD_QUEUE("Waiting in the download queue"), TRACKER_FAILURES("Tracker failures")
+}
+enum class UnifiedSortKey {
+    NAME, ADDED_AT, SIZE, PROGRESS, DOWNLOAD_SPEED, UPLOAD_SPEED, PEERS, COMPLETED_BYTES, SEED_RATIO, TRACKER_FAILURES;
+
+    internal fun metric(row: UnifiedTransferObservation): Long? = when (this) {
+        NAME -> null
+        ADDED_AT -> row.addedAtEpochMillis
+        SIZE -> row.sizeBytes
+        PROGRESS -> row.progressPpm?.toLong()
+        DOWNLOAD_SPEED -> row.downloadBytesPerSecond
+        UPLOAD_SPEED -> row.uploadBytesPerSecond
+        PEERS -> row.peers?.toLong()
+        COMPLETED_BYTES -> row.completedPayloadBytes
+        SEED_RATIO -> row.ratioThousandths
+        TRACKER_FAILURES -> row.trackers?.failing?.toLong()
+    }
+}
 enum class UnifiedSortDirection { ASCENDING, DESCENDING }
 
-enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE }
+enum class TransferRowField { SIZE_BYTES, CONNECTED_PEERS, ADDED_DATE, COMPLETED_BYTES, SEED_RATIO, TRACKER_FAILURES }
 enum class TransferRowDensity { COMPACT, STANDARD, ROOMY }
 
 data class TransferRowPresentation(
@@ -271,6 +291,10 @@ object UnifiedTransferCatalog {
                         (item.downloadBytesPerSecond ?: 0) > 0 ||
                         (item.uploadBytesPerSecond ?: 0) > 0
                     UnifiedTransferFilter.ATTENTION -> item.hasError
+                    UnifiedTransferFilter.WAITING_METADATA -> item.metadataPending == true
+                    UnifiedTransferFilter.CHECKING_DATA -> item.checkingExistingData == true
+                    UnifiedTransferFilter.NATIVE_DOWNLOAD_QUEUE -> item.waitingToDownload
+                    UnifiedTransferFilter.TRACKER_FAILURES -> (item.trackers?.failing ?: 0) > 0
                 }
         }
         // Normalize only the selected, filtered names, once per distinct spelling.
@@ -307,18 +331,7 @@ object UnifiedTransferCatalog {
         val primary = when (key) {
             UnifiedSortKey.NAME -> TransferSortOrdering.compareKnown(nameKeys.getValue(a.displayName),
                 nameKeys.getValue(b.displayName), direction)
-            else -> {
-                fun value(item: UnifiedTransferObservation): Long? = when (key) {
-                    UnifiedSortKey.ADDED_AT -> item.addedAtEpochMillis
-                    UnifiedSortKey.SIZE -> item.sizeBytes
-                    UnifiedSortKey.PROGRESS -> item.progressPpm?.toLong()
-                    UnifiedSortKey.DOWNLOAD_SPEED -> item.downloadBytesPerSecond
-                    UnifiedSortKey.UPLOAD_SPEED -> item.uploadBytesPerSecond
-                    UnifiedSortKey.PEERS -> item.peers?.toLong()
-                    UnifiedSortKey.NAME -> null
-                }
-                TransferSortOrdering.compareKnown(value(a), value(b), direction)
-            }
+            else -> TransferSortOrdering.compareKnown(key.metric(a), key.metric(b), direction)
         }
         if (primary != 0) primary
         else a.key.environment.value.compareTo(b.key.environment.value).takeIf { it != 0 }
