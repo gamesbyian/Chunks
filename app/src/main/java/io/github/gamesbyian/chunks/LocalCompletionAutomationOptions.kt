@@ -80,8 +80,13 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             Text("Apply a template in a download’s completion preview and confirm the selected files to enable it.")
             templates.orEmpty().forEach { template ->
                 Text(template.rule.name, style = MaterialTheme.typography.titleSmall)
-                Text("Selected files finish · ${template.rule.conditionSummary()} · Post one Android notification" +
-                    if (template.rule.offerWebhook) " · Prepare a webhook for review" else "",
+                Text(buildList {
+                    add("Selected files finish")
+                    add(template.rule.conditionSummary())
+                    add("Post one Android notification")
+                    if (template.rule.offerWebhook) add("Prepare a webhook for review")
+                    if (template.rule.offerAndroidApp) add("Prepare an Android app handoff")
+                }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled = !deletingTemplate, onClick = { confirmDeleteTemplate = template },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete template") }
@@ -140,6 +145,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
 
     CompletionWebhookOptions()
+    CompletionAndroidAppOptions()
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     val receipts = history
     when {
@@ -194,6 +200,7 @@ private fun ActiveCompletionRuleDetails(
             }
             add("Then · Post one Android notification")
             if (rule.offerWebhook) add("Then · Prepare a webhook for review")
+            if (rule.offerAndroidApp) add("Then · Prepare an Android app handoff")
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)

@@ -11,11 +11,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
 
+internal data class CompletionHandoffOffer(
+    val id: UUID, val ruleId: Long, val observedAt: Long, val privacyRevision: Int,
+    val kind: CompletionHandoffKind, val historyGeneration: Long = 0
+) {
+    fun payload(): String = JSONObject().put("event", "local_selected_files_verified")
+        .put("time", Instant.ofEpochMilli(observedAt).toString()).put("id", id.toString()).toString()
+}
+
+internal enum class CompletionHandoffKind(val unverified: LocalCompletionWatches.Outcome) {
+    WEBHOOK(LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED),
+    ANDROID_APP(LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED)
+}
+
 internal object CompletionWebhook {
-    data class Offer(val id: UUID, val ruleId: Long, val observedAt: Long, val privacyRevision: Int) {
-        fun payload(): String = JSONObject().put("event", "local_selected_files_verified")
-            .put("time", Instant.ofEpochMilli(observedAt).toString()).put("id", id.toString()).toString()
-    }
 
     fun endpoint(input: String): URI? {
         if (input.length !in 1..2048) return null
@@ -24,9 +33,9 @@ internal object CompletionWebhook {
     }
 
     /** Caller holds a durable one-use intent. A failed or lost response is never a retry signal. */
-    suspend fun send(offer: Offer, destination: URI, stillAllowed: () -> Boolean,
+    suspend fun send(offer: CompletionHandoffOffer, destination: URI, stillAllowed: () -> Boolean,
                      http: ServiceHttp = PinnedServiceHttp()): LocalCompletionWatches.Outcome = runInterruptible(Dispatchers.IO) {
-        if (endpoint(destination.toString()) != destination || !stillAllowed())
+        if (offer.kind != CompletionHandoffKind.WEBHOOK || endpoint(destination.toString()) != destination || !stillAllowed())
             return@runInterruptible LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT
         val status = try {
             http.postJson(destination, mapOf("Idempotency-Key" to offer.id.toString()), offer.payload().encodeToByteArray()).first

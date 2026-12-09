@@ -36,22 +36,21 @@ import kotlinx.coroutines.withContext
 internal fun CompletionWebhookOptions() {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val pending by LocalCompletionNotices.pendingWebhooks.collectAsState()
+    val pending by LocalCompletionNotices.pendingHandoffs.collectAsState()
     val privacyRevision = TransferPrivacyPolicyStore.revision
-    var offer by remember(privacyRevision) { mutableStateOf<CompletionWebhook.Offer?>(null) }
+    var offer by remember(privacyRevision) { mutableStateOf<CompletionHandoffOffer?>(null) }
     var input by remember(offer) { mutableStateOf("") }
     var reviewedEndpoint by remember(offer) { mutableStateOf<URI?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember(privacyRevision) { mutableStateOf<String?>(null) }
-    val currentOffers = pending.filter { it.privacyRevision == privacyRevision }
+    val currentOffers = pending.filter { it.kind == CompletionHandoffKind.WEBHOOK && it.privacyRevision == privacyRevision }
     for (item in currentOffers) {
         OutlinedButton(onClick = { offer = item; status = null }, enabled = !busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review webhook for rule ${item.ruleId}") }
     }
     status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     val item = offer ?: return
-    fun allowed() = offer === item && item.privacyRevision == TransferPrivacyPolicyStore.revision &&
-        LocalCompletionNotices.activityVisible(context)
+    fun allowed() = offer === item && LocalCompletionNotices.handoffAllowed(context, item)
     val parsed = CompletionWebhook.endpoint(input)
     val reviewed = reviewedEndpoint
     AlertDialog(onDismissRequest = { if (!busy) offer = null }, title = { Text("Review completion webhook") }, text = {
@@ -74,14 +73,14 @@ internal fun CompletionWebhookOptions() {
             busy = true
             scope.launch {
                 try {
-                    val claimed = withContext(Dispatchers.IO) { allowed() && LocalCompletionNotices.claimWebhook(context, item) }
+                    val claimed = withContext(Dispatchers.IO) { allowed() && LocalCompletionNotices.claimHandoff(context, item) }
                     if (!claimed) {
                         status = "The webhook request could not be confirmed ready to send."
                         return@launch
                     }
                     val result = CompletionWebhook.send(item, reviewed, ::allowed)
                     val saved = result == LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED ||
-                        withContext(NonCancellable + Dispatchers.IO) { LocalCompletionNotices.recordWebhook(context, item, result) }
+                        withContext(NonCancellable + Dispatchers.IO) { LocalCompletionNotices.recordHandoff(context, item, result) }
                     if (allowed()) status = if (saved) result.description else "The webhook receipt could not be confirmed."
                 } finally {
                     offer = null
@@ -91,7 +90,7 @@ internal fun CompletionWebhookOptions() {
         }, enabled = !busy && item in currentOffers, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send this webhook") }
     }, dismissButton = {
         TextButton(onClick = {
-            if (reviewed == null) LocalCompletionNotices.dismissWebhook(item)
+            if (reviewed == null) LocalCompletionNotices.dismissHandoff(item)
             offer = null
         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (reviewed == null) "Discard webhook" else "Cancel")

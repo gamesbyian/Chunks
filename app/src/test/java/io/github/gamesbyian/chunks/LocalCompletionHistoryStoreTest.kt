@@ -122,7 +122,7 @@ class LocalCompletionHistoryStoreTest {
     @Test fun savedTemplateRetainsConditionsAndCarriesNoActiveWatchAcrossReload() {
         val store = LocalCompletionHistoryStore(context)
         val rule = LocalCompletionWatches.Rule("Charging or Wi-Fi", requireCharging = true, requireWifi = true,
-            match = LocalCompletionWatches.Rule.Match.ANY, minimumBatteryPercent = 30)
+            match = LocalCompletionWatches.Rule.Match.ANY, minimumBatteryPercent = 30, offerAndroidApp = true)
         assertTrue(store.saveTemplate(rule))
         assertTrue(store.saveTemplate(rule))
         val reopened = LocalCompletionHistoryStore(context)

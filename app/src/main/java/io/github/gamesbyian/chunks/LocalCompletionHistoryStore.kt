@@ -35,6 +35,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
                     LocalCompletionWatches.Outcome.DELIVERED, LocalCompletionWatches.Outcome.DELIVERY_BLOCKED)
                 LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
                     LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT)
+                LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED, LocalCompletionWatches.Outcome.ANDROID_APP_NOT_STARTED)
                 else -> false
             }
             if (previous == null || settlesPending) {
@@ -65,11 +67,12 @@ internal class LocalCompletionHistoryStore(context: Context) {
             val battery = if (row.has("battery")) exactWireInteger(row.opt("battery"))?.takeIf { it in 1..100 }?.toInt()
                 ?: throw IOException("Invalid completion template battery value") else null
             val webhook = if (row.has("webhook")) requireNotNull(row.opt("webhook") as? Boolean) else null
-            require(row.length() == 6 + (if (battery == null) 0 else 1) + (if (webhook == null) 0 else 1))
+            val android = if (row.has("androidApp")) requireNotNull(row.opt("androidApp") as? Boolean) else null
+            require(row.length() == 6 + listOfNotNull(battery, webhook, android).size)
             Template(id, LocalCompletionWatches.Rule(requireNotNull(row.opt("name") as? String),
                 requireNotNull(row.opt("charging") as? Boolean), requireNotNull(row.opt("unmetered") as? Boolean),
                 requireNotNull(row.opt("wifi") as? Boolean), LocalCompletionWatches.Rule.Match.valueOf(row.getString("match")),
-                battery, offerWebhook = webhook == true))
+                battery, offerWebhook = webhook == true, offerAndroidApp = android == true))
         }
     }
 
@@ -95,6 +98,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
                     .put("wifi", rule.requireWifi).put("match", rule.match.name).apply {
                         rule.minimumBatteryPercent?.let { put("battery", it) }
                         if (rule.offerWebhook) put("webhook", true)
+                        if (rule.offerAndroidApp) put("androidApp", true)
                     })
             }
         }).toString()

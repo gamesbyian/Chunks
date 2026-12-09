@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class CompletionWebhookTest {
     @Test fun onlyExactReviewedPostCanCarryTheMinimalEvent() = runBlocking {
-        val offer = CompletionWebhook.Offer(UUID.randomUUID(), 17L, 1_700_000_000_000L, 0)
+        val offer = CompletionHandoffOffer(UUID.randomUUID(), 17L, 1_700_000_000_000L, 0, CompletionHandoffKind.WEBHOOK)
         val address = requireNotNull(CompletionWebhook.endpoint("https://webhook-fixture.example/account/events"))
         assertNull(CompletionWebhook.endpoint("https://webhook-fixture.example/events?token=unexpected"))
         assertNull(CompletionWebhook.endpoint("http://webhook-fixture.example/events"))

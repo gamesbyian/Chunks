@@ -87,19 +87,21 @@ class LocalCompletionWatchesTest {
         assertTrue(watches.outcomes.value.isEmpty())
     }
 
-    @Test fun onlyOptedInVerifiedCompletionOffersOneWebhookForReview() {
+    @Test fun onlyOptedInVerifiedCompletionOffersEachSelectedHandoffOnce() {
         val watches = LocalCompletionWatches()
-        val requested = mutableListOf<Long>()
+        val requested = mutableListOf<Pair<Long, CompletionHandoffKind>>()
         assertTrue(watches.watch(downloading, selected))
-        watches.observe(listOf(complete), ::readCompletion, offerWebhooks = { requested += it }) { true }
+        watches.observe(listOf(complete), ::readCompletion, offerHandoffs = { requested += it }) { true }
         assertTrue(requested.isEmpty())
-        assertTrue(watches.watch(downloading, selected, LocalCompletionWatches.Rule.DEFAULT.copy(offerWebhook = true)))
+        assertTrue(watches.watch(downloading, selected,
+            LocalCompletionWatches.Rule.DEFAULT.copy(offerWebhook = true, offerAndroidApp = true)))
         watches.observe(listOf(complete), { readCompletion(it).copy(verifiedFilesComplete = false) },
-            offerWebhooks = { requested += it }) { true }
+            offerHandoffs = { requested += it }) { true }
         assertTrue(requested.isEmpty())
         repeat(2) {
-            watches.observe(listOf(complete), ::readCompletion, offerWebhooks = { requested += it }) { true }
+            watches.observe(listOf(complete), ::readCompletion, offerHandoffs = { requested += it }) { true }
         }
-        assertEquals(1, requested.size)
+        assertEquals(listOf(CompletionHandoffKind.WEBHOOK, CompletionHandoffKind.ANDROID_APP), requested.map { it.second })
+        assertEquals(1, requested.map { it.first }.distinct().size)
     }
 }
