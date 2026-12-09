@@ -284,6 +284,40 @@ internal class QBittorrentClient(
         form("app/setPreferences", "json" to JSONObject().put(key, on).toString())
     }
 
+    /**
+     * Disk and cache keys this daemon's own preferences report; which exist depends on its libtorrent
+     * build (`disk_cache`/`disk_cache_ttl` on 1.2, `memory_working_set_limit`/`hashing_threads` on 2.x).
+     * `disk_cache` is MiB with -1 = automatic and 0 = off.
+     */
+    override suspend fun nativeDiskCache(): NativeDiskCache? = optionalRead {
+        val preferences = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        val values = buildMap {
+            for ((field, key) in QB_DISK_KEYS) {
+                if (!preferences.has(key)) continue
+                val raw = exactWireInteger(preferences.opt(key)) ?: return@optionalRead null
+                put(field, when {
+                    field == DiskCacheField.CACHE_SIZE && raw == -1L -> NativeDiskCache.AUTO
+                    raw < 0 || raw > Int.MAX_VALUE -> return@optionalRead null
+                    field.size -> raw * 1024
+                    else -> raw
+                })
+            }
+        }
+        values.takeIf { it.isNotEmpty() }?.let { NativeDiskCache(it, sizeStepKiB = 1024, autoCacheExpressible = true) }
+    }
+
+    /** One `app/setPreferences` write of exactly one disk/cache key. */
+    override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        val key = QB_DISK_KEYS[field] ?: throw ClientRefusedException("qBittorrent has no such disk setting")
+        val value = when (target) {
+            DiskCacheTarget.Auto -> if (field == DiskCacheField.CACHE_SIZE) -1L
+                else throw ClientRefusedException("Choose a number")
+            is DiskCacheTarget.Value -> if (field.size) target.value / 1024 else target.value
+        }
+        form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
+    }
+
     /** Network settings from the same exact, allowlisted preferences read (-1 peers = unlimited). */
     override suspend fun nativeNetwork(): NativeNetwork? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
@@ -302,7 +336,10 @@ internal class QBittorrentClient(
             flag("dht") ?: return@optionalRead null, flag("pex") ?: return@optionalRead null,
             flag("lsd") ?: return@optionalRead null, flag("upnp") ?: return@optionalRead null,
             peers("max_connec") ?: return@optionalRead null, peers("max_connec_per_torrent") ?: return@optionalRead null,
-            unlimitedPeersExpressible = true)
+            unlimitedPeersExpressible = true,
+            uploadSlotsGlobal = if (preferences.has("max_uploads")) peers("max_uploads") ?: return@optionalRead null else null,
+            uploadSlotsPerTorrent = if (preferences.has("max_uploads_per_torrent"))
+                peers("max_uploads_per_torrent") ?: return@optionalRead null else null)
     }
 
     /** One `app/setPreferences` write of exactly one network key. */
@@ -314,13 +351,15 @@ internal class QBittorrentClient(
             NetworkField.PORT_FORWARDING -> "upnp"
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
+            NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_uploads"
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "max_uploads_per_torrent"
         }
         val json = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> json.put(key, target.on)
             NetworkTarget.Unlimited -> json.put(key, -1)
             is NetworkTarget.Count -> json.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid qBittorrent peer limit"))
+                ?: throw ClientRefusedException("Invalid qBittorrent limit"))
         }
         form("app/setPreferences", "json" to json.toString())
     }
@@ -948,6 +987,10 @@ internal class QBittorrentClient(
 
         /** 4.6.3 returned 202 preferences in a few KiB; anything far larger is not a preferences reply. */
         const val PREFERENCES_MAX_BYTES = 262_144
+        private val QB_DISK_KEYS = linkedMapOf(
+            DiskCacheField.CACHE_SIZE to "disk_cache", DiskCacheField.CACHE_EXPIRY to "disk_cache_ttl",
+            DiskCacheField.MEMORY_LIMIT to "memory_working_set_limit", DiskCacheField.ASYNC_IO_THREADS to "async_io_threads",
+            DiskCacheField.HASHING_THREADS to "hashing_threads", DiskCacheField.FILE_POOL to "file_pool_size")
 
         fun stateOf(state: String): ClientRunState = when (state) {
             "pausedDL", "pausedUP", "stoppedDL", "stoppedUP" -> ClientRunState.STOPPED

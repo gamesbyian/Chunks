@@ -163,7 +163,7 @@ private fun NetworkEditReview(
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
-                label = { Text("New ${networkFieldName(field)} (peers)") }, singleLine = true,
+                label = { Text("New ${networkFieldName(field)} (${networkCountUnit(field)})") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
@@ -177,7 +177,7 @@ private fun NetworkEditReview(
         val value = when (chosen) {
             is NetworkTarget.Switch -> if (chosen.on) "on" else "off"
             NetworkTarget.Unlimited -> "unlimited"
-            is NetworkTarget.Count -> "${chosen.count} peers"
+            is NetworkTarget.Count -> "${chosen.count} ${networkCountUnit(field)}"
         }
         val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
@@ -228,7 +228,11 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "Automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
 }
+
+private fun networkCountUnit(field: NetworkField) = if (ClientNetworkEditor.isUploadSlots(field)) "upload slots" else "peers"
 
 private fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
@@ -237,6 +241,8 @@ private fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "overall peer limit"
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
 }
 
 private fun networkOutcomeText(name: String, outcome: SettingEditOutcome<NativeNetwork>): String = when (outcome) {

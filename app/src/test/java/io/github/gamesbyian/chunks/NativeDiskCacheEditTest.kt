@@ -1,0 +1,87 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientAddRequest
+import io.github.gamesbyian.chunks.rpc.ClientDiskCacheEditor
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.DiskCacheField
+import io.github.gamesbyian.chunks.rpc.DiskCacheTarget
+import io.github.gamesbyian.chunks.rpc.NativeDiskCache
+import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** O070 Disk & cache section: one reviewed field, nothing sent before Apply, engine-ignored cache shown only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class NativeDiskCacheEditTest {
+    @get:Rule val rule = createComposeRule()
+
+    private class Daemon(var value: NativeDiskCache) : TorrentClient {
+        override val kind = TorrentClientKind.TRANSMISSION
+        val writes = mutableListOf<Pair<DiskCacheField, DiskCacheTarget>>()
+        override suspend fun nativeDiskCache() = value
+        override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+            writes += field to target
+            value = value.copy(values = value.values + (field to ClientDiskCacheEditor.wire(target)))
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private fun waitForText(text: String) = rule.waitUntil(10_000) {
+        rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun cacheSizeIsReviewedInMiBAndSentOnceAfterApply() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4 * 1024L), sizeStepKiB = 1024))
+        rule.setContent {
+            ChunksTheme { NativeDiskCacheSettings("Studio", "Transmission", ClientDiskCacheEditor(daemon, 2, 0)) { daemon.nativeDiskCache() } }
+        }
+        waitForText("Disk cache · 4 MiB")
+        rule.onNodeWithText(DISK_CACHE_MEMORY_NOTE).assertExists()
+        rule.onNodeWithText("Change disk cache").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("New disk cache (MiB)").performTextInput("32")
+        rule.onNodeWithText("Review value").performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Set disk cache on Studio to 32 MiB? This changes the client itself and applies to every " +
+            "transfer on it, not only those added with Chunks.").assertExists()
+        rule.onNodeWithText("Apply change").performClick()
+        waitForText("Disk cache · 32 MiB")
+        waitForText("Changed: the client now reports the new disk cache.")
+        assertEquals(listOf(DiskCacheField.CACHE_SIZE to DiskCacheTarget.Value(32 * 1024L)), daemon.writes)
+    }
+
+    @Test fun cacheTheEngineIgnoresIsShownReadOnlyWithItsReason() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 512 * 16L, DiskCacheField.CACHE_EXPIRY to 60L),
+            sizeStepKiB = 16, cacheIgnoredReason = "Deluge runs libtorrent 2.0.11.0, which ignores these cache settings"))
+        rule.setContent {
+            ChunksTheme { NativeDiskCacheSettings("Box", "Deluge", ClientDiskCacheEditor(daemon, 2, 0)) { daemon.nativeDiskCache() } }
+        }
+        waitForText("Disk cache · 8 MiB (read-only here)")
+        rule.onNodeWithText("Disk cache expiry · 60 s (read-only here)").assertExists()
+        rule.onNodeWithText("Deluge runs libtorrent 2.0.11.0, which ignores these cache settings. They are shown only.").assertExists()
+        rule.onNodeWithText("Change disk cache").assertDoesNotExist()
+        assertTrue(daemon.writes.isEmpty())
+    }
+}

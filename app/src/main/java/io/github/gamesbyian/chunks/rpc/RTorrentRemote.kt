@@ -222,6 +222,34 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             unlimitedPeersExpressible = false)
     }
 
+    /**
+     * Piece memory limit (`pieces.memory.max`, bytes) and open-file limit (`network.max_open_files`)
+     * from one multicall. Live values: rTorrent restores `rtorrent.rc` at restart.
+     */
+    internal suspend fun nativeDiskCache(): NativeDiskCache? {
+        val reply = call("system.multicall", listOf(DISK_GETTERS)) as? List<*> ?: return null
+        if (reply.size != DISK_GETTERS.size) return null
+        fun single(row: Any?) = (row as? List<*>)?.singleOrNull() as? Long
+        val bytes = single(reply[0])?.takeIf { it > 0 } ?: return null
+        val files = single(reply[1])?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return null
+        val values = buildMap {
+            if (bytes % 1024 == 0L) put(DiskCacheField.MEMORY_LIMIT, bytes / 1024)
+            put(DiskCacheField.FILE_POOL, files)
+        }
+        return NativeDiskCache(values, sizeStepKiB = 1)
+    }
+
+    /** ONE write of the piece memory limit (KiB, sent as bytes) or the open-file limit; never replayed. */
+    internal suspend fun setDiskValue(memoryKiB: Long?, openFiles: Long?) {
+        when {
+            memoryKiB != null && openFiles == null && memoryKiB in 1024..64L * 1024 * 1024 ->
+                call("pieces.memory.max.set", listOf("", memoryKiB * 1024))
+            memoryKiB == null && openFiles != null && openFiles in 1..1_000_000L ->
+                call("network.max_open_files.set", listOf("", openFiles))
+            else -> throw IllegalArgumentException("Exactly one rTorrent disk value")
+        }
+    }
+
     /** ONE write of peer exchange or the per-transfer peer limit; never replayed. */
     internal suspend fun setNetworkValue(pex: Boolean?, peersPerTorrent: Long?) {
         when {
@@ -2811,6 +2839,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
         private val NETWORK_GETTERS = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        private val DISK_GETTERS = listOf("pieces.memory.max", "network.max_open_files")
+            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         // No method is retryable just because its name *looks* like a getter.
         // A future setter, or a setter smuggled inside a multicall, must never
         // inherit the read-only HTTP 401 challenge/replay path.
@@ -2863,7 +2893,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             if (method == "system.multicall") {
                 val nested = params.singleOrNull() as? List<*> ?: return false
-                if (nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS) return true
+                if (nested == BANDWIDTH_GETTERS || nested == NETWORK_GETTERS || nested == DISK_GETTERS) return true
                 // Production paging emits one exact-hash getter per entry.
                 // Refuse nested multicall recursion and unrecognized methods.
                 return nested.isNotEmpty() && nested.size <= PAGE_SIZE * (EXTENDED_FIELDS.size + 1) &&

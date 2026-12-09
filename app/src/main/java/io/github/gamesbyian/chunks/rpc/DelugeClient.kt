@@ -76,6 +76,9 @@ internal class DelugeClient(
 
     override suspend fun nativeSeedingLimits() = routed { core.nativeSeedingLimits() }
     override suspend fun nativeNetwork() = routed { core.nativeNetwork() }
+    override suspend fun nativeDiskCache() = routed { core.nativeDiskCache() }
+    override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) =
+        routed { core.setNativeDiskCache(reviewed, field, target) }
     override suspend fun nativeDownloads() = routed { core.nativeDownloads() }
     override suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) =
         routed { core.setNativeDownloads(reviewed, field, on) }
@@ -446,7 +449,8 @@ internal class DelugeClientCore(
         connect()
         if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
         val keys = listOf("listen_ports", "enc_in_policy", "dht", "utpex", "lsd", "upnp",
-            "max_connections_global", "max_connections_per_torrent")
+            "max_connections_global", "max_connections_per_torrent",
+            "max_upload_slots_global", "max_upload_slots_per_torrent")
         val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
         if (result.length() != keys.size) return null
         fun flag(key: String) = result.opt(key) as? Boolean
@@ -465,7 +469,49 @@ internal class DelugeClientCore(
             flag("dht") ?: return null, flag("utpex") ?: return null, flag("lsd") ?: return null,
             flag("upnp") ?: return null,
             peers("max_connections_global") ?: return null, peers("max_connections_per_torrent") ?: return null,
-            unlimitedPeersExpressible = true)
+            unlimitedPeersExpressible = true,
+            uploadSlotsGlobal = peers("max_upload_slots_global") ?: return null,
+            uploadSlotsPerTorrent = peers("max_upload_slots_per_torrent") ?: return null)
+    }
+
+    /**
+     * `cache_size` (16 KiB blocks) and `cache_expiry` (seconds) from one exact config read. libtorrent 2
+     * removed its disk cache and ignores both, so with a 2.x engine, or one whose version cannot be
+     * confirmed, they are reported with the reason and never offered for change.
+     */
+    override suspend fun nativeDiskCache(): NativeDiskCache? {
+        connect()
+        if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
+        val keys = listOf("cache_size", "cache_expiry")
+        val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
+        if (result.length() != keys.size) return null
+        val blocks = exactWireInteger(result.opt("cache_size"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+        val expiry = exactWireInteger(result.opt("cache_expiry"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+        val engine = if ("core.get_libtorrent_version" in daemonMethods.orEmpty())
+            call("core.get_libtorrent_version", JSONArray()) as? String else null
+        val major = engine?.substringBefore('.')?.toIntOrNull()
+        val ignored = when {
+            major == null -> "Could not confirm whether this Deluge's libtorrent applies its cache settings"
+            major >= 2 -> "Deluge runs libtorrent $engine, which ignores these cache settings"
+            else -> null
+        }
+        return NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to blocks * 16, DiskCacheField.CACHE_EXPIRY to expiry),
+            sizeStepKiB = 16, cacheIgnoredReason = ignored)
+    }
+
+    /** One `core.set_config` of exactly one cache key; only offered on a confirmed libtorrent 1.x engine. */
+    override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        reviewed.cacheIgnoredReason?.let { throw ClientRefusedException(it) }
+        val value = (target as? DiskCacheTarget.Value)?.value ?: throw ClientRefusedException("Choose a number")
+        val config = when (field) {
+            DiskCacheField.CACHE_SIZE -> JSONObject().put("cache_size", value / 16)
+            DiskCacheField.CACHE_EXPIRY -> JSONObject().put("cache_expiry", value)
+            else -> throw ClientRefusedException("Deluge has no such disk setting")
+        }
+        connect()
+        if ("core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Deluge cannot change its cache settings")
+        call("core.set_config", JSONArray().put(config), mutating = true)
     }
 
     /** One `core.set_config` of exactly one network key. */
@@ -477,13 +523,15 @@ internal class DelugeClientCore(
             NetworkField.PORT_FORWARDING -> "upnp"
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
+            NetworkField.UPLOAD_SLOTS_GLOBAL -> "max_upload_slots_global"
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "max_upload_slots_per_torrent"
         }
         val config = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> config.put(key, target.on)
             NetworkTarget.Unlimited -> config.put(key, -1)
             is NetworkTarget.Count -> config.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid Deluge peer limit"))
+                ?: throw ClientRefusedException("Invalid Deluge limit"))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())

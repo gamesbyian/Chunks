@@ -37,6 +37,7 @@ import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.ClientDownloadsEditor
+import io.github.gamesbyian.chunks.rpc.ClientDiskCacheEditor
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
 import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
@@ -73,12 +74,16 @@ internal fun RTorrentBandwidthSettingsEntry(
         val adapter = remember(remote) { RTorrentClientAdapter(remote) }
         val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
         val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
+        val diskEditor = remember(adapter) { ClientDiskCacheEditor(adapter) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                 remote.nativeBandwidth()?.let(BandwidthReading::Configured)
             }
             NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                 remote.nativeNetwork()
+            }
+            NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+                remote.nativeDiskCache()
             }
         }
     }
@@ -108,6 +113,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val queueEditor = remember(client) { ClientQueueEditor(client) }
         val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
         val networkEditor = remember(client) { ClientNetworkEditor(client) }
+        val diskEditor = remember(client) { ClientDiskCacheEditor(client) }
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -150,6 +156,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
+        NativeDiskCacheSettings(profile.label, kind, diskEditor) { client.nativeDiskCache() }
         }
     }
 }

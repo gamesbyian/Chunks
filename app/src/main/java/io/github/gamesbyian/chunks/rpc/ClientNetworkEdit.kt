@@ -16,14 +16,18 @@ internal data class NativeNetwork(
     val peersPerTorrent: Limit?,
     /** Whether the client encodes unlimited peers (-1 on qBittorrent and Deluge; Transmission cannot). */
     val unlimitedPeersExpressible: Boolean,
-    val randomPortOnRestart: Boolean? = null
+    val randomPortOnRestart: Boolean? = null,
+    /** O064 upload slots; null where the client has no RPC setting (Transmission, rTorrent here). */
+    val uploadSlotsGlobal: Limit? = null,
+    val uploadSlotsPerTorrent: Limit? = null
 ) {
     /** A limit that is not limited is unlimited; [count] keeps the native value. */
     data class Limit(val limited: Boolean, val count: Long)
     enum class Encryption { PREFERRED, REQUIRED, ALLOWED, DISABLED, UNKNOWN }
 }
 
-internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT }
+internal enum class NetworkField { DHT, PEX, LSD, PORT_FORWARDING, PEERS_GLOBAL, PEERS_PER_TORRENT,
+    UPLOAD_SLOTS_GLOBAL, UPLOAD_SLOTS_PER_TORRENT }
 
 internal sealed interface NetworkTarget {
     data class Switch(val on: Boolean) : NetworkTarget
@@ -66,8 +70,13 @@ internal class ClientNetworkEditor(
         fun limitOf(network: NativeNetwork, field: NetworkField): NativeNetwork.Limit? = when (field) {
             NetworkField.PEERS_GLOBAL -> network.peersGlobal
             NetworkField.PEERS_PER_TORRENT -> network.peersPerTorrent
+            NetworkField.UPLOAD_SLOTS_GLOBAL -> network.uploadSlotsGlobal
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT -> network.uploadSlotsPerTorrent
             else -> null
         }
+
+        fun isUploadSlots(field: NetworkField) =
+            field == NetworkField.UPLOAD_SLOTS_GLOBAL || field == NetworkField.UPLOAD_SLOTS_PER_TORRENT
 
         fun present(network: NativeNetwork, field: NetworkField) =
             switchOf(network, field) != null || limitOf(network, field) != null
@@ -80,7 +89,8 @@ internal class ClientNetworkEditor(
                 NetworkTarget.Unlimited -> if (isSwitch) "Choose on or off"
                     else if (reviewed.unlimitedPeersExpressible) null else "This client needs a peer limit"
                 is NetworkTarget.Count -> if (isSwitch) "Choose on or off"
-                    else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS peers" else null
+                    else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS " +
+                        (if (isUploadSlots(field)) "upload slots" else "peers") else null
             }
         }
 
