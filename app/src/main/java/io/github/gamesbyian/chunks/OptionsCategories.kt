@@ -110,6 +110,38 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
 }
 
 @Composable
+internal fun SavedClientSettingsResults(
+    results: List<SavedClientSettingsShortcut>, onChoose: (String) -> Unit
+) {
+    results.forEach { saved ->
+        OutlinedButton(onClick = { onChoose(saved.profileId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Column(Modifier.fillMaxWidth()) {
+                Text("Client settings · " + saved.label, fontWeight = FontWeight.Bold)
+                Text(saved.clientName + " · opens this saved connection in Connections. " +
+                    "Its settings are read only while it is connected.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/**
+ * One saved remote connection that an Options search can open by its immutable profile ID.
+ * Navigation only: it never connects, reads a setting or substitutes another profile.
+ */
+internal data class SavedClientSettingsShortcut(val profileId: String, val label: String, val clientName: String) {
+    /** Listed with the general Remote client settings match, or when the query names this connection. */
+    fun matches(query: String, settingsMatched: Boolean): Boolean {
+        val words = query.trim()
+        return settingsMatched || words.length >= 2 &&
+            (label.contains(words, ignoreCase = true) || clientName.contains(words, ignoreCase = true))
+    }
+
+    companion object {
+        const val MAX_RESULTS = 8
+    }
+}
+
+@Composable
 internal fun LocalOptionsShortcutResults(
     results: List<LocalOptionsShortcut>, onChoose: (LocalOptionsShortcut) -> Unit
 ) {
