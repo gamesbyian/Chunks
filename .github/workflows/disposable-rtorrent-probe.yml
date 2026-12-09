@@ -407,6 +407,9 @@ jobs:
           directory.default.set = $RUNNER_TEMP/chunks-data
           session.path.set = /session
           network.scgi.open_port = 0.0.0.0:5000
+          # The installed default main-view timer applies the filter again
+          # during a sort. Keep the explicit hidden-job witness stable.
+          schedule.remove = view.main
           # Keep the process attached to the container rather than daemonising.
           # Keep modern rTorrent attached to its test container. The Alpine
           # SCGI failure is separately tracked in issue #151.
