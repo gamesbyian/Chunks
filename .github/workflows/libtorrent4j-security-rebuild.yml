@@ -139,7 +139,7 @@ jobs:
           make -j4 > /dev/null
           make install_sw > /dev/null
           cd ..
-          if [ "${{ matrix.lib64 }}" = true ]; then mv openssl/lib64 openssl/lib; fi
+          if [ "${{ matrix.lib64 }}" = true ] && [ -d openssl/lib64 ]; then mv openssl/lib64 openssl/lib; fi
           grep -q "define OPENSSL_THREADS" openssl/include/openssl/configuration.h
           grep -q "OPENSSL_VERSION_TEXT.*${OPENSSL_VERSION}" openssl/include/openssl/opensslv.h
       - name: build libtorrent4j native
@@ -165,8 +165,12 @@ jobs:
       - name: fetch shipped upstream artifact
         run: |
           url="https://repo1.maven.org/maven2/org/libtorrent4j/${{ matrix.maven }}/${UPSTREAM_MAVEN_VERSION}/${{ matrix.maven }}-${UPSTREAM_MAVEN_VERSION}.jar"
+          # Maven Central rate-limits shared runner addresses (HTTP 429); Google's official
+          # Central mirror serves the same artifact. The digest check below is the authority.
+          mirror="https://maven-central.storage-download.googleapis.com/maven2/${url#https://repo1.maven.org/maven2/}"
           for attempt in 1 2 3 4 5; do
             wget -nv -O shipped.jar "$url" && break
+            wget -nv -O shipped.jar "$mirror" && break
             test "$attempt" -lt 5 && sleep $((attempt * 20))
           done
           mkdir shipped && unzip -q shipped.jar -d shipped
