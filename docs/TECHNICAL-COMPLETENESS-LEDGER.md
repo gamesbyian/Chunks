@@ -4,7 +4,7 @@
 
 # Chunks technical capability index
 
-**Current capability boundaries, not a second queue.** Reconciled against main `2c8c5f5a886851b26ceaed957703899fc3cc9d88` on 2026-12-07. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
+**Current capability boundaries, not a second queue.** Integration-boundary review against main `8a8fd61a4f401dfb2aea596de188bf4e5d55490c` on 2026-12-09; earlier production audit remains the baseline for untouched rows. The [work queue](WORK-QUEUE.md) ranks work, [detailed requirement inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) enumerates approved scope, [coverage](SPEC-COVERAGE.md) defines gates and owning PRs/runs hold exact-source evidence. Implementation below does not certify a later candidate or a release.
 
 The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5a886851b26ceaed957703899fc3cc9d88/docs/TECHNICAL-COMPLETENESS-LEDGER.md) and [earlier technical ledger](TECHNICAL-COMPLETENESS-LEDGER-HISTORY-2026-11-25.md) retain prior measurements and failures. Their dated missing-work columns are historical; do not reimplement capabilities already present in current code. Pending candidates and their qualification are identified in the [current handoff](NEXT-PUSH-HANDOFF-2026-11-08.md).
 
@@ -27,6 +27,19 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 | Cross-seed | Local offline v1 definition/layout review and stopped independent byte verification support bounded multi-file layouts, padding and read-only renamed/reordered mapping proposals. Resolved-path shared deletion refusal, first-Start reservation and offline batch comparison are integrated. | Actual shared ownership, native recheck/persistence, separately reviewed reuse Add, network discovery, remote/copy and physical proof remain open. | [Cross-seed](CROSS-SEED-AND-PAYLOAD-COPY.md), #2178 |
 | Diagnostics and specialist consumers | Bounded Details health/history/metadata inspection, tracker checks, trackerless sharing and offline help/diagnostic review exist with feature-specific limits. | Remaining adopted advanced IDs, automation, safe media/storage handoffs and secondary service tools; follow the detailed inventory. | [Detailed requirements](TECHNICAL-COMPLETENESS-REQUIREMENTS.md), #2178/#2179 |
 | Release and experience | Independent R8 smoke/real-peer checks and installed source receipts exist. | One assembled candidate, publisher-signed upgrade/distribution, physical provider/TalkBack/OEM and approved coordinated UI acceptance. Historical green runs do not complete these gates. | [Release acceptance](RELEASE-ACCEPTANCE.md), #10/#8/#569 |
+
+## Integrated capability increments (2026-12-09)
+
+| Scope | Integrated boundary / remaining work |
+| --- | --- |
+| E1 | Private checked v2/hybrid registration, original metainfo and resume transaction, full identity and stopped recovery, actual peer transfers and dual-hash hybrid piece proof. Public Add remains v1; migrate exact profile keys and Create, magnet, share, lifecycle and portability consumers. [#2531](https://github.com/gamesbyian/Chunks/pull/2531) [#2640](https://github.com/gamesbyian/Chunks/pull/2640). |
+| E2 / recovery | Verified comparison and sibling recovery, no coordinated swarm writer yet; mapped relink requires compatible provider, ARM64 guest and journaled stopped admission. Preserve exclusive reservations and safe refusal. |
+| E3/E4 | Temporary authenticated aria2/BiglyBT inventory, file/piece inspection and reviewed stopped queue operations. Saved profiles and full lifecycle not implemented by these slices. BitComet and Windows Classic remain staged; Linux µTorrent #2596 is permission/maintenance-blocked. [#2643](https://github.com/gamesbyian/Chunks/pull/2643). |
+| C1 | Shared clipboard owner, native selection and accessible actions, sensitive exact-value reviews across Add, Details, Options, Discovery, Connections and archive receipts. Paired emulator and large-text evidence exists; screen inventory and physical TalkBack still require closure. [#2640](https://github.com/gamesbyian/Chunks/pull/2640). |
+| Archives and media | Nested ZIP selected/batch publication, encrypted 7z selected member, generation-scoped automatic archive approval, verified media inspection and bounded Plex-named copies. Remaining format/destination breadth, worker packaging, ARM64, external imports and physical acceptance. [#2639](https://github.com/gamesbyian/Chunks/pull/2639) [#2644](https://github.com/gamesbyian/Chunks/pull/2644). |
+| Policies, organization, diagnostics | Local calendar/override, network/power/time holds, native stopped queues, named expert views, pins, typed annotations, observed history, five-client piece maps and Local notification rules. Remaining native settings breadth, active queue/slot policy, remote parity, VPN/interface enforcement, portable preferences and general automation. [#2640](https://github.com/gamesbyian/Chunks/pull/2640) [#2643](https://github.com/gamesbyian/Chunks/pull/2643). |
+
+Owner-facing planning estimate at this checkpoint: original functional scope ~99%, expanded functional scope ~96%, expanded overall completion ~93%. These are subjective continuity estimates, not measured requirements coverage or acceptance; major incomplete workflows above remain blockers to their respective scope. Do not use percentages to waive gates.
 
 ## Explicit separate scope
 

@@ -11,6 +11,7 @@
 | Engineering audits and dispositions | [#687](https://github.com/gamesbyian/Chunks/issues/687), [pass 2](audits/ENGINEERING-AUDIT-2026-11-25.md) |
 | Remote mutation/uncertainty and exact observation | [#2026](https://github.com/gamesbyian/Chunks/issues/2026), [#2025](https://github.com/gamesbyian/Chunks/issues/2025) |
 | Add authority / physical intake | [#1844](https://github.com/gamesbyian/Chunks/issues/1844), [#1786](https://github.com/gamesbyian/Chunks/issues/1786) |
+| December 9 integrated product cohorts | [Archive/views #2639](https://github.com/gamesbyian/Chunks/pull/2639), [media/pieces #2644](https://github.com/gamesbyian/Chunks/pull/2644), [queues #2643](https://github.com/gamesbyian/Chunks/pull/2643), [Local/E1 #2640](https://github.com/gamesbyian/Chunks/pull/2640), [CI attribution #2655](https://github.com/gamesbyian/Chunks/pull/2655) |
 | New evidence after this archive | [Merged PRs](https://github.com/gamesbyian/Chunks/pulls?q=is%3Apr+is%3Amerged), [Actions](https://github.com/gamesbyian/Chunks/actions), owning issue linked from [WORK-QUEUE](WORK-QUEUE.md) |
 
 ## Evidence rules
