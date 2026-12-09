@@ -26,20 +26,28 @@ HEALTH = "/api/v3/health"
 FOLDERS = "/api/v3/rootfolder"
 FOLDER = "/chunks-library/Library Café"
 COMMAND = "exec 3<>/dev/tcp/127.0.0.1/18989 && cat >&3 && cat <&3"
+COMMANDS = "/api/v3/command"
+SCAN = {"Sonarr": "DownloadedEpisodesScan", "Radarr": "DownloadedMoviesScan"}
+IMPORT_FOLDER = "/chunks-library/complete/Chunks Import Fixture"
+IMPORT = os.environ.get("CHUNKS_MANAGER_IMPORT") == "1"
 
 
 def docker(*args, check=True, data=None):
     return subprocess.run(["docker", *args], input=data, capture_output=True, check=check, timeout=180)
 
 
-def exchange(container, route, key=None, fixture_setup=None):
-    method = "GET" if fixture_setup is None else "POST"
+def exchange(container, route, key=None, fixture_setup=None, relayed_post=None):
+    method = "GET" if fixture_setup is None and relayed_post is None else "POST"
     request = f"{method} {route} HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
     if key is not None:
         request += f"X-Api-Key: {key}\r\n"
     body = b"" if fixture_setup is None else json.dumps(fixture_setup).encode("ascii")
     if fixture_setup is not None:
         assert route == FOLDERS and fixture_setup == {"path": FOLDER} and key is not None
+        request += f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+    if relayed_post is not None:
+        assert route == COMMANDS and key is not None and fixture_setup is None
+        body = relayed_post
         request += f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
     reply = docker("exec", "-i", container, "bash", "-c", COMMAND, check=False,
                    data=(request + "\r\n").encode() + body).stdout
@@ -58,6 +66,10 @@ def main(manager, command):
         sample.mkdir(parents=True)
         marker = sample / "unchanged.txt"
         marker.write_bytes(b"Independent fixture bytes")
+        completed = library / "complete" / "Chunks Import Fixture"
+        completed.mkdir(parents=True)
+        seeding = completed / "seeding-payload.bin"
+        seeding.write_bytes(b"Seeding bytes the import must never move or delete")
         key = secrets.token_hex(16)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::add-mask::{key}", flush=True)
@@ -106,9 +118,26 @@ def main(manager, command):
                 def log_message(self, *_):
                     pass
 
+                def do_POST(self):
+                    api_header = self.headers.get("X-Api-Key")
+                    length = int(self.headers.get("Content-Length") or 0)
+                    payload = self.rfile.read(length) if 0 < length <= 16384 else b""
+                    if not IMPORT or self.path != COMMANDS or api_header is None or len(api_header) != 32 or not payload:
+                        self.send_error(400)
+                        return
+                    posted.append(json.loads(payload))
+                    status, body = exchange(container, self.path, api_header, relayed_post=payload)
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
                 def do_GET(self):
                     api_header = self.headers.get("X-Api-Key")
-                    if self.path not in {STATUS, HEALTH, FOLDERS} or (
+                    command_read = IMPORT and (self.path == COMMANDS or (
+                        self.path.startswith(COMMANDS + "/") and self.path[len(COMMANDS) + 1:].isdigit()))
+                    if (self.path not in {STATUS, HEALTH, FOLDERS} and not command_read) or (
                         api_header is not None and (len(api_header) != 32 or any(c not in "0123456789abcdef" for c in api_header))
                     ):
                         self.send_error(400)
@@ -120,6 +149,7 @@ def main(manager, command):
                     self.end_headers()
                     self.wfile.write(body)
 
+            posted = []
             with ThreadingHTTPServer(("127.0.0.1", 0), Relay) as relay:
                 thread = threading.Thread(target=relay.serve_forever, daemon=True)
                 thread.start()
@@ -139,6 +169,20 @@ def main(manager, command):
                 (rows[0]["id"], FOLDER, True)
             ]
             assert marker.read_bytes() == b"Independent fixture bytes"
+            assert seeding.read_bytes() == b"Seeding bytes the import must never move or delete"
+            if IMPORT:
+                # Exactly one copy-only scan of exactly the fixture folder reached the manager,
+                # and the manager's own record of it is independently read back here.
+                assert posted == [{"name": SCAN[manager], "path": IMPORT_FOLDER, "importMode": "Copy"}], posted
+                code, listed = exchange(container, COMMANDS, key)
+                assert code == 200
+                scans = [row for row in json.loads(listed) if row.get("name") == SCAN[manager]]
+                assert len(scans) == 1, scans
+                assert scans[0]["body"]["path"] == IMPORT_FOLDER
+                assert scans[0]["body"].get("importMode") == "copy" or scans[0]["body"].get("importMode") == "Copy"
+                assert scans[0]["status"] in {"completed", "failed"}, scans[0]["status"]
+                print(f"CHUNKS_MANAGER_FIXTURE: native {manager} {version} copy-only scan command "
+                      f"{scans[0]['id']} {scans[0]['status']}; seeding bytes unchanged", flush=True)
             print(f"CHUNKS_MANAGER_FIXTURE: native {manager} {version} health, library folder, authentication and original bytes verified", flush=True)
         finally:
             docker("stop", "--time", "3", container, check=False)

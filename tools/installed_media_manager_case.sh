@@ -19,6 +19,7 @@ run_case() {
     printf 'CHUNKS_RUNTIME_CASE: %s manager=%s\n' "$case_name" "$kind"
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
         -e chunksMediaManagerCheck authorized -e chunksMediaManagerKind "$kind" \
+        ${CHUNKS_MANAGER_IMPORT:+-e chunksMediaManagerImport authorized} \
         -e chunksMediaManagerFixtureValue "$fixture_value" -e class "$case_name" \
         "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
@@ -27,5 +28,9 @@ run_case() {
     (( status == 0 && receipt == 0 ))
 }
 
+if [[ "${CHUNKS_MANAGER_IMPORT:-}" == 1 ]]; then
+    run_case InstalledMediaManagerImportTest sendsOneCopyOnlyScanFollowsItAndNeverResends
+    exit
+fi
 run_case InstalledMediaManagerHealthTest authenticatesSelectedNativeManagerAndCopiesAggregateHealth
 run_case InstalledMediaManagerFoldersTest readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts

@@ -69,7 +69,17 @@ sealed class ProwlarrCheck {
 fun interface ServiceHttp {
     /** Status and body, or throws [IOException] with a person-readable message. */
     fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray>
+
+    /**
+     * One signed JSON POST, never retried. [ServiceRequestNotSent] proves nothing left the
+     * device; any other [IOException] means the request may have been received.
+     */
+    fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
+        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
 }
+
+/** Refused before any connection was opened: nothing was sent. */
+class ServiceRequestNotSent(message: String) : IOException(message)
 
 /** The production [ServiceHttp]: public HTTPS only, DNS pinned and checked per request, the pinned transport. */
 internal class PinnedServiceHttp(
@@ -77,15 +87,24 @@ internal class PinnedServiceHttp(
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
     private val timeoutMs: Int = 15_000
 ) : ServiceHttp {
-    override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+    override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)
+
+    override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
+        exchange(uri, headers, body)
+
+    private fun exchange(uri: URI, headers: Map<String, String>, body: ByteArray?): Pair<Int, ByteArray> {
+        // Every refusal before the transport connects proves the request was not sent.
+        fun notSent(reason: String): Nothing =
+            if (body == null) throw IOException(reason) else throw ServiceRequestNotSent(reason)
         val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
-            ?: throw IOException(ProwlarrClient.NOT_HTTPS)
-        val host = check.uri.host ?: throw IOException(ProwlarrClient.NOT_HTTPS)
-        val addresses = try { resolve(host) } catch (_: UnknownHostException) { throw IOException(ProwlarrClient.NO_HOST) }
-        if (addresses.isEmpty()) throw IOException(ProwlarrClient.NO_HOST)
-        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) throw IOException(ProwlarrClient.LOCAL_NETWORK)
+            ?: notSent(ProwlarrClient.NOT_HTTPS)
+        val host = check.uri.host ?: notSent(ProwlarrClient.NOT_HTTPS)
+        val addresses = try { resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
+        if (addresses.isEmpty()) notSent(ProwlarrClient.NO_HOST)
+        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) notSent(ProwlarrClient.LOCAL_NETWORK)
         try {
-            transport.getSigned(check.uri, addresses, timeoutMs, headers).use { hop ->
+            (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers)
+                else transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
                 if (hop.contentLength > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
                 val out = java.io.ByteArrayOutputStream()
                 hop.body().use { input ->
@@ -99,7 +118,7 @@ internal class PinnedServiceHttp(
                 }
                 return hop.status to out.toByteArray()
             }
-        } catch (refused: TorrentLinkTransportRefusal) { throw IOException(refused.reason) }
+        } catch (refused: TorrentLinkTransportRefusal) { notSent(refused.reason) }
     }
 }
 

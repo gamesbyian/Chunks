@@ -6,7 +6,9 @@ import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -36,9 +38,18 @@ internal fun interface TorrentLinkTransport {
      */
     fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
         if (headers.isEmpty()) get(uri, addresses, timeoutMs) else throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    /**
+     * F12.08: one signed JSON POST to a person-authorized service, on the same pinned route as
+     * [getSigned]. Never retried or redirected. A transport without it refuses before connecting.
+     */
+    fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                       body: ByteArray): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
+
+private const val MAX_POST_BYTES = 16 * 1024
 
 /**
  * Only this user-authorized public-source transport uses OkHttp. DNS is pinned
@@ -76,7 +87,17 @@ internal class PinnedTorrentLinkTransport(
 
     override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = getSigned(uri, addresses, timeoutMs, emptyMap())
 
-    override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop {
+    override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
+        exchange(uri, addresses, timeoutMs, headers, null)
+
+    override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                                body: ByteArray): TorrentLinkHop {
+        if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        return exchange(uri, addresses, timeoutMs, headers, body.copyOf())
+    }
+
+    private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                         postBody: ByteArray?): TorrentLinkHop {
         val pins = addresses.toSet()
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
@@ -117,7 +138,10 @@ internal class PinnedTorrentLinkTransport(
             .header("Accept", "application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1")
             .header("User-Agent", "Chunks")
             .apply { headers.forEach { (name, value) -> header(name, value) } }
-            .get().build()
+            .apply {
+                if (postBody == null) get()
+                else post(postBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            }.build()
         observe(request)
         val response = try { client.newCall(request).execute() } catch (error: Exception) {
             pool.evictAll()
