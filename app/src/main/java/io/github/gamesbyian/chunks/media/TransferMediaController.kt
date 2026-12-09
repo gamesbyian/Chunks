@@ -28,7 +28,8 @@ data class TransferMediaUiState(
     val message: String? = null,
     val automaticLookupEnabled: Boolean = true,
     /** Transient, privacy-safe background status, separate from persisted provider identity. */
-    val automaticMessage: String? = null
+    val automaticMessage: String? = null,
+    val banner: Bitmap? = null
 ) {
     val state: MediaAssignmentState get() = assignment?.state ?: MediaAssignmentState.NOT_LOOKED_UP
     val match: MediaCandidate? get() = assignment?.displayMatch
@@ -683,13 +684,18 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)
             val sameMatch = prev?.match?.ref == candidate.ref
+            val retainedBanner = prev?.userBannerUrl?.takeIf { url ->
+                sameMatch && headerCandidates(candidate, ArtworkRole.BANNER).any { it.url == url }
+            }
             prev?.takeIf { !sameMatch }?.let { releaseChosenArt(it); releasePoster(it) }
+            prev?.takeIf { it.userBannerUrl != retainedBanner }?.let(::releaseBanner)
             val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, candidate,
                 suggestions = (listOfNotNull(prev?.match) + (prev?.suggestions ?: emptyList())).filter { it.ref != candidate.ref },
                 userArtwork = prev?.userArtwork, userPosterUrl = prev?.userPosterUrl?.takeIf { sameMatch },
+                userBannerUrl = retainedBanner,
                 lastStatus = prev?.lastStatus, lastMessage = "Chosen by you", attempts = prev?.attempts ?: emptyList(), updatedAtMs = clock())
             store.put(a)
-            f.update { it.copy(assignment = a, searchResults = null, artwork = null, artworkSource = null, poster = null, message = null) }
+            f.update { it.copy(assignment = a, searchResults = null, artwork = null, artworkSource = null, poster = null, banner = null, message = null) }
             loadArtwork(key, pin = true)
         }
     }
@@ -746,7 +752,7 @@ class TransferMediaController(
             }
             store.putAll(batch.map { it.second })
             for ((f, a) in batch) {
-                f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null) }
+                f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
                 loadArtwork(a.key, pin = true)
             }
         }
@@ -807,11 +813,11 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)
             prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
-            prev?.let { releaseChosenArt(it); releasePoster(it) }
+            prev?.let { releaseChosenArt(it); releasePoster(it); releaseBanner(it) }
             val a = TransferMediaAssignment(key, MediaAssignmentState.CATEGORY_ART_BY_USER, prev?.match,
                 prev?.suggestions ?: emptyList(), categoryOverride = kind ?: f.value.recognition.kind, updatedAtMs = clock())
             store.put(a)
-            f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, searchResults = null) }
+            f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null) }
         }
     }
 
@@ -821,9 +827,9 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)
             prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
-            prev?.let { releaseChosenArt(it); releasePoster(it) }
+            prev?.let { releaseChosenArt(it); releasePoster(it); releaseBanner(it) }
             store.remove(key)
-            f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, searchResults = null, message = null) }
+            f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null, message = null) }
         }
     }
 
@@ -854,7 +860,7 @@ class TransferMediaController(
                 match = prev?.match?.takeIf { prev.state == MediaAssignmentState.AUTOMATIC || prev.state == MediaAssignmentState.CHOSEN_BY_USER },
                 lastMessage = "Your image", updatedAtMs = clock())
             store.put(a)
-            f.update { it.copy(assignment = a, busy = false, artwork = null, artworkSource = null, poster = null) }
+            f.update { it.copy(assignment = a, busy = false, artwork = null, artworkSource = null, poster = null, banner = null) }
             loadArtwork(key)
         }
     }
@@ -898,7 +904,7 @@ class TransferMediaController(
                 match = prev.match.takeIf { restored == MediaAssignmentState.AUTOMATIC || restored == MediaAssignmentState.CHOSEN_BY_USER },
                 updatedAtMs = clock())
             if (a.match == null && a.categoryOverride == null) store.remove(key) else store.put(a)
-            f.update { it.copy(assignment = a.takeIf { it.match != null || it.categoryOverride != null }, artwork = null, artworkSource = null, poster = null) }
+            f.update { it.copy(assignment = a.takeIf { it.match != null || it.categoryOverride != null }, artwork = null, artworkSource = null, poster = null, banner = null) }
             if (a.displayMatch != null) loadArtwork(key)
         }
     }
@@ -919,6 +925,12 @@ class TransferMediaController(
         val url = prev.userPosterUrl ?: return
         val c = prev.match?.artwork?.firstOrNull { it.role == ArtworkRole.POSTER && it.url == url } ?: return
         if (store.all().none { it.key != prev.key && it.userPosterUrl == url }) artwork.unpin(c, ArtworkRole.POSTER)
+    }
+
+    private fun releaseBanner(prev: TransferMediaAssignment) {
+        val url = prev.userBannerUrl ?: return
+        val image = prev.match?.artwork?.firstOrNull { it.role == ArtworkRole.BANNER && it.url == url } ?: return
+        if (store.all().none { it.key != prev.key && it.userBannerUrl == url }) artwork.unpin(image, ArtworkRole.BANNER)
     }
 
     /** Never delete an imported image another transfer still uses. */
@@ -970,26 +982,62 @@ class TransferMediaController(
      * Explicitly requested gallery of the current match's poster/cover-role images (original aspect),
      * for choosing the detail header image. Same consent, network and adult rules as [alternatives].
      */
-    suspend fun posterAlternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> {
+    suspend fun posterAlternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> =
+        headerAlternatives(key, ArtworkRole.POSTER, limit)
+
+    suspend fun bannerAlternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> =
+        headerAlternatives(key, ArtworkRole.BANNER, limit)
+
+    private suspend fun headerAlternatives(key: MediaTransferKey, role: ArtworkRole, limit: Int): List<ArtworkAlternative> {
         val dataGeneration = mediaDataGeneration.get()
         val providerRevision = providerConfigurationRevision.get()
+        val authorized = authorization(key)
         return kotlinx.coroutines.withContext(artworkDispatcher) {
-            if (mediaDataGeneration.get() != dataGeneration) return@withContext emptyList()
             val cur = flow(key)?.value ?: return@withContext emptyList()
             val match = cur.match ?: return@withContext emptyList()
-            val s = settings()
-            if (!s.showArtwork || cur.displayKind == MediaKind.ADULT || cur.userArtwork != null) return@withContext emptyList()
             val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = true) }
-            posterCandidates(match).distinctBy { it.url }.take(limit.coerceIn(1, 24))
-                .mapNotNull { c -> (artwork.loadOne(c, ArtworkRole.POSTER, true, permitted) as? ArtworkLoadResult.Loaded)?.let { ArtworkAlternative(c, it.bitmap) } }
+            fun current(): Boolean {
+                val live = flow(key)?.value ?: return false
+                return job?.isActive != false && authorized() && mediaDataGeneration.get() == dataGeneration &&
+                    providerConfigurationRevision.get() == providerRevision && live.match == match &&
+                    settings().showArtwork && live.displayKind != MediaKind.ADULT &&
+                    (role != ArtworkRole.POSTER || live.userArtwork == null)
+            }
+            if (!current()) return@withContext emptyList()
+            val permitted = { current() && artworkNetworkAllowed(key, explicitRequest = true, authorized = authorized) }
+            val alternatives = headerCandidates(match, role).distinctBy { it.url }.take(limit.coerceIn(1, 24))
+                .mapNotNull { c -> (artwork.loadOne(c, role, true, permitted) as? ArtworkLoadResult.Loaded)?.let { ArtworkAlternative(c, it.bitmap) } }
+            alternatives.takeIf { current() }.orEmpty()
         }
     }
 
-    private fun posterCandidates(match: MediaCandidate) =
-        match.artwork.filter { it.role == ArtworkRole.POSTER && (it.season == null || it.season == match.season) }
+    private fun posterCandidates(match: MediaCandidate) = headerCandidates(match, ArtworkRole.POSTER)
+
+    private fun headerCandidates(match: MediaCandidate, role: ArtworkRole) =
+        match.artwork.filter { it.role == role && (it.season == null || it.season == match.season) }
+
+    fun chooseBanner(key: MediaTransferKey, candidate: ArtworkCandidate?) {
+        val f = flow(key) ?: return
+        val match = f.value.match ?: return
+        val authorized = authorization(key)
+        val generation = mediaDataGeneration.get()
+        val providerRevision = providerConfigurationRevision.get()
+        scope.launch(lookupDispatcher) {
+            val previous = store.get(key) ?: return@launch
+            val currentMatch = previous.displayMatch?.takeIf { it.ref == match.ref } ?: return@launch
+            if (!authorized() || mediaDataGeneration.get() != generation || providerConfigurationRevision.get() != providerRevision)
+                return@launch
+            if (candidate != null && (candidate !in headerCandidates(currentMatch, ArtworkRole.BANNER) ||
+                    f.value.displayKind == MediaKind.ADULT || !settings().showArtwork)) return@launch
+            if (previous.userBannerUrl == candidate?.url) return@launch
+            val next = previous.copy(userBannerUrl = candidate?.url, updatedAtMs = clock())
+            if (candidate != null) artwork.pin(candidate, ArtworkRole.BANNER)
+            releaseBanner(previous)
+            store.put(next)
+            f.update { it.copy(assignment = next, banner = null) }
+            if (candidate != null) requestBanner(key)
+        }
+    }
 
     /**
      * The user picked the detail poster from the current match's own poster images: pin it and
@@ -1090,7 +1138,7 @@ class TransferMediaController(
                     artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled)) }
                 if (authorization(key)() && s.onlineLookupConsent && s.automaticLookup &&
                     s.showArtwork && s.downloadArtwork && automaticDue(key, f.value.assignment, f.value.recognition)) maybeAutomatic(key)
-                if (!s.showArtwork) f.update { it.copy(artwork = null, artworkSource = null, poster = null) }
+                if (!s.showArtwork) f.update { it.copy(artwork = null, artworkSource = null, poster = null, banner = null) }
                 else if (f.value.artwork == null && f.value.assignment != null) loadArtwork(key)
             }
         }
@@ -1107,7 +1155,7 @@ class TransferMediaController(
         return scope.launch(lookupDispatcher) {
             store.clear(); ruleStore.clear(); clearQueryCache(); artwork.clearSafely(clearArtwork)
             synchronized(this@TransferMediaController) { states.values.toList() }.forEach { f ->
-                f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null,
+                f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null,
                     searchResults = null, message = null, automaticMessage = null) }
             }
         }
@@ -1140,6 +1188,32 @@ class TransferMediaController(
                 ?: artwork.load(posters, ArtworkRole.POSTER, true, service.providerInfos().map { it.id }, permitted)
             if (r is ArtworkLoadResult.Loaded) f.update { now -> if (now.match?.ref == match.ref && now.userArtwork == null &&
                 now.assignment?.userPosterUrl == cur.assignment?.userPosterUrl) now.copy(poster = r.bitmap) else now }
+        }
+    }
+
+    /** Load only the explicitly selected banner, preserving its own aspect and cache role. */
+    fun requestBanner(key: MediaTransferKey) {
+        val f = flow(key) ?: return
+        val shown = f.value
+        val match = shown.match ?: return
+        val selected = shown.assignment?.userBannerUrl ?: return
+        if (shown.banner != null || shown.displayKind == MediaKind.ADULT) return
+        val image = headerCandidates(match, ArtworkRole.BANNER).firstOrNull { it.url == selected } ?: return
+        val authorized = authorization(key)
+        val generation = mediaDataGeneration.get()
+        val providerRevision = providerConfigurationRevision.get()
+        scope.launch(artworkDispatcher) {
+            fun current() = authorized() && mediaDataGeneration.get() == generation &&
+                providerConfigurationRevision.get() == providerRevision
+            if (!current() || !settings().showArtwork) return@launch
+            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            val result = artwork.loadOne(image, ArtworkRole.BANNER, true) {
+                job?.isActive != false && current() && artworkNetworkAllowed(key, explicitRequest = true, authorized = authorized)
+            }
+            if (result is ArtworkLoadResult.Loaded && current() && settings().showArtwork) f.update { live ->
+                if (live.match == match && live.assignment?.userBannerUrl == selected && live.displayKind != MediaKind.ADULT)
+                    live.copy(banner = result.bitmap) else live
+            }
         }
     }
 
