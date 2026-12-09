@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|metered-budget|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -114,6 +114,10 @@ if [[ "$scope" == e1-registration ]]; then
     )
 fi
 protocol_args=()
+if [[ "$scope" == metered-budget ]]; then
+    protocol_args=(-e chunksMeteredBaseline authorized)
+    cases=('InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage')
+fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
     b64() { printf '%s' "$1" | base64 -w 0; }
