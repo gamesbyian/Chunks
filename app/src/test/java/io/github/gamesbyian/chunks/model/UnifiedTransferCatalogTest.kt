@@ -90,9 +90,9 @@ class UnifiedTransferCatalogTest {
 
     @Test fun allNumericKeysReverseAndKeepUnknownLastInBothDirections() {
         val first = item(local, 'a', "Alpha", 10L).copy(completedPayloadBytes = 10, ratioThousandths = 1000,
-            trackers = TrackerFacts(total = 1, working = 0, updating = 0, failing = 1, waitingToTry = 0))
+            trackers = TrackerFacts(total = 1, working = 0, updating = 0, failing = 1))
         val second = item(local, 'b', "Beta", 20L).copy(completedPayloadBytes = 20, ratioThousandths = 2000,
-            trackers = TrackerFacts(total = 2, working = 0, updating = 0, failing = 2, waitingToTry = 0))
+            trackers = TrackerFacts(total = 2, working = 0, updating = 0, failing = 2))
         val unknown = item(local, 'c', "Unknown")
         val source = snapshot(local, second, unknown, first)
         for (key in UnifiedSortKey.entries.filter { it != UnifiedSortKey.NAME }) {
@@ -116,7 +116,7 @@ class UnifiedTransferCatalogTest {
         val checking = item(server1, 'c', "Checking").copy(checkingExistingData = true)
         val queued = item(server1, 'd', "Queued").copy(waitingToDownload = true)
         val tracker = item(server1, 'a', "Tracker").copy(
-            trackers = TrackerFacts(total = 1, working = 0, updating = 0, failing = 1, waitingToTry = 0))
+            trackers = TrackerFacts(total = 1, working = 0, updating = 0, failing = 1))
         val sources = listOf(snapshot(local, otherwiseUnknown, metadata), snapshot(server1, checking, queued, tracker))
         for ((filter, expected) in mapOf(UnifiedTransferFilter.WAITING_METADATA to metadata,
             UnifiedTransferFilter.CHECKING_DATA to checking, UnifiedTransferFilter.NATIVE_DOWNLOAD_QUEUE to queued,
