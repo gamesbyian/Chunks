@@ -17,6 +17,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,9 +36,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
+import io.github.gamesbyian.chunks.model.SmartRoutingConditionInput
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingRuleEdit
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.routing.RoutingFallback
+import io.github.gamesbyian.chunks.routing.canonicalHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,9 +70,23 @@ internal fun SmartRoutingSettingsScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var draftKind by remember { mutableStateOf<SmartRoutingPreview.Kind?>(null) }
     var draftTarget by remember { mutableStateOf<String?>(null) }
+    var conditions by remember { mutableStateOf<List<RoutingCondition>>(emptyList()) }
+    var extraCondition by remember { mutableStateOf<SmartRoutingConditionInput?>(null) }
+    var extraValue by remember { mutableStateOf("") }
     var editingRuleId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var tryText by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var tryText by remember { mutableStateOf("") }
+    var tryTracker by remember { mutableStateOf("") }
+    var trySize by remember { mutableStateOf("") }
+
+    fun resetDraft() {
+        editingRuleId = null
+        draftKind = null
+        draftTarget = null
+        conditions = emptyList()
+        extraCondition = null
+        extraValue = ""
+    }
 
     suspend fun reload() { read = withContext(Dispatchers.IO) { store.read() } }
     LaunchedEffect(store) { reload() }
@@ -108,8 +128,7 @@ internal fun SmartRoutingSettingsScreen(
         OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
         Text("Smart Routing", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() })
-        Text("Suggest which client should receive a new transfer, from the kinds of files it contains. " +
-            "Add always shows the suggestion first; you choose. Nothing is moved.",
+        Text("Use ordered rules to suggest a client from the transfer’s name and available metainfo. Add still requires your confirmation.",
             style = MaterialTheme.typography.bodyMedium)
         when (val current = read) {
             null -> Text("Loading…")
@@ -139,18 +158,26 @@ internal fun SmartRoutingSettingsScreen(
                     Switch(checked = policy.autoSelect, onCheckedChange = null)
                 }
                 val labels = targets.associate { it.environmentId to it.label }
-                if (policy.rules.isEmpty()) Text("No rules yet. When nothing matches, Add asks.",
+                if (policy.rules.isEmpty()) Text("No rules yet.",
                     style = MaterialTheme.typography.bodySmall)
                 policy.rules.forEachIndexed { index, rule ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${index + 1}. " + SmartRoutingAddSuggestion.kindLabel(rule.kind) + " → " +
+                            Text("${index + 1}. " + (rule.kind?.let(SmartRoutingAddSuggestion::kindLabel) ?: "Matching conditions") + " → " +
                                 (labels[rule.targetEnvironmentId] ?: "A client that is no longer set up"),
                                 style = MaterialTheme.typography.titleSmall)
+                            rule.conditions.forEach { condition ->
+                                SmartRoutingConditionInput.from(condition)?.let { (type, value) ->
+                                    Text("${type.label} · $value", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                             ResponsiveActionGroup { cell ->
                                 OutlinedButton(onClick = {
                                     editingRuleId = rule.id
                                     draftKind = rule.kind
+                                    conditions = rule.conditions
+                                    extraCondition = null
+                                    extraValue = ""
                                     draftTarget = rule.targetEnvironmentId.takeIf { id ->
                                         targets.any { it.environmentId == id }
                                     }
@@ -172,11 +199,7 @@ internal fun SmartRoutingSettingsScreen(
                                     modifier = cell.heightIn(min = 48.dp)) { Text("Down") }
                                 OutlinedButton(onClick = {
                                     save(onSaved = {
-                                        if (editingRuleId == rule.id) {
-                                            editingRuleId = null
-                                            draftKind = null
-                                            draftTarget = null
-                                        }
+                                        if (editingRuleId == rule.id) resetDraft()
                                     }) { p ->
                                         p.copy(rules = reprioritized(p.rules.filterNot { it.id == rule.id }))
                                     }
@@ -186,33 +209,88 @@ internal fun SmartRoutingSettingsScreen(
                         }
                     }
                 }
+                Text("When no rule matches", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = policy.fallback == RoutingFallback.Ask,
+                        onClick = { save { it.copy(fallback = RoutingFallback.Ask) } }, enabled = !saving,
+                        label = { Text("Ask in Add") }, modifier = Modifier.heightIn(min = 48.dp))
+                    targets.forEach { target ->
+                        FilterChip(selected = policy.fallbackEnvironmentId == target.environmentId,
+                            onClick = { save { it.copy(fallback = RoutingFallback.Target(EnvironmentId(target.environmentId))) } },
+                            enabled = !saving, label = { Text("Use ${target.label}") }, modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                if (policy.fallbackEnvironmentId?.let { it !in labels } == true) {
+                    Text("The saved fallback client is unavailable. Add will ask.", style = MaterialTheme.typography.bodySmall)
+                }
                 // Test/explain: pure and offline, it never adds, moves or saves anything.
                 Text("Try a name", style = MaterialTheme.typography.titleMedium)
-                androidx.compose.material3.OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_000) },
+                OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_000) },
                     label = { Text("Torrent name, then file names (one per line)") },
                     minLines = 2, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.try"))
-                SmartRoutingAddSuggestion.explain(policy, tryText, targets.map { it.environmentId to it.label })?.let {
+                if (policy.rules.any { it.conditions.any { c -> c is RoutingCondition.TrackerHost } }) {
+                    OutlinedTextField(value = tryTracker, onValueChange = { tryTracker = it.take(253) }, singleLine = true,
+                        label = { Text("Tracker hostname for preview") }, modifier = Modifier.fillMaxWidth(),
+                        isError = tryTracker.isNotBlank() && canonicalHost(tryTracker.trim()) == null)
+                }
+                if (policy.rules.any { it.conditions.any { c -> c is RoutingCondition.MinimumBytes || c is RoutingCondition.MaximumBytes } }) {
+                    OutlinedTextField(value = trySize, onValueChange = { trySize = it.filter(Char::isDigit).take(19) }, singleLine = true,
+                        label = { Text("Torrent size in bytes for preview") }, modifier = Modifier.fillMaxWidth(),
+                        isError = trySize.isNotBlank() && trySize.toLongOrNull() == null)
+                }
+                SmartRoutingAddSuggestion.explain(policy, tryText, targets.map { it.environmentId to it.label },
+                    trackerHosts = canonicalHost(tryTracker.trim())?.let(::listOf), sizeBytes = trySize.toLongOrNull())?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("chunks.smart_routing.try_result"))
                 }
                 Text(if (editingRuleId == null) "New rule" else "Edit rule",
                     style = MaterialTheme.typography.titleMedium)
                 if (editingRuleId != null) {
-                    OutlinedButton(onClick = {
-                        editingRuleId = null
-                        draftKind = null
-                        draftTarget = null
-                    }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = ::resetDraft, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Cancel edit")
                     }
                 }
                 Text("Content", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = draftKind == null, onClick = { draftKind = null }, enabled = !saving,
+                        label = { Text("Any with matching conditions") }, modifier = Modifier.heightIn(min = 48.dp))
                     SmartRoutingPreview.Kind.entries.forEach { kind ->
                         FilterChip(selected = draftKind == kind, onClick = { draftKind = kind },
                             enabled = !saving,
                             label = { Text(SmartRoutingAddSuggestion.kindLabel(kind)) },
                             modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                conditions.forEachIndexed { index, condition ->
+                    SmartRoutingConditionInput.from(condition)?.let { (type, value) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${type.label} · $value", modifier = Modifier.weight(1f))
+                            OutlinedButton(onClick = { conditions = conditions.filterIndexed { i, _ -> i != index } },
+                                enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove condition") }
+                        }
+                    }
+                }
+                if (conditions.size < 16) {
+                    Text("All conditions must match", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmartRoutingConditionInput.entries.forEach { input ->
+                            FilterChip(selected = extraCondition == input, onClick = {
+                                extraCondition = if (extraCondition == input) null else input
+                                extraValue = ""
+                            },
+                                enabled = !saving, label = { Text(input.label) }, modifier = Modifier.heightIn(min = 48.dp))
+                        }
+                    }
+                    extraCondition?.let { input ->
+                        val parsed = input.parse(extraValue)
+                        OutlinedTextField(value = extraValue, onValueChange = { extraValue = it.take(256) },
+                            label = { Text(input.label) }, singleLine = true, isError = extraValue.isNotBlank() && parsed == null,
+                            enabled = !saving, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.condition_value"))
+                        OutlinedButton(onClick = {
+                            if (parsed != null) { conditions = conditions + parsed; extraCondition = null; extraValue = "" }
+                        }, enabled = !saving && parsed != null && parsed !in conditions,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Add condition") }
                     }
                 }
                 Text("Send to", style = MaterialTheme.typography.labelLarge)
@@ -224,25 +302,23 @@ internal fun SmartRoutingSettingsScreen(
                     }
                 }
                 Button(onClick = {
-                    val kind = draftKind ?: return@Button
+                    val kind = draftKind
+                    val ruleConditions = conditions
+                    if (kind == null && ruleConditions.isEmpty()) return@Button
                     val target = draftTarget ?: return@Button
                     val editId = editingRuleId
                     save(transform = { p ->
                         if (editId != null) {
-                            val updated = SmartRoutingRuleEdit.replace(p.rules, editId, kind, target)
+                            val updated = SmartRoutingRuleEdit.replace(p.rules, editId, kind, target, ruleConditions)
                             if (updated == null) p else p.copy(rules = updated)
                         } else {
                             val id = "rule-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
                             p.copy(rules = reprioritized(p.rules + SmartRoutingPreview.Rule(
                                 id = id, priority = 0, kind = kind, minimumConfidence = 60,
-                                targetEnvironmentId = target)))
+                                targetEnvironmentId = target, conditions = ruleConditions)))
                         }
-                    }, onSaved = {
-                        editingRuleId = null
-                        draftKind = null
-                        draftTarget = null
-                    })
-                }, enabled = !saving && draftKind != null && draftTarget != null &&
+                    }, onSaved = ::resetDraft)
+                }, enabled = !saving && extraValue.isBlank() && (draftKind != null || conditions.isNotEmpty()) && draftTarget != null &&
                     (editingRuleId != null || policy.rules.size < 500),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (editingRuleId == null) "Add rule" else "Save changes")

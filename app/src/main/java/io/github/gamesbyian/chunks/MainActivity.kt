@@ -1248,7 +1248,10 @@ internal fun ChunksApp(
             magnetSource = routingSource == null, startNow = localAddStart.value)
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
             routingSource?.name ?: routingMagnetName,
-            routingSource?.files?.map { it.path }.orEmpty(), candidates)
+            routingSource?.let { source ->
+                if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
+                else source.files.filterNot { it.padding }.map { it.path }
+            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts, sizeBytes = routingSource?.sizeBytes)
     }
     val routingSuggestion = (routingResult as?
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
@@ -1266,7 +1269,9 @@ internal fun ChunksApp(
             }
         }
     }
-    val routingSourceKey = routingSource?.infoHashV1 ?: routingMagnetHash
+    val routingSourceKey = routingSource?.let { source ->
+        source.v2InfoHash?.let { "${source.infoHashV1}/$it" } ?: source.infoHashV1
+    } ?: routingMagnetHash
     val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
         addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
         localSelected = addDestination == UniversalAddRouteTarget.Local)
@@ -1321,8 +1326,7 @@ internal fun ChunksApp(
             onAuthenticatedRemote = { routingPersonChoiceFor = routingSourceKey; selectAuthenticatedAddTarget() },
             protocolDestinations = combinedProtocolProfiles.filter { it.operations != null }
                 .map { UniversalAddSavedDestination(it.id, it.label) },
-            routingSuggestion = routingSuggestion?.let { it.label to
-                (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(it.kind).lowercase() + " rule") },
+            routingSuggestion = routingSuggestion?.let { it.label to it.basis },
             routingSuggestionSelected = routingSuggestionIsSelected,
             onUseRoutingSuggestion = { useRoutingSuggestion() },
             selectedProtocolId = addProtocolTargetId,
