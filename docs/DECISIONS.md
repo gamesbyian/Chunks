@@ -4,13 +4,19 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+## D-ONE-SPECIFICATION-ONE-COMPLETION-GATE-20261209 | Owner, binding
+
+The owner states that the specification has evolved during development but Chunks has one current specification, one final goalpost and one shape. All adopted Android requirements (including C1, E1–E4, specialist workflows and the 58 advanced IDs) are equally intentional parts of that target. Earlier scope splits, distinct completion estimates and chronology-based gates are superseded. Execution priority is determined by actual safety risk, dependencies, shared architecture, resources and efficient qualification, not introduction date. Keep explicit prior owner-approved deferrals (e.g. Android TV, Companion, individual widgets, font laboratory, deferred artwork bundle/atlas) unless separately promoted; preserve the specified feasibility conditions for candidate adapters and do not promise unsupported behavior. An unimplemented capability must not be deferred merely because it was adopted later. One deduplicated register, one work queue, one functional closure criterion, one final release-acceptance decision. Existing narrower APK previews are not another definition of product completion.
+
+
+
 ## D-APP-WIDE-COPYABILITY-20261207 | Owner, binding; implementation pending
 
-Information reasonably useful elsewhere is selectable or directly copyable. Native selection where safe, full exact values, temporary contextual Select text mode for gesture conflicts, accessible actions and existing privacy/consent fences. [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) defines behavior and acceptance for the follow-on C1 milestone.
+Information reasonably useful elsewhere is selectable or directly copyable. Native selection where safe, full exact values, temporary contextual Select text mode for gesture conflicts, accessible actions and existing privacy/consent fences. [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) defines behavior and acceptance for the C1 work package in the unified goalpost.
 
 ## D-PROTOCOL-CLIENT-EXPANSION-20261207 | Owner-authorized planning scope
 
-Adopt [E1–E4](PROTOCOL-AND-CLIENT-EXPANSION.md): full v2/hybrid support, verified swarm merging, extensible remote onboarding and genuine disposable-client qualification. Consolidate current work first; settle functional architecture and entry points before UI refinement; stage each additional adapter by proven feasibility and acceptance. No new paid infrastructure or owner PC. Keep original and expanded completion scopes distinct. This supersedes blanket deferral of the named candidate research, not existing safety or release gates.
+Adopt [E1–E4](PROTOCOL-AND-CLIENT-EXPANSION.md): full v2/hybrid support, verified swarm merging, extensible remote onboarding and genuine disposable-client qualification. Consolidate current work first; settle functional architecture and entry points before UI refinement; stage each additional adapter by proven feasibility and acceptance. No new paid infrastructure or owner PC. Use E1–E4 as work-package identifiers within the unified completion gate; the prior scope split is superseded by the 2026-12-09 decision. This supersedes blanket deferral of the named candidate research, not existing safety or release gates.
 
 ## D-LOCAL-ARCHIVE-ONLY-20261130 | Owner, binding
 

@@ -1,6 +1,6 @@
 # Remote client settings
 
-**Binding owner direction, 2026-11-30.** Comprehensive capability-qualified native configuration of rTorrent, Transmission, qBittorrent and Deluge is required Android v1 scope. [#2264](https://github.com/gamesbyian/Chunks/issues/2264) tracks closure; [WORK-QUEUE](WORK-QUEUE.md) alone orders work. Specification, not implementation evidence.
+**Binding owner direction, 2026-11-30.** Comprehensive capability-qualified native configuration of every adopted supported remote client is required; rTorrent, Transmission, qBittorrent and Deluge are established adapters, and additional candidates acquire settings support only after native capability proof. [#2264](https://github.com/gamesbyian/Chunks/issues/2264) tracks closure; [WORK-QUEUE](WORK-QUEUE.md) alone orders work. Specification, not implementation evidence.
 
 ## Authority and scope
 
