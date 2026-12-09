@@ -160,6 +160,17 @@ class SmartRoutingPolicyStoreTest {
         assertEquals(setOf(RoutingEvidenceField.TRACKERS), unknown.missingEvidence)
     }
 
+    @Test fun anUnnamedValidatedMagnetCanUseTheFallbackButAnEmptyDraftCannot() {
+        val policy = SmartRoutingPolicyStore.Policy(enabled = true, fallback = RoutingFallback.Target(EnvironmentId(aliceId)))
+        val target = SmartRoutingAddSuggestion.Candidate(aliceId, "Exact client", true, true, true)
+        assertEquals(SmartRoutingAddSuggestion.Result.NoSource,
+            SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target)))
+        val result = SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target), sourcePresent = true)
+            as SmartRoutingAddSuggestion.Result.Suggested
+        assertEquals(aliceId, result.suggestion.environmentId)
+        assertEquals("saved fallback", result.suggestion.basis)
+    }
+
     @Test fun invalidIdsDuplicatesAndUnboundedRulesNeverReachPreferences() {
         val store = SmartRoutingPolicyStore(app)
         assertEquals(SmartRoutingPolicyStore.Save.INVALID, store.save(0L,
