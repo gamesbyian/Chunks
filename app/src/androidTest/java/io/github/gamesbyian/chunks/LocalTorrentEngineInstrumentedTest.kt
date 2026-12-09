@@ -18,6 +18,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -163,6 +164,62 @@ class LocalTorrentEngineInstrumentedTest {
         assertTrue(leecher.removeKeepingData(leech.infoHash))
         waitForVerifiedReadback(File(destination, "Chunks device fixture/payload.bin"),
             payload, "after-session-only-removal")
+    }
+
+    @Test fun completionRuleFinishesOnceAfterTheExactNativeDownload() {
+        val source = File(work, "rule-source").apply { check(mkdirs()) }
+        val payload = ByteArray(128 * 1024).also { Random(17).nextBytes(it) }
+        val file = File(source, "completion-rule.bin").apply { writeBytes(payload) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16 * 1024).setPrivate(true).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val seeder = engine()
+        val seed = (seeder.addStopped(torrent, source) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed.infoHash).outcome)
+        waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
+
+        val destination = File(work, "rule-destination").apply { check(mkdirs()) }
+        val leecher = engine()
+        val hash = (leecher.addStopped(torrent, destination) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(seed.infoHash, hash)
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(hash).outcome)
+        waitFor { leecher.status(hash)?.let { LocalCompletionWatches.canWatch(it) } == true }
+        val downloading = requireNotNull(leecher.status(hash))
+        val key = LocalCompletionWatches.key(downloading)
+        val selection = requireNotNull(leecher.observeCompletion(hash, key.generation))
+        assertNull(leecher.observeCompletion(hash, "wrong registration"))
+
+        val watches = LocalCompletionWatches()
+        val rule = LocalCompletionWatches.Rule("Loopback completion", requireCharging = true)
+        assertTrue(watches.watch(downloading, selection.selectedFiles, rule))
+        val active = watches.centre.value.single()
+        assertEquals(rule.name, active.activeName)
+        assertEquals(LocalCompletionWatches.ActiveReview(active.id, rule, 1, payload.size.toLong()),
+            watches.reviewRule(active.id))
+
+        var delivered = 0
+        fun observe() = watches.observe(leecher.list(),
+            readCompletion = { leecher.observeCompletion(it.hash, it.generation) },
+            readConditions = { DeviceTransferConditions(charging = true, unmetered = null, wifi = null, batteryPercent = null) },
+            deliver = { count ->
+                delivered += count
+                true
+            })
+        observe()
+        assertEquals(0, delivered)
+        assertTrue(leecher.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        waitFor {
+            observe()
+            delivered > 0
+        }
+        assertTrue(leecher.flushCompletedForLibraryRead(hash, 20_000L))
+        waitForVerifiedReadback(File(destination, file.name), payload, "completion-rule")
+        assertNull(watches.reviewRule(active.id))
+        val receipt = watches.centre.value.single()
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERED, receipt.outcome)
+        assertNull(receipt.activeName)
+        assertTrue(receipt.recordedAt > 0)
+        observe()
+        assertEquals(1, delivered)
     }
 
     @Test fun androidNativeV2PeerTransfersExactFilesAndRestoresStopped() = verifyBep52Peer(hybrid = false)
