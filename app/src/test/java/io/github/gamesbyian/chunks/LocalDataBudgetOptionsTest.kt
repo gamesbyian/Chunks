@@ -100,8 +100,9 @@ class LocalDataBudgetOptionsTest {
             mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD, "b".repeat(40) to LocalDataBudgetPolicy.Mark.ATTEMPT))
         rule.setContent { LocalDataBudgetOptions() }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.status").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("2 transfers are paused for the data limit", substring = true).assertExists()
-        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithText("1 transfer is paused for the data limit", substring = true).assertExists()
+        rule.onNodeWithText("1 data-limit pause request is unconfirmed", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will not resume them by itself", substring = true).assertExists()
         rule.onNodeWithText("Used 2.0 GiB of 1.0 GiB", substring = true).assertExists()
     }
 }

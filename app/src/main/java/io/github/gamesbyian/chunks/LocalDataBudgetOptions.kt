@@ -69,12 +69,17 @@ internal object LocalDataBudgetText {
     }
 
     fun status(state: LocalDataBudgetStore.State): String? {
-        val held = state.held
-        if (held == 0) return null
-        return (if (held == 1) "1 transfer is paused for the data limit" else "$held transfers are paused for the data limit") +
-            ". Chunks will not resume them by itself; resume each in Transfers when you are ready." +
-            (if (state.unconfirmed > 0) " ${state.unconfirmed} pause request" +
-                (if (state.unconfirmed == 1) " was" else "s were") + " not confirmed; check Transfers." else "")
+        val pending = state.unconfirmed
+        val confirmed = state.held - pending
+        val heldText = if (confirmed > 0) {
+            (if (confirmed == 1) "1 transfer is paused for the data limit" else "$confirmed transfers are paused for the data limit") +
+                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
+        } else null
+        val pendingText = if (pending > 0) {
+            if (pending == 1) "1 data-limit pause request is unconfirmed. Check Transfers."
+            else "$pending data-limit pause requests are unconfirmed. Check Transfers."
+        } else null
+        return listOfNotNull(heldText, pendingText).joinToString(" ").takeIf(String::isNotEmpty)
     }
 }
 
