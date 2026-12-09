@@ -116,8 +116,8 @@ fi
 mv -- "$scratch/installed-identity.txt" "$receipt"
 cat -- "$receipt"
 
-timeout_device_witness() {
-  # Observe a hung invocation before the workflow tears down its emulator.
+failure_device_witness() {
+  # Observe the device before the workflow tears down its emulator.
   # Print only fixed states. The commands never alter the invocation or grants.
   local state boot system_server target_process
   state="$(timeout 5s adb get-state 2>/dev/null)" || state=unavailable
@@ -137,7 +137,7 @@ timeout_device_witness() {
       target_process=not-reported
     fi
   fi
-  printf 'CHUNKS_ANDROID10_TIMEOUT_DEVICE: adb_state=%s boot=%s target_process=%s\n' "$state" "$boot" "$target_process"
+  printf 'CHUNKS_ANDROID10_%s_DEVICE: adb_state=%s boot=%s target_process=%s\n' "$1" "$state" "$boot" "$target_process"
 }
 
 fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label, $4 optional phase log selector
@@ -176,7 +176,11 @@ PY
       timeout 8s adb logcat -d -v raw -s 'ChunksApi29Payload:I' '*:S' 2>/dev/null |
         tr -d '\r' | grep -E '^CHUNKS_API29_PAYLOAD_STAGE (seeding|external-read-before-grant|external-read-granted|external-read-revoked|pinned-seek-and-revoke|refuse-source-substitution)$' || true
     fi
-    timeout_device_witness
+    failure_device_witness TIMEOUT | tee -a "$failure_receipt"
+  elif grep -qE '^CHUNKS_ANDROID10_INTERRUPTED: .* terminator=missing ' "$failure_receipt"; then
+    # adb can exit zero after an incomplete stream. Capture the same bounded
+    # device and app-process readbacks while the failure is still observable.
+    failure_device_witness INTERRUPTED | tee -a "$failure_receipt"
   fi
   echo "::error::$3 failed, or a test was skipped"
   exit 1

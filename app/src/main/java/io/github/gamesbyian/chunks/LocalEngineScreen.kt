@@ -1222,8 +1222,9 @@ internal fun LocalEngineScreen(
                         Pair<LocalAddResult, io.github.gamesbyian.chunks.engine.LocalCommandResult?> =
                         { boundary, returned -> withContext(Dispatchers.IO) {
                             localTorrentAddWitness("place-and-artwork-check")
+                            val verifiedRoot = LocalDownloadPlaces.materialize(selected)
                             val preflight = prepareLocalAddPlaceAndArtwork(
-                                root = LocalDownloadPlaces.materialize(selected),
+                                root = verifiedRoot,
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,
                                 persistExactExclusion = {
                                     val key = localAddedKey(add.preview.infoHashV1)
@@ -1231,7 +1232,9 @@ internal fun LocalEngineScreen(
                                 })
                             when (preflight) {
                                 LocalAddArtworkPreflight.InvalidPlace -> {
-                                    localTorrentAddWitness("place-check-refused")
+                                    localTorrentAddWitness(
+                                        if (verifiedRoot == null) "place-root-refused" else "place-subfolder-refused"
+                                    )
                                     LocalAddResult.Refused(
                                         "The download location or subfolder is unavailable, nonempty or unsafe. Nothing was added.") to null
                                 }

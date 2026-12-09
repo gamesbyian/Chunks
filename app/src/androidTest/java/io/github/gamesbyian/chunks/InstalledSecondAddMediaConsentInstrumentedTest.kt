@@ -340,6 +340,7 @@ class InstalledSecondAddMediaConsentInstrumentedTest {
                     "ADMISSION_REFUSED" to "This local Add cannot be authorized",
                     "CLIENT_BUSY" to "Another local Add is still settling",
                     "PLACE_REFUSED" to "Choose a verified local download location before Add",
+                    "PLACE_PREFLIGHT_REFUSED" to "The download location or subfolder is unavailable",
                     "ARTWORK_PERSISTENCE" to "The artwork exclusion could not be saved",
                     "DUPLICATE" to "This exact torrent already exists on this device"
                 ).firstOrNull { (_, text) ->
