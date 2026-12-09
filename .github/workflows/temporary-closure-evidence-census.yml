@@ -1,0 +1,25 @@
+name: Temporary read-only unified closure evidence census
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/temporary-closure-evidence-census.yml'
+      - 'tools/temporary_closure_evidence_census.py'
+permissions:
+  contents: read
+jobs:
+  census:
+    if: github.head_ref == 'audit/closure-evidence-census-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare pinned source, all refs, and exact test-source blobs
+        run: |
+          cp tools/temporary_closure_evidence_census.py "$RUNNER_TEMP/census.py"
+          git checkout --detach 6006700aa85efc3eadeaf47a41029eabf8ad9bf3
+          python3 "$RUNNER_TEMP/census.py"
