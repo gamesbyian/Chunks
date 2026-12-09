@@ -55,6 +55,7 @@ jobs:
             out: bin/release/android/arm64-v8a
             maven: libtorrent4j-android-arm64
             maven_so: lib/arm64-v8a/libtorrent4j.so
+            shipped_sha256: 6428158f8e012f048f85eb790317e55cf8557ba4018d53e543e86dd9c25cef2f
           - abi: android-x86_64
             openssl_target: linux-x86_64
             openssl_extra: ""
@@ -65,6 +66,7 @@ jobs:
             out: bin/release/android/x86_64
             maven: libtorrent4j-android-x86_64
             maven_so: lib/x86_64/libtorrent4j.so
+            shipped_sha256: 5c48c09033912792451ebe8d0c495b9655ce44c921bed8c78b2e08a7c1d6a399
             lib64: "true"
           - abi: linux-x86_64
             openssl_target: linux-x86_64
@@ -75,6 +77,7 @@ jobs:
             out: bin/release/linux/x86_64
             maven: libtorrent4j-linux
             maven_so: lib/x86_64/libtorrent4j.so
+            shipped_sha256: e0221f211189489c2c8676693b7575232dc7c284d0ef4111823da6d8b84e20e4
     steps:
       - uses: actions/checkout@v5
         with:
@@ -161,8 +164,14 @@ jobs:
           $STRIP --strip-unneeded -x ${{ matrix.out }}/libtorrent4j.so
       - name: fetch shipped upstream artifact
         run: |
-          wget -nv -O shipped.jar "https://repo1.maven.org/maven2/org/libtorrent4j/${{ matrix.maven }}/${UPSTREAM_MAVEN_VERSION}/${{ matrix.maven }}-${UPSTREAM_MAVEN_VERSION}.jar"
+          url="https://repo1.maven.org/maven2/org/libtorrent4j/${{ matrix.maven }}/${UPSTREAM_MAVEN_VERSION}/${{ matrix.maven }}-${UPSTREAM_MAVEN_VERSION}.jar"
+          for attempt in 1 2 3 4 5; do
+            wget -nv -O shipped.jar "$url" && break
+            test "$attempt" -lt 5 && sleep $((attempt * 20))
+          done
           mkdir shipped && unzip -q shipped.jar -d shipped
+          # The comparison baseline is exactly the native library Chunks ships today.
+          echo "${{ matrix.shipped_sha256 }}  shipped/${{ matrix.maven_so }}" | sha256sum -c -
       - name: compare against shipped artifact
         run: |
           python3 -I chunks/tools/compare_libtorrent4j_native.py \
