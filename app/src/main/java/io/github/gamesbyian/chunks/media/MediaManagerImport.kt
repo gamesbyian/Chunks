@@ -82,6 +82,19 @@ internal class MediaManagerImport(
             val record = digest(key)
             return (record in sent) to sent[record]
         }
+        /** A fresh, explicit review may replace a claim only after its caller corroborates a later scanner state. */
+        @Synchronized fun claimAfterObserved(key: String, expectedId: Long): Boolean {
+            load()
+            val record = digest(key)
+            if (sent[record] != expectedId) return false
+            if (directory != null) {
+                val id = idFile(record)
+                val claim = claimFile(record)
+                if ((id.exists() && !id.delete()) || (claim.exists() && !claim.delete())) return false
+            }
+            sent.remove(record)
+            return claim(key)
+        }
         /** Only when the request definitely was not queued (not sent, or refused before acceptance). */
         @Synchronized fun releaseUnsent(key: String) {
             load()
