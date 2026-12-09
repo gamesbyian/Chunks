@@ -2096,7 +2096,7 @@
       "id": "watchdog-undoes-pause-after-error",
       "invariant": "A Pause after a failure (by the person or a rule) disarms the watch instead of being undone",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "                    t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)\n",
+      "old": "                    w.failingSince != null && t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)\n",
       "new": "",
       "tests": [
         "*LocalWatchdogTest"
@@ -2106,7 +2106,7 @@
       "id": "watchdog-sends-before-journal",
       "invariant": "A watchdog Start is sent only after its attempt mark is durable",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "        if (!store.write(current + (hash to pending))) return false\n",
+      "old": "        if (!store.write(current + (hash to pending))) return DispatchResult.NOT_STARTED\n",
       "new": "",
       "tests": [
         "*LocalWatchdogTest"
@@ -2116,8 +2116,8 @@
       "id": "watchdog-dispatches-revoked-plan",
       "invariant": "A watchdog plan cannot dispatch when its reviewed watch was removed or replaced",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "        if (current[hash] != reviewed) return false\n",
-      "new": "",
+      "old": "        if (current[hash] != reviewed || target.nativeReviewToken != reviewed.nativeRegistration)\n",
+      "new": "        if (target.nativeReviewToken != reviewed.nativeRegistration)\n",
       "tests": [
         "*LocalWatchdogTest"
       ]

@@ -1,0 +1,204 @@
+package io.github.gamesbyian.chunks
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalCompletionAutomationTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun previewIsReadOnlyAndEnableRejectsAnEqualSizeSelectionChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        assertTrue(LocalCompletionNotices.allowed(context))
+        val status = row("preview")
+        val key = LocalCompletionWatches.key(status)
+        val selection = AtomicReference(listOf(0))
+        try {
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalCompletionNoticePanel(status, current = true,
+                        readDeviceConditions = { DeviceTransferConditions(null, null, true, null) }) {
+                        LocalCompletionObservation(status, selection.get(), verifiedFilesComplete = false)
+                    }
+                }
+            }
+            compose.onNodeWithText("Notify when selected files finish").performClick()
+            awaitText("Preview only. No notice was scheduled.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            assertEquals(0, manager.activeNotifications.size)
+
+            selection.set(listOf(1))
+            compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
+            awaitText("The selected files changed. Review the download again.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+
+            compose.onNodeWithText("Notify when selected files finish").performClick()
+            awaitText("Preview only. No notice was scheduled.")
+            compose.onNode(hasText("Rule name") and hasSetTextAction())
+                .performScrollTo().performTextReplacement("Evening completion")
+            compose.onNodeWithText("Only while charging").performScrollTo().performClick()
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()
+            compose.onNodeWithText("Check current rule conditions").performScrollTo().performClick()
+            awaitText("Charging · confirmed now", substring = true)
+            compose.onNodeWithText("Unmetered connection · Android status unknown", substring = true).assertExists()
+            assertEquals(0, manager.activeNotifications.size)
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            compose.onNodeWithText("Any condition").performScrollTo().performClick()
+            compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Check current rule conditions").performScrollTo().performClick()
+            awaitText("Selected condition group confirmed now", substring = true)
+            assertEquals(0, manager.activeNotifications.size)
+            compose.onNodeWithText("All conditions").performScrollTo().performClick()
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
+            awaitText("Watching this download while its current engine session runs.")
+            assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
+            assertEquals("Evening completion", LocalCompletionNotices.watches.centre.value.single().activeName)
+            assertEquals(0, manager.activeNotifications.size)
+        } finally {
+            LocalCompletionNotices.watches.cancel(key)
+            LocalCompletionNotices.watches.clearHistory()
+        }
+    }
+
+    @Test fun conditionGroupsDistinguishKnownMismatchesFromMissingAndroidState() {
+        val all = LocalCompletionWatches.Rule("Group", requireCharging = true, requireWifi = true)
+        val any = all.copy(match = LocalCompletionWatches.Rule.Match.ANY)
+        val none = all.copy(match = LocalCompletionWatches.Rule.Match.NONE)
+        val chargingPossible = DeviceTransferConditions(null, null, true, null)
+        assertEquals(null, all.evaluate(all.checks(chargingPossible)))
+        assertTrue(any.permits { chargingPossible })
+        assertFalse(none.permits { chargingPossible })
+        val routeUnknown = DeviceTransferConditions(null, null, false, null)
+        assertEquals(null, none.evaluate(none.checks(routeUnknown)))
+        assertFalse(none.permits { routeUnknown })
+        val bothFalse = DeviceTransferConditions(false, null, false, null)
+        assertTrue(none.permits { bothFalse })
+        assertFalse(any.permits { bothFalse })
+        assertFalse(all.permits { bothFalse })
+    }
+
+    @Test fun batteryThresholdUsesAnExactAndroidReadingAndNeverAssumesAnUnknownValue() {
+        val rule = LocalCompletionWatches.Rule("Battery", minimumBatteryPercent = 50)
+        fun battery(percent: Int?) = DeviceTransferConditions(null, null, null, percent)
+        assertEquals(LocalCompletionWatches.Rule.Check("Battery at 50% or higher", false, "49%"),
+            rule.checks(battery(49)).single())
+        assertFalse(rule.permits { battery(49) })
+        assertTrue(rule.permits { battery(50) })
+        assertFalse(rule.permits { battery(null) })
+        val none = rule.copy(match = LocalCompletionWatches.Rule.Match.NONE)
+        assertTrue(none.permits { battery(49) })
+        assertFalse(none.permits { battery(null) })
+        assertTrue(runCatching { rule.copy(minimumBatteryPercent = 101) }.isFailure)
+    }
+
+    @Test fun anonymousRulesAndTerminalHistoryStayBoundedAndCancelTheExactGeneration() {
+        val watches = LocalCompletionWatches(capacity = 2)
+        val first = row("first")
+        val next = row("next")
+        assertTrue(watches.watch(first, listOf(0)))
+        val firstId = watches.centre.value.single().id
+        assertTrue(watches.watch(next, listOf(0)))
+        val nextId = watches.centre.value.last().id
+        watches.cancelRule(firstId)
+        val replacement = row("replacement")
+        assertTrue(watches.watch(replacement, listOf(0)))
+        val replacementId = watches.centre.value.first { it.id !in setOf(firstId, nextId) }.id
+        val complete = replacement.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+        repeat(2) {
+            watches.observe(listOf(next, complete),
+                readCompletion = { LocalCompletionObservation(complete, listOf(0), verifiedFilesComplete = true) },
+                deliver = { false })
+        }
+        assertEquals(listOf(nextId, replacementId, firstId), watches.centre.value.map { it.id })
+        assertEquals(listOf(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionWatches.Outcome.DELIVERY_BLOCKED,
+            LocalCompletionWatches.Outcome.CANCELLED), watches.centre.value.map { it.outcome })
+        watches.observe(emptyList(), readCompletion = { error("A missing job cannot be read") },
+            deliver = { error("A missing job cannot deliver") })
+        assertEquals(listOf(nextId, replacementId), watches.centre.value.map { it.id })
+        assertEquals(LocalCompletionWatches.Outcome.TARGET_LOST, watches.centre.value.first().outcome)
+        watches.clearHistory()
+        assertTrue(watches.centre.value.isEmpty())
+    }
+
+    @Test fun allSelectedConditionsAreCheckedAfterVerificationAndAClosedRuleNeverReplays() {
+        val watches = LocalCompletionWatches()
+        val selected = listOf(0)
+        val guarded = row("guarded")
+        val ordinary = row("ordinary")
+        val ready = listOf(guarded, ordinary).map { it.copy(
+            state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32) }
+        val condition = LocalCompletionWatches.Rule("Private active name", requireCharging = true, requireUnmetered = true)
+        assertTrue(watches.watch(guarded, selected, condition))
+        assertTrue(watches.watch(ordinary, selected))
+        fun exactRead(key: LocalCompletionWatches.Key, verified: Boolean) =
+            LocalCompletionObservation(ready.single { it.nativeReviewToken == key.generation }, selected, verified)
+        watches.observe(ready, { exactRead(it, false) }, readConditions = { error("Incomplete bytes cannot test device conditions") }) {
+            error("Incomplete bytes cannot notify")
+        }
+        var sent = 0
+        watches.observe(ready, { exactRead(it, true) }, readConditions = { DeviceTransferConditions(null, null, true, null) }) { sent += it; true }
+        assertEquals(1, sent)
+        assertEquals(LocalCompletionWatches.Outcome.CONDITION_UNMET, watches.outcomes.value[LocalCompletionWatches.key(guarded)])
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(ordinary)])
+        assertTrue(watches.centre.value.all { it.activeName == null })
+        watches.observe(ready, { error("Settled rules never reread completion") }, readConditions = { DeviceTransferConditions(null, true, true, null) }) {
+            error("Conditions changing later never replays a settled notification")
+        }
+        val newRule = row("charging")
+        val verifiedNew = newRule.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
+        assertTrue(watches.watch(newRule, selected, condition))
+        watches.observe(listOf(verifiedNew), { LocalCompletionObservation(verifiedNew, selected, true) },
+            readConditions = { DeviceTransferConditions(null, true, true, null) }) { sent += it; true }
+        assertEquals(2, sent)
+    }
+
+    private fun awaitText(text: String, substring: Boolean = false) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            try {
+                compose.onNodeWithText(text, substring = substring).assertExists()
+                true
+            } catch (_: AssertionError) {
+                false
+            }
+        }
+    }
+
+    private fun row(generation: String) = LocalTransferStatus(
+        infoHash = "a".repeat(40), name = "private fixture", state = LocalTransferState.DOWNLOADING,
+        stopped = false, progressPpm = 250_000, wantedBytes = 32, doneBytes = 8,
+        payloadDownloadedBytes = 8, payloadUploadedBytes = 0, peers = 1, savePath = "/private-fixture",
+        error = null, nativeReviewToken = generation
+    )
+}

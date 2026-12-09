@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|metered-budget) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -129,7 +129,12 @@ if [[ "$scope" == local-observations ]]; then
         'InstalledForeignPartialScanCopyTest#copiesRealScanResultsBeforeAddAndFromTheStoppedNativeJob'
         'InstalledPrivateTaskCheckpointCopyTest#copiesOnlyTheExactReviewedSavedCheckpoint'
         'LocalRenamedFileReviewInstrumentedTest#sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes'
+        'InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage'
     )
+fi
+if [[ "$scope" == metered-budget ]]; then
+    protocol_args=(-e chunksMeteredBaseline authorized)
+    cases=('InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage')
 fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
@@ -205,6 +210,9 @@ for name in "${cases[@]}"; do
     case_args=()
     large_text=false
     case "$name" in
+        InstalledLocalMeteredBaselineTest\#*)
+            if [[ "$scope" == local-observations ]]; then case_args=(-e chunksMeteredBaseline authorized); fi
+            ;;
         InstalledLocalSpeedHistoryTest\#*|InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
         InstalledPinnedTransferViewsTest\#*)
             large_text=true

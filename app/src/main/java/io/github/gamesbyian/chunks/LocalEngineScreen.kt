@@ -2965,6 +2965,7 @@ internal fun LocalEngineScreen(
                         if (onOpenAdd != null) onOpenAdd.invoke()
                         else { addExpanded = true; addNavigationRevision++ }
                     }
+                    LocalOptionsShortcut.AUTOMATION -> Unit
                     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
                         scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
                     LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
@@ -3473,8 +3474,8 @@ internal fun LocalEngineScreen(
             }
             if (storageOpen) LocalStoragePanel()
         }
-        LocalSpaceGuardOptions()
-        LocalDataBudgetOptions()
+        LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
         }
@@ -3513,6 +3514,9 @@ internal fun LocalEngineScreen(
             ".torrent document is affected, never downloaded files. Delete always asks again first.",
             style = MaterialTheme.typography.bodySmall)
         LocalZipInterruptedExtractions()
+        }
+        if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
+            LocalCompletionAutomationOptions(onCombined)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
             val notificationsEnabled = remember(resumeTick, optionsCategory) {
