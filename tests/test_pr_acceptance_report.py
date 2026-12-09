@@ -305,6 +305,63 @@ class AcceptanceReportTest(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "before immutable APK|step inventory"):
                             r.exclude_superseded_native_pr_run(repo, run["head_sha"], [exact, duplicate], 20)
 
+    def manual_native_fixture(self):
+        repo = "gamesbyian/Chunks"
+        sha = "a" * 40
+        name = "combined / two-server-combined"
+        run = {"id": 20, "head_sha": sha, "head_repository": {"full_name": repo},
+               "path": r.NATIVE_WORKFLOW, "event": "workflow_dispatch", "run_attempt": 1,
+               "status": "completed", "conclusion": "success"}
+        job = dict(check(name), id=30, head_sha=sha, run_id=20, run_attempt=1, steps=[
+            {"name": r.NATIVE_EXECUTION_STEPS[name], "conclusion": "success"}])
+        return repo, sha, run, {"total_count": 1, "jobs": [job]}
+
+    def test_manual_execution_attributes_one_exact_gate_over_a_later_skip(self):
+        repo, sha, run, inventory = self.manual_native_fixture()
+        skip = dict(check("combined", "skipped"), id=35, details_url=f"https://github.com/{repo}/actions/runs/21/job/35")
+        with patch.object(r, "_get", side_effect=[run, inventory]):
+            executed = r.fetch_verified_native_execution(repo, sha, 20)
+        gates = ["two-server-combined", "remote-delete-data"]
+        report = r.evaluate([skip], gates, CONFIG, {}, verified_native=executed)
+        self.assertEqual([r.PASSED, r.NOT_REPORTED], [row["state"] for row in report["rows"]])
+        self.assertIn("native run 20, attempt 1", report["rows"][0]["detail"])
+        draft = r.evaluate([skip], gates[:1], CONFIG, {}, draft=True, verified_native=executed)
+        self.assertFalse(draft["acceptable"])
+
+    def test_manual_execution_cannot_hide_newer_active_or_failed_jobs(self):
+        repo, sha, run, inventory = self.manual_native_fixture()
+        skip = dict(check("combined", "skipped"), id=90, details_url=f"https://github.com/{repo}/actions/runs/23/job/90")
+        with patch.object(r, "_get", side_effect=[run, inventory]):
+            executed = r.fetch_verified_native_execution(repo, sha, 20)
+        for status, conclusion in (("queued", None), ("completed", "failure"), ("completed", "cancelled")):
+            with self.subTest(conclusion=conclusion):
+                blocker = dict(check("combined / two-server-combined", conclusion, status),
+                               id=45, details_url=f"https://github.com/{repo}/actions/runs/22/job/45")
+                report = r.evaluate([skip, blocker], ["two-server-combined"], CONFIG, {}, verified_native=executed)
+                self.assertFalse(report["acceptable"])
+
+    def test_manual_execution_requires_exact_source_complete_inventory_and_executed_step(self):
+        for fault in ("wrong sha", "other repo", "pr event", "failed run", "incomplete", "no step", "skipped"):
+            with self.subTest(fault=fault):
+                repo, sha, run, inventory = self.manual_native_fixture()
+                job = inventory["jobs"][0]
+                if fault == "wrong sha":
+                    run["head_sha"] = "b" * 40
+                elif fault == "other repo":
+                    run["head_repository"]["full_name"] = "another/Chunks"
+                elif fault == "pr event":
+                    run["event"] = "pull_request"
+                elif fault == "failed run":
+                    run["conclusion"] = "failure"
+                elif fault == "incomplete":
+                    inventory["total_count"] += 1
+                elif fault == "no step":
+                    job["steps"] = []
+                else:
+                    job["conclusion"] = "skipped"
+                with patch.object(r, "_get", side_effect=[run, inventory]), self.assertRaises(ValueError):
+                    r.fetch_verified_native_execution(repo, sha, 20)
+
     def test_offline_fixture_is_explicitly_not_live_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory) / "checks.json"
