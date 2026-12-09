@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentPalette
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 
 /** Persists automatic and user-chosen environment colours by stable environment ID. */
 internal class EnvironmentColourStore(context: Context) {
@@ -76,4 +77,26 @@ internal class EnvironmentColourStore(context: Context) {
         changed()
         true
     }
+
+    fun setupAppearance(): Pair<Boolean, EnvironmentHue?> = synchronized(persistenceLock) {
+        showEnvironmentColours() to read("user_")[EnvironmentSnapshots.LOCAL]
+    }
+
+    /** Portable review can restore the global display toggle and the local override as one write. */
+    fun restoreSetupAppearance(expectedShow: Boolean, expectedHue: EnvironmentHue?, show: Boolean, hue: EnvironmentHue?): Boolean =
+        synchronized(persistenceLock) {
+            val local = EnvironmentSnapshots.LOCAL
+            val currentShow = showEnvironmentColours()
+            val currentHue = read("user_")[local]
+            val matchesReview = currentShow == expectedShow && currentHue == expectedHue
+            val matchesDesired = currentShow == show && currentHue == hue
+            if (!matchesReview && !matchesDesired) return@synchronized false
+            val saved = preferences.edit().putBoolean("show_environment_colours", show).apply {
+                val key = "user_${local.value}"
+                if (hue == null) remove(key) else putString(key, hue.name)
+            }.commit()
+            if (!saved || showEnvironmentColours() != show || read("user_")[local] != hue) return@synchronized false
+            changed()
+            true
+        }
 }
