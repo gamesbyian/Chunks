@@ -121,13 +121,15 @@ internal fun AdditionalClientInspection(
 ) {
     var open by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Inspect an additional client")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Inspect an additional client")
+        }
+        OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review aria2 queue")
+        }
     }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
-    OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Review aria2 queue")
-    }
     if (queueOpen) AdditionalClientInspectionDialog(load = { _, credentials ->
         val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
         ClientInventoryReview("aria2 1.37.0", emptyList(), ariaQueue = rpc to rpc.reviewQueue())
