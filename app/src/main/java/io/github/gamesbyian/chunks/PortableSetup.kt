@@ -232,6 +232,8 @@ internal fun PortableSetupPanel(
     var priorAppearance by remember { mutableStateOf<PortableSetupAppearance?>(null) }
     var applyingAppearance by remember { mutableStateOf(false) }
     var appearanceApplied by remember { mutableStateOf(false) }
+    var appearanceNeedsReview by remember { mutableStateOf(false) }
+    var comparisonRevision by remember { mutableStateOf(0) }
     val appearancePort = remember(context) { PortableSetupAppearancePort(context) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(exporting, includeAppearance) {
@@ -241,9 +243,10 @@ internal fun PortableSetupPanel(
             if (exportAppearance == null) notice = "Current appearance settings could not be read for export."
         }
     }
-    LaunchedEffect(parsed) {
+    LaunchedEffect(parsed, comparisonRevision) {
         priorAppearance = null
         appearanceApplied = false
+        appearanceNeedsReview = false
         if ((parsed as? PortableSetup.Parsed.Ok)?.appearance != null) {
             priorAppearance = withContext(Dispatchers.IO) { appearancePort.readForReview() }
             if (priorAppearance == null) notice = "Current appearance settings could not be read for review."
@@ -313,6 +316,7 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
+                    if (!exporting || exportAppearance != captured || (includeAppearance && captured == null)) return@OutlinedButton
                     try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
@@ -355,6 +359,10 @@ internal fun PortableSetupPanel(
                         "yourself. Nothing is saved or connected until you do." +
                         if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (result.entries.isEmpty() && result.skipped > 0)
+                        Text("${result.skipped} unreadable or repeated client entries were skipped.", style = MaterialTheme.typography.bodySmall)
+                    else if (result.entries.isEmpty() && result.appearance == null)
+                        Text("This setup has no client entries.", style = MaterialTheme.typography.bodySmall)
                     result.entries.forEach { entry ->
                         val conflict = PortableSetup.conflict(entry, saved)
                         val available = additionalProtocols || entry.client == RemoteBackendKind.RTORRENT
@@ -382,20 +390,26 @@ internal fun PortableSetupPanel(
                     if (desired != null && before != null) {
                         Text("Appearance and transfer layout", style = MaterialTheme.typography.titleSmall)
                         SetupAppearanceReview(desired, before)
+                        if (appearanceNeedsReview) OutlinedButton(onClick = {
+                            priorAppearance = null
+                            comparisonRevision++
+                            notice = null
+                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review current settings again") }
                         OutlinedButton(onClick = {
-                            if (applyingAppearance || parsed !== result || priorAppearance != before) return@OutlinedButton
+                            if (applyingAppearance || appearanceNeedsReview || parsed !== result || priorAppearance != before) return@OutlinedButton
                             applyingAppearance = true
                             scope.launch {
                                 try {
                                     val applied = withContext(Dispatchers.IO) { appearancePort.apply(before, desired) }
                                     appearanceApplied = applied.coloursConfirmed && applied.layoutConfirmed
+                                    appearanceNeedsReview = !appearanceApplied
                                     notice = listOf(
                                         if (applied.coloursConfirmed) "Client colours confirmed." else "Client colours could not be confirmed. Review the setup again.",
                                         if (applied.layoutConfirmed) "Transfers layout confirmed." else "Transfers layout could not be confirmed. Review the setup again."
                                     ).joinToString(" ")
                                 } finally { applyingAppearance = false }
                             }
-                        }, enabled = !applyingAppearance && !appearanceApplied,
+                        }, enabled = !applyingAppearance && !appearanceApplied && !appearanceNeedsReview,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.apply_appearance")) {
                             Text("Apply appearance and transfer layout")
                         }
