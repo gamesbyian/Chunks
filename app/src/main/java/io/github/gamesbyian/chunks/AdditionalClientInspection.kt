@@ -121,11 +121,13 @@ internal fun AdditionalClientInspection(
 ) {
     var open by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Inspect an additional client")
-    }
-    OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Review BiglyBT queue")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Inspect an additional client")
+        }
+        OutlinedButton(onClick = { queueOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review BiglyBT queue")
+        }
     }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
     if (queueOpen) BiglyBtQueueReviewDialog { queueOpen = false }
