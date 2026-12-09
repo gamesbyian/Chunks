@@ -107,17 +107,31 @@ internal object DiscoveryWatchPolicy {
 internal class DiscoveryWatchStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+    data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
+        /** Existing users who opted into background alerts keep that choice on upgrade. */
+        val notifyNewItems: Boolean = true)
 
     fun settings(): Settings = try {
         Settings(prefs.getBoolean(K_ENABLED, false),
             prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
-                .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+                .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
+            prefs.getBoolean(K_NOTIFY, true))
     } catch (_: RuntimeException) { Settings() }
 
     fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
         generation = Any()
-        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes).commit()
+        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
+            .putBoolean(K_NOTIFY, settings.notifyNewItems).commit()
+    }
+
+    fun setWatchSchedule(enabled: Boolean, minutes: Int): Boolean = synchronized(settingsLock) {
+        if (minutes !in DiscoveryWatchPolicy.INTERVALS_MINUTES) return@synchronized false
+        setSettings(settings().copy(enabled = enabled, intervalMinutes = minutes))
+    }
+
+    fun setNotifications(allowed: Boolean): Boolean = synchronized(settingsLock) {
+        generation = Any()
+        prefs.edit().putBoolean(K_NOTIFY, allowed).commit() && settings().notifyNewItems == allowed
     }
 
     fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }
@@ -161,6 +175,7 @@ internal class DiscoveryWatchStore(context: Context) {
 
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
+        private const val K_NOTIFY = "notify_new_feed_items"
         const val K_STATES = "states"; const val K_LAST = "last_check"
     }
 }
@@ -239,7 +254,7 @@ internal object DiscoveryWatch {
                     if (!active()) return@publishIfCurrent
                     // Pair the baseline update with the matching notification.
                     if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@publishIfCurrent
-                    if (outcome.newMatches > 0) notifier(outcome.newMatches)
+                    if (outcome.newMatches > 0 && settings.notifyNewItems) notifier(outcome.newMatches)
                     publishedCount = outcome.newMatches
                     committed = true
                 }

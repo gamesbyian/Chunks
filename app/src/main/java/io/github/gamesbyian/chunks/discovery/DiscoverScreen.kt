@@ -131,7 +131,7 @@ internal fun DiscoverScreen(
     fun saveWatch(next: DiscoveryWatchStore.Settings) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                DiscoveryWatchStore(context).setSettings(next).also { runCatching { syncWatch(context) } }
+                DiscoveryWatchStore(context).setWatchSchedule(next.enabled, next.intervalMinutes).also { runCatching { syncWatch(context) } }
             }
             watch = withContext(Dispatchers.IO) { DiscoveryWatchStore(context).settings() }
             notice = if (ok) null else "The background check setting could not be saved."
@@ -549,7 +549,9 @@ private fun BackgroundChecksSection(
         Text("Chunks asks Android to read your RSS/Atom feeds about this often, when a network is available. Android " +
             "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
             "you open Discover. The first check of a feed only notes what is already there. Later, new items that " +
-            "match your saved filters (or any new item if you have none) are counted in one notification. Nothing is " +
+            "match your saved filters (or any new item if you have none) are available to review. " +
+            (if (settings.notifyNewItems) "Feed alerts can post one count-only notification after a check. " else "Feed alerts are off. ") +
+            "Options → Notifications controls feed alerts. Nothing is " +
             "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
             style = MaterialTheme.typography.bodySmall)
         if (settings.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
