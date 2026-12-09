@@ -148,6 +148,19 @@ for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations)
     print("CHUNKS_RUNTIME_FAILURE", value)
 PY
 }
+
+record_aligned_create_focus() {
+    # Retain only the test's fixed vocabulary and only after this case's own marker.
+    timeout 12s adb logcat -d -v brief -s ChunksFocusWitness:I '*:S' |
+        awk '
+            /CHUNKS_ALIGNED_CREATE_BEGIN$/ { marked = 1; witness = ""; next }
+            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
+                witness = substr($0, RSTART, RLENGTH)
+            }
+            END { if (witness != "") print witness }
+        '
+}
+
 failed=0
 for name in "${cases[@]}"; do
     # The real picker has its own system task. Give each picker method the
@@ -173,6 +186,11 @@ for name in "${cases[@]}"; do
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
+    aligned_create_marked=0
+    if [[ "$name" == InstalledCreateShareHandoffInstrumentedTest\#* ]] &&
+            timeout 10s adb shell log -t ChunksFocusWitness CHUNKS_ALIGNED_CREATE_BEGIN; then
+        aligned_create_marked=1
+    fi
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
@@ -191,6 +209,9 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        if (( aligned_create_marked )); then
+            record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
+        fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then

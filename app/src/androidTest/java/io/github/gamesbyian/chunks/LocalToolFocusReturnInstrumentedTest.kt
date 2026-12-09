@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,22 +47,37 @@ class LocalToolFocusReturnInstrumentedTest {
             else -> io.github.gamesbyian.chunks.OptionsCategory.ABOUT
         }
         rule.onNodeWithTag(category.tag).performScrollTo().performClick()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
-        rule.waitForIdle()
-        rule.onNode(hasText(button) and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(10_000) {
-            rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, paneTitle))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        rule.onNode(hasText("Back") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(10_000) {
-            rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Options"))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
         val entry = hasText(button) and hasClickAction()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val scenario = rule.activityRule.scenario
+        var recovered = false
+        fun awaitWindowFocus() = rule.waitUntil(15_000) {
+            var focused = false
+            scenario.onActivity { focused = it.hasWindowFocus() }
+            if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+            focused
+        }
         try {
+            awaitWindowFocus()
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+            rule.waitUntil(5_000) {
+                var keyboardMode = false
+                scenario.onActivity { keyboardMode = it.hasWindowFocus() && !it.window.decorView.isInTouchMode }
+                keyboardMode
+            }
+            rule.onNode(entry).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, paneTitle))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNode(hasText("Back") and hasClickAction()).performScrollTo()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Options"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            awaitWindowFocus()
             rule.waitUntil(10_000) {
                 rule.onAllNodes(entry and SemanticsMatcher.expectValue(SemanticsProperties.Focused, true))
                     .fetchSemanticsNodes().isNotEmpty()
