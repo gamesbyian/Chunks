@@ -18,8 +18,17 @@ data class TorrentMetainfoPreview(
     /** The info dictionary's private flag. */
     val isPrivate: Boolean = false,
     /** Multi-file layout in metainfo order (the engine's file index); empty for a single file. */
-    val files: List<TorrentMetainfoFile> = emptyList()
-)
+    val files: List<TorrentMetainfoFile> = emptyList(),
+    /**
+     * Full 64-hex BEP 52 digest of a hybrid whose v2 definition and v1 layout were
+     * independently verified to agree ([TorrentMetainfoReader.reviewForAdd] only).
+     * Null for v1 metainfo. [infoHashV1] is always a genuine v1 digest, never a v2 locator.
+     */
+    val v2InfoHash: String? = null
+) {
+    /** Both exact digests the person reviewed; null for v1 metainfo. */
+    internal fun hybridIdentity(): TorrentIdentity? = v2InfoHash?.let { TorrentIdentity(infoHashV1, it) }
+}
 
 /** One declared file: "name/sub/file" path, byte length, and BEP 47 padding flag. */
 data class TorrentMetainfoFile(val path: String, val sizeBytes: Long, val padding: Boolean)
@@ -95,6 +104,36 @@ object TorrentMetainfoReader {
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         require(info["meta version"] == null) { "BitTorrent v2/hybrid not yet supported" }
         return v1Preview(root, info, reader.identity(v1 = true, v2 = false))
+    }
+
+    const val V2_ONLY_ADD_REFUSED =
+        "This .torrent is BitTorrent v2 only. Chunks adds v1 and hybrid (v1 + v2) .torrent files; nothing was added."
+
+    /** Whether the info dictionary declares BEP 52 metainfo. Bounded; validates nothing else. */
+    internal fun declaresV2(bytes: ByteArray): Boolean {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
+        val info = Reader(bytes).readRoot()["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
+        return info["meta version"] != null
+    }
+
+    /**
+     * Source review for Universal Add. v1 metainfo is exactly [preview]. A hybrid is
+     * admitted only after its complete BEP 52 definition (file tree, piece layers,
+     * Merkle roots, padding and offsets) validates and agrees with its v1 layout;
+     * the result then carries both full digests. A v2-only definition is refused here.
+     *
+     * Only the Local engine's verified registration accepts a hybrid. Every remote
+     * submission boundary re-runs the strict v1 [preview], which still refuses it.
+     */
+    fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview {
+        if (!declaresV2(bytes)) return preview(bytes)
+        val definition = inspectV2(bytes)
+        require(definition.identity.v1 != null) { V2_ONLY_ADD_REFUSED }
+        val reader = Reader(bytes)
+        val root = reader.readRoot()
+        val info = root["info"] as Map<*, *>
+        val v1 = v1Preview(root, info, definition.identity)
+        return v1.copy(v2InfoHash = requireNotNull(definition.identity.v2))
     }
 
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */

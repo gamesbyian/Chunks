@@ -252,7 +252,10 @@ internal fun ProtocolAddScreen(
             }
             readingTorrent = false
             if (!stillSelected(witness)) return@launch
-            read.onSuccess { reviewedTorrent.value = it; sourceDraft.value = ""; fileError = null }
+            read.onSuccess {
+                if (it.preview.v2InfoHash != null) fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
+                else { reviewedTorrent.value = it; sourceDraft.value = ""; fileError = null }
+            }
                 .onFailure { fileError = "This document could not be read as a supported .torrent file." }
         }
     }
@@ -346,7 +349,9 @@ internal fun ProtocolAddScreen(
                     try {
                         if (!stillSelected(witness)) return@launch
                         when (val result = fetchTorrentLink(link)) {
-                            is TorrentLinkResult.Fetched -> if (stillSelected(witness)) {
+                            is TorrentLinkResult.Fetched -> if (stillSelected(witness) && result.preview.v2InfoHash != null) {
+                                fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
+                            } else if (stillSelected(witness)) {
                                 // Downloaded and validated on this device; a fetched link has no
                                 // deletable or archivable original.
                                 reviewedTorrent.value = PendingLocalAdd(result.preview, result.bytes)
@@ -373,7 +378,8 @@ internal fun ProtocolAddScreen(
             Text("Using " + it.preview.name + " · " + it.preview.fileCount.coerceAtLeast(1) + " file(s)",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        fileError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { torrent?.preview?.v2InfoHash != null })
+            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         },
         destination = {
             destinationPicker()

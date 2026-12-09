@@ -48,7 +48,7 @@ internal object LocalUniversalAddAdapter {
             "The reviewed torrent source changed"
         }
         val current = try {
-            TorrentMetainfoReader.preview(sourceBytes)
+            TorrentMetainfoReader.reviewForAdd(sourceBytes)
         } catch (_: Exception) {
             throw IllegalArgumentException("The reviewed torrent source changed")
         }

@@ -339,7 +339,9 @@ internal fun VerifiedAddScreen(
             awaitingConfirmation = false
             onTorrentAdopted(preview, bytes, initialTorrentDocument, true)
         } catch (_: Exception) {
-            fileError = "The local transfer's torrent definition is not supported v1 metainfo."
+            fileError = if (runCatching { TorrentMetainfoReader.declaresV2(document) }.getOrDefault(false))
+                SharedTorrentDocument.REMOTE_HYBRID_REFUSED
+            else "The local transfer's torrent definition is not supported v1 metainfo."
         }
     }
 
@@ -373,6 +375,10 @@ internal fun VerifiedAddScreen(
                     if (alreadyAttempted || submitting || latestExternalSourceReading.value ||
                         !sourceWitness.stillSelected(currentSource.value, selectedBytes, useFile)) {
                         fileError = "The source changed while opening the .torrent. Your newer choice was kept."
+                        return@launch
+                    }
+                    if (result.first.v2InfoHash != null) {
+                        fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
                         return@launch
                     }
                     selectedTorrent = result.first
@@ -563,6 +569,10 @@ internal fun VerifiedAddScreen(
                                         !sourceWitness.stillSelected(
                                             currentSource.value.trim(), selectedBytes, useFile)) {
                                         fileError = "The draft changed while fetching. The current source was kept."
+                                        return@launch
+                                    }
+                                    if (result.preview.v2InfoHash != null) {
+                                        fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
                                         return@launch
                                     }
                                     // Downloaded and validated on this device; the server never

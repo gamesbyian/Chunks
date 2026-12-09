@@ -210,6 +210,12 @@ internal fun reviewableLocalExternalText(value: String?): Boolean =
 
 internal enum class LocalPane { TRANSFERS, ADD, OPTIONS }
 
+/** Local Add review of a verified hybrid: format, both exact digests and where it can be added. */
+internal fun hybridAddReviewText(v1: String, v2: String): String =
+    "Hybrid BitTorrent v1 + v2 torrent. v1 infohash: $v1. v2 infohash: $v2. " +
+        "Chunks adds hybrid torrents on This device; remote clients are not offered for it yet."
+
+
 @Composable
 internal fun LocalEngineScreen(
     onBack: (() -> Unit)? = null,
@@ -832,7 +838,8 @@ internal fun LocalEngineScreen(
         scope.launch {
             try {
                 val reviewed = withContext(Dispatchers.IO) {
-                    SharedTorrentDocument.read(context.contentResolver, uri)
+                    // Tracker repair keeps its qualified v1 contract.
+                    SharedTorrentDocument.readV1(context.contentResolver, uri)
                 }
                 if (reviewed.preview.infoHashV1 != selectedHash) {
                     noteProblem("This .torrent has a different infohash. The existing local transfer was untouched.")
@@ -1526,8 +1533,15 @@ internal fun LocalEngineScreen(
                     if (add != null) {
                         val selection = if (magnet.isBlank()) "Selected .torrent" else "Previously selected .torrent"
                         Text("$selection: ${add.preview.name}", fontWeight = FontWeight.Bold)
+                        add.preview.v2InfoHash?.let { v2 ->
+                            // Both verified digests, never a v2 value presented as v1.
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(hybridAddReviewText(add.preview.infoHashV1, v2),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
-                    if (add != null && canReviewOnConnectedServer &&
+                    if (add != null && add.preview.v2InfoHash == null && canReviewOnConnectedServer &&
                         onPrepareRemoteTorrent != null) {
                         ReviewedTorrentTargetChooser(
                             verifiedTorrentBytes = add.bytes,

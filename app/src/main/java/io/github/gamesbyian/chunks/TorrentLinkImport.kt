@@ -267,7 +267,7 @@ internal class TorrentLinkFetcher(
         val bytes = out.toByteArray()
         val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
         if (first == '<'.code.toByte()) return TorrentLinkResult.Refused(TorrentLinkResult.WEB_PAGE)
-        val preview = try { TorrentMetainfoReader.preview(bytes) } catch (_: Exception) {
+        val preview = try { TorrentMetainfoReader.reviewForAdd(bytes) } catch (_: Exception) {
             return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         }
         return TorrentLinkResult.Fetched(bytes, preview, display)
