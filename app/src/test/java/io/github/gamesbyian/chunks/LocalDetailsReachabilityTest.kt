@@ -308,7 +308,8 @@ class LocalDetailsReachabilityTest {
         rule.onNodeWithTag("test-review").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("test-share.full").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("test-share.full").performClick()
-        rule.onNodeWithText("Web Seeds: 1 recognized address on webseed.example.", substring = true).assertExists()
+        rule.onNodeWithText("The full file includes the Web Seed addresses and any access tokens they contain. " +
+            "Web Seeds: 1 recognized address on webseed.example.").assertExists()
         rule.onNodeWithText("FIRST-FIXTURE", substring = true).assertDoesNotExist()
         source.set(changed)
         rule.onNodeWithTag("test-share.full_confirm").performClick()
@@ -316,6 +317,7 @@ class LocalDetailsReachabilityTest {
             rule.onAllNodesWithText("The complete definition changed. Review it again before sharing.").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(shared.isEmpty())
+        rule.onNodeWithTag("test-share.full").assertDoesNotExist()
         rule.onNodeWithTag("test-review").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("test-share.full").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("test-share.full").performClick()
