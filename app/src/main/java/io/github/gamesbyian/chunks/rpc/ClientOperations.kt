@@ -274,7 +274,7 @@ internal class ClientOperations(
 
     suspend fun setLocation(hash: String, directory: String, moveData: Boolean): ClientOperationOutcome {
         ClientHashes.requireDirectory(directory)
-        return mutateExisting(hash, ClientCapability.SET_LOCATION,
+        val result = mutateExisting(hash, ClientCapability.SET_LOCATION,
             { client.setLocation(hash, directory, moveData) }) { observed ->
             when {
                 observed == null -> "Transfer disappeared"
@@ -282,6 +282,12 @@ internal class ClientOperations(
                 else -> null
             }
         }
+        // The reported folder verifies the location setting. It cannot prove
+        // where the payload bytes are or whether the daemon still owns them.
+        return if (moveData && result is ClientOperationOutcome.Verified)
+            ClientOperationOutcome.Pending(result.hash, result.observed,
+                "Client reports the new folder, but file relocation could not be independently verified")
+        else result
     }
 
     suspend fun recheck(hash: String): ClientOperationOutcome {

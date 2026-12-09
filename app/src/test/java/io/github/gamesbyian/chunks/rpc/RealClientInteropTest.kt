@@ -4,6 +4,8 @@ import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.SecureRandom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -472,13 +474,26 @@ class RealClientInteropTest {
         var finalDir = directory
         if (payloadRoot != null && ClientCapability.SET_LOCATION in session.capabilities) {
             val moved = File(payloadRoot, "chunks-interop-moved-" + hash.take(12)).apply { mkdirs() }
-            assertVerified("set_location_move", ops.setLocation(hash, moved.absolutePath, moveData = true))
+            val relocation = ops.setLocation(hash, moved.absolutePath, moveData = true)
+            assertTrue("The client must report the destination independently of the payload: $relocation",
+                relocation is ClientOperationOutcome.Pending &&
+                    ClientHashes.sameDirectory(relocation.observed?.downloadDirectory, moved.absolutePath))
+            stage("set_location_move=reported_folder")
             var arrived = false
             for (i in 0 until 60) {
-                if (fx.files.keys.all { File(moved, fx.name + "/" + it).isFile }) { arrived = true; break }
+                if (fx.files.all { (name, expected) ->
+                        val newPath = File(moved, fx.name + "/" + name)
+                        val oldPath = File(directory, fx.name + "/" + name)
+                        Files.notExists(oldPath.toPath(), NOFOLLOW_LINKS) &&
+                            newPath.isFile && newPath.length() == expected.size.toLong() &&
+                            newPath.readBytes().contentEquals(expected)
+                    }) {
+                    arrived = true
+                    break
+                }
                 delay(500)
             }
-            assertTrue("Moved payload not found at new location", arrived)
+            assertTrue("Destination bytes and old payload path absence must both be verified", arrived)
             stage("payload_moved=independently_observed")
             finalDir = moved.absolutePath
         }

@@ -74,6 +74,22 @@ class ClientOperationsTest {
 
     private fun ops(fake: Fake) = ClientOperations(fake, readbackAttempts = 3, readbackDelayMillis = 1)
 
+    @Test fun reportedFolderVerifiesOnlyTheSettingWithoutFileMove() = runBlocking {
+        val original = torrent(ClientRunState.STOPPED)
+        val relocatedReport = original.copy(downloadDirectory = "/new")
+        val settingOnly = Fake(original).apply { applyWrite = { it.present = relocatedReport } }
+        val physicalMove = Fake(original).apply { applyWrite = { it.present = relocatedReport } }
+
+        assertEquals(ClientOperationOutcome.Verified(hash, relocatedReport),
+            ops(settingOnly).setLocation(hash, "/new", moveData = false))
+        val result = ops(physicalMove).setLocation(hash, "/new", moveData = true)
+        assertTrue("The folder report cannot verify relocated files: $result",
+            result is ClientOperationOutcome.Pending && result.observed == relocatedReport)
+        assertEquals(1, settingOnly.writes)
+        assertEquals(1, physicalMove.writes)
+        assertEquals(2, physicalMove.reads)
+    }
+
     @Test fun recheckAcknowledgmentAndExactRegistrationDoNotProveCompletion() = runBlocking {
         val job = torrent(ClientRunState.STOPPED)
         val fake = Fake(job)
