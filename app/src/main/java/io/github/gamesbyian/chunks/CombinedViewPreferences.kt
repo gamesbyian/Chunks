@@ -28,8 +28,25 @@ internal class CombinedViewPreferences(context: Context) {
     fun load(): UnifiedTransferQuery = decode(
         try { preferences.getString("view", null) } catch (_: ClassCastException) { null })
 
-    fun save(query: UnifiedTransferQuery): Boolean =
+    fun save(query: UnifiedTransferQuery): Boolean = synchronized(viewLock) {
         preferences.edit().putString("view", encode(query)).commit()
+    }
+
+    fun restoreSetupLayout(expected: UnifiedTransferQuery, next: UnifiedTransferQuery): Boolean = synchronized(viewLock) {
+        val current = viewForSetup() ?: return@synchronized false
+        val layout = presentationLayout(current)
+        if (layout != expected && layout != next) return@synchronized false
+        val imported = current.copy(sortKey = next.sortKey, direction = next.direction,
+            groupByEnvironment = next.groupByEnvironment, groupByStatus = next.groupByStatus, rowPresentation = next.rowPresentation)
+        save(imported) && load() == imported
+    }
+
+    fun setupLayout(): UnifiedTransferQuery? = synchronized(viewLock) { viewForSetup()?.let(::presentationLayout) }
+
+    private fun viewForSetup(): UnifiedTransferQuery? = try {
+        val raw = preferences.getString("view", null)
+        if (raw == null) UnifiedTransferQuery() else decodeExact(raw)
+    } catch (_: ClassCastException) { null }
 
     data class Named(val id: UUID, val name: String, val query: UnifiedTransferQuery, val pinned: Boolean)
 
@@ -127,6 +144,11 @@ internal class CombinedViewPreferences(context: Context) {
         private const val NAMED_VIEWS = "named-views-v1"
         private const val MAX_NAMED_CHARS = 192_000
         private val namedLock = Any()
+        private val viewLock = Any()
+
+        /** The visual layout has no inventory scope, saved search or content filter. */
+        fun presentationLayout(query: UnifiedTransferQuery): UnifiedTransferQuery = query.copy(scope = EnvironmentViewScope.All,
+            search = "", filter = UnifiedTransferFilter.ALL, environmentOrder = emptyList())
 
         fun validName(name: String): Boolean =
             name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name.none(Char::isISOControl)

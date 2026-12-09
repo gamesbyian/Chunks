@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import java.net.URI
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -55,6 +59,7 @@ import org.json.JSONObject
 internal object PortableSetup {
     const val FORMAT = "chunks-setup"
     const val VERSION = 1
+    private const val APPEARANCE_VERSION = 2
     const val MAX_PROFILES = 24
     const val MAX_TEXT = 32_000
     private const val MAX_DOCUMENT_BYTES = MAX_TEXT * 4
@@ -79,7 +84,7 @@ internal object PortableSetup {
     }
 
     sealed interface Parsed {
-        data class Ok(val entries: List<Entry>, val skipped: Int) : Parsed
+        data class Ok(val entries: List<Entry>, val skipped: Int, val appearance: PortableSetupAppearance? = null) : Parsed
         data class Refused(val reason: String) : Parsed
     }
 
@@ -107,22 +112,29 @@ internal object PortableSetup {
         return ExportPlan(included, entries.size - included.size)
     }
 
-    fun export(entries: List<Entry>): String {
+    fun export(entries: List<Entry>, appearance: PortableSetupAppearance? = null): String {
         val profiles = JSONArray()
         exportPlan(entries).entries.forEach {
             profiles.put(JSONObject().put("client", clientKey(it.client)).put("label", it.label).put("address", it.address))
         }
-        return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles).toString(2)
+        return JSONObject().put("format", FORMAT).put("version", if (appearance == null) VERSION else APPEARANCE_VERSION)
+            .put("profiles", profiles).apply { appearance?.let { put("appearance", it.encode()) } }.toString(2)
     }
 
     fun parse(text: String): Parsed {
         if (text.length > MAX_TEXT) return Parsed.Refused("This setup is too large")
-        val document = try { JSONObject(text.trim()) } catch (_: Exception) {
+        val document = try { ExactRpcJson.objectBody(text.trim()) } catch (_: Exception) {
             return Parsed.Refused("This is not a Chunks setup")
         }
         if (document.optString("format") != FORMAT) return Parsed.Refused("This is not a Chunks setup")
-        if (document.optInt("version", -1) != VERSION)
+        val version = exactWireInteger(document.opt("version"))
+        if (version != VERSION.toLong() && version != APPEARANCE_VERSION.toLong())
             return Parsed.Refused("This setup was made by a different Chunks version")
+        val appearance = if (version == APPEARANCE_VERSION.toLong()) {
+            if (document.length() != 4) return Parsed.Refused("This setup contains unsupported sections")
+            document.optJSONObject("appearance")?.let { PortableSetupAppearance.decode(it) }
+                ?: return Parsed.Refused("The setup has incomplete or unsupported appearance settings")
+        } else null
         val profiles = document.optJSONArray("profiles") ?: return Parsed.Refused("This setup lists no clients")
         if (profiles.length() > MAX_PROFILES) return Parsed.Refused("This setup lists too many clients")
         val entries = ArrayList<Entry>()
@@ -139,7 +151,7 @@ internal object PortableSetup {
             val entry = Entry(client, label, address)
             if (entry !in entries) entries += entry else skipped++
         }
-        return Parsed.Ok(entries, skipped)
+        return Parsed.Ok(entries, skipped, appearance)
     }
 
     /** Explicit temporary document grant only. No filename/MIME trust, no
@@ -215,7 +227,28 @@ internal fun PortableSetupPanel(
     var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(false) }
+    var includeAppearance by rememberSaveable { mutableStateOf(false) }
+    var exportAppearance by remember { mutableStateOf<PortableSetupAppearance?>(null) }
+    var priorAppearance by remember { mutableStateOf<PortableSetupAppearance?>(null) }
+    var applyingAppearance by remember { mutableStateOf(false) }
+    var appearanceApplied by remember { mutableStateOf(false) }
+    val appearancePort = remember(context) { PortableSetupAppearancePort(context) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(exporting, includeAppearance) {
+        exportAppearance = null
+        if (exporting && includeAppearance) {
+            exportAppearance = withContext(Dispatchers.IO) { appearancePort.readForReview() }
+            if (exportAppearance == null) notice = "Current appearance settings could not be read for export."
+        }
+    }
+    LaunchedEffect(parsed) {
+        priorAppearance = null
+        appearanceApplied = false
+        if ((parsed as? PortableSetup.Parsed.Ok)?.appearance != null) {
+            priorAppearance = withContext(Dispatchers.IO) { appearancePort.readForReview() }
+            if (priorAppearance == null) notice = "Current appearance settings could not be read for review."
+        }
+    }
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
             override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -242,18 +275,27 @@ internal fun PortableSetupPanel(
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
+        if (!importing) FilterChip(selected = includeAppearance, onClick = {
+            exportAppearance = null
+            includeAppearance = !includeAppearance
+        }, label = { Text("Include appearance and transfer layout") },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.include_appearance"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 exporting = !exporting; importing = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading && exportPlan.entries.isNotEmpty(),
+            }, enabled = !reading && !applyingAppearance && (exportPlan.entries.isNotEmpty() || includeAppearance),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
             OutlinedButton(onClick = {
                 importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+            }, enabled = !reading && !applyingAppearance, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
         }
         if (exporting) {
-            val text = remember(exportPlan) { PortableSetup.export(exportPlan.entries) }
-            val clipboard = rememberInformationClipboard(exportPlan, sensitive = true) { exporting }
+            val captured = exportAppearance.takeIf { includeAppearance }
+            val ready = !includeAppearance || captured != null
+            val text = remember(exportPlan, captured) { PortableSetup.export(exportPlan.entries, captured) }
+            val clipboard = rememberInformationClipboard(exportPlan to captured, sensitive = true) {
+                exporting && (!includeAppearance || captured != null) && exportAppearance == captured
+            }
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
@@ -263,6 +305,7 @@ internal fun PortableSetupPanel(
                         Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    captured?.let { SetupAppearanceReview(it) }
                 }
             }
             if (exportPlan.omitted > 0) Text(
@@ -274,9 +317,9 @@ internal fun PortableSetupPanel(
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
                     } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
+                }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
                 OutlinedButton(onClick = { clipboard.copy(text) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
+                    enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
             }
         }
         if (importing) {
@@ -291,24 +334,24 @@ internal fun PortableSetupPanel(
                     reading = false
                     notice = "No app is available to choose a setup file."
                 }
-            }, enabled = !reading,
+            }, enabled = !reading && !applyingAppearance,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.document")) {
                 Text("Choose setup file…")
             }
             if (reading) Text("Reading setup file…", style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             OutlinedTextField(value = pasted, onValueChange = { pasted = it.take(PortableSetup.MAX_TEXT + 1); parsed = null },
-                enabled = !reading, label = { Text("Paste a Chunks setup") }, minLines = 3,
+                enabled = !reading && !applyingAppearance, label = { Text("Paste a Chunks setup") }, minLines = 3,
                 modifier = Modifier.fillMaxWidth().testTag("$TAG.text"))
             OutlinedButton(onClick = { parsed = PortableSetup.parse(pasted); pasted = "" },
-                enabled = !reading && pasted.isNotBlank(),
+                enabled = !reading && !applyingAppearance && pasted.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.review")) { Text("Review setup") }
             when (val result = parsed) {
                 null -> Unit
                 is PortableSetup.Parsed.Refused -> Text(result.reason + ". Nothing was changed.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 is PortableSetup.Parsed.Ok -> {
-                    Text("Choose a client to set up. Chunks fills in its type, name and address; you sign in " +
+                    if (result.entries.isNotEmpty()) Text("Choose a client to set up. Chunks fills in its type, name and address; you sign in " +
                         "yourself. Nothing is saved or connected until you do." +
                         if (result.skipped > 0) " ${result.skipped} unreadable or repeated entries were skipped." else "",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -329,9 +372,32 @@ internal fun PortableSetupPanel(
                         }
                         explanation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         OutlinedButton(onClick = { onUse(entry) },
-                            enabled = available && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
+                            enabled = available && !applyingAppearance && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
                             Text("Set up ${entry.label}…")
+                        }
+                    }
+                    val desired = result.appearance
+                    val before = priorAppearance
+                    if (desired != null && before != null) {
+                        Text("Appearance and transfer layout", style = MaterialTheme.typography.titleSmall)
+                        SetupAppearanceReview(desired, before)
+                        OutlinedButton(onClick = {
+                            if (applyingAppearance || parsed !== result || priorAppearance != before) return@OutlinedButton
+                            applyingAppearance = true
+                            scope.launch {
+                                try {
+                                    val applied = withContext(Dispatchers.IO) { appearancePort.apply(before, desired) }
+                                    appearanceApplied = applied.coloursConfirmed && applied.layoutConfirmed
+                                    notice = listOf(
+                                        if (applied.coloursConfirmed) "Client colours confirmed." else "Client colours could not be confirmed. Review the setup again.",
+                                        if (applied.layoutConfirmed) "Transfers layout confirmed." else "Transfers layout could not be confirmed. Review the setup again."
+                                    ).joinToString(" ")
+                                } finally { applyingAppearance = false }
+                            }
+                        }, enabled = !applyingAppearance && !appearanceApplied,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.apply_appearance")) {
+                            Text("Apply appearance and transfer layout")
                         }
                     }
                 }
@@ -340,6 +406,35 @@ internal fun PortableSetupPanel(
         notice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
+}
+
+@Composable
+private fun SetupAppearanceReview(appearance: PortableSetupAppearance, previous: PortableSetupAppearance? = null) {
+    fun display(layout: PortableSetupAppearance): List<String> {
+        val query = layout.transferLayout
+        val presentation = query.rowPresentation
+        fun enumLabel(name: String) = name.lowercase(Locale.ROOT).replace('_', ' ').replaceFirstChar { it.uppercase() }
+        return listOf(
+            if (layout.showClientColours) "Shown" else "Hidden",
+            layout.deviceColour?.label ?: "Automatic",
+            "${enumLabel(query.sortKey.name)} · ${enumLabel(query.direction.name)}",
+            when {
+                query.groupByStatus -> "By status"
+                query.groupByEnvironment -> "By client"
+                else -> "Ungrouped"
+            },
+            presentation.density.label() + if (presentation.textOnly) " · Text only" else "",
+            presentation.fields.map { enumLabel(it.name) }.sorted().joinToString(", ").ifEmpty { "Default fields" }
+        )
+    }
+    val labels = listOf("Client colours", "Device colour", "Transfer sort", "Transfer grouping", "Row layout", "Expert fields")
+    val before = previous?.let(::display)
+    display(appearance).forEachIndexed { index, value ->
+        if (before == null || before[index] != value) Text(
+            "${labels[index]} · " + if (before == null) value else "${before[index]} → $value",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (previous == appearance) Text("These settings already match this device.", style = MaterialTheme.typography.bodySmall)
 }
 
 private const val TAG = "chunks.connections.portable_setup"

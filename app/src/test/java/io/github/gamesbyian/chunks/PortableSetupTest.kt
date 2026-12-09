@@ -12,7 +12,17 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import io.github.gamesbyian.chunks.PortableSetup.Entry
 import io.github.gamesbyian.chunks.PortableSetup.Parsed
+import io.github.gamesbyian.chunks.model.EnvironmentHue
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TransferRowDensity
+import io.github.gamesbyian.chunks.model.TransferRowField
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
+import io.github.gamesbyian.chunks.model.UnifiedSortKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
+import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,6 +77,66 @@ class PortableSetupTest {
         val text = PortableSetup.export(entries)
         listOf("password", "username", "alice", "token", "SECRET").forEach { assertFalse(it, text.contains(it)) }
         assertEquals(Parsed.Ok(entries, 0), PortableSetup.parse(text))
+    }
+
+    @Test fun appearanceOnlySetupReviewsThenRestoresLayoutAndPreservesExactTargetScope() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val other = EnvironmentId("a".repeat(64))
+        val original = UnifiedTransferQuery(scope = EnvironmentViewScope.Only(setOf(other)),
+            filter = UnifiedTransferFilter.STOPPED, sortKey = UnifiedSortKey.PEERS)
+        assertTrue(CombinedViewPreferences(context).save(original))
+        val colours = EnvironmentColourStore(context)
+        assertTrue(colours.choose(other, EnvironmentHue.CYAN))
+        val desired = PortableSetupAppearance(false, EnvironmentHue.PURPLE, UnifiedTransferQuery(
+            sortKey = UnifiedSortKey.SIZE, groupByStatus = true,
+            rowPresentation = TransferRowPresentation(textOnly = true, fields = setOf(TransferRowField.SIZE_BYTES),
+                density = TransferRowDensity.COMPACT)))
+        val document = PortableSetup.export(emptyList(), desired)
+        assertFalse(document.contains(other.value))
+        assertEquals(Parsed.Ok(emptyList(), 0, desired), PortableSetup.parse(document))
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(
+                    androidx.compose.foundation.rememberScrollState())) {
+                    PortableSetupPanel(emptyList(), true) { error("Appearance cannot open a connection") }
+                }
+            }
+        }
+        rule.onNodeWithTag("chunks.connections.portable_setup.import").performClick()
+        rule.onNodeWithTag("chunks.connections.portable_setup.text").performScrollTo().performTextInput(document)
+        rule.onNodeWithTag("chunks.connections.portable_setup.review").performScrollTo().performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chunks.connections.portable_setup.apply_appearance").fetchSemanticsNodes().size == 1
+        }
+        assertEquals(original, CombinedViewPreferences(context).load())
+        assertTrue(colours.showEnvironmentColours())
+        rule.onNodeWithTag("chunks.connections.portable_setup.apply_appearance").performScrollTo().performClick()
+        rule.waitUntil(5_000) { PortableSetupAppearancePort(context).snapshot() == desired }
+        val imported = CombinedViewPreferences(context).load()
+        assertEquals(original.scope, imported.scope)
+        assertEquals(original.filter, imported.filter)
+        assertEquals(EnvironmentHue.CYAN, colours.load().chosen[other])
+        assertEquals(EnvironmentHue.PURPLE, colours.load().chosen[EnvironmentSnapshots.LOCAL])
+    }
+
+    @Test fun typedAppearanceRejectsInventedScopeAndHoldsOnlyTheChangedFieldGroup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val port = PortableSetupAppearancePort(context)
+        val original = port.snapshot()
+        val desired = original.copy(deviceColour = EnvironmentHue.PURPLE,
+            transferLayout = original.transferLayout.copy(sortKey = UnifiedSortKey.SIZE))
+        val remote = EnvironmentId("b".repeat(64))
+        val forbiddenLayout = CombinedViewPreferences.encode(desired.transferLayout.copy(scope = EnvironmentViewScope.Only(setOf(remote))))
+        val forged = org.json.JSONObject(PortableSetup.export(emptyList(), desired)).apply {
+            getJSONObject("appearance").put("transferLayout", forbiddenLayout)
+        }.toString()
+        assertTrue(PortableSetup.parse(forged) is Parsed.Refused)
+        val colours = EnvironmentColourStore(context)
+        assertTrue(colours.choose(EnvironmentSnapshots.LOCAL, EnvironmentHue.BLUE))
+        val outcome = port.apply(original, desired)
+        assertEquals(PortableSetupAppearancePort.ApplyResult(coloursConfirmed = false, layoutConfirmed = true), outcome)
+        assertEquals(EnvironmentHue.BLUE, colours.load().chosen[EnvironmentSnapshots.LOCAL])
+        assertEquals(desired.transferLayout, port.snapshot().transferLayout)
     }
 
     @Test fun importRefusesForeignOrNewerDocumentsAndSkipsUnsafeEntries() {
