@@ -86,4 +86,20 @@ class LocalCompletionWatchesTest {
         }) { error("A cancellation during verification must suppress delivery") }
         assertTrue(watches.outcomes.value.isEmpty())
     }
+
+    @Test fun onlyOptedInVerifiedCompletionOffersOneWebhookForReview() {
+        val watches = LocalCompletionWatches()
+        val requested = mutableListOf<Long>()
+        assertTrue(watches.watch(downloading, selected))
+        watches.observe(listOf(complete), ::readCompletion, offerWebhooks = { requested += it }) { true }
+        assertTrue(requested.isEmpty())
+        assertTrue(watches.watch(downloading, selected, LocalCompletionWatches.Rule.DEFAULT.copy(offerWebhook = true)))
+        watches.observe(listOf(complete), { readCompletion(it).copy(verifiedFilesComplete = false) },
+            offerWebhooks = { requested += it }) { true }
+        assertTrue(requested.isEmpty())
+        repeat(2) {
+            watches.observe(listOf(complete), ::readCompletion, offerWebhooks = { requested += it }) { true }
+        }
+        assertEquals(1, requested.size)
+    }
 }

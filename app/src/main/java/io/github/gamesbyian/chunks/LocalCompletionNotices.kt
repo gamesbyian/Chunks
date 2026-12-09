@@ -63,7 +63,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, SUBMISSION_UNVERIFIED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
-        TARGET_LOST, CANCELLED
+        TARGET_LOST, CANCELLED, WEBHOOK_SUBMISSION_UNVERIFIED, WEBHOOK_ACKNOWLEDGED, WEBHOOK_NOT_SENT
     }
 
     data class Rule(
@@ -72,7 +72,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val requireUnmetered: Boolean = false,
         val requireWifi: Boolean = false,
         val match: Match = Match.ALL,
-        val minimumBatteryPercent: Int? = null
+        val minimumBatteryPercent: Int? = null,
+        val offerWebhook: Boolean = false
     ) {
         init {
             require(validName(name) && (match == Match.ALL || hasConditions) &&
@@ -190,6 +191,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         readCompletion: (Key) -> LocalCompletionObservation?,
         readConditions: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
         beforeDelivery: (List<Long>) -> Boolean = { true },
+        offerWebhooks: (List<Long>) -> Unit = {},
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -248,6 +250,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 rememberOutcome(finished)
             }
             val sent = ready.isNotEmpty() && beforeDelivery(ready.values.map { it.id }) && deliver(ready.size)
+            val webhooks = ready.values.filter { it.rule.offerWebhook }.map { it.id }
+            if (webhooks.isNotEmpty()) offerWebhooks(webhooks)
             for ((key, awaitingDelivery) in ready) {
                 val finished = if (sent) awaitingDelivery.copy(outcome = Outcome.DELIVERED) else awaitingDelivery
                 watches[key] = finished
@@ -293,6 +297,39 @@ internal object LocalCompletionNotices {
     val templatesRevision = templatesChanges.asStateFlow()
     private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
     private var retryHistoryAt = 0L
+    private val webhookOffers = MutableStateFlow<List<CompletionWebhook.Offer>>(emptyList())
+    val pendingWebhooks = webhookOffers.asStateFlow()
+
+    fun dismissWebhook(offer: CompletionWebhook.Offer) = synchronized(historyLock) {
+        webhookOffers.value = webhookOffers.value - offer
+    }
+
+    private fun prepareWebhooks(context: Context, ids: List<Long>) = synchronized(historyLock) {
+        if (!activityVisible(context)) return@synchronized
+        val now = System.currentTimeMillis()
+        val revision = TransferPrivacyPolicyStore.revision
+        val offers = ids.map { CompletionWebhook.Offer(UUID.randomUUID(), it, now, revision) }
+        webhookOffers.value = (offers + webhookOffers.value).take(LocalCompletionHistoryStore.MAX_RECEIPTS)
+    }
+
+    /** Consume the one process-local offer only after its privacy-safe send intent is durably recorded. */
+    fun claimWebhook(context: Context, offer: CompletionWebhook.Offer): Boolean = synchronized(historyLock) {
+        if (!activityVisible(context) || offer.privacyRevision != TransferPrivacyPolicyStore.revision ||
+            offer !in webhookOffers.value) return@synchronized false
+        val saved = recordWebhook(context, offer, LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED)
+        // An unconfirmed local write is held too, even if it did not persist across the process boundary.
+        webhookOffers.value = webhookOffers.value - offer
+        saved
+    }
+
+    fun recordWebhook(context: Context, offer: CompletionWebhook.Offer, outcome: LocalCompletionWatches.Outcome): Boolean =
+        synchronized(historyLock) {
+            val now = System.currentTimeMillis().coerceAtLeast(offer.observedAt)
+            try {
+                LocalCompletionHistoryStore(context).append(listOf(LocalCompletionHistoryStore.Receipt("${offer.id}.1", now, outcome)), now)
+                    .also { if (it) historyChanges.value++ }
+            } catch (_: Exception) { false }
+        }
 
     fun readHistory(context: Context): List<LocalCompletionHistoryStore.Receipt>? =
         synchronized(historyLock) {
@@ -325,6 +362,7 @@ internal object LocalCompletionNotices {
             if (!activityVisible(context) || !LocalCompletionHistoryStore(context).clear()) return@synchronized false
             recordedEntries = emptyList()
             retryHistoryAt = 0L
+            webhookOffers.value = emptyList()
             historyChanges.value++
             true
         }
@@ -382,7 +420,8 @@ internal object LocalCompletionNotices {
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
         watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) },
-            beforeDelivery = { ids -> recordSubmission(context, ids) }) deliver@{ count ->
+            beforeDelivery = { ids -> recordSubmission(context, ids) },
+            offerWebhooks = { ids -> prepareWebhooks(context, ids) }) deliver@{ count ->
             if (!allowed(context)) return@deliver false
             try {
                 val open = PendingIntent.getActivity(context, 0,
@@ -435,6 +474,7 @@ internal fun LocalCompletionNoticePanel(
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
     var requireWifi by remember(view) { mutableStateOf(false) }
+    var offerWebhook by remember(view) { mutableStateOf(false) }
     var batteryText by remember(view) { mutableStateOf("") }
     val battery = batteryText.toIntOrNull()?.takeIf { it in 1..100 }
     val batteryValid = batteryText.isEmpty() || battery != null
@@ -554,6 +594,7 @@ internal fun LocalCompletionNoticePanel(
                                     requireCharging = rule.requireCharging
                                     requireUnmetered = rule.requireUnmetered
                                     requireWifi = rule.requireWifi
+                                    offerWebhook = rule.offerWebhook
                                     batteryText = rule.minimumBatteryPercent?.toString().orEmpty()
                                     match = rule.match
                                     notice = "Template loaded. Review the current download before enabling the rule."
@@ -605,9 +646,13 @@ internal fun LocalCompletionNoticePanel(
                     })
                 }
                 Text("Then post one Android notification during this download session")
+                FilterChip(selected = offerWebhook, onClick = { offerWebhook = !offerWebhook }, enabled = !pending,
+                    modifier = Modifier.heightIn(min = 48.dp), label = { Text("Prepare a webhook for review") })
+                if (offerWebhook) Text("Review the destination and event in Options → Automation after completion before anything is sent.",
+                    style = MaterialTheme.typography.bodySmall)
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
-                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery)
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerWebhook)
                 val validDraft = batteryValid && LocalCompletionWatches.Rule.validName(label)
                 OutlinedButton(enabled = !pending && validDraft, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     if (pending || !validDraft || latestView !== view) return@OutlinedButton
@@ -650,6 +695,7 @@ internal fun LocalCompletionNoticePanel(
                         requireCharging = false
                         requireUnmetered = false
                         requireWifi = false
+                        offerWebhook = false
                         batteryText = ""
                         match = LocalCompletionWatches.Rule.Match.ALL
                         notice = null
@@ -665,6 +711,9 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
     LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
     LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED -> "Chunks could not confirm the outcome of this notification submission."
+    LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED -> "Webhook submission outcome is unknown. It will not be repeated."
+    LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> "The webhook endpoint acknowledged the request."
+    LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT -> "No webhook request was sent."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. The selected device condition group was unmet or unavailable."
     LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."

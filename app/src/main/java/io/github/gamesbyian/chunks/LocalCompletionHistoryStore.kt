@@ -30,8 +30,14 @@ internal class LocalCompletionHistoryStore(context: Context) {
         val combined = before.associateByTo(linkedMapOf()) { it.key }
         new.forEach { receipt ->
             val previous = combined[receipt.key]
-            if (previous == null || (previous.outcome == LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED &&
-                    receipt.outcome in setOf(LocalCompletionWatches.Outcome.DELIVERED, LocalCompletionWatches.Outcome.DELIVERY_BLOCKED))) {
+            val settlesPending = when (previous?.outcome) {
+                LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.DELIVERED, LocalCompletionWatches.Outcome.DELIVERY_BLOCKED)
+                LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT)
+                else -> false
+            }
+            if (previous == null || settlesPending) {
                 combined[receipt.key] = receipt
             }
         }
@@ -58,10 +64,12 @@ internal class LocalCompletionHistoryStore(context: Context) {
                 ?: throw IOException("Invalid completion template identifier")
             val battery = if (row.has("battery")) exactWireInteger(row.opt("battery"))?.takeIf { it in 1..100 }?.toInt()
                 ?: throw IOException("Invalid completion template battery value") else null
-            require(row.length() == if (battery == null) 6 else 7)
+            val webhook = if (row.has("webhook")) requireNotNull(row.opt("webhook") as? Boolean) else null
+            require(row.length() == 6 + (if (battery == null) 0 else 1) + (if (webhook == null) 0 else 1))
             Template(id, LocalCompletionWatches.Rule(requireNotNull(row.opt("name") as? String),
                 requireNotNull(row.opt("charging") as? Boolean), requireNotNull(row.opt("unmetered") as? Boolean),
-                requireNotNull(row.opt("wifi") as? Boolean), LocalCompletionWatches.Rule.Match.valueOf(row.getString("match")), battery))
+                requireNotNull(row.opt("wifi") as? Boolean), LocalCompletionWatches.Rule.Match.valueOf(row.getString("match")),
+                battery, offerWebhook = webhook == true))
         }
     }
 
@@ -86,6 +94,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
                     .put("charging", rule.requireCharging).put("unmetered", rule.requireUnmetered)
                     .put("wifi", rule.requireWifi).put("match", rule.match.name).apply {
                         rule.minimumBatteryPercent?.let { put("battery", it) }
+                        if (rule.offerWebhook) put("webhook", true)
                     })
             }
         }).toString()
