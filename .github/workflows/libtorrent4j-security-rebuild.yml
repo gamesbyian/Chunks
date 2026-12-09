@@ -26,7 +26,11 @@ env:
   UPSTREAM_COMMIT: da7d2403f06a0939bc2c51a88e67a6c4a85512ef
   UPSTREAM_MAVEN_VERSION: 2.1.0-39
   BOOST_DOT_VERSION: "1.90.0"
-  BOOST_VERSION: "1_90_0"
+  # Boost's own GitHub release of the recipe's 1.90.0, pinned by digest so every rebuild,
+  # including an independent local one, compiles exactly the same sources.
+  BOOST_TARBALL_SHA256: 9e6bee9ab529fb2b0733049692d57d10a72202af085e553539a05b4204211a6f
+  # Reproducible builds: OpenSSL embeds its build time; use the upstream tag's commit time.
+  SOURCE_DATE_EPOCH: "1770503702"
   NDK_VERSION: "r29"
   OPENSSL_VERSION: "3.5.10"
   # Upstream OPENSSL_NO_OPTS at the tag, minus `no-threads` only.
@@ -104,9 +108,10 @@ jobs:
           test -n "$actual" && test "$actual" = "$release" && test "$actual" = "$site"
       - name: setup boost
         run: |
-          wget -nv -O boost.tar.gz https://archives.boost.io/release/${BOOST_DOT_VERSION}/source/boost_${BOOST_VERSION}.tar.gz
-          tar xzf boost.tar.gz
-          mv boost_${BOOST_VERSION} upstream/boost
+          wget -nv -O boost.tar.xz https://github.com/boostorg/boost/releases/download/boost-${BOOST_DOT_VERSION}/boost-${BOOST_DOT_VERSION}-b2-nodocs.tar.xz
+          echo "${BOOST_TARBALL_SHA256}  boost.tar.xz" | sha256sum -c -
+          tar xJf boost.tar.xz
+          mv boost-${BOOST_DOT_VERSION} upstream/boost
           cd upstream/boost && ./bootstrap.sh > /dev/null
       - name: setup ndk
         if: matrix.target_os == 'android'
@@ -172,6 +177,8 @@ jobs:
             echo "chunks_sha=${GITHUB_SHA}"
             cat openssl-source.txt
             echo "openssl_options=${OPENSSL_NO_OPTS} ${{ matrix.openssl_extra }}"
+            echo "boost=boost-${BOOST_DOT_VERSION}-b2-nodocs.tar.xz sha256=${BOOST_TARBALL_SHA256}"
+            echo "source_date_epoch=${SOURCE_DATE_EPOCH}"
             echo "submodules:"; cat submodules.txt
             echo "candidate_sha256=$(sha256sum upstream/swig/${{ matrix.out }}/libtorrent4j.so | cut -d' ' -f1)"
             echo "shipped_sha256=$(sha256sum shipped/${{ matrix.maven_so }} | cut -d' ' -f1)"
