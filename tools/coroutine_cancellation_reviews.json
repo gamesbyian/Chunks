@@ -614,5 +614,13 @@
       "count": 1,
       "disposition": "SAFE-NONSUSPEND",
       "reason": "LocalDetailsPort.sharedPieces is a plain fun (one synchronized native read), called inside withContext(Dispatchers.IO); no suspension point inside runCatching."
-    }
+    },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
+  "kind": "broad-catch",
+  "fingerprint": "56aaab9072cb3d23c8b99744",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "Body is the synchronous bounded metainfo review of the frozen bytes; no suspension point inside the try. Any parse failure is a refusal before the engine is entered."
+ }
 ]
