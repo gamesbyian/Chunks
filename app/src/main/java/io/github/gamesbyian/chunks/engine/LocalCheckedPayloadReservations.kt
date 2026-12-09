@@ -67,6 +67,14 @@ internal class LocalCheckedPayloadReservations {
     @Synchronized
     fun isRebinding(owner: String): Boolean = rebindTargets.containsKey(owner)
 
+    /** Drop an unconfirmed target, keeping the owner's confirmed reservation. */
+    @Synchronized
+    fun abandonRebind(owner: String) {
+        val target = rebindTargets.remove(owner) ?: return
+        val kept = byOwner[owner]?.foldedPaths.orEmpty()
+        target.foldedPaths.forEach { path -> if (path !in kept && byPath[path] == owner) byPath.remove(path) }
+    }
+
     @Synchronized
     fun overlapsPendingRebind(owner: String, foldedPaths: Set<String>): Boolean =
         rebindTargets.isNotEmpty() &&

@@ -1,0 +1,209 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.io.File
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * TRANSFER-FILE-RECOVERY, Local per-file reattachment against real libtorrent: one file of a
+ * stopped seeding job is renamed outside Chunks (a Plex-style name) and an unrelated same-size
+ * file appears at the declared name. The reviewed relink changes no file, survives a cold
+ * restart through the retained exact map, verifies the renamed bytes, and the job then serves
+ * them to a real peer. Wrong bytes stay unverified and Start stays refused.
+ */
+class LocalFileRelinkEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, enableDht = false, enableLsd = false, enablePortMapping = false,
+        stateDirectory = state)).also { it.start(); engines += it }
+
+    private fun wait(timeoutMs: Long, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
+        throw AssertionError("Timed out")
+    }
+
+    private fun snapshot(root: File): Map<String, Pair<Long, Long>> =
+        root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).path to (it.length() to it.lastModified()) }
+
+    private class Fixture(val place: File, val torrent: ByteArray, val episode: ByteArray, val notes: ByteArray)
+
+    private val declared = "Show/Season 1/Show.S01E01.1080p.WEB.x264-GRP.mkv"
+    private val renamed = "Show/Season 1/Show - S01E01 - Pilot.1080p.WEB.x264-GRP.mkv"
+
+    private fun fixture(): Fixture {
+        val place = temp.newFolder("Chunks Downloads")
+        val show = File(place, "Show").apply { mkdirs() }
+        // Odd sizes so pieces span the boundary between the two files.
+        val episode = ByteArray(200 * 1024 + 123).also { Random(21).nextBytes(it) }
+        val notes = ByteArray(90 * 1024 + 7).also { Random(22).nextBytes(it) }
+        File(place, declared).apply { parentFile.mkdirs() }.writeBytes(episode)
+        File(show, "notes.txt").writeBytes(notes)
+        val torrent = TorrentBuilder().path(show).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        return Fixture(place, torrent, episode, notes)
+    }
+
+    /** Seed, stop, then rename the episode outside Chunks and plant a same-size canary. */
+    private fun stoppedAfterExternalRename(device: LocalTorrentEngine, f: Fixture, renamedBytes: ByteArray? = null): String {
+        val hash = (device.addStoppedChecked(f.torrent, f.place) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        Files.move(File(f.place, declared).toPath(), File(f.place, renamed).toPath())
+        renamedBytes?.let { File(f.place, renamed).writeBytes(it) }
+        File(f.place, declared).writeBytes(ByteArray(f.episode.size) { 0x5A })
+        return hash
+    }
+
+    private fun episodeIndex(device: LocalTorrentEngine, hash: String) =
+        device.files(hash)!!.single { it.path == declared || it.path == renamed }.index
+
+    @Test fun aRenamedFileIsReattachedVerifiedRestoredColdAndServedToARealPeer() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val before = snapshot(f.place)
+        val review = device.status(hash)!!
+
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed))
+        result as LocalFileRelink.Relinked
+        assertEquals(LocalCommandOutcome.VERIFIED, result.check)
+        assertTrue("every mapped file verified", result.verified)
+        assertEquals(1_000_000, result.status!!.progressPpm)
+        assertTrue(result.status!!.stopped)
+        assertEquals("no file was moved, created or deleted", before, snapshot(f.place))
+        assertEquals(renamed, device.files(hash)!!.single { it.index == index }.path)
+        assertTrue("the old review is stale", device.status(hash)!!.nativeReviewToken != review.nativeReviewToken)
+
+        // A different torrent may not claim the reattached backing name.
+        val other = File(temp.newFolder("other source"), "Show").apply { mkdirs() }
+        File(other, "Season 1").mkdirs()
+        File(other, "Season 1/Show - S01E01 - Pilot.1080p.WEB.x264-GRP.mkv").writeBytes(ByteArray(10) { 1 })
+        val competing = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        assertTrue(device.addStoppedChecked(competing, f.place) is LocalAddResult.Refused)
+
+        // Delete data is not offered for a reattached layout.
+        val current = device.status(hash)!!
+        assertEquals(LocalDeleteDataDispatch.REFUSED, device.removeWithDataIfMatching(
+            hash, current.name, current.savePath, current.nativeReviewToken).dispatch)
+        assertEquals(before, snapshot(f.place))
+
+        // Cold restart: the retained exact map, not the lossy native export, is admitted.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertTrue(again.restoreProblems.toString(), again.restoreProblems.isEmpty())
+        assertEquals(renamed, again.files(hash)!!.single { it.index == index }.path)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+        wait(30_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(before, snapshot(f.place))
+
+        // A real peer downloads the declared layout from the renamed bytes.
+        val peer = engine()
+        val target = temp.newFolder("peer")
+        val added = peer.addStopped(f.torrent, target, listOf(InetSocketAddress("127.0.0.1", again.listenPort())))
+        val peerHash = (added as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, peer.resume(peerHash).outcome)
+        wait(60_000) { peer.status(peerHash)?.progressPpm == 1_000_000 }
+        assertTrue(peer.flushCompletedForLibraryRead(peerHash, 30_000L))
+        assertArrayEquals(f.episode, File(target, declared).readBytes())
+        assertArrayEquals(f.notes, File(target, "Show/notes.txt").readBytes())
+        assertTrue("the declared-name canary is untouched",
+            File(f.place, declared).readBytes().all { it == 0x5A.toByte() })
+        assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
+        println("CHUNKS_FILE_RELINK: hash=$hash index=$index verified_ppm=${result.status!!.progressPpm} restart=seeding peer=complete")
+    }
+
+    @Test fun wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val corrupted = f.episode.copyOf().also { it[70_000] = (it[70_000] + 1).toByte() }
+        val hash = stoppedAfterExternalRename(device, f, renamedBytes = corrupted)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed))
+        result as LocalFileRelink.Relinked
+        assertFalse(result.verified)
+        assertTrue(result.status!!.progressPpm < 1_000_000)
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        assertTrue(device.status(hash)!!.error!!.contains("Recheck"))
+
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(LocalCommandOutcome.REFUSED, again.resume(hash).outcome)
+        assertTrue(again.status(hash)!!.stopped)
+        assertArrayEquals(corrupted, File(f.place, renamed).readBytes())
+        assertTrue(File(f.place, declared).readBytes().all { it == 0x5A.toByte() })
+
+        // Repairing the bytes and an explicit stopped Recheck files then permits Start.
+        File(f.place, renamed).writeBytes(f.episode)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.recheckStopped(hash, 60_000).outcome)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+        wait(30_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
+    }
+
+    @Test fun unsafeOrStaleRelinksChangeNothing() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        var before = snapshot(f.place)
+        fun refused(map: Map<Int, String>, token: String = review.nativeReviewToken, path: String = review.savePath) {
+            val result = device.relinkFiles(hash, token, path, map)
+            assertTrue("$map -> $result", result is LocalFileRelink.Refused)
+            assertEquals(before, snapshot(f.place))
+            assertEquals(declared, device.files(hash)!!.single { it.index == index }.path)
+        }
+        refused(mapOf(index to renamed), token = "stale")
+        refused(mapOf(index to renamed), path = f.place.parentFile.absolutePath)
+        refused(mapOf(index to "Show/notes.txt"))
+        refused(mapOf(index to "Show/Season 1/missing.mkv"))
+        refused(mapOf(index to "../outside.mkv"))
+        refused(mapOf(index to "show/Season 1/x.mkv"))
+        refused(mapOf(index + 99 to renamed))
+        // A second link to the same bytes is shared backing, not an exclusive file.
+        val link = File(f.place, "Show/Season 1/linked.mkv")
+        Files.createLink(link.toPath(), File(f.place, renamed).toPath())
+        before = snapshot(f.place)
+        refused(mapOf(index to renamed))
+        assertTrue(link.delete())
+        // A running job is refused.
+        File(f.place, declared).delete()
+        Files.move(File(f.place, renamed).toPath(), File(f.place, declared).toPath())
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        val running = device.status(hash)!!
+        assertTrue(device.relinkFiles(hash, running.nativeReviewToken, running.savePath,
+            mapOf(index to renamed)) is LocalFileRelink.Refused)
+        // Nothing durable changed: a cold restart restores the declared layout.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(declared, again.files(hash)!!.single { it.index == index }.path)
+        assertTrue(again.restoreProblems.isEmpty())
+    }
+}
