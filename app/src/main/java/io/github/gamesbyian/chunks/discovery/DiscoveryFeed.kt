@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.discovery
 import android.util.Xml
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.TorrentLinkCheck
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.text.ParsePosition
@@ -36,11 +37,21 @@ data class FeedEntry(
     /** Indexer-reported (Torznab) swarm counts at search time; not a live observation. */
     val seeders: Int? = null,
     val peers: Int? = null,
-    val conflictingIdentity: Boolean = false
+    val conflictingIdentity: Boolean = false,
+    val categoryCodes: Set<String> = emptySet()
 ) {
-    // Provider IDs, links and title fallbacks are meaningful only within their source.
-    internal fun reviewKey(sourceId: String): String = infoHash?.let { "btih:$it" }
-        ?: "source:${sourceId.length}:$sourceId:$key"
+    // A hash claim alone cannot identify the bytes behind a provider URL. Compare only
+    // complete parsed magnet topics and keep a hybrid distinct from a v1-only listing.
+    internal val magnetIdentity: String? = magnet?.let {
+        try {
+            val topics = TorrentMagnetTopics.parse(it)
+            topics.btih?.let { hash -> "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "") }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    internal fun reviewKey(sourceId: String): String = magnetIdentity ?: "source:${sourceId.length}:$sourceId:$key"
 
     val addable: Boolean get() = magnet != null || torrentLink != null
     override fun toString(): String = "FeedEntry(private)"
@@ -99,6 +110,7 @@ object FeedParser {
         var size: Long? = null
         var published: Long? = null
         var category: String? = null
+        val categoryCodes = linkedSetOf<String>()
         var seeders: Int? = null
         var peers: Int? = null
     }
@@ -178,6 +190,8 @@ object FeedParser {
                 "infohash" -> normalizeHash(value)?.let(d.reportedHashes::add)
                 "magneturl" -> d.magnetUris += value
                 "size" -> value.toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
+                "category" -> value.toIntOrNull()?.takeIf { it in 1..999_999 && d.categoryCodes.size < 32 }
+                    ?.let { d.categoryCodes.add(it.toString()) }
             }
         }
     }
@@ -232,7 +246,7 @@ object FeedParser {
         val magnet = magnets.firstOrNull()?.first.takeUnless { conflictingIdentity }
         return FeedEntry(key, title, magnet, link.takeUnless { conflictingIdentity }, hash, d.size, d.published, d.category,
             insecureLinkOnly = magnet == null && link == null && insecure && !conflictingIdentity,
-            seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity)
+            seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity, categoryCodes = d.categoryCodes)
     }
 
     private fun clean(value: String, max: Int): String =
@@ -272,7 +286,7 @@ object FeedParser {
         val unit = m.groupValues[2].uppercase(Locale.ROOT)
         val power = when (unit.firstOrNull()) { 'K' -> 1; 'M' -> 2; 'G' -> 3; 'T' -> 4; else -> 0 }
         val base = if ("I" in unit || power == 0) 1024.0 else 1000.0
-        return (number * Math.pow(base, power.toDouble())).toLong().takeIf { it > 0 }
+        return (number * Math.pow(base, power.toDouble())).takeIf { it >= 1.0 && it < Long.MAX_VALUE.toDouble() }?.toLong()
     }
 
     internal fun parseDate(raw: String): Long? {

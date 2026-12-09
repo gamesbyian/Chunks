@@ -84,7 +84,7 @@ internal object DiscoveryWatchPolicy {
                         for ((index, entry) in entries.withIndex()) {
                             val key = entry.reviewKey(sub.id)
                             if (current[index] !in known && key !in fresh && !isSeen(key) &&
-                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })) {
+                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now, sub.host) })) {
                                 fresh += key
                             }
                         }

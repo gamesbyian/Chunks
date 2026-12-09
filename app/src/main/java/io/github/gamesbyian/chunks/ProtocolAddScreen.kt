@@ -186,6 +186,7 @@ internal fun ProtocolAddScreen(
     artworkState: MutableState<Boolean>? = null,
     artworkExpandedState: MutableState<Boolean>? = null,
     onBack: (() -> Unit)? = null,
+    onDiscover: (() -> Unit)? = null,
     attempt: ProtocolAddAttempt,
     attemptScope: CoroutineScope,
     onViewTransfer: (String) -> Unit,
@@ -327,6 +328,7 @@ internal fun ProtocolAddScreen(
         source = {
         UniversalAddSourceSection(
             text = sourceDraft.value,
+            onDiscover = onDiscover,
             // A complete magnet replaces a reviewed .torrent; a typed link keeps it until fetched.
             onTextChange = { value ->
                 sourceDraft.value = value
