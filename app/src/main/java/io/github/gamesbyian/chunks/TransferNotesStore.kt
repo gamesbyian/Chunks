@@ -27,6 +27,7 @@ internal class TransferNotesStore(context: Context) {
     enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
     data class SaveResult(val status: SaveStatus, val observed: String)
     data class Observation(val text: String, val writeUnverified: Boolean)
+    data class Annotations(val values: List<TransferAnnotation>, val writeUnverified: Boolean)
 
     private val prefs = context.applicationContext.getSharedPreferences(
         "chunks_private_transfer_notes_v1", Context.MODE_PRIVATE
@@ -38,13 +39,20 @@ internal class TransferNotesStore(context: Context) {
         Observation(readKey(key), key in unverifiedKeys)
     }
 
-    fun sharingAllowed(scope: String): Boolean = synchronized(lock) {
-        val key = sharingKey(scope)
+    fun sharingAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "note"))
+    fun annotationExportAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "annotations"))
+
+    private fun readSharingPermission(key: String): Boolean = synchronized(lock) {
         key !in unverifiedKeys && prefs.getBoolean(key, false)
     }
 
-    fun setSharingAllowed(scope: String, allowed: Boolean): Boolean = synchronized(lock) {
-        val key = sharingKey(scope)
+    fun setSharingAllowed(scope: String, allowed: Boolean): Boolean =
+        saveSharingPermission(sharingKey(scope, "note"), allowed)
+
+    fun setAnnotationExportAllowed(scope: String, allowed: Boolean): Boolean =
+        saveSharingPermission(sharingKey(scope, "annotations"), allowed)
+
+    private fun saveSharingPermission(key: String, allowed: Boolean): Boolean = synchronized(lock) {
         exportEpoch.value++
         unverifiedKeys.add(key)
         val editor = prefs.edit()
@@ -72,9 +80,32 @@ internal class TransferNotesStore(context: Context) {
 
     /** Compare the last reviewed value, commit explicitly, then observe the same key. */
     fun save(scope: String, hash: String, expected: String, proposed: String): SaveResult =
+        saveCompared(key(scope, hash), expected, proposed)
+
+    fun readAnnotations(scope: String, hash: String): Annotations = synchronized(lock) {
+        val key = key(scope, hash, "annotations")
+        Annotations(TransferAnnotation.decode(readKey(key)), key in unverifiedKeys)
+    }
+
+    fun saveAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>,
+        proposed: List<TransferAnnotation>, authorize: () -> Boolean = { true }): SaveStatus = synchronized(lock) {
+        val key = key(scope, hash, "annotations")
+        val encoded = readKey(key)
+        if (TransferAnnotation.decode(encoded) != reviewed || !authorize()) return@synchronized SaveStatus.CONFLICT
+        saveCompared(key, encoded, TransferAnnotation.encode(proposed)).status
+    }
+
+    fun reviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Pair<String, Long>? =
         synchronized(lock) {
-            require(valid(proposed)) { "Invalid note" }
-            val key = key(scope, hash)
+            if (reviewed.isEmpty() || !annotationExportAllowed(scope)) return@synchronized null
+            val saved = readAnnotations(scope, hash)
+            if (saved.writeUnverified || saved.values != reviewed) return@synchronized null
+            TransferAnnotation.export(saved.values) to exportEpoch.value
+        }
+
+    private fun saveCompared(key: String, expected: String, proposed: String): SaveResult =
+        synchronized(lock) {
+            require(valid(proposed)) { "Invalid private transfer data" }
             val before = readKey(key)
             if (before != expected) return@synchronized SaveResult(SaveStatus.CONFLICT, before)
             if (before == proposed && key !in unverifiedKeys)
@@ -100,16 +131,16 @@ internal class TransferNotesStore(context: Context) {
 
     private fun valid(value: String): Boolean = value.length <= MAX_LENGTH && '\u0000' !in value
 
-    private fun key(scope: String, hash: String): String {
+    private fun key(scope: String, hash: String, field: String = "note"): String {
         require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash)) {
             "Invalid exact transfer identity"
         }
-        return "note_" + digest(scope + "\u0000" + hash.uppercase(Locale.ROOT))
+        return "${field}_" + digest(scope + "\u0000" + hash.uppercase(Locale.ROOT))
     }
 
-    private fun sharingKey(scope: String): String {
+    private fun sharingKey(scope: String, field: String): String {
         require(scope.isNotBlank() && scope.length <= 8192) { "Invalid exact client scope" }
-        return "note_share_" + digest(scope)
+        return "${field}_share_" + digest(scope)
     }
 
     private fun digest(value: String): String =
