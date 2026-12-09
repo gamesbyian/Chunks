@@ -822,19 +822,18 @@ internal fun VerifiedAddScreen(
                 if (showFolderShortcuts) RemoteAddFolderText(
                     recentPlaces, observedPlaces, placeCopy, available = !submitting, pinned = pinnedPlace
                 ) {
-                    RemotePlaceFavorite(pinnedPlace, destination.takeIf { it in recentPlaces }, !submitting,
-                        placeCopy, onChangePinnedPlace) { parent ->
+                    fun chooseFolder(parent: String) {
+                        if (submitting || !placeCopy.current()) return
                         onDestination(parent)
                         awaitingConfirmation = false
+                        showFolderShortcuts = false
                     }
+                    RemotePlaceFavorite(pinnedPlace, destination.takeIf { it in recentPlaces }, !submitting,
+                        placeCopy, onChangePinnedPlace, onChoose = ::chooseFolder)
                     if (recentPlaces.isNotEmpty()) {
                         RecentRemotePlaces(recentPlaces, enabled = !submitting, onClear = onClearRecentPlaces?.let { clear ->
                             { placeCopy.current() && clear() }
-                        }) { parent ->
-                            if (!placeCopy.current()) return@RecentRemotePlaces
-                            onDestination(parent)
-                            awaitingConfirmation = false
-                        }
+                        }, onChoose = ::chooseFolder)
                     }
                     if (observedPlaces.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -848,11 +847,7 @@ internal fun VerifiedAddScreen(
                                     FilterChip(
                                         selected = destination == parent,
                                         enabled = !submitting,
-                                        onClick = {
-                                            onDestination(parent)
-                                            awaitingConfirmation = false
-                                            showFolderShortcuts = false
-                                        },
+                                        onClick = { chooseFolder(parent) },
                                         modifier = Modifier.heightIn(min = 48.dp),
                                         label = { Text(parent) }
                                     )
