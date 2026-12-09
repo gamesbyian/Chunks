@@ -1,0 +1,33 @@
+name: Read-only closure source census (temporary audit)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/temporary-closure-source-census.yml'
+      - 'tools/temporary_closure_source_census.py'
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  census:
+    if: github.head_ref == 'audit/read-only-source-census-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Preserve audit script, check out pinned main
+        run: |
+          cp tools/temporary_closure_source_census.py "$RUNNER_TEMP/census.py"
+          git fetch --depth=1 origin 6006700aa85efc3eadeaf47a41029eabf8ad9bf3
+          git checkout --detach 6006700aa85efc3eadeaf47a41029eabf8ad9bf3
+          python3 "$RUNNER_TEMP/census.py"
+      - name: Branch reference dates and recent heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api graphql --paginate -f query='query($endCursor: String) { repository(owner: "gamesbyian", name: "Chunks") { refs(refPrefix: "refs/heads/", first: 100, after: $endCursor) { nodes { name target { ... on Commit { oid committedDate } } } pageInfo { hasNextPage endCursor } } } }' --jq '.data.repository.refs.nodes[] | [.name, .target.oid, .target.committedDate] | @tsv' > "$RUNNER_TEMP/refs.tsv"
+          echo "REFS $(wc -l < "$RUNNER_TEMP/refs.tsv")"
+          awk -F '\t' '$3 >= "2026-12-07"' "$RUNNER_TEMP/refs.tsv" | sort -t $'\t' -k3,3r | head -250
