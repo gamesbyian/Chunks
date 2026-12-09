@@ -34,13 +34,13 @@ internal class RecentRemotePlaceStore(
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun places(scope: String): List<String> = synchronized(lock) {
-        decode(prefs.getString(key(scope), null))
+        try { decode(prefs.getString(key(scope), null)) } catch (_: ClassCastException) { emptyList() }
     }
 
     fun pinned(scope: String): String? = synchronized(lock) {
         val prefKey = key(scope) + "_pin"
         if (failedPinCommits.containsKey(prefKey)) failedPinCommits[prefKey]
-        else prefs.getString(prefKey, null)?.takeIf(validParent)
+        else try { prefs.getString(prefKey, null)?.takeIf(validParent) } catch (_: ClassCastException) { null }
     }
 
     /** A favorite must come from this account's independently verified recent folders. */
@@ -50,7 +50,8 @@ internal class RecentRemotePlaceStore(
             val prefKey = key(scope) + "_pin"
             val editor = prefs.edit()
             if (parent == null) editor.remove(prefKey) else editor.putString(prefKey, parent)
-            if (!editor.commit()) {
+            val committed = try { editor.commit() } catch (_: SecurityException) { false }
+            if (!committed) {
                 failedPinCommits[prefKey] = expected
                 return false
             }
@@ -77,10 +78,16 @@ internal class RecentRemotePlaceStore(
         require(validParent(parent)) { "Invalid remote parent Place" }
         if (!authorized()) return false
         val prefKey = key(scope)
-        val newList = (listOf(parent) + decode(prefs.getString(prefKey, null)))
-            .distinct().take(MAX_RECENT)
-        val packed = JSONArray().apply { newList.forEach { put(it) } }.toString()
-        prefs.edit().putString(prefKey, packed).commit()
+        try {
+            val newList = (listOf(parent) + decode(prefs.getString(prefKey, null)))
+                .distinct().take(MAX_RECENT)
+            val packed = JSONArray().apply { newList.forEach { put(it) } }.toString()
+            prefs.edit().putString(prefKey, packed).commit()
+        } catch (_: ClassCastException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     /**

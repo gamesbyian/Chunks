@@ -237,8 +237,7 @@ internal fun ProtocolAddScreen(
         val shortcutScope = placeShortcutScope ?: return@LaunchedEffect
         val store = shortcutStore ?: return@LaunchedEffect
         val (recent, favorite) = withContext(Dispatchers.IO) {
-            runCatching { store.places(shortcutScope) to store.pinned(shortcutScope) }
-                .getOrDefault(emptyList<String>() to null)
+            store.places(shortcutScope) to store.pinned(shortcutScope)
         }
         if (placeOwner.current()) {
             recentFolders = recent
@@ -445,15 +444,14 @@ internal fun ProtocolAddScreen(
                 RemotePlaceFavorite(favoriteFolder, folder?.takeIf { it in recentFolders }, !attempt.busy, placeOwner,
                     onChange = { expected, path, authorized ->
                         val saved = withContext(Dispatchers.IO) {
-                            runCatching { shortcutStore.replacePin(placeShortcutScope, expected, path, authorized) }
-                                .getOrDefault(false)
+                            shortcutStore.replacePin(placeShortcutScope, expected, path, authorized)
                         }
                         if (saved && placeOwner.current()) folderShortcutRevision++
                         saved
                     }, onChoose = ::choose)
                 if (recentFolders.isNotEmpty()) RecentRemotePlaces(recentFolders, !attempt.busy, onClear = {
                     val cleared = withContext(Dispatchers.IO) {
-                        runCatching { shortcutStore.clearRecent(placeShortcutScope, placeOwner.current) }.getOrDefault(false)
+                        shortcutStore.clearRecent(placeShortcutScope, placeOwner.current)
                     }
                     if (cleared && placeOwner.current()) folderShortcutRevision++
                     cleared
@@ -601,8 +599,7 @@ internal fun ProtocolAddScreen(
                             coordinator.phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED &&
                             placeShortcutScope != null && shortcutStore != null && placeOwner.current()) {
                             val saved = withContext(Dispatchers.IO) {
-                                runCatching { shortcutStore.recordVerifiedCustom(placeShortcutScope, folder, placeOwner.current) }
-                                    .getOrDefault(false)
+                                shortcutStore.recordVerifiedCustom(placeShortcutScope, folder, placeOwner.current)
                             }
                             if (saved && placeOwner.current()) folderShortcutRevision++
                         }
