@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.CopyDetailValue
+import io.github.gamesbyian.chunks.DetailCopyOwner
+import io.github.gamesbyian.chunks.SelectableDetailText
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,9 +32,9 @@ import kotlinx.coroutines.withContext
  * describes the file list as it was when the check ran and is cleared when the list changes.
  */
 @Composable
-fun PlexNameCheck(transferKey: String, paths: List<String>) {
-    var findings by remember(transferKey, paths) { mutableStateOf<List<PlexNameAnalyzer.Finding>?>(null) }
-    var running by remember(transferKey, paths) { mutableStateOf(false) }
+internal fun PlexNameCheck(transferKey: String, paths: List<String>, copyOwner: DetailCopyOwner? = null) {
+    var findings by remember(transferKey, paths, copyOwner?.generation) { mutableStateOf<List<PlexNameAnalyzer.Finding>?>(null) }
+    var running by remember(transferKey, paths, copyOwner?.generation) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column {
         OutlinedButton(
@@ -58,12 +61,21 @@ fun PlexNameCheck(transferKey: String, paths: List<String>) {
                 val shown = result.filter { it.bucket == PlexNameAnalyzer.Bucket.SAFE || it.bucket == PlexNameAnalyzer.Bucket.REVIEW }
                 shown.take(MAX_LISTED).forEach { finding ->
                     Column(Modifier.padding(top = 8.dp).testTag("$TAG.row")) {
-                        Text("${finding.bucket.label}: ${finding.raw}", style = MaterialTheme.typography.bodyMedium)
-                        if (finding.changed) {
-                            Text("Suggested: ${finding.proposed}", style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.testTag("$TAG.proposed"))
+                        SelectableDetailText(copyOwner, finding) {
+                            Column {
+                                Text("${finding.bucket.label}: ${finding.raw}", style = MaterialTheme.typography.bodyMedium)
+                                if (finding.changed) {
+                                    Text("Suggested: ${finding.proposed}", style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("$TAG.proposed"))
+                                }
+                                finding.reasons.forEach {
+                                    Text(it.message, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
-                        finding.reasons.forEach { Text("• ${it.message}", style = MaterialTheme.typography.bodySmall) }
+                        if (finding.changed) {
+                            CopyDetailValue(copyOwner, "Copy suggested path", finding.proposed)
+                        }
                     }
                 }
                 if (shown.size > MAX_LISTED) {

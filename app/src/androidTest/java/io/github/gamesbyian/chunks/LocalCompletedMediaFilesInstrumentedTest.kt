@@ -59,7 +59,7 @@ class LocalCompletedMediaFilesInstrumentedTest {
             val retired = File(root, "retired")
             val local = LocalCompletedMediaFiles(root.absolutePath,
                 listOf(row(0, file.name, original.size.toLong())))
-            val hint = requireNotNull(local.primaryInspectable)
+            val hint = local.inspectableFiles.single()
             val source = requireNotNull(local.open(hint))
             assertArrayEquals(original.copyOfRange(0, 32), source.read(0, 32))
             assertTrue(file.renameTo(retired))
