@@ -1,0 +1,273 @@
+package io.github.gamesbyian.chunks.engine
+
+/**
+ * Chunks' own exact record of a reviewed per-file backing layout, retained inside the
+ * app-private resume snapshot it describes.
+ *
+ * The pinned libtorrent4j export of `renamed_files` drops the torrent-folder component
+ * of a mapped path (LocalNativeFileMapExportContractTest), so a native cold restore of
+ * its own export reads the wrong file. The reviewed map is therefore carried under one
+ * Chunks-only top-level key that libtorrent ignores, rewritten on every save from the
+ * committed in-memory copy, and substituted for the native map before cold admission.
+ * A snapshot whose native map is not covered by this record stays refused.
+ *
+ * The splice touches only the top-level dictionary entry for [KEY]; every other byte of
+ * the native snapshot is preserved in order.
+ */
+internal object LocalRetainedFileMap {
+    const val KEY = "chunks-effective-files"
+    private const val VERSION = 1L
+    const val MAX_ENTRIES = 4_096
+    private const val MAX_DEPTH = 64
+
+    /** [map] is index to Place-relative backing path; [verified] means a complete stopped check followed it. */
+    data class Record(val map: Map<Int, String>, val verified: Boolean)
+
+    /** Problem with a proposed map against the declared layout, or null. Does not inspect disk. */
+    fun problem(map: Map<Int, String>, declared: List<LocalEffectivePayloadRoster.DeclaredFile>): String? {
+        if (map.isEmpty()) return "No file is mapped"
+        if (map.size > MAX_ENTRIES) return "Too many mapped files"
+        val effective = HashMap<String, Int>()
+        for ((index, entry) in declared.withIndex()) {
+            if (entry.padding) continue
+            val path = map[index] ?: entry.path
+            LocalPayloadCollisionSurvey.relativePathProblem(path)?.let { return it }
+            if (effective.put(LocalPayloadCollisionSurvey.aliasKey(path), index) != null)
+                return "Two files would share one backing path"
+        }
+        val folder = torrentFolder(declared)
+        for ((index, path) in map) {
+            val first = path.substringBefore('/')
+            if (folder != null && first != folder && first.equals(folder, ignoreCase = true))
+                return "A mapped folder differs from the torrent folder only by letter case"
+            if (folder != null && path.startsWith("$folder/") && path.removePrefix("$folder/") in map.values)
+                return "Two mapped files would share one native layout record"
+            val entry = declared.getOrNull(index) ?: return "A mapped file index is not in the torrent"
+            if (entry.padding) return "A padding entry cannot be mapped"
+            if (entry.symlink) return "A symbolic-link entry cannot be mapped"
+            if (path == entry.path) return "A mapped file must differ from its declared path"
+        }
+        // Prefix collisions: one effective file may not be a folder of another.
+        val keys = effective.keys
+        for (key in keys) {
+            var slash = key.indexOf('/')
+            while (slash > 0) {
+                if (key.substring(0, slash) in keys) return "A backing file would contain another file"
+                slash = key.indexOf('/', slash + 1)
+            }
+        }
+        return null
+    }
+
+    /**
+     * The torrent folder of a multi-file layout: the first component shared by every declared
+     * path, or null for a single file. The pinned native export strips exactly this prefix.
+     */
+    fun torrentFolder(declared: List<LocalEffectivePayloadRoster.DeclaredFile>): String? {
+        val firsts = declared.filterNot { it.padding }.map { it.path.substringBefore('/', "") }
+        val folder = firsts.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return folder.takeIf { firsts.all { it == folder } }
+    }
+
+    /**
+     * The `renamed_files` form the pinned libtorrent4j export reports for [map]: a path inside
+     * the torrent folder loses that component, any other Place-relative path is unchanged.
+     * Comparing a native export with this form is a consistency readback, not identity: two
+     * different reviewed maps can share one export, which is why the exact map is retained.
+     */
+    fun nativeExportForm(map: Map<Int, String>, folder: String?): Map<Int, String> =
+        if (folder == null) map else map.mapValues { (_, path) -> path.removePrefix("$folder/") }
+
+    fun read(resume: ByteArray): Record? {
+        val top = Scanner(resume).topLevel() ?: return null
+        val range = top[KEY] ?: return null
+        return try { decodeRecord(resume, range) } catch (_: IllegalArgumentException) { null }
+    }
+
+    /** True when [resume] parses and carries a Chunks record (valid or not). */
+    fun present(resume: ByteArray): Boolean = Scanner(resume).topLevel()?.containsKey(KEY) == true
+
+    /** Replace or insert the record; null when [resume] is not a bencoded dictionary. */
+    fun embed(resume: ByteArray, record: Record): ByteArray? {
+        require(record.map.isNotEmpty() && record.map.size <= MAX_ENTRIES)
+        val top = Scanner(resume).topLevel() ?: return null
+        val encoded = encodeRecord(record)
+        val out = java.io.ByteArrayOutputStream(resume.size + encoded.size + KEY.length + 8)
+        out.write('d'.code)
+        var inserted = false
+        // Keys are visited in their stored order; bencode requires sorted keys, so insert at the sorted place.
+        for ((key, range) in top) {
+            if (key == KEY) continue
+            if (!inserted && key > KEY) { writeEntry(out, encoded); inserted = true }
+            out.write(resume, range.keyStart, range.end - range.keyStart)
+        }
+        if (!inserted) writeEntry(out, encoded)
+        out.write('e'.code)
+        return out.toByteArray()
+    }
+
+    /** Remove the record; returns the input unchanged when absent, null when unparseable. */
+    fun strip(resume: ByteArray): ByteArray? {
+        val top = Scanner(resume).topLevel() ?: return null
+        if (KEY !in top) return resume
+        val out = java.io.ByteArrayOutputStream(resume.size)
+        out.write('d'.code)
+        for ((key, range) in top) if (key != KEY) out.write(resume, range.keyStart, range.end - range.keyStart)
+        out.write('e'.code)
+        return out.toByteArray()
+    }
+
+    private fun writeEntry(out: java.io.ByteArrayOutputStream, value: ByteArray) {
+        out.write(string(KEY.toByteArray(Charsets.UTF_8)))
+        out.write(value)
+    }
+
+    private fun string(bytes: ByteArray) = "${bytes.size}:".toByteArray(Charsets.US_ASCII) + bytes
+
+    private fun encodeRecord(record: Record): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        // Sorted keys: map, v, verified.
+        out.write("d3:mapl".toByteArray(Charsets.US_ASCII))
+        for ((index, path) in record.map.toSortedMap()) {
+            require(index >= 0)
+            out.write("li${index}e".toByteArray(Charsets.US_ASCII))
+            out.write(string(path.toByteArray(Charsets.UTF_8)))
+            out.write('e'.code)
+        }
+        out.write("e1:vi${VERSION}e8:verifiedi${if (record.verified) 1 else 0}ee".toByteArray(Charsets.US_ASCII))
+        return out.toByteArray()
+    }
+
+    private fun decodeRecord(bytes: ByteArray, range: Scanner.Range): Record {
+        val reader = Reader(bytes, range.valueStart, range.end)
+        reader.expect('d')
+        var map: Map<Int, String>? = null
+        var version: Long? = null
+        var verified: Long? = null
+        var previous: String? = null
+        while (!reader.peek('e')) {
+            val key = reader.string()
+            require(previous == null || key > previous) { "unsorted record" }
+            previous = key
+            when (key) {
+                "map" -> {
+                    reader.expect('l')
+                    val entries = LinkedHashMap<Int, String>()
+                    while (!reader.peek('e')) {
+                        reader.expect('l')
+                        val index = reader.integer()
+                        require(index in 0..Int.MAX_VALUE.toLong()) { "bad index" }
+                        val path = reader.string()
+                        reader.expect('e')
+                        require(entries.put(index.toInt(), path) == null && entries.size <= MAX_ENTRIES) { "bad map" }
+                    }
+                    reader.expect('e')
+                    map = entries
+                }
+                "v" -> version = reader.integer()
+                "verified" -> verified = reader.integer()
+                else -> throw IllegalArgumentException("unknown record field")
+            }
+        }
+        reader.expect('e')
+        require(reader.position == range.end) { "trailing record bytes" }
+        require(version == VERSION && verified in setOf(0L, 1L) && !map.isNullOrEmpty()) { "unsupported record" }
+        return Record(map, verified == 1L)
+    }
+
+    private class Reader(val bytes: ByteArray, var position: Int, val end: Int) {
+        fun peek(c: Char): Boolean {
+            require(position < end) { "truncated" }
+            return bytes[position].toInt() == c.code
+        }
+
+        fun expect(c: Char) { require(peek(c)) { "expected $c" }; position++ }
+
+        fun integer(): Long {
+            expect('i')
+            val start = position
+            while (position < end && bytes[position].toInt() != 'e'.code) position++
+            require(position < end && position - start in 1..19) { "bad integer" }
+            val text = String(bytes, start, position - start, Charsets.US_ASCII)
+            require(text == "0" || text.matches(Regex("-?[1-9][0-9]*"))) { "bad integer" }
+            position++
+            return text.toLong()
+        }
+
+        fun string(): String {
+            val start = position
+            while (position < end && bytes[position] in '0'.code.toByte()..'9'.code.toByte()) position++
+            require(position < end && bytes[position].toInt() == ':'.code && position - start in 1..9) { "bad length" }
+            val length = String(bytes, start, position - start, Charsets.US_ASCII).toInt()
+            position++
+            require(length <= end - position) { "truncated string" }
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            val text = try { decoder.decode(java.nio.ByteBuffer.wrap(bytes, position, length)).toString() }
+                catch (_: java.nio.charset.CharacterCodingException) { throw IllegalArgumentException("not UTF-8") }
+            position += length
+            return text
+        }
+    }
+
+    /** Bounded structural scan of the top-level dictionary only. */
+    private class Scanner(private val bytes: ByteArray) {
+        class Range(val keyStart: Int, val valueStart: Int, val end: Int)
+
+        fun topLevel(): LinkedHashMap<String, Range>? = try {
+            require(bytes.isNotEmpty() && bytes[0].toInt() == 'd'.code)
+            var position = 1
+            val entries = LinkedHashMap<String, Range>()
+            while (true) {
+                require(position < bytes.size)
+                if (bytes[position].toInt() == 'e'.code) { position++; break }
+                val keyStart = position
+                val (key, valueStart) = key(position)
+                val end = skip(valueStart, 0)
+                require(entries.put(key, Range(keyStart, valueStart, end)) == null) { "duplicate key" }
+                position = end
+            }
+            require(position == bytes.size)
+            entries
+        } catch (_: IllegalArgumentException) { null }
+
+        private fun key(start: Int): Pair<String, Int> {
+            val (from, to) = stringBounds(start)
+            return String(bytes, from, to - from, Charsets.ISO_8859_1) to to
+        }
+
+        private fun stringBounds(start: Int): Pair<Int, Int> {
+            var position = start
+            while (position < bytes.size && bytes[position] in '0'.code.toByte()..'9'.code.toByte()) position++
+            require(position < bytes.size && bytes[position].toInt() == ':'.code && position - start in 1..10)
+            val length = String(bytes, start, position - start, Charsets.US_ASCII).toLong()
+            require(length <= bytes.size - position - 1L)
+            return position + 1 to position + 1 + length.toInt()
+        }
+
+        private fun skip(start: Int, depth: Int): Int {
+            require(depth <= MAX_DEPTH && start < bytes.size)
+            return when (bytes[start].toInt()) {
+                'i'.code -> {
+                    var position = start + 1
+                    while (position < bytes.size && bytes[position].toInt() != 'e'.code) position++
+                    require(position < bytes.size)
+                    position + 1
+                }
+                'l'.code, 'd'.code -> {
+                    var position = start + 1
+                    val dictionary = bytes[start].toInt() == 'd'.code
+                    while (true) {
+                        require(position < bytes.size)
+                        if (bytes[position].toInt() == 'e'.code) break
+                        if (dictionary) position = stringBounds(position).second
+                        position = skip(position, depth + 1)
+                    }
+                    position + 1
+                }
+                else -> stringBounds(start).second
+            }
+        }
+    }
+}
