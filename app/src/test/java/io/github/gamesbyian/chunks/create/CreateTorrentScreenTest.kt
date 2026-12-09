@@ -130,6 +130,33 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Share or save .torrent file").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Share magnet link").assertDoesNotExist()
         rule.onNodeWithText("Copy magnet link").assertDoesNotExist()
+        rule.onNodeWithText("More sharing options").performScrollTo().performClick()
+        rule.onNodeWithText("Private torrents are kept out of public feeds.").assertExists()
+        rule.onNodeWithText("Review this torrent for the feed").assertDoesNotExist()
+    }
+
+    @Test fun aPublicEntryNeedsReviewBeforeItPersistsAndCanBeRemovedFromFutureExports() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = PublicShareFeedStore(context)
+        screen(source("Reviewed public season"))
+        createAndWait()
+        assertEquals(PublicShareFeedStore.Read.Ready(null), store.read())
+        rule.onNodeWithText("More sharing options").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Review this torrent for the feed").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Review this torrent for the feed").performScrollTo().performClick()
+        assertEquals(PublicShareFeedStore.Read.Ready(null), store.read())
+        rule.onNodeWithText("Add this public entry").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("1 public entry").fetchSemanticsNodes().isNotEmpty() }
+        val draft = requireNotNull((store.read() as PublicShareFeedStore.Read.Ready).draft)
+        assertEquals("Reviewed public season", draft.items.single().entry.title)
+        rule.onNodeWithText("Remove Reviewed public season…").performScrollTo().performClick()
+        rule.onNodeWithText("Remove feed entry").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("0 public entries").fetchSemanticsNodes().isNotEmpty() }
+        val empty = requireNotNull((store.read() as PublicShareFeedStore.Read.Ready).draft)
+        assertEquals(draft.id, empty.id)
+        assertTrue(empty.changedAt > draft.changedAt)
+        assertTrue(empty.items.isEmpty())
+        rule.onNodeWithText("Review subscription feed export").assertExists()
     }
 
     @Test fun anInvalidTrackerIsReportedAndNothingIsCreated() {
