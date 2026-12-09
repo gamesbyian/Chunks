@@ -55,6 +55,10 @@
 
 **Next required checks:** [owner UX implementation/acceptance](NEXT-PUSH-UX-RECONCILIATION-2026-11-09.md), [real transfer acceptance](REAL-TRANSFER-ACCEPTANCE.md), [CI evidence](CI-EVIDENCE-AND-RUNTIME-CONTRACT.md), [build](BUILD.md). Maintain one live gate checklist here; record run receipts in the owning PR/issue; use [QUALITY-LEDGER](QUALITY-LEDGER.md) as index.
 
+## Post-integration scope boundary (2026-12-09)
+
+[Integrated capability increments](TECHNICAL-COMPLETENESS-LEDGER.md#integrated-capability-increments-2026-12-09) identify the accepted bounded product changes. The paired Android campaigns for [archives/views](https://github.com/gamesbyian/Chunks/actions/runs/48206350924), [media/pieces](https://github.com/gamesbyian/Chunks/actions/runs/48216828015), [queues](https://github.com/gamesbyian/Chunks/actions/runs/48220165333) and [Local policies/E1](https://github.com/gamesbyian/Chunks/actions/runs/48228384609) belong to their exact assembled candidates. They do not qualify public v2 Add, swarm writes, full additional-client lifecycle, mapped relink, physical providers/TalkBack or signed release. Preserve routine API 29/35 and independent API 37 evidence. No new runtime claim for this documentation revision.
+
 ## Local foreign-partial-data recovery (partial; remaining acceptance)
 
 | Capability / user outcome | Required acceptance | Evidence needed |
