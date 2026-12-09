@@ -128,7 +128,12 @@ class TransferChangeRecordTest {
         assertFalse(persisted.contains(owner))
         assertFalse(persisted.contains(hash))
         assertFalse(persisted.contains("private-passkey"))
+        assertTrue(reopened.confirmsReview(owner, hash, stored))
+        assertFalse(reopened.confirmsReview(otherOwner, hash, stored))
         now += TransferObservationHistoryStore.RETENTION_MILLIS + 1
+        assertFalse(reopened.confirmsReview(owner, hash, stored))
+        assertEquals(persisted, context.getSharedPreferences(TransferObservationHistoryStore.PREFS,
+            Context.MODE_PRIVATE).all.entries.joinToString())
         assertNull(reopened.observe(owner, hash, null, emptyList()))
         assertTrue(context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all.isEmpty())
     }

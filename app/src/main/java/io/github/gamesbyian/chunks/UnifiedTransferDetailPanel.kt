@@ -124,7 +124,7 @@ internal fun UnifiedTransferDetailPanel(
             if (copyOwner != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
             TransferDetailFacts(transfer)
             TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
-            TransferChangeRecordSection(detail, privateOwnerScope)
+            TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
             transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             TransferSwarmHealthSection(detail, copyOwner)
             SlowDownloadDiagnosisSection(detail, LocalSaveFolderFreeSpace.readerFor(detail))
