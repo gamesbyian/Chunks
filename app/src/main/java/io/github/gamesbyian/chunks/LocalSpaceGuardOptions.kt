@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +90,7 @@ internal fun LocalSpaceGuardOptions(
     var notice by remember { mutableStateOf<String?>(null) }
     var review by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
     var reading by remember { mutableStateOf(false) }
+    var writesPending by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
@@ -98,10 +100,15 @@ internal fun LocalSpaceGuardOptions(
     fun save(next: LocalSpaceGuardPolicy.Settings) {
         val s = store ?: return
         review = null
+        writesPending++
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
-            state = withContext(Dispatchers.IO) { s.read() }
-            notice = if (ok) null else "The storage setting could not be saved."
+            try {
+                val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
+                state = withContext(Dispatchers.IO) { s.read() }
+                notice = if (ok) null else "The storage setting could not be saved."
+            } finally {
+                writesPending--
+            }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -118,8 +125,16 @@ internal fun LocalSpaceGuardOptions(
         }
         Text("While Chunks is running transfers, a download on this device is paused when the storage it saves to has less free space than you choose here. Completed transfers keep sharing, and Chunks never resumes a paused download by itself.",
             style = MaterialTheme.typography.bodySmall)
-        if (settings.enabled) {
-            Text("Keep at least this much free:", style = MaterialTheme.typography.bodyMedium)
+        if (current != null && settings.enabled) {
+            val confirmed = buildList {
+                add("Free-space floor · ${settings.floorBytes} B")
+                if (current.held > 0) current.lastFreeBytes?.let { add("Free at last check · $it B") }
+            }
+            CopyableClientSettingValues(
+                owner = current, displayed = listOf("Keep ${LocalSpaceGuardText.size(settings.floorBytes)} free"),
+                complete = confirmed, copyLabel = "Copy saved storage limit",
+                current = { state == current && writesPending == 0 }
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LocalSpaceGuardPolicy.FLOORS.forEach { floor ->
                     FilterChip(selected = settings.floorBytes == floor, onClick = { save(settings.copy(floorBytes = floor)) },

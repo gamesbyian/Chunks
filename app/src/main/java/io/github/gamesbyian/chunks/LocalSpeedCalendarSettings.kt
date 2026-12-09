@@ -159,6 +159,17 @@ private fun localSpeedCalendarText(state: LocalSpeedCalendarState): String {
 private fun LocalSpeedWindowControls(status: LocalSpeedCalendarStatus, state: LocalSpeedCalendarState,
     saving: Boolean, save: (LocalSpeedCalendarState) -> Unit) {
     val calendar = state.calendar ?: return
+    val hours = "${calendar.start}–${calendar.end} (${calendar.zone.id})"
+    val days = calendar.days.sortedBy { it.value }.joinToString(", ") { it.getDisplayName(TextStyle.FULL, Locale.getDefault()) }
+    val heading = "Saved speed calendar · ${calendar.name}"
+    CopyableClientSettingValues(
+        owner = state,
+        displayed = listOf(heading, days, hours),
+        complete = listOf(heading, if (calendar.enabled) "Enabled" else "Off", days, hours) +
+            localExactRateValues("Scheduled Local speed limits", calendar.limits),
+        copyLabel = "Copy saved speed calendar",
+        current = { !saving }
+    )
     val window = calendar.windowAt(status.now)
     val overrideActive = window != null && window == state.overrideWindow
     val desired = when {

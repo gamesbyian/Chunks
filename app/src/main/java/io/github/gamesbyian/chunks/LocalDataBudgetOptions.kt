@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -128,6 +129,7 @@ internal fun LocalDataBudgetOptions(
     var notice by remember { mutableStateOf<String?>(null) }
     var review by remember { mutableStateOf<Pair<LocalDataBudgetStore.State, ZoneId>?>(null) }
     var copying by remember { mutableStateOf(false) }
+    var writesPending by remember { mutableIntStateOf(0) }
     // One lock for the periodic reread and every save: a reread that began before a save can never replace the
     // saved state afterwards, and each save changes the freshly stored settings, never a stale copy of them.
     val lock = remember { Mutex() }
@@ -145,11 +147,16 @@ internal fun LocalDataBudgetOptions(
     }
     fun save(change: (LocalDataBudgetPolicy.Settings) -> LocalDataBudgetPolicy.Settings) {
         val s = store ?: return
+        writesPending++
         scope.launch {
-            lock.withLock {
-                val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
-                state = withContext(Dispatchers.IO) { s.read() }
-                notice = if (ok) null else "The data limit setting could not be saved."
+            try {
+                lock.withLock {
+                    val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
+                    state = withContext(Dispatchers.IO) { s.read() }
+                    notice = if (ok) null else "The data limit setting could not be saved."
+                }
+            } finally {
+                writesPending--
             }
         }
     }
@@ -170,8 +177,19 @@ internal fun LocalDataBudgetOptions(
             "limit is reached, running transfers are paused once. Chunks never resumes them by itself, even " +
             "after the monthly reset. Turning this on starts a new count.",
             style = MaterialTheme.typography.bodySmall)
-        if (settings.enabled) {
-            Text("Limit per month:", style = MaterialTheme.typography.bodyMedium)
+        if (current != null && settings.enabled) {
+            val networkLabel = if (settings.meteredOnly) "Mobile and other metered data" else "All networks"
+            val confirmed = buildList {
+                add("Monthly data limit · ${settings.limitBytes} B")
+                add(networkLabel)
+                add("Resets on day ${settings.resetDay} of each month")
+                current.usage?.let { add("Counted payload · ${it.usedBytes} B") }
+            }
+            CopyableClientSettingValues(
+                owner = current, displayed = listOf("Monthly limit · ${LocalDataBudgetText.size(settings.limitBytes)}"),
+                complete = confirmed, copyLabel = "Copy saved data limit",
+                current = { state == current && writesPending == 0 }
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LocalDataBudgetPolicy.LIMITS.forEach { limit ->
                     FilterChip(selected = settings.limitBytes == limit, onClick = { save { it.copy(limitBytes = limit) } },
