@@ -343,11 +343,8 @@ class DiscoverSearchTest {
                 searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||
-            run { list.performScrollToNode(hasTestTag("chunks.discover.query")); true } }
-        list.performScrollToNode(hasTestTag("chunks.discover.query"))
-        rule.onNodeWithTag("chunks.discover.query").performTextInput("distro 1.0")
-        rule.onNodeWithTag("chunks.discover.search").performClick()
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "distro 1.0")
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
         rule.waitUntil(5_000) { DiscoveryResults.searchStates.size == 2 &&
             DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one request per indexer, none to the feed", setOf("good.example", "expired.example"),
@@ -417,9 +414,8 @@ class DiscoverSearchTest {
         assertEquals(expired.id, saved.getValue("Expired").id)
         assertTrue("replacing a key sends nothing", requests.isEmpty())
 
-        list.performScrollToNode(hasTestTag("chunks.discover.query"))
-        rule.onNodeWithTag("chunks.discover.query").performTextInput("x")
-        rule.onNodeWithTag("chunks.discover.search").performClick()
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "x")
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
         rule.waitUntil(5_000) { requests.size == 2 }
         val sent = requests.associate { it.host to it.rawQuery }
         assertTrue(sent.getValue("expired.example").endsWith("apikey=FRESHKEY"))
