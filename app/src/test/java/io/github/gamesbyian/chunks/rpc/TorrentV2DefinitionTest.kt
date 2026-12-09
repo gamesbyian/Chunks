@@ -17,6 +17,7 @@ import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
+import java.security.MessageDigest
 
 class TorrentV2DefinitionTest {
     @get:Rule val temp = TemporaryFolder()
@@ -114,6 +115,28 @@ class TorrentV2DefinitionTest {
                 TorrentMetainfoReader.inspectV2(replace(bytes, old, replacement))
             }
         }
+    }
+
+    @Test fun hybridDestinationPieceRequiresBothHashesAndTheDeclaredV1Padding() {
+        val source = fixture("hybrid")
+        val digestField = "6:pieces80:"
+        val digestStart = source.toString(Charsets.ISO_8859_1).indexOf(digestField) + digestField.length
+        assertTrue(digestStart >= digestField.length)
+        val payload = "abc".toByteArray()
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val padded = sha1.digest(payload.copyOf(32768))
+        assertTrue(padded.contentEquals(source.copyOfRange(digestStart, digestStart + 20)))
+
+        val original = TorrentMetainfoReader.inspectV2(source)
+        val conflicting = source.copyOf().apply { sha1.digest(payload).copyInto(this, digestStart) }
+        val definition = TorrentMetainfoReader.inspectV2(conflicting)
+        assertEquals(original.files, definition.files)
+        assertTrue(requireNotNull(original.piece(0, 0)).matches(payload))
+        assertFalse(requireNotNull(definition.piece(0, 0)).matches(payload))
+        // A disagreement in the earlier short range does not change the
+        // following file's v1 piece indices or its independent v2 layer.
+        assertTrue(requireNotNull(definition.piece(1, 1)).matches(
+            ByteArray(32768) { ((32768 + it) % 251).toByte() }))
     }
 
     @Test fun exactMagnetTopicsRequireTheMatchingDefinitionAndVersionedStorageNeverTruncates() {

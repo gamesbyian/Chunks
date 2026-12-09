@@ -109,6 +109,8 @@ if [[ "$scope" == e1-registration ]]; then
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
         'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#typedStatusNeedsTheRetainedOriginalDefinition'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#reviewedV2AndHybridFetchVerifiedBytesFromAnExactLoopbackPeer'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
