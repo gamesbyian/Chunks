@@ -107,6 +107,7 @@ if [[ "$scope" == e1-registration ]]; then
     cases+=(
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
+        'InstalledLocalTransferIdTest#canonicalDetailsLabelsPureV2LocatorAndCopiesItsSeparateFullDigest'
         'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
         'engine.LocalVerifiedRegistrationInstrumentedTest#typedStatusNeedsTheRetainedOriginalDefinition'
