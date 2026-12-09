@@ -299,6 +299,14 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    // Set only once close() has begun stopping the native session (dependency assurance #2662).
+    @Volatile private var nativeStopping = false
+    private val alertLoopShutdownGuard = LibtorrentAlertLoopShutdownGuard { nativeStopping }
+    /** Diagnostic: whether the libtorrent4j alert-loop shutdown guard is attached to this session. */
+    internal var alertLoopGuardInstallation: LibtorrentAlertLoopShutdownGuard.Installation? = null
+        private set
+    /** Diagnostic: alert-loop shutdown races absorbed by this engine. */
+    internal val alertLoopShutdownRacesAbsorbed: Int get() = alertLoopShutdownGuard.absorbed.get()
     // Guarded by its own monitor so the alert thread never needs the engine lock.
     private val handles: MutableMap<String, TorrentHandle> = Collections.synchronizedMap(LinkedHashMap())
     private val reviewSessionId = java.util.UUID.randomUUID().toString()
@@ -839,7 +847,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val params = SessionParams(pack)
         if (config.diskIoMode == LocalDiskIoMode.POSIX) params.setPosixDiskIO()
         session.addListener(engineListener)
+        nativeStopping = false
         session.start(params)
+        alertLoopGuardInstallation = alertLoopShutdownGuard.install(session)
         if (config.rateLimitLocalPeers) {
             // Every address in the global peer class only, dropping the exempt local class.
             val filter = ip_filter()
@@ -3747,6 +3757,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedFirstStarts.clear()
         restoredNativeJobs.clear()
         checkedStartProblems.clear()
+        nativeStopping = true
         session.stop()
         pendingVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
