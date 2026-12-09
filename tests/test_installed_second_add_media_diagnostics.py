@@ -49,7 +49,7 @@ class SecondAddMediaDiagnosticsTest(unittest.TestCase):
             out, scratch = tmp / "out", tmp / "scratch"
             out.mkdir()
             scratch.mkdir()
-            driver = (f"set -euo pipefail\ncase_class={KLASS}\nrunner=r\ncert=c\ncounts=http://x/counts\n"
+            driver = (f"set -euo pipefail\npkg=io.github.gamesbyian.chunks\ncase_class={KLASS}\nrunner=r\ncert=c\ncounts=http://x/counts\n"
                       f"out='{out}'\nscratch='{scratch}'\n{function}\nrun_phase {method}\necho PHASE-RETURNED\n")
             result = subprocess.run(["bash", "-c", driver], cwd=ROOT, text=True, capture_output=True,
                                     env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
