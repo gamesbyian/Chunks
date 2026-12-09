@@ -33,6 +33,12 @@ internal data class SettingsPageDefinition(
 
 /** Only register settings confirmed to exist. No speculative/inactive controls. */
 internal object SettingsRegistry {
+    val localListenPort = SettingDescriptor(
+        "network.localListenPort", "Local peer listening port",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("port", "incoming", "listen", "listening", "socket", "tcp", "nat", "router", "forward", "p2p")
+    )
+
     val descriptors: List<SettingDescriptor> = listOf(
         SettingDescriptor(
             "artwork.automaticLookup", "Automatically identify transfers",
@@ -48,7 +54,8 @@ internal object SettingsRegistry {
             "artwork.downloadArtwork", "Download artwork",
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
-        )
+        ),
+        localListenPort
     )
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
@@ -58,7 +65,8 @@ internal object SettingsRegistry {
         SettingsPageDefinition(
             OptionsCategory.ARTWORK,
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
-        )
+        ),
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localListenPort.id))
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]
