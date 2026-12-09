@@ -124,6 +124,12 @@ class DiscoverScreenTest {
         action("Remove sign-in…")
         action("Remove feed sign-in")
         rule.waitUntil(5_000) { sources.list().singleOrNull()?.let { it.requiresSignIn && it.signIn == null } == true }
+        // The sealed store commits before its result reaches the main-thread screen.
+        rule.waitUntil(5_000) {
+            DiscoveryResults.states.isEmpty() && runCatching {
+                rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
+            }.isSuccess
+        }
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue(DiscoveryResults.states.isEmpty())
         assertEquals(1, requests.size)
