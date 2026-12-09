@@ -126,6 +126,9 @@ if [[ "$scope" == local-observations ]]; then
         'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
         'InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues'
         'InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation'
+        'InstalledForeignPartialScanCopyTest#copiesRealScanResultsBeforeAddAndFromTheStoppedNativeJob'
+        'InstalledPrivateTaskCheckpointCopyTest#copiesOnlyTheExactReviewedSavedCheckpoint'
+        'LocalRenamedFileReviewInstrumentedTest#sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes'
     )
 fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
