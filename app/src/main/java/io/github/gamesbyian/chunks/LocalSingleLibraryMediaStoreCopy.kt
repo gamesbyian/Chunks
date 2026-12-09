@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
+import io.github.gamesbyian.chunks.model.LibraryCopyFile
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,6 +29,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
     const val MAX_BYTES = OwnedMediaStoreDocumentPublication.MAX_BYTES
     internal val supportedName =
         Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+    private val reviewedPlexEdits = setOf("alternate-episode-notation", "multi-episode-notation", "bare-year")
 
     enum class State { COPIED, BLOCKED, NEEDS_ATTENTION }
     data class Result(
@@ -35,7 +39,27 @@ internal object LocalSingleLibraryMediaStoreCopy {
         val publishedUri: Uri? = null
     )
 
+    data class PlexReview(
+        val infoHash: String, val nativeReviewToken: String, val sourceRoot: File,
+        val source: LibraryCopyFile, val proposedName: String, val mime: String
+    )
+
     private fun blocked(reason: String) = Result(State.BLOCKED, reason)
+
+    fun reviewPlexCopy(engine: LocalTorrentEngine, reviewed: LocalTransferStatus): PlexReview? {
+        val current = engine.status(reviewed.infoHash)?.takeIf {
+            it.infoHash == reviewed.infoHash && it.nativeReviewToken.isNotBlank() &&
+                it.nativeReviewToken == reviewed.nativeReviewToken && ready(it)
+        } ?: return null
+        val folder = LocalLibraryCopySource.of(engine, current) ?: return null
+        val file = folder.files.singleOrNull()?.takeIf { it.sizeBytes in 1L..MAX_BYTES.toLong() } ?: return null
+        val (name, mime) = plexTarget(file.outputPath) ?: return null
+        return PlexReview(current.infoHash, current.nativeReviewToken, folder.sourceRoot, file, name, mime)
+    }
+
+    fun copyReviewedPlex(
+        context: Context, engine: LocalTorrentEngine, review: PlexReview, cancelled: () -> Boolean
+    ): Result = copyNewFile(context, engine, review.infoHash, review.nativeReviewToken, review, cancelled)
 
     fun copyNew(
         context: Context,
@@ -43,6 +67,27 @@ internal object LocalSingleLibraryMediaStoreCopy {
         infoHash: String,
         expectedNativeReviewToken: String? = null,
         cancelled: () -> Boolean = { false }
+    ): Result = copyNewFile(context, engine, infoHash, expectedNativeReviewToken, null, cancelled)
+
+    private fun ready(transfer: LocalTransferStatus): Boolean =
+        transfer.error == null && transfer.metadataKnown && transfer.progressPpm == 1_000_000 &&
+            transfer.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
+
+    private fun plexTarget(original: String): Pair<String, String>? {
+        if (original.substringAfterLast('.') !in setOf("mkv", "mp4")) return null
+        val finding = PlexNameAnalyzer.analyze(original)
+        if (!finding.changed || finding.reasons.singleOrNull()?.code !in reviewedPlexEdits) return null
+        val name = finding.proposed
+        // The owned Downloads publisher keeps at most 140 characters of the stem before adding its unique suffix.
+        if (name.substringBeforeLast('.').length > 140 || name.substringAfterLast('.') != original.substringAfterLast('.'))
+            return null
+        val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name) ?: return null
+        return name to mime
+    }
+
+    private fun copyNewFile(
+        context: Context, engine: LocalTorrentEngine, infoHash: String, expectedNativeReviewToken: String?,
+        plex: PlexReview?, cancelled: () -> Boolean
     ): Result {
         if (cancelled()) return blocked("Cancelled before destination creation.")
         val transfer = try { engine.status(infoHash) } catch (_: Exception) { null }
@@ -51,21 +96,27 @@ internal object LocalSingleLibraryMediaStoreCopy {
         if (!transfer.infoHash.equals(infoHash, ignoreCase = true) || token.isBlank() ||
             (expectedNativeReviewToken != null && token != expectedNativeReviewToken))
             return blocked("The reviewed transfer changed. No destination was created.")
-        if (transfer.error != null || !transfer.metadataKnown || transfer.progressPpm != 1_000_000 ||
-            transfer.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
+        if (!ready(transfer))
             return blocked("The transfer's finished bytes are not ready for independent copying.")
         val source = try { LocalLibraryCopySource.of(engine, transfer) } catch (_: Exception) { null }
             ?: return blocked("The complete wanted files could not be enumerated.")
         val file = source.files.singleOrNull()
             ?: return blocked("Multi-file library copies remain unavailable in this adapter.")
         val relative = file.outputPath
-        if (!supportedName.matches(relative) || file.sizeBytes !in 1L..MAX_BYTES.toLong())
-            return blocked("Only one flat, completed .txt, .json, .bin, .torrent or .chunksnap file up to 64 MiB is supported.")
-        val mime = when (relative.substringAfterLast('.')) {
-            "txt" -> "text/plain"
-            "json" -> "application/json"
-            "torrent" -> "application/x-bittorrent"
-            else -> "application/octet-stream"
+        val (targetName, mime) = if (plex == null) {
+            if (!supportedName.matches(relative) || file.sizeBytes !in 1L..MAX_BYTES.toLong())
+                return blocked("Only one flat, completed .txt, .json, .bin, .torrent or .chunksnap file up to 64 MiB is supported.")
+            relative to when (relative.substringAfterLast('.')) {
+                "txt" -> "text/plain"
+                "json" -> "application/json"
+                "torrent" -> "application/x-bittorrent"
+                else -> "application/octet-stream"
+            }
+        } else {
+            val planned = plex.proposedName to plex.mime
+            if (plex.sourceRoot != source.sourceRoot || plex.source != file || file.sizeBytes !in 1L..MAX_BYTES.toLong() ||
+                plexTarget(relative) != planned) return blocked("The reviewed media file or suggested name changed.")
+            planned
         }
         if (cancelled()) return blocked("Cancelled before reading completed bytes.")
 
@@ -77,9 +128,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
 
         val refreshed = try { engine.status(infoHash) } catch (_: Exception) { null }
             ?: return blocked("The transfer disappeared before copying.")
-        if (refreshed.infoHash != transfer.infoHash || refreshed.nativeReviewToken != token ||
-            !refreshed.metadataKnown || refreshed.error != null || refreshed.progressPpm != 1_000_000 ||
-            refreshed.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
+        if (refreshed.infoHash != transfer.infoHash || refreshed.nativeReviewToken != token || !ready(refreshed))
             return blocked("The transfer changed before the copy.")
         val checked = try { LocalLibraryCopySource.of(engine, refreshed) } catch (_: Exception) { null }
         if (checked == null || checked.files.size != 1 ||
@@ -94,15 +143,13 @@ internal object LocalSingleLibraryMediaStoreCopy {
                 if (cancelled()) return@withVerifiedStream blocked("Cancelled before destination creation.")
                 val latest = runCatching { engine.status(infoHash) }.getOrNull()
                 val latestSource = latest?.takeIf {
-                    it.infoHash == transfer.infoHash && it.nativeReviewToken == token &&
-                        it.metadataKnown && it.error == null && it.progressPpm == 1_000_000 &&
-                        it.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
+                    it.infoHash == transfer.infoHash && it.nativeReviewToken == token && ready(it)
                 }?.let { runCatching { LocalLibraryCopySource.of(engine, it) }.getOrNull() }
                 if (latestSource == null || latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
                     return@withVerifiedStream blocked("The reviewed source changed before destination creation.")
                 val outcome = try {
                     val receipt = OwnedMediaStoreDocumentPublication.publishVerified(
-                        context, relative, mime, payload, file.sizeBytes, sha256, cancelled = cancelled)
+                        context, targetName, mime, payload, file.sizeBytes, sha256, cancelled = cancelled)
                     Result(State.COPIED, "A distinct verified Downloads copy was created; the original file remains available for seeding.",
                         receipt.publishedName, receipt.uri)
                 } catch (_: Exception) {

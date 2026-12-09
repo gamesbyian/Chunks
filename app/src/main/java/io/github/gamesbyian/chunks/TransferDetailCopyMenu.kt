@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import java.time.Instant
 
 internal class DetailCopyOwner(val generation: Any, val current: () -> Boolean)
 
@@ -97,20 +98,31 @@ internal fun CopyDetailValue(owner: DetailCopyOwner?, label: String, value: Stri
     }
 }
 
-@Composable
-internal fun TransferDetailCopyMenu(owner: DetailCopyOwner, transfer: UnifiedTransferObservation) {
-    val choices = buildList {
-        add("Copy infohash" to transfer.key.infoHash)
-        add("Copy display name" to transfer.displayName)
-        if (transfer.originalName != transfer.displayName) add("Copy original torrent name" to transfer.originalName)
-        transfer.sizeBytes?.let {
-            add("Copy displayed size" to Units.bytes(it))
-            add("Copy exact size in bytes" to it.toString())
-        }
-        transfer.downloadBytesPerSecond?.let { add("Copy download rate in bytes per second" to it.toString()) }
-        transfer.uploadBytesPerSecond?.let { add("Copy upload rate in bytes per second" to it.toString()) }
-        transfer.reportedSaveFolder?.let { add("Copy reported save folder" to it) }
+internal fun transferDetailCopyValues(
+    transfer: UnifiedTransferObservation, observedAtEpochMillis: Long?
+): List<Pair<String, String>> = buildList {
+    val idLabel = if (transfer.key.environment == EnvironmentSnapshots.LOCAL) "Copy Local transfer ID" else "Copy infohash"
+    add(idLabel to transfer.key.infoHash)
+    add("Copy display name" to transfer.displayName)
+    if (transfer.originalName != transfer.displayName)
+        add("Copy original torrent name" to transfer.originalName)
+    add("Copy reported transfer status" to transferAtAGlance(transfer))
+    transfer.sizeBytes?.let {
+        add("Copy displayed size" to Units.bytes(it))
+        add("Copy exact size in bytes" to it.toString())
     }
+    transfer.downloadBytesPerSecond?.let { add("Copy download rate in bytes per second" to it.toString()) }
+    transfer.uploadBytesPerSecond?.let { add("Copy upload rate in bytes per second" to it.toString()) }
+    transfer.reportedSaveFolder?.let { add("Copy reported save folder" to it) }
+    transfer.addedAtEpochMillis?.let { add("Copy added time in UTC" to Instant.ofEpochMilli(it).toString()) }
+    observedAtEpochMillis?.let { add("Copy last observation time in UTC" to Instant.ofEpochMilli(it).toString()) }
+}
+
+@Composable
+internal fun TransferDetailCopyMenu(
+    owner: DetailCopyOwner, transfer: UnifiedTransferObservation, observedAtEpochMillis: Long?
+) {
+    val choices = transferDetailCopyValues(transfer, observedAtEpochMillis)
     val clipboard = rememberInformationClipboard(owner.generation to choices, sensitive = true, owner.current)
     var open by remember(owner.generation) { mutableStateOf(false) }
     Box {

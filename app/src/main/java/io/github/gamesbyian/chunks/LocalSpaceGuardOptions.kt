@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -9,11 +10,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,24 +51,46 @@ internal object LocalSpaceGuardText {
             ". Completed transfers keep sharing. Free some space, then resume them in Transfers."
 
     fun status(state: LocalSpaceGuardStore.State): String? {
-        val held = state.held
-        if (held == 0) return null
-        return (if (held == 1) "1 download is paused for low storage" else "$held downloads are paused for low storage") +
-            (state.lastFreeBytes?.let { " (${size(it)} free at last check)" } ?: "") +
-            ". Chunks will not resume them by itself; resume each in Transfers when you are ready." +
-            (if (state.unconfirmed > 0) " ${state.unconfirmed} pause request" +
-                (if (state.unconfirmed == 1) " was" else "s were") + " not confirmed; check Transfers." else "")
+        val pending = state.unconfirmed
+        val confirmed = state.held - pending
+        val heldText = if (confirmed > 0) {
+            (if (confirmed == 1) "1 download is paused for low storage" else "$confirmed downloads are paused for low storage") +
+                (state.lastFreeBytes?.let { " (${size(it)} free at last check)" } ?: "") +
+                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
+        } else null
+        val pendingText = if (pending > 0) {
+            if (pending == 1) "1 low-storage pause request is unconfirmed. Check Transfers."
+            else "$pending low-storage pause requests are unconfirmed. Check Transfers."
+        } else null
+        return listOfNotNull(heldText, pendingText).joinToString(" ").takeIf(String::isNotEmpty)
     }
+
+    fun report(state: LocalSpaceGuardStore.State): String = buildList {
+        add("Local low-storage protection")
+        add("Saved protection · ${if (state.settings.enabled) "On" else "Off"}")
+        add("Saved free-space floor · ${state.settings.floorBytes} bytes")
+        add(state.lastFreeBytes?.let { "Lowest recorded free space among checked locations · $it bytes" }
+            ?: "No free-space reading is recorded")
+        add("Confirmed low-storage holds · ${state.held - state.unconfirmed}")
+        add("Unconfirmed pause requests · ${state.unconfirmed}")
+        add("Recorded Resume overrides · ${state.marks.size - state.held}")
+    }.joinToString("\n")
 }
 
 /** Options → Downloads & storage: the opt-in low-storage hold and what it currently holds. */
 @Composable
-internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> LocalSpaceGuardStore = ::LocalSpaceGuardStore) {
+internal fun LocalSpaceGuardOptions(
+    storeFactory: (android.content.Context) -> LocalSpaceGuardStore = ::LocalSpaceGuardStore,
+    reviewVisible: () -> Boolean = { true }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalSpaceGuardStore?>(null) }
     var state by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    var writesPending by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
@@ -74,10 +99,16 @@ internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> L
     }
     fun save(next: LocalSpaceGuardPolicy.Settings) {
         val s = store ?: return
+        review = null
+        writesPending++
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
-            state = withContext(Dispatchers.IO) { s.read() }
-            notice = if (ok) null else "The storage setting could not be saved."
+            try {
+                val ok = withContext(Dispatchers.IO) { s.setSettings(next) }
+                state = withContext(Dispatchers.IO) { s.read() }
+                notice = if (ok) null else "The storage setting could not be saved."
+            } finally {
+                writesPending--
+            }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -94,8 +125,16 @@ internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> L
         }
         Text("While Chunks is running transfers, a download on this device is paused when the storage it saves to has less free space than you choose here. Completed transfers keep sharing, and Chunks never resumes a paused download by itself.",
             style = MaterialTheme.typography.bodySmall)
-        if (settings.enabled) {
-            Text("Keep at least this much free:", style = MaterialTheme.typography.bodyMedium)
+        if (current != null && settings.enabled) {
+            val confirmed = buildList {
+                add("Free-space floor · ${settings.floorBytes} B")
+                if (current.held > 0) current.lastFreeBytes?.let { add("Free at last check · $it B") }
+            }
+            CopyableClientSettingValues(
+                owner = current, displayed = listOf("Keep ${LocalSpaceGuardText.size(settings.floorBytes)} free"),
+                complete = confirmed, copyLabel = "Copy saved storage limit",
+                current = { state == current && writesPending == 0 }
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LocalSpaceGuardPolicy.FLOORS.forEach { floor ->
                     FilterChip(selected = settings.floorBytes == floor, onClick = { save(settings.copy(floorBytes = floor)) },
@@ -106,6 +145,51 @@ internal fun LocalSpaceGuardOptions(storeFactory: (android.content.Context) -> L
         current?.let(LocalSpaceGuardText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.options.space_guard.status"))
+        }
+        val snapshot = review
+        val stillAuthorized = {
+            snapshot != null && review === snapshot && state?.settings == snapshot.settings && reviewVisible()
+        }
+        val open = stillAuthorized()
+        BackHandler(open) { review = null }
+        LaunchedEffect(snapshot, open) { if (!open && review === snapshot) review = null }
+        if (snapshot != null && open) {
+            val report = LocalSpaceGuardText.report(snapshot)
+            val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = stillAuthorized)
+            SelectableInformation(clipboard) { Text(report) }
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (reading || !stillAuthorized()) return@OutlinedButton
+                reading = true
+                scope.launch {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { journal.read() }
+                        if (saved.settings != snapshot.settings) review = null
+                        if (stillAuthorized()) clipboard.copy(report)
+                    } finally {
+                        reading = false
+                    }
+                }
+            }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded storage report") }
+            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Done reviewing storage")
+            }
+        } else if (current != null && reviewVisible()) {
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (reading || !reviewVisible()) return@OutlinedButton
+                reading = true
+                scope.launch {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { journal.read() }
+                        if (reviewVisible() && saved.settings == state?.settings) review = saved
+                    } finally {
+                        reading = false
+                    }
+                }
+            }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Review low-storage report")
+            }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }

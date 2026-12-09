@@ -13,7 +13,7 @@ on:
       scope:
         description: 'Paired runtime journeys'
         type: choice
-        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, remote-piece-maps, media-manager-read-only, additional-client-inspection, archive-family, saved-views, archive-and-saved-views, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues]
+        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, remote-piece-maps, media-manager-read-only, additional-client-inspection, archive-family, saved-views, archive-and-saved-views, local-observations, local-observations-and-e1, local-observations-e1-and-archives, metered-budget, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues]
         default: smoke
 
 permissions:

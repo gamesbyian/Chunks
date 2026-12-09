@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +41,42 @@ class LocalDataBudgetOptionsTest {
 
     private fun enabledLimitSwitch() = (hasTestTag("chunks.options.data_budget") and isEnabled()).also { ready ->
         rule.waitUntil(5_000) { rule.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test fun exactUsageReportKeepsTimesAndBytesWithoutTheJournalKeys() {
+        val zone = ZoneId.of("America/New_York")
+        val begin = Instant.parse("2026-12-08T12:12:00.050Z").toEpochMilli()
+        val sample = Instant.parse("2026-12-08T12:34:56.789Z").toEpochMilli()
+        val start = LocalDataBudgetPolicy.periodStart(sample, 1, zone)
+        val usage = LocalDataBudgetPolicy.Usage(start, 1234567L, mapOf("a".repeat(40) to 1234567L), sample, begin)
+        val state = LocalDataBudgetStore.State(LocalDataBudgetPolicy.Settings(enabled = true), usage,
+            mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD))
+        assertEquals("Local monthly data usage\nRecorded payload · 1234567 bytes\nMonthly limit · 5368709120 bytes\n" +
+            "Scope · Android metered and unknown-metering readings\nCounting began · 2026-12-08T12:12:00.050Z\n" +
+            "Last reading · 2026-12-08T12:34:56.789Z\nNext reset · 2027-01-01T00:00-05:00 (America/New_York)",
+            LocalDataBudgetText.exactUsage(state, zone))
+        assertNull(LocalDataBudgetText.exactUsage(state.copy(settings = state.settings.copy(enabled = false)), zone))
+    }
+
+    @Test fun earlyWarningUsesOnlySamplesFromTheCurrentAccountingPeriod() {
+        val zone = ZoneId.of("America/New_York")
+        val now = Instant.parse("2026-12-08T12:35:00Z").toEpochMilli()
+        val start = LocalDataBudgetPolicy.periodStart(now, 1, zone)
+        val limit = LocalDataBudgetPolicy.GIB
+        val threshold = limit - limit / 5
+        val usage = LocalDataBudgetPolicy.Usage(start, threshold, emptyMap(), now - 1, start)
+        val settings = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = limit)
+        fun shows(sample: LocalDataBudgetPolicy.Usage? = usage, saved: LocalDataBudgetPolicy.Settings = settings) =
+            LocalDataBudgetText.approachingLimit(LocalDataBudgetStore.State(saved, sample, emptyMap()), now, zone)
+        assertTrue(shows())
+        assertFalse(shows(usage.copy(usedBytes = threshold - 1)))
+        assertFalse(shows(usage.copy(usedBytes = limit)))
+        assertFalse(shows(usage.copy(periodStartMillis = start - 1)))
+        assertFalse(shows(usage.copy(lastObservedMillis = null)))
+        assertFalse(shows(usage.copy(lastObservedMillis = now + 1)))
+        assertFalse(shows(saved = settings.copy(enabled = false)))
+        assertFalse(shows(saved = settings.copy(resetDay = 5)))
+        assertFalse(shows(null))
     }
 
     @Test fun offByDefaultEnablingStartsAFreshCountAndUnreadableMeansOff() {
@@ -100,8 +138,9 @@ class LocalDataBudgetOptionsTest {
             mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD, "b".repeat(40) to LocalDataBudgetPolicy.Mark.ATTEMPT))
         rule.setContent { LocalDataBudgetOptions() }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.status").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("2 transfers are paused for the data limit", substring = true).assertExists()
-        rule.onNodeWithText("1 pause request was not confirmed", substring = true).assertExists()
+        rule.onNodeWithText("1 transfer is paused for the data limit", substring = true).assertExists()
+        rule.onNodeWithText("1 data-limit pause request is unconfirmed", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will not resume them by itself", substring = true).assertExists()
         rule.onNodeWithText("Used 2.0 GiB of 1.0 GiB", substring = true).assertExists()
     }
 }

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.job.JobScheduler
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasClickAction
@@ -33,6 +34,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val folderName = "Watched folder picker fixture"
+    private val reviewedName = "Cafe\u0301 雪.torrent"
     private val directory get() = File(FixtureDocumentsProvider.baseDir(context), folderName)
 
     @After fun cleanFixture() {
@@ -51,7 +53,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             originalName, listOf(TorrentMetainfoBuilder.Entry(listOf(originalName), data.size.toLong()) {
                 data.inputStream()
             }), trackerTiers = emptyList(), pieceLength = 16 * 1024))
-        val document = File(directory, "Review this file.torrent").apply { writeBytes(torrent.torrent) }
+        val document = File(directory, reviewedName).apply { writeBytes(torrent.torrent) }
         File(directory, "Ignore.txt").writeText("This is not a .torrent.")
         val tree = DocumentsContract.buildTreeDocumentUri(
             FixtureDocumentsProvider.authority(context), "root/$folderName")
@@ -68,6 +70,18 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
 
             LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.scan"))
+            LazyComposeActions.activateOnce(rule, hasText("Select watched folder text") and hasClickAction())
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            LazyComposeActions.activateOnce(rule, hasText("Copy file name") and hasClickAction())
+            rule.waitUntil(5_000) {
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString() == reviewedName
+            }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            scenario.onActivity {
+                assertNull(ViewModelProvider(it)[LocalAddAttemptOwner::class.java].reviewedTorrent.value)
+            }
+            assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
+            LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction())
             val review = hasText("Review ${document.name} in Add") and hasClickAction()
             LazyComposeActions.activateOnce(rule, review)
             rule.waitUntil(15_000) {
@@ -142,7 +156,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
     private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
         val picker = DebugFixtureFolderPicker(
-            folderName, listOf("Review this file.torrent", "Before.torrent", "Ignore.txt"), "watched"
+            folderName, listOf(reviewedName, "Before.torrent", "Ignore.txt"), "watched"
         )
         fun activityFocused(): Boolean {
             var focused = false

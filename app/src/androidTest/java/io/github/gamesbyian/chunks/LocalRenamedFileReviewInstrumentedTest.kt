@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -9,14 +10,21 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -241,7 +249,7 @@ class LocalRenamedFileReviewInstrumentedTest {
             rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
         fun compare(siblingDocument: File) {
-            rule.onNodeWithText("Check with a sibling document…").performClick()
+            rule.onNodeWithText("Check with sibling documents…").performScrollTo().performClick()
             waitFor("Which file was renamed?")
             rule.onNodeWithText("Series/episode.bin").performClick()
             pick(moved)
@@ -259,16 +267,53 @@ class LocalRenamedFileReviewInstrumentedTest {
                 engine.start()
                 val job = (engine.addStoppedChecked(definition.torrent, place) as LocalAddResult.AddedStopped).status
                 val before = grants()
+                val authorized = mutableStateOf(true)
                 rule.setContent {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                        ChunksTheme { LocalRenamedFileReview(job.infoHash, engine = { EngineLocalDetailsPort(engine) }) }
+                        ChunksTheme {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                LocalRenamedFileReview(job.infoHash, copyOwner = if (authorized.value)
+                                    DetailCopyOwner(job.nativeReviewToken) { authorized.value } else null,
+                                    engine = { EngineLocalDetailsPort(engine) })
+                            }
+                        }
                     }
                 }
+                val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                fun assertCopied(outcome: String): String {
+                    val expected = """
+                        Renamed-file check · $outcome
+                        Torrent file · Series/episode.bin
+                        Expected size · ${renamed.size} bytes
+                        Piece positions · 2
+                        Shared piece bytes supplied for · Series/first.bin
+                    """.trimIndent()
+                    waitFor(expected)
+                    rule.waitUntil(15_000) {
+                        if (device.currentPackageName != context.packageName && listOf(
+                                "Pixel Launcher isn't responding", "Messages isn't responding"
+                            ).any { device.findObject(By.text(it)) != null }) {
+                            device.findObject(By.text("Wait"))?.click()
+                        }
+                        device.currentPackageName == context.packageName
+                    }
+                    rule.onNodeWithText("Copy renamed file check").performScrollTo().performClick()
+                    rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                    assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                    return expected
+                }
+                rule.onNodeWithText("Copy renamed file check").assertDoesNotExist()
                 compare(correct)
                 waitFor("Every torrent piece covering Series/episode.bin matches using both selected documents. " +
                     "The transfer still uses its current folder.")
+                assertCopied("Matching torrent pieces")
                 compare(wrong)
                 waitFor("The selected documents do not match the torrent pieces for Series/episode.bin.")
+                val copied = assertCopied("Torrent pieces differ")
+                rule.runOnIdle { authorized.value = false }
+                rule.onNodeWithText("Copy renamed file check").assertDoesNotExist()
+                assertEquals(copied, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 val after = requireNotNull(engine.status(job.infoHash))
                 assertEquals(listOf(job.infoHash), engine.completeIdentityInventory())
                 assertEquals(job.nativeReviewToken, after.nativeReviewToken)

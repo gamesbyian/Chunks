@@ -458,8 +458,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     visible("Edit identification") && visible("Local")
                 }
                 rule.onNodeWithText("Show technical details").performScrollTo().performClick()
-                assertTrue("Local Details lost the exact observed hash",
-                    visible("Exact infohash: ${preview.infoHashV1}"))
+                assertTrue("Local Details lost the exact native transfer ID",
+                    visible("Local transfer ID: ${preview.infoHashV1}"))
                 assertTrue("Local Details lost its exact one-time destination",
                     visible("Save folder reported by engine: ${destination.canonicalPath}"))
                 assertTrue("Read-only Details must not restart the native job",

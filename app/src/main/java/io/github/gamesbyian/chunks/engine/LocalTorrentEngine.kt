@@ -43,6 +43,7 @@ import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.ip_filter
 import org.libtorrent4j.swig.settings_pack
+import org.libtorrent4j.swig.sha256_hash
 import org.libtorrent4j.swig.torrent_flags_t
 import org.libtorrent4j.swig.session_handle
 
@@ -1446,7 +1447,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val status = checkNotNull(snapshot(key, handle))
         if (!status.stopped) handle.pause()
         check(status.stopped && status.metadataKnown && status.savePath == admission.saveDirectory.absolutePath)
-        check(handle.torrentFile()?.let(LocalResumeIdentity::read) == reviewed)
+        requireReviewedNativeIdentity(handle, reviewed)
         check(checkedPayloadReservations.matches(key, admission.saveDirectory, admission.paths))
         check(LocalPayloadCollisionSurvey.ownership(admission.saveDirectory, admission.paths,
             requireSingleLinks = true) is LocalPayloadCollisionSurvey.Ownership.Known)
@@ -3266,6 +3267,65 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (info != null && identity(info) != key)
             throw java.io.IOException("The local transfer identity changed")
         return row
+    }
+
+    /** Read a full BEP 52 identity after its native registration and resume binding agree. */
+    @Synchronized
+    internal fun exactStatus(reviewed: TorrentIdentity): LocalTransferStatus? {
+        val fullV2 = requireNotNull(reviewed.v2) { "A full v2 digest is required" }
+        if (!started) throw java.io.IOException("The local engine is not running")
+        val store = resumeEvents as? LocalResumeDatabase
+            ?: throw java.io.IOException("Verified resume storage is unavailable")
+        val key = reviewed.legacyLocator()
+        if (key in pendingVerifiedAdds || key in unresolvedVerifiedRestores)
+            throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+        val handle = synchronized(handles) { handles[key] }
+        if (handle == null) {
+            // A hidden registration or unresolved cold record prevents an
+            // authoritative negative, even with a valid requested digest.
+            if (pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty() || !store.canRegister(key))
+                throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
+            // A hybrid may be indexed under v1 even when a v2 lookup finds
+            // it. A colliding v2 prefix can also hit here. Neither proves
+            // the proposed full identity nor absence of a related job.
+            val locator = sha256_hash.from_hex(fullV2)
+            try {
+                val candidate = session.swig().find_torrent(locator)
+                try {
+                    if (candidate.is_valid) throw java.io.IOException("The Local identity has a conflicting native locator")
+                } finally { candidate.delete() }
+            } finally { locator.delete() }
+            return null
+        }
+        if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
+            throw java.io.IOException("The local transfer does not have the reviewed resume identity")
+        requireReviewedNativeIdentity(handle, reviewed)
+        return snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
+    }
+
+    private fun requireReviewedNativeIdentity(handle: TorrentHandle, reviewed: TorrentIdentity) {
+        val actual = handle.torrentFile()?.takeIf { it.isValid }?.let(LocalResumeIdentity::read)
+        if (actual != reviewed) throw java.io.IOException("The local transfer identity differs from review")
+    }
+
+    /** Current native full digests. A v2 or hybrid also needs the independently bound durable identity. */
+    @Synchronized
+    internal fun readVerifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? {
+        val key = normal(infoHash)
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return null
+        return try {
+            synchronized(handles) {
+                val handle = handles[key]?.takeIf { it.isValid } ?: return null
+                val token = nativeReviewTokens[key]?.takeIf(String::isNotBlank) ?: return null
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+                val observed = LocalResumeIdentity.read(info)
+                val bound = resumeEvents?.boundIdentity(key)
+                if (observed.legacyLocator() != key ||
+                    (observed.v2 != null || bound != null) && bound != observed) return null
+                if (observed.v2 != null && exactStatus(observed) == null) return null
+                LocalVerifiedInfohashes(observed, token)
+            }
+        } catch (_: Exception) { null }
     }
 
     @Synchronized

@@ -27,36 +27,65 @@ import kotlinx.coroutines.withContext
 internal fun TransferOutcomeReceiptCopy(
     scope: String, infoHash: String, store: TransferOutcomeStore, receipt: OutcomeReceipt, owner: DetailCopyOwner
 ) {
+    OutcomeClipboardReview(receipt, owner, RECEIPT_LABELS) {
+        store.reviewReceipt(scope, infoHash, receipt)?.let { saved ->
+            val text = "Data verified: complete. " + saved.receipt.source.label + ", " +
+                outcomeTime(saved.receipt.observedAtMillis) + "."
+            ReviewedOutcomeText(text, saved.revision)
+        }
+    }
+}
+
+@Composable
+internal fun TransferNextStepCopy(
+    scope: String, infoHash: String, store: TransferOutcomeStore, checkpoint: OutcomeCheckpoint, owner: DetailCopyOwner
+) {
+    OutcomeClipboardReview(checkpoint, owner, NEXT_STEP_LABELS) {
+        store.reviewNextStep(scope, infoHash, checkpoint)?.let { ReviewedOutcomeText(checkpoint.nextStep, it) }
+    }
+}
+
+private data class ReviewedOutcomeText(val text: String, val revision: Long)
+private data class OutcomeCopyLabels(val title: String, val review: String, val copy: String, val close: String, val subject: String)
+
+private val RECEIPT_LABELS = OutcomeCopyLabels(
+    "Verified data receipt", "Review copy of data receipt", "Copy verified data receipt", "Close receipt review", "saved receipt")
+private val NEXT_STEP_LABELS = OutcomeCopyLabels(
+    "Private next step", "Review copy of next step", "Copy next step", "Close next step review", "saved next step")
+
+@Composable
+private fun OutcomeClipboardReview(
+    expected: Any, owner: DetailCopyOwner, labels: OutcomeCopyLabels, load: () -> ReviewedOutcomeText?
+) {
     val coroutine = rememberCoroutineScope()
     val activeOwner by rememberUpdatedState(owner)
-    val activeReceipt by rememberUpdatedState(receipt)
-    var reading by remember(owner.generation, receipt) { mutableStateOf(false) }
-    var review by remember(owner.generation, receipt) { mutableStateOf<TransferOutcomeStore.ReviewedReceipt?>(null) }
-    var notice by remember(owner.generation, receipt) { mutableStateOf<String?>(null) }
+    val activeExpected by rememberUpdatedState(expected)
+    var reading by remember(owner.generation, expected) { mutableStateOf(false) }
+    var review by remember(owner.generation, expected) { mutableStateOf<ReviewedOutcomeText?>(null) }
+    var notice by remember(owner.generation, expected) { mutableStateOf<String?>(null) }
     val revision by TransferOutcomeStore.receiptRevision.collectAsState()
     val viewed = review
     LaunchedEffect(revision, viewed) {
         if (viewed != null && viewed.revision != revision) {
             review = null
-            notice = "The saved receipt changed. Review it again."
+            notice = "The ${labels.subject} changed. Review it again."
         }
     }
     if (viewed != null && viewed.revision == revision) {
-        val text = "Data verified: complete. " + viewed.receipt.source.label + ", " +
-            outcomeTime(viewed.receipt.observedAtMillis) + "."
+        val text = viewed.text
         val clipboard = rememberInformationClipboard(owner.generation to viewed.revision, sensitive = true) {
             activeOwner.generation == owner.generation && activeOwner.current() &&
-                activeReceipt == viewed.receipt && review === viewed &&
+                activeExpected == expected && review === viewed &&
                 TransferOutcomeStore.receiptRevision.value == viewed.revision
         }
         BackHandler { review = null }
-        Text("Verified data receipt", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(labels.title, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         SelectableInformation(clipboard) { Text(text) }
         OutlinedButton(onClick = { clipboard.copy(text) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Copy verified data receipt")
+            Text(labels.copy)
         }
         OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Close receipt review")
+            Text(labels.close)
         }
     } else OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (reading || !owner.current()) return@OutlinedButton
@@ -64,19 +93,19 @@ internal fun TransferOutcomeReceiptCopy(
         notice = null
         coroutine.launch {
             try {
-                val prepared = withContext(Dispatchers.IO) { store.reviewReceipt(scope, infoHash, receipt) }
+                val prepared = withContext(Dispatchers.IO) { load() }
                 if (prepared != null && activeOwner.generation == owner.generation && activeOwner.current() &&
-                    activeReceipt == receipt && TransferOutcomeStore.receiptRevision.value == prepared.revision) {
+                    activeExpected == expected && TransferOutcomeStore.receiptRevision.value == prepared.revision) {
                     review = prepared
-                } else notice = "The saved receipt could not be confirmed."
+                } else notice = "The ${labels.subject} could not be confirmed."
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: RuntimeException) {
-                notice = "The saved receipt is unavailable."
+                notice = "The ${labels.subject} is unavailable."
             } finally {
                 reading = false
             }
         }
-    }) { Text("Review copy of data receipt") }
+    }) { Text(labels.review) }
     notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

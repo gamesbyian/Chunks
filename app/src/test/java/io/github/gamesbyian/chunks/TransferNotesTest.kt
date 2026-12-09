@@ -75,6 +75,66 @@ class TransferNotesTest {
         assertEquals("", TransferNotesStore(context).read(remote, hash).text)
     }
 
+    @Test fun typedAnnotationsAndReviewedExportsStayOnTheExactClientAndTransfer() {
+        val first = TransferNotesStore(context)
+        val second = TransferNotesStore(context)
+        val annotations = listOf(
+            TransferAnnotation("Title", AnnotationType.TEXT, "Cafe\u0301 雪"),
+            TransferAnnotation("Episode", AnnotationType.INTEGER, "42"),
+            TransferAnnotation("Reviewed", AnnotationType.FLAG, "true"),
+            TransferAnnotation("Date", AnnotationType.DATE, "2028-02-29")
+        )
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.save(remote, hash, "", "Separate note").status)
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, emptyList(), annotations))
+        assertEquals(annotations, second.readAnnotations(remote, hash.uppercase()).values)
+        assertTrue(second.readAnnotations(remote + "-other", hash).values.isEmpty())
+        assertTrue(second.readAnnotations(remote, "b".repeat(40)).values.isEmpty())
+        assertEquals("Separate note", second.read(remote, hash).text)
+        assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
+            second.saveAnnotations(remote, hash, emptyList(), annotations.take(1)))
+        assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
+            second.saveAnnotations(remote, hash, annotations, emptyList()) { false })
+
+        assertTrue(first.setSharingAllowed(remote, true))
+        assertNull(first.reviewedAnnotations(remote, hash, annotations))
+        assertTrue(first.setAnnotationExportAllowed(remote, true))
+        assertFalse(second.annotationExportAllowed(local))
+        assertFalse(second.annotationExportAllowed(remote + "-other"))
+        val (wire, revision) = requireNotNull(second.reviewedAnnotations(remote, hash, annotations))
+        val data = org.json.JSONObject(wire)
+        val rows = data.getJSONArray("annotations")
+        assertEquals(1, data.getInt("version"))
+        assertEquals("Cafe\u0301 雪", rows.getJSONObject(0).getString("value"))
+        assertEquals(42, rows.getJSONObject(1).get("value"))
+        assertEquals(true, rows.getJSONObject(2).get("value"))
+        assertEquals("2028-02-29", rows.getJSONObject(3).getString("value"))
+        assertFalse(wire.contains(hash))
+        assertFalse(wire.contains(remote))
+        assertFalse(wire.contains("Separate note"))
+
+        assertTrue(first.setAnnotationExportAllowed(remote, false))
+        assertNull(second.reviewedAnnotations(remote, hash, annotations))
+        assertTrue(TransferNotesStore.exportRevision.value > revision)
+        assertTrue(first.sharingAllowed(remote))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, annotations, emptyList()))
+        assertTrue(second.readAnnotations(remote, hash).values.isEmpty())
+        assertEquals("Separate note", second.read(remote, hash).text)
+    }
+
+    @Test fun annotationValidationRejectsAmbiguousNamesAndInvalidScalars() {
+        assertNull(TransferAnnotation.draft("Day", AnnotationType.DATE, "2026-02-29"))
+        assertNull(TransferAnnotation.draft("Flag", AnnotationType.FLAG, "yes"))
+        assertNull(TransferAnnotation.draft("Count", AnnotationType.INTEGER, "9223372036854775808"))
+        assertNull(TransferAnnotation.draft("Name", AnnotationType.TEXT, "line\nbreak"))
+        val one = requireNotNull(TransferAnnotation.draft("Count", AnnotationType.INTEGER, "0042"))
+        assertEquals("42", one.value)
+        assertFalse(TransferAnnotation.accepts(listOf(one, one.copy(name = "count"))))
+        try {
+            TransferAnnotation.decode("""{"version":1,"annotations":[{"name":"Count","type":"INTEGER","value":"42"}]}""")
+            fail("A text value cannot masquerade as a whole number")
+        } catch (_: IllegalStateException) { }
+    }
+
     @Test fun permissionIsPerExactClientAndShareRequiresTheUnchangedSavedNote() {
         val store = TransferNotesStore(context)
         val text = "Private observation – first line\nSecond line"
@@ -309,6 +369,85 @@ class TransferNotesTest {
 
     private fun waitText(text: String) {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun canonicalDetailsEditsAndExportsTypedAnnotationsWithCurrentConsent() {
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent:annotation-test"), hash)
+        fun detail(available: Boolean) = UnifiedTransferDetails.resolve(key,
+            listOf(EnvironmentTransferSnapshot(key.environment,
+                if (available) EnvironmentAvailability.LIVE else EnvironmentAvailability.LOCKED, true, 100L,
+                if (available) listOf(UnifiedTransferObservation(key, "Sample", "Sample", 100L, 500_000, false,
+                    0L, 0L, null)) else emptyList())), null, 110L)
+        val available = mutableStateOf(true)
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val store = TransferNotesStore(context)
+        val app = shadowOf(context as Application)
+        rule.setContent {
+            ChunksTheme {
+                UnifiedTransferDetailPanel(detail(available.value), "Remote test", onBack = {},
+                    collections = { transfer ->
+                        DetailsCollections(remote, transfer.key.infoHash, transfer.displayName,
+                            noteCopyOwner = DetailCopyOwner(transfer.key) { available.value })
+                    })
+            }
+        }
+        waitText("Private annotations…")
+        rule.onNodeWithText("Private annotations…").performScrollTo().performClick()
+        waitText("Add annotation")
+        rule.onNodeWithText("Add annotation").performScrollTo().performClick()
+        rule.onNodeWithText("Annotation name").performScrollTo().performTextInput("Episode")
+        rule.onNodeWithText("Whole number").performScrollTo().performClick()
+        rule.onNodeWithText("Annotation value").performScrollTo().performTextInput("42")
+        rule.onNodeWithText("Save annotation").performScrollTo().performClick()
+        waitText("Whole number · 42")
+        val expected = listOf(TransferAnnotation("Episode", AnnotationType.INTEGER, "42"))
+        assertEquals(expected, store.readAnnotations(remote, hash).values)
+        assertTrue(store.readAnnotations(local, hash).values.isEmpty())
+
+        val grant = "Allow annotation export for this client"
+        val review = "Review annotation export…"
+        val copy = "Copy annotation JSON"
+        rule.onNodeWithText(review).assertDoesNotExist()
+        rule.onNodeWithText(grant).performScrollTo().performClick()
+        waitText(review)
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        waitText(copy)
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithText(copy).performScrollTo().performClick()
+        rule.runOnIdle {
+            val actual = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            assertEquals(TransferAnnotation.export(expected), actual)
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Test", "unchanged"))
+        }
+        assertTrue(store.setAnnotationExportAllowed(remote, false))
+        waitText(grant)
+        rule.onNodeWithText(copy).assertDoesNotExist()
+        rule.onNodeWithText(review).assertDoesNotExist()
+        assertEquals("unchanged", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertNull(app.peekNextStartedActivity())
+
+        rule.onNodeWithText(grant).performScrollTo().performClick()
+        waitText(review)
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        waitText("Choose app to share annotations")
+        rule.onNodeWithText("Choose app to share annotations").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
+        val chooser = requireNotNull(app.nextStartedActivity)
+        val share = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        assertEquals("application/json", share.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            share.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        val uri = requireNotNull(share.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        assertEquals(OwnedDiagnosticExportProvider.authority(context), uri.authority)
+        assertArrayEquals(TransferAnnotation.export(expected).toByteArray(), File(
+            OwnedDiagnosticExportProvider.folder(context), requireNotNull(uri.lastPathSegment)).readBytes())
+
+        rule.runOnIdle { available.value = false }
+        rule.onNodeWithText("Private annotations…").assertDoesNotExist()
+        rule.onNodeWithText(copy).assertDoesNotExist()
+        assertEquals(expected, store.readAnnotations(remote, hash).values)
     }
 
     @Test fun canonicalDetailsSavesExactNoteAndLockDisposesPrivateDraft() {

@@ -174,7 +174,13 @@ internal fun LocalFileInspectionPanel(
                 }
             }
             manifest?.let { plan ->
-                ChecksumManifestReview(plan, manifestOutcome, manifestPage, { manifestPage = it }, busy) {
+                val checked = manifestOutcome
+                val shownPage = manifestPage
+                ChecksumManifestReview(plan, checked, shownPage, { manifestPage = it }, busy, copyOwner,
+                    copyAllowed = {
+                        expanded && task == null && review === shown && manifest === plan &&
+                            manifestOutcome === checked && manifestPage == shownPage
+                    }) {
                     selected = null
                     outcome = null
                     notice = null
@@ -305,31 +311,51 @@ private fun manifestFormat(algorithm: LocalChecksumComparison.Algorithm) =
 
 @Composable
 private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: LocalChecksumManifest.Outcome?,
-    page: Int, setPage: (Int) -> Unit, busy: Boolean, compare: () -> Unit) {
+    page: Int, setPage: (Int) -> Unit, busy: Boolean, copyOwner: DetailCopyOwner?, copyAllowed: () -> Boolean,
+    compare: () -> Unit) {
     val compared = (outcome as? LocalChecksumManifest.Outcome.Compared)?.rows
     val heading = "${manifestFormat(plan.algorithm)} · ${plan.entries.size} rows · ${plan.eligibleCount} exact eligible files"
-    Text(heading)
-    if (outcome is LocalChecksumManifest.Outcome.Refused)
-        Text(outcome.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (compared != null) {
-        val counts = compared.groupingBy { it.status }.eachCount()
-        Text("${counts[LocalChecksumManifest.Status.MATCH] ?: 0} matched, " +
-            "${counts[LocalChecksumManifest.Status.DIFFERENT] ?: 0} differed, " +
-            "${counts[LocalChecksumManifest.Status.UNLISTED] ?: 0} had no eligible file, " +
-            "${counts[LocalChecksumManifest.Status.UNREADABLE] ?: 0} could not be read.",
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val conclusion = when (outcome) {
+        is LocalChecksumManifest.Outcome.Refused -> outcome.reason
+        is LocalChecksumManifest.Outcome.Compared -> {
+            val counts = outcome.rows.groupingBy { it.status }.eachCount()
+            "${counts[LocalChecksumManifest.Status.MATCH] ?: 0} matched, " +
+                "${counts[LocalChecksumManifest.Status.DIFFERENT] ?: 0} differed, " +
+                "${counts[LocalChecksumManifest.Status.UNLISTED] ?: 0} had no eligible file, " +
+                "${counts[LocalChecksumManifest.Status.UNREADABLE] ?: 0} could not be read."
+        }
+        null -> null
     }
-    Text("The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces.",
-        style = MaterialTheme.typography.bodySmall)
+    val attribution = "The manifest is supplied by you. A match neither verifies its origin nor checks BitTorrent pieces."
     val pageSize = 8
     val start = page * pageSize
     val end = minOf(start + pageSize, plan.entries.size)
-    Text("Manifest rows ${start + 1}–$end of ${plan.entries.size}")
-    for (index in start until end) {
+    val pageLabel = "Manifest rows ${start + 1}–$end of ${plan.entries.size}"
+    val rows = (start until end).map { index ->
         val entry = plan.entries[index]
         val label = compared?.get(index)?.status?.label
             ?: if (entry.file != null) "Ready to compare" else LocalChecksumManifest.Status.UNLISTED.label
-        Text("${entry.row.path} — $label", style = MaterialTheme.typography.bodySmall)
+        "${entry.row.path} — $label"
+    }
+    val displayedRows: @Composable () -> Unit = {
+        Column {
+            Text(heading)
+            conclusion?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            Text(attribution, style = MaterialTheme.typography.bodySmall)
+            Text(pageLabel)
+            rows.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+    if (copyOwner == null) displayedRows() else {
+        val report = (listOfNotNull(heading, conclusion, attribution, pageLabel) + rows).joinToString("\n")
+        val clipboard = rememberInformationClipboard(copyOwner.generation to report, sensitive = true) {
+            copyOwner.current() && copyAllowed()
+        }
+        SelectableInformation(clipboard, displayedRows)
+        OutlinedButton(onClick = { clipboard.copy(report) }, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Copy displayed manifest rows")
+        }
     }
     if (plan.entries.size > pageSize) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

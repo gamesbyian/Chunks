@@ -36,6 +36,17 @@ class LocalTransferConditionsTest {
         assertEquals("Local start conditions are off.", localStartConditionReport(LocalTransferConditions(), observed, now))
     }
 
+    @Test fun detailsReportsTheNextExactOpeningOrClosingWithItsOffset() {
+        val window = LocalActivityWindow(ZoneId.of("America/New_York"), setOf(DayOfWeek.MONDAY),
+            LocalTime.of(18, 30), LocalTime.of(19, 15))
+        val saved = LocalTransferConditions(activityWindow = window)
+        val observed = DeviceTransferConditions(null, null, null, null)
+        val waiting = localStartConditionReport(saved, observed, Instant.parse("2026-12-07T23:00:00Z"))
+        assertTrue(waiting.contains("Local activity window opens 2026-12-07T18:30-05:00 (America/New_York)."))
+        val allowed = localStartConditionReport(saved, observed, Instant.parse("2026-12-07T23:45:00Z"))
+        assertTrue(allowed.contains("Local activity window closes 2026-12-07T19:15-05:00 (America/New_York)."))
+    }
+
     @Test fun uncertainPauseIsSentOnceUntilConditionsRecover() {
         val active = job("active", "generation-1")
         val held = active.copy(stopped = true)
@@ -95,6 +106,25 @@ class LocalTransferConditionsTest {
         assertTrue(overlap.allows(Instant.parse("2026-11-01T05:30:00Z")))
         assertTrue(overlap.allows(Instant.parse("2026-11-01T06:30:00Z")))
         assertFalse(overlap.allows(Instant.parse("2026-11-01T06:45:00Z")))
+    }
+
+    @Test fun nextWindowBoundaryUsesTheActualGapAndBothOccurrencesOfTheOverlap() {
+        val zone = ZoneId.of("America/New_York")
+        val window = LocalActivityWindow(zone, setOf(DayOfWeek.SUNDAY), LocalTime.of(2, 15), LocalTime.of(2, 45))
+        fun assertBoundary(policy: LocalActivityWindow, current: String, next: String, opens: Boolean) {
+            val now = Instant.parse(current)
+            val boundary = requireNotNull(policy.nextBoundary(now))
+            assertEquals(LocalActivityWindow.Boundary(Instant.parse(next), opens), boundary)
+            assertEquals(!opens, policy.allows(boundary.at.minusNanos(1)))
+            assertEquals(opens, policy.allows(boundary.at))
+        }
+        assertBoundary(window, "2026-03-08T06:00:00Z", "2026-03-08T07:15:00Z", opens = true)
+        assertBoundary(window, "2026-03-08T07:15:00Z", "2026-03-08T07:45:00Z", opens = false)
+        val squeezed = window.copy(start = LocalTime.of(2, 45), end = LocalTime.of(3, 15))
+        assertBoundary(squeezed, "2026-03-08T06:00:00Z", "2026-03-15T06:45:00Z", opens = true)
+        val daily = window.copy(days = DayOfWeek.entries.toSet(), start = LocalTime.of(1, 45), end = LocalTime.of(1, 30))
+        assertBoundary(daily, "2026-11-01T05:00:00Z", "2026-11-02T06:30:00Z", opens = false)
+        assertBoundary(daily, "2026-11-02T06:30:00Z", "2026-11-02T06:45:00Z", opens = true)
     }
 
     private fun job(hash: String, generation: String) = LocalTransferStatus(

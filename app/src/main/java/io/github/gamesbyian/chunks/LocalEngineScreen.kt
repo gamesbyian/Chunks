@@ -56,6 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -517,7 +520,7 @@ internal fun LocalEngineScreen(
         UniversalAddAttemptController { UniversalAddExecutionScope.select(addAttemptScope, scope) }
     }
     val addKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val addFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun selectTextSource(value: String) {
         cancelSourceRead()
         initialTorrentUri?.let(onTorrentConsumed)
@@ -899,7 +902,7 @@ internal fun LocalEngineScreen(
     }
     // The footer occupies measured space and never overlays a transfer action.
     Column(Modifier.fillMaxSize()) {
-    Box(Modifier.weight(1f)) {
+    Box(Modifier.weight(1f).onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scrollState)
             .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
@@ -969,7 +972,7 @@ internal fun LocalEngineScreen(
                 // Submitting closes the keyboard, so the form's collapse is not
                 // racing an IME animation (see the Connect transition fix).
                 addKeyboard?.hide()
-                addFocus.clearFocus()
+                focusManager.clearFocus()
                 val selectedDraft = addFolderDraft
                 val selectedPlace = place
                 val checkedMagnet = magnetCheck as? MagnetDraftCheck.Valid ?: return@addMagnet
@@ -2927,7 +2930,8 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_BACKUP)
                 if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
                         LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.DISCOVER))
-                    optionsNavigation.openCategory(shortcut.category)
+                    optionsNavigation.openCategory(shortcut.category,
+                        resetScroll = shortcut != LocalOptionsShortcut.COLLECTION_NAMES)
                 when (shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
                     LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
@@ -2965,12 +2969,20 @@ internal fun LocalEngineScreen(
                         if (onOpenAdd != null) onOpenAdd.invoke()
                         else { addExpanded = true; addNavigationRevision++ }
                     }
+                    LocalOptionsShortcut.AUTOMATION -> Unit
                     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
                         scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
                     LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
+                    LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.remoteInventoryRefreshRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
-                    LocalOptionsShortcut.COLLECTION_NAMES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.namesRequester.bringIntoView() }
+                    LocalOptionsShortcut.COLLECTION_NAMES -> {
+                        focusManager.clearFocus()
+                        optionsNavigation.requestCollectionNames()
+                    }
                     LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
@@ -2996,7 +3008,8 @@ internal fun LocalEngineScreen(
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
         if (optionsCategory == OptionsCategory.DOWNLOADS)
-            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester))
+            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
+                reviewVisible = { localOptionsSearch.isBlank() })
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
@@ -3040,6 +3053,7 @@ internal fun LocalEngineScreen(
         io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.let { controls ->
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
         }
+        RemoteInventoryRefreshOptions(Modifier.bringIntoViewRequester(scrollTargets.remoteInventoryRefreshRequester))
         // Settings first, then occasional tools: the person looking for a
         // speed limit does not have to scroll past snapshot and export panels.
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -3094,11 +3108,14 @@ internal fun LocalEngineScreen(
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
-            DownloadSignInOptions()
+            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits(); LocalConnectionPresetOptions() }
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LocalSpeedLimits()
+                LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+            }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
             if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
@@ -3448,17 +3465,26 @@ internal fun LocalEngineScreen(
         }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.namesRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CollectionNameManager(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
             registry = nameRegistry,
             registeredNames = registeredNames,
+            createActionModifier = Modifier.onGloballyPositioned(optionsNavigation::onCollectionActionPlaced),
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
-        LocalSpaceGuardOptions()
-        LocalDataBudgetOptions()
+        if (localOptionsSearch.isBlank()) {
+            var storageOpen by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { storageOpen = !storageOpen },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (storageOpen) "Hide local device storage" else "Check local device storage")
+            }
+            if (storageOpen) LocalStoragePanel()
+        }
+        LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
         }
@@ -3497,6 +3523,9 @@ internal fun LocalEngineScreen(
             ".torrent document is affected, never downloaded files. Delete always asks again first.",
             style = MaterialTheme.typography.bodySmall)
         LocalZipInterruptedExtractions()
+        }
+        if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
+            LocalCompletionAutomationOptions(onCombined)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
             val notificationsEnabled = remember(resumeTick, optionsCategory) {
@@ -3605,9 +3634,34 @@ private class LocalOptionsNavigation(
     private val scroll: ScrollState,
     private val scope: CoroutineScope
 ) {
+    private var collectionNamesPending = false
+    private var viewportCoordinates: LayoutCoordinates? = null
+
     fun showsIndex() = category.value == null || search.value.isNotBlank()
 
+    fun requestCollectionNames() {
+        collectionNamesPending = true
+    }
+
+    fun onViewportPlaced(coordinates: LayoutCoordinates) {
+        viewportCoordinates = coordinates
+    }
+
+    fun onCollectionActionPlaced(coordinates: LayoutCoordinates) {
+        if (!collectionNamesPending || category.value != OptionsCategory.DOWNLOADS || search.value.isNotBlank()) return
+        val viewport = viewportCoordinates?.takeIf { it.isAttached } ?: return
+        if (coordinates.size.height == 0 || viewport.size.height == 0) return
+        collectionNamesPending = false
+        // Use the measured action, including its position outside the clipped viewport.
+        // Center it with room for the archive controls above it to finish loading.
+        val actionCenter = coordinates.positionInRoot().y + coordinates.size.height / 2
+        val viewportCenter = viewport.positionInRoot().y + viewport.size.height / 2
+        val destination = scroll.value + (actionCenter - viewportCenter).toInt()
+        scope.launch { scroll.scrollTo(destination.coerceIn(0, scroll.maxValue)) }
+    }
+
     fun returnToIndex() {
+        collectionNamesPending = false
         launchError.value = null
         category.value = null
         search.value = returnQuery.value
@@ -3617,13 +3671,14 @@ private class LocalOptionsNavigation(
         }
     }
 
-    fun openCategory(target: OptionsCategory) {
+    fun openCategory(target: OptionsCategory, resetScroll: Boolean = true) {
+        collectionNamesPending = false
         launchError.value = null
         indexScroll.value = scroll.value
         returnQuery.value = search.value
         search.value = ""
         category.value = target
-        scope.launch { scroll.scrollTo(0) }
+        if (resetScroll) scope.launch { scroll.scrollTo(0) }
     }
 }
 
@@ -3724,10 +3779,10 @@ private class LocalScrollTargets {
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()
     val listenPortRequester = BringIntoViewRequester()
+    val remoteInventoryRefreshRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()
-    val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
     val downloadReceiptsRequester = BringIntoViewRequester()

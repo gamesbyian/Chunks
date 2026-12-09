@@ -6,13 +6,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +104,7 @@ private fun LocalSpeedCalendarEditor() {
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear unreadable calendar and use normal limits") }
         } else {
             LocalSpeedWindowControls(status, state, saving, ::save)
+            if (state.calendar != null) ReviewedLocalSpeedCalendar(state, saving)
             LocalSpeedCalendarFields(state.calendar, saving) { save(LocalSpeedCalendarState(it)) }
         }
         feedback?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -107,9 +112,64 @@ private fun LocalSpeedCalendarEditor() {
 }
 
 @Composable
+private fun ReviewedLocalSpeedCalendar(state: LocalSpeedCalendarState, saving: Boolean) {
+    val context = LocalContext.current.applicationContext
+    var open by remember(state) { mutableStateOf(false) }
+    val observedText = remember(state) { localSpeedCalendarText(state) }
+    OutlinedButton(onClick = { open = true }, enabled = !saving,
+        modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Review saved speed calendar")
+    }
+    if (open) {
+        val clipboard = rememberInformationClipboard(state, sensitive = true) {
+            open && !saving && LocalSpeedCalendarStore(context).read() == state
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Saved speed calendar") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectableInformation(clipboard) { Text(observedText) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { clipboard.copy(observedText) }) { Text("Copy calendar") } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
+        )
+    }
+}
+
+private fun localSpeedCalendarText(state: LocalSpeedCalendarState): String {
+    val calendar = checkNotNull(state.calendar)
+    fun rate(bytesPerSecond: Int) = if (bytesPerSecond == 0) "unlimited" else "$bytesPerSecond B/s"
+    return buildString {
+        appendLine(calendar.name)
+        appendLine(if (calendar.enabled) "Local speed calendar enabled" else "Local speed calendar disabled")
+        appendLine("Time zone ${calendar.zone.id}")
+        appendLine("Starts on " + calendar.days.sorted().joinToString(", ") {
+            it.getDisplayName(TextStyle.FULL, Locale.getDefault())
+        })
+        appendLine("Window ${calendar.start} to ${calendar.end}")
+        appendLine("Download limit ${rate(calendar.limits.downloadBytesPerSecond)}")
+        append("Upload limit ${rate(calendar.limits.uploadBytesPerSecond)}")
+        state.overrideWindow?.let { append("\nNormal limits for the saved window ${it.start} to ${it.end} UTC") }
+    }
+}
+
+@Composable
 private fun LocalSpeedWindowControls(status: LocalSpeedCalendarStatus, state: LocalSpeedCalendarState,
     saving: Boolean, save: (LocalSpeedCalendarState) -> Unit) {
     val calendar = state.calendar ?: return
+    val hours = "${calendar.start}–${calendar.end} (${calendar.zone.id})"
+    val days = calendar.days.sortedBy { it.value }.joinToString(", ") { it.getDisplayName(TextStyle.FULL, Locale.getDefault()) }
+    val heading = "Saved speed calendar · ${calendar.name}"
+    CopyableClientSettingValues(
+        owner = state,
+        displayed = listOf(heading, days, hours),
+        complete = listOf(heading, if (calendar.enabled) "Enabled" else "Off", days, hours) +
+            localExactRateValues("Scheduled Local speed limits", calendar.limits),
+        copyLabel = "Copy saved speed calendar",
+        current = { !saving }
+    )
     val window = calendar.windowAt(status.now)
     val overrideActive = window != null && window == state.overrideWindow
     val desired = when {

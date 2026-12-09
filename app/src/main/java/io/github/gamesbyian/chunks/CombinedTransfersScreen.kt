@@ -1,6 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+
 import android.app.Activity
+import android.os.SystemClock
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -332,21 +337,14 @@ internal const val SAVED_LISTING_FRESH_MS = EnvironmentSnapshots.SERVER_INVENTOR
  */
 internal object SavedProfileAutoRead {
     const val HEALTHY_REFRESH_MS = 60_000L
-    const val FAILED_RETRY_MS = 300_000L
+    const val FAILED_RETRY_MS = RemoteInventoryRefresh.FAILURE_BACKOFF_MILLIS
     const val TICK_MS = 5_000L
 
     data class Key(val environment: EnvironmentId, val aliasScope: String)
 
-    fun due(listing: SavedServerListing?, lastAttemptAt: Long?, now: Long): Boolean {
-        if (listing?.loading == true) return false
-        // Never read under this exact identity, or its rows were retired
-        // (privacy lock / account change) and must be restored afresh.
-        if (lastAttemptAt == null || listing == null) return true
-        // A device clock moved backwards must not suppress reads indefinitely.
-        if (now < lastAttemptAt) return true
-        val wait = if (listing.error != null) FAILED_RETRY_MS else HEALTHY_REFRESH_MS
-        return now - lastAttemptAt >= wait
-    }
+    fun due(listing: SavedServerListing?, lastAttemptAt: Long?, now: Long,
+        mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE): Boolean =
+        mode.due(listing?.loading == true, listing?.error != null, listing != null, lastAttemptAt, now)
 }
 
 /** A failed refresh invalidates live status immediately, while preserving last-known rows. */
@@ -768,7 +766,8 @@ internal fun CombinedTransfersScreen(
         privacyScope != null &&
             privacyEvidence?.decision(privacyScope, privacySession, deviceSecure)?.mayShow == true
     }.keys
-    val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now)
+    val refreshMode = rememberRemoteInventoryRefresh()
+    val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
     // A typed client's own view owns its route exit (EVERY_ENTRY): leaving that view relocks it.
     // Its gate row inside the list may be disposed by scrolling or Details without leaving.
     val ownProtocolViewScope = CombinedProtocolGate.forView(query.scope, protocolProfiles, protocolPrivacyScopes)
@@ -831,7 +830,7 @@ internal fun CombinedTransfersScreen(
             val load = profile.listOnly ?: return@forEach
             val identity = profile.aliasScope ?: return@forEach
             if (activeSavedScopes[id] != identity || listings[id]?.loading == true) return@forEach
-            autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = System.currentTimeMillis()
+            autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = SystemClock.elapsedRealtime()
             val ticket = savedListingFence.begin(
                 SavedListingResponseFence.Source(id, identity))
             val previous = listings[id]?.takeIf { it.sourceAliasScope == identity }
@@ -872,17 +871,21 @@ internal fun CombinedTransfersScreen(
     val currentLoader = rememberUpdatedState<(List<CombinedSavedProfile>) -> Unit> {
         loadSavedServers(it)
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val nowMs = System.currentTimeMillis()
-            val due = currentLoadable.value.filter { profile ->
-                val scope = profile.aliasScope ?: return@filter false
-                val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
-                val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
-                SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs)
+    val inventoryLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(inventoryLifecycle, refreshMode) {
+        if (refreshMode?.periodMillis == null) return@LaunchedEffect
+        inventoryLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val nowMs = SystemClock.elapsedRealtime()
+                val due = currentLoadable.value.filter { profile ->
+                    val scope = profile.aliasScope ?: return@filter false
+                    val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
+                    val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
+                    SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
+                }
+                if (due.isNotEmpty()) currentLoader.value(due)
+                delay(SavedProfileAutoRead.TICK_MS)
             }
-            if (due.isNotEmpty()) currentLoader.value(due)
-            delay(SavedProfileAutoRead.TICK_MS)
         }
     }
 
@@ -1343,9 +1346,9 @@ internal fun CombinedTransfersScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (current && details.observation?.started == false) {
                         LocalStoppedRecheckControl(focusedKey.infoHash)
-                        LocalForeignPartialStartRecovery(focusedKey.infoHash)
+                        LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
                         LocalMovedFolderRecovery(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash)
+                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
@@ -2173,6 +2176,16 @@ internal fun CombinedTransfersScreen(
                     }
                     Text(labels[source.environment].orEmpty() + ": " + status + " · " +
                         source.transfers.size + " transfers", style = MaterialTheme.typography.bodySmall)
+                    if (source.environment != EnvironmentSnapshots.LOCAL &&
+                        source.availability != EnvironmentAvailability.LOCKED) {
+                        source.observedAtEpochMillis?.let { at ->
+                            val time = remember(at) {
+                                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                                    java.text.DateFormat.SHORT).format(java.util.Date(at))
+                            }
+                            Text("Last refreshed $time", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (protocolProfile != null && source.environment in protocolAllowed) {
                         val label = labels[source.environment].orEmpty()
                         OutlinedButton(

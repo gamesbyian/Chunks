@@ -913,6 +913,12 @@ internal fun speedLimitSummary(limits: LocalRateLimits): String {
 
 private fun speedText(bytesPerSecond: Int) = if (bytesPerSecond == 0) "" else (bytesPerSecond / 1024).toString()
 
+internal fun localExactRateValues(label: String, limits: LocalRateLimits): List<String> {
+    fun exact(value: Int) = if (value == 0) "Unlimited" else "$value B/s"
+    return listOf(label, "Download · " + exact(limits.downloadBytesPerSecond),
+        "Upload · " + exact(limits.uploadBytesPerSecond))
+}
+
 @Composable
 internal fun LocalSpeedLimits() {
     val context = LocalContext.current
@@ -922,10 +928,17 @@ internal fun LocalSpeedLimits() {
     var upload by remember { mutableStateOf(speedText(saved.uploadBytesPerSecond)) }
     var result by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var savedConfirmed by remember { mutableStateOf(true) }
     val downloadLimit = parseSpeedLimit(download)
     val uploadLimit = parseSpeedLimit(upload)
     Text("Speed limits", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-    Text("Normal limits: ${speedLimitSummary(saved).removePrefix("Now: ")}", style = MaterialTheme.typography.bodyMedium)
+    CopyableClientSettingValues(
+        owner = saved,
+        displayed = listOf("Normal limits: ${speedLimitSummary(saved).removePrefix("Now: ")}"),
+        complete = localExactRateValues("Saved Local normal speed limits", saved),
+        copyLabel = "Copy exact saved normal limits",
+        current = { !saving && savedConfirmed }
+    )
     SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
     Text("In KiB per second; leave blank for unlimited. Devices on your own network are not limited.",
         style = MaterialTheme.typography.bodySmall)
@@ -952,6 +965,7 @@ internal fun LocalSpeedLimits() {
                     val confirmed = withContext(Dispatchers.IO) {
                         LocalEngineHolder.setRateLimitsPreferred(context, wanted)
                     }
+                    savedConfirmed = confirmed
                     if (confirmed) saved = wanted
                     result = if (confirmed)
                         "Normal limits saved. The calendar can use different limits during its window."
@@ -960,6 +974,7 @@ internal fun LocalSpeedLimits() {
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
+                    savedConfirmed = false
                     result = "Speed limits were not confirmed or saved. The running engine may have changed; check its state before trying again."
                 } finally {
                     saving = false
@@ -981,6 +996,7 @@ internal fun LocalSpeedLimits() {
                     val confirmed = withContext(Dispatchers.IO) {
                         LocalEngineHolder.setRateLimitsPreferred(context, LocalRateLimits())
                     }
+                    savedConfirmed = confirmed
                     if (confirmed) {
                         saved = LocalRateLimits()
                         download = ""
@@ -991,6 +1007,7 @@ internal fun LocalSpeedLimits() {
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
+                    savedConfirmed = false
                     result = "Speed limits were not confirmed or reset. Check the engine state before trying again."
                 } finally {
                     saving = false
