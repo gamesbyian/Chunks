@@ -136,6 +136,12 @@ internal fun TransferChangeRecordSection(
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
+            if (recordCopy != null && (ownerScope == null || loaded)) {
+                val changes = saved?.changes ?: snapshot.changes
+                val report = reviewedChangeReport(changes, saved != null, if (saved == null) snapshot.dropped else 0)
+                if (report != null) ReviewedTransferChangeReport(report, recordCopy,
+                    historyGeneration = saved?.generation) { !writing && prompt == null && history == saved }
+            }
             if ((saved?.changes ?: snapshot.changes).isNotEmpty()) {
                 CopyDetailValue(recordCopy, "Copy displayed changes", lines.joinToString("\n"))
             }

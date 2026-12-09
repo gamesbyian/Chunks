@@ -61,6 +61,11 @@ class TransferChangeRecord(private val maxChanges: Int = MAX_CHANGES) {
 
     companion object {
         const val MAX_CHANGES = 50
+        internal val changeLabels: Set<String> = run {
+            val absent = ObservedTransferState(false, false, false, false, false)
+            val present = ObservedTransferState(true, true, true, true, true)
+            (differences(absent, present) + differences(present, absent)).toSet()
+        }
 
         private fun changed(before: Boolean?, after: Boolean?) = before != null && after != null && before != after
 
