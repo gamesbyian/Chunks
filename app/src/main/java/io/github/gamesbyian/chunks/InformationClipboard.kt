@@ -139,3 +139,20 @@ internal fun SelectableInformation(clipboard: InformationClipboard, content: @Co
         }
     }
 }
+
+/**
+ * C1: an informational message (error, refusal or status) that can be selected
+ * and copied while it is the one displayed. The message text itself is the
+ * generation: a newer message discards any selection of the older one. Messages
+ * can name paths or sources, so copies carry sensitive clipboard metadata.
+ */
+@Composable
+internal fun SelectableMessage(
+    message: String,
+    modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+    style: androidx.compose.ui.text.TextStyle = androidx.compose.material3.LocalTextStyle.current
+) {
+    val clipboard = rememberInformationClipboard(message, sensitive = true) { true }
+    SelectableInformation(clipboard) { Text(message, modifier = modifier, color = color, style = style) }
+}

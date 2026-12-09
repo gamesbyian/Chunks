@@ -16,9 +16,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-internal enum class MediaManagerKind(val title: String, val major: Int) {
-    SONARR("Sonarr", 4),
-    RADARR("Radarr", 7);
+internal enum class MediaManagerKind(val title: String, val major: Int, val scanCommand: String) {
+    SONARR("Sonarr", 4, "DownloadedEpisodesScan"),
+    RADARR("Radarr", 7, "DownloadedMoviesScan");
 
     private val version = Regex("$major\\.[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,8}")
 

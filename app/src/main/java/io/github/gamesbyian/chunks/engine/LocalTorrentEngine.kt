@@ -479,6 +479,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
                         writeResume(key, bytes)
                         persisted = true
+                        bindMetadataIdentity(key, bytes, alert.params())
                     }
                 }
             } catch (_: Exception) {
@@ -3900,6 +3901,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Append through an exclusive original descriptor; never replace a known path. */
+    /**
+     * A magnet whose metadata is hybrid or v2 gains its durable full identity as soon as
+     * the native definition is complete. That needs its piece layers, which a magnet may only
+     * have after downloading. Until then the row stays unbound, and the next save or cold
+     * restore retries. Binding never changes the saved bytes; a failed proof binds nothing.
+     */
+    private fun bindMetadataIdentity(key: String, bytes: ByteArray, params: AddTorrentParams) {
+        val store = resumeEvents as? LocalResumeDatabase ?: return
+        try {
+            val info = params.torrentInfo?.takeIf { it.isValid } ?: return
+            val observed = LocalResumeIdentity.read(info)
+            if (observed.v2 == null || observed.legacyLocator() != key || store.boundIdentity(key) != null) return
+            val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return
+            val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return
+            store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
+        } catch (_: java.io.IOException) {
+            // The saved resume is unchanged; an uncertain binding is reconciled at the next open.
+        }
+    }
+
     private fun writeResume(key: String, bytes: ByteArray) {
         if (config.stateDirectory == null) return
         checkNotNull(resumeEvents) { "Resume store is not initialized" }.save(key, bytes)

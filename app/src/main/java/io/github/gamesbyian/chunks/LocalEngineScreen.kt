@@ -1624,14 +1624,14 @@ internal fun LocalEngineScreen(
                         "A nonempty folder is refused; nothing is created until Add is confirmed.",
                         style = MaterialTheme.typography.bodySmall)
                     if (addFolderNameInvalid)
-                        Text("Use one plain folder name, without slashes, dot-prefixed names, " +
+                        SelectableMessage("Use one plain folder name, without slashes, dot-prefixed names, " +
                             "control characters or path traversal.",
                             color = MaterialTheme.colorScheme.error)
                     else if (proposedAddDestination != null)
                         Text("Planned local Place: " + proposedAddDestination.absolutePath,
                             style = MaterialTheme.typography.bodySmall)
                     if (placeResolution != null && destination == null)
-                        Text("Local device storage for Chunks is unavailable right now.",
+                        SelectableMessage("Local device storage for Chunks is unavailable right now.",
                             color = MaterialTheme.colorScheme.error)
                 },
                 start = UniversalAddToggle(startAfterAdd, sourceEnabled && !inventoryStale) { startAfterAdd = it },
@@ -1816,9 +1816,9 @@ internal fun LocalEngineScreen(
                                 }
                             })
                     }
-                    restoreNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    restoreNotice?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
                     if (inventoryStale) {
-                        Text("Local torrent status unavailable. Showing the last confirmed transfers. " +
+                        SelectableMessage("Local torrent status unavailable. Showing the last confirmed transfers. " +
                             "Start, Stop, Remove, file selection, new Adds and library publication are disabled " +
                             "until a fresh engine status read succeeds.",
                             color = MaterialTheme.colorScheme.error)
@@ -1852,7 +1852,7 @@ internal fun LocalEngineScreen(
                             "Repair never starts a torrent or makes an rTorrent request.",
                             style = MaterialTheme.typography.bodySmall)
                         if (!eligible) {
-                            Text("The local queue changed, became stale, or the transfer " +
+                            SelectableMessage("The local queue changed, became stale, or the transfer " +
                                 "already has trackers or is running. The repair cannot proceed.",
                                 color = MaterialTheme.colorScheme.error)
                         }
@@ -2897,7 +2897,7 @@ internal fun LocalEngineScreen(
             // a second "Options" pane here made TalkBack/tests see two panes.
             label = "Search options", modifier = Modifier.bringIntoViewRequester(scrollTargets.optionsRequester))
         optionsLaunchError?.let {
-            Text(it, color = MaterialTheme.colorScheme.error,
+            SelectableMessage(it, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
         if (optionsNavigation.showsIndex()) {
@@ -3082,7 +3082,7 @@ internal fun LocalEngineScreen(
                     style = MaterialTheme.typography.bodySmall)
                 SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
                 if (dhtSaving) Text("Applying DHT setting…", style = MaterialTheme.typography.bodySmall)
-                dhtError?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                dhtError?.let { SelectableMessage(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error) }
             }
             Switch(checked = dht, enabled = !dhtSaving, onCheckedChange = null)
@@ -3113,7 +3113,7 @@ internal fun LocalEngineScreen(
                     style = MaterialTheme.typography.bodySmall)
             }
             clipboardPrefillError?.let {
-                Text(it, color = MaterialTheme.colorScheme.error,
+                SelectableMessage(it, color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -3582,7 +3582,7 @@ internal fun LocalEngineScreen(
                 Switch(checked = showEnvironmentColours, onCheckedChange = null)
             }
             colourPreferenceNotice?.let {
-                Text(it, color = MaterialTheme.colorScheme.error,
+                SelectableMessage(it, color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
             }
             EnvironmentColourPreference(

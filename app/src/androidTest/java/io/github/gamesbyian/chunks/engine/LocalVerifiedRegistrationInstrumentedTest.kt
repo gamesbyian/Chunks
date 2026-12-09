@@ -347,6 +347,50 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }
 
+    /**
+     * E1 magnet metadata binding: a v1 magnet whose metadata is hybrid fetches its definition
+     * and payload from an exact loopback peer. Once the piece layers are complete, the
+     * durable record gains the full verified identity and the original definition without
+     * a restart, and the same identity survives a cold restore.
+     */
+    @Test fun hybridMagnetMetadataGainsTheVerifiedFullIdentityWithoutARestart() = withFixture(hybrid = true) { fixture ->
+        val destination = File(fixture.place.parentFile, "magnet-place").apply { check(mkdir()) }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+        val receiverConfig = config.copy(stateDirectory = fixture.state)
+        LocalTorrentEngine(config).use { seeder ->
+            seeder.start()
+            assertTrue(seeder.addStopped(fixture.metainfo, fixture.place) is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(fixture.key).outcome)
+            awaitTransfer { seeder.status(fixture.key)?.state == LocalTransferState.SEEDING }
+            val peer = InetSocketAddress("127.0.0.1", seeder.listenPort())
+            LocalTorrentEngine(receiverConfig).use { receiver ->
+                receiver.start()
+                val magnet = "magnet:?xt=urn:btih:${requireNotNull(fixture.identity.v1)}"
+                assertTrue(receiver.addMagnet(magnet, destination, listOf(peer)) is LocalAddResult.FetchingMetadata)
+                awaitTransfer { receiver.status(fixture.key)?.let { it.metadataKnown && it.stopped } == true }
+                assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(fixture.key).outcome)
+                assertTrue(receiver.connectPeer(fixture.key, peer))
+                awaitTransfer { receiver.status(fixture.key)?.state == LocalTransferState.SEEDING }
+                assertTrue(receiver.flushCompletedForLibraryRead(fixture.key, timeoutMs = 30_000L))
+                awaitTransfer { receiver.readVerifiedInfohashes(fixture.key)?.identity == fixture.identity }
+                assertEquals(fixture.bytes.size.toLong(), requireNotNull(receiver.exactStatus(fixture.identity)).doneBytes)
+                assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
+                assertEquals(LocalCommandOutcome.VERIFIED, receiver.pause(fixture.key).outcome)
+            }
+        }
+        fixture.store().use { store ->
+            assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+            assertEquals(fixture.identity, TorrentMetainfoReader.inspectV2(requireNotNull(store.retainedMetainfo(fixture.key))).identity)
+        }
+        LocalTorrentEngine(receiverConfig).use { engine ->
+            engine.start()
+            assertEquals(fixture.identity, requireNotNull(engine.readVerifiedInfohashes(fixture.key)).identity)
+            assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+        }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
+    }
+
     private fun awaitTransfer(observe: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {

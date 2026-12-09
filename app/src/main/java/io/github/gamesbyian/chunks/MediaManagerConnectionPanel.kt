@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
 import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
+import io.github.gamesbyian.chunks.media.MediaManagerImport
 import io.github.gamesbyian.chunks.media.MediaManagerKind
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -40,14 +41,137 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun MediaManagerConnectionPanel() {
     var manager by remember { mutableStateOf<MediaManagerKind?>(null) }
+    var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MediaManagerKind.entries.forEach { kind ->
             OutlinedButton(onClick = { manager = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Check a ${kind.title} connection")
             }
         }
+        MediaManagerKind.entries.forEach { kind ->
+            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Ask ${kind.title} to import a completed download")
+            }
+        }
     }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }
+    importer?.let { MediaManagerImportDialog(it, initialPath = "", infoHash = null) { importer = null } }
+}
+
+/**
+ * F12.08: the person asks one media manager to scan one completed folder, copying
+ * (never moving) what it imports. The API key is used for this request only.
+ */
+@Composable
+internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: String, infoHash: String?, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val adapter = remember(kind) { MediaManagerImport(kind) }
+    val name = kind.title
+    var address by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf(initialPath) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var outcome by remember { mutableStateOf<MediaManagerImport.Outcome?>(null) }
+
+    fun run(check: Boolean) {
+        if (job != null || address.isBlank() || key.isBlank() || path.isBlank()) return
+        val requested = Triple(address, key, path)
+        key = ""
+        outcome = null
+        val request = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                outcome = if (check) adapter.check(requested.first, requested.second, requested.third)
+                    else adapter.request(requested.first, requested.second, requested.third, infoHash)
+            } finally { job = null }
+        }
+        job = request
+        request.start()
+    }
+
+    fun dismiss() {
+        // Cancelling after the request left the device is reported as uncertain by the
+        // adapter's receipt; it is never sent again from this dialog.
+        job?.cancel()
+        key = ""
+        close()
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) dismiss() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text("Ask $name to import") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$name scans one completed download folder and copies what it imports. " +
+                    "Chunks sends one request and never moves or deletes the seeding files. " +
+                    "Enter the folder exactly as $name sees it.")
+                OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
+                    label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                OutlinedTextField(key, { if (it.length <= 128) { key = it; outcome = null } },
+                    label = { Text("$name API key") }, singleLine = true, enabled = job == null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
+                    label = { Text("Completed folder as $name sees it") }, singleLine = true, enabled = job == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                OutlinedButton(onClick = { run(check = true) }, modifier = Modifier.heightIn(min = 48.dp),
+                    enabled = job == null && address.isNotBlank() && key.isNotBlank() && path.isNotBlank()) {
+                    Text("Check the earlier request")
+                }
+                outcome?.let { observed ->
+                    val report = mediaManagerImportReport(name, observed)
+                    val clipboard = rememberInformationClipboard(observed, sensitive = true) { outcome === observed && job == null }
+                    SelectableInformation(clipboard) {
+                        Text(report, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Copy $name import result")
+                    }
+                }
+                if (job != null) Text("Waiting for $name…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (job == null) "Close" else "Stop waiting")
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = { run(check = false) },
+                enabled = job == null && address.isNotBlank() && key.isNotBlank() && path.isNotBlank(),
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Send one import request") }
+        }
+    )
+}
+
+internal fun mediaManagerImportReport(name: String, outcome: MediaManagerImport.Outcome): String = when (outcome) {
+    is MediaManagerImport.Outcome.Refused -> outcome.reason + " Nothing was queued."
+    MediaManagerImport.Outcome.Uncertain ->
+        "$name may have received the request, but Chunks could not confirm it. It will not be sent again. " +
+            "Use Check the earlier request."
+    is MediaManagerImport.Outcome.AlreadyRequested ->
+        "An import request for this folder was already sent in this app session" +
+            (outcome.commandId?.let { " ($name command $it)" } ?: "") + ". Use Check the earlier request; nothing was sent."
+    is MediaManagerImport.Outcome.Observed -> buildString {
+        append("$name command ${outcome.commandId}: ")
+        append(when (outcome.state) {
+            MediaManagerImport.CommandState.QUEUED -> "queued, still waiting."
+            MediaManagerImport.CommandState.STARTED -> "scanning, still running."
+            MediaManagerImport.CommandState.COMPLETED -> "the scan finished."
+            MediaManagerImport.CommandState.FAILED -> "the scan failed. You can send a new request."
+            MediaManagerImport.CommandState.ABORTED -> "the scan was aborted. You can send a new request."
+            MediaManagerImport.CommandState.CANCELLED -> "the scan was cancelled. You can send a new request."
+            MediaManagerImport.CommandState.UNKNOWN -> "state not recognised."
+        })
+        outcome.message?.let { append(" $name reports: $it") }
+        append(" Chunks did not check which files $name imported.")
+    }
 }
 
 @Composable

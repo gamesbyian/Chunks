@@ -379,7 +379,7 @@ internal fun ProtocolAddScreen(
                 style = MaterialTheme.typography.bodyMedium)
         }
         (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { torrent?.preview?.v2InfoHash != null })
-            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            ?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
         },
         destination = {
             destinationPicker()
@@ -557,7 +557,7 @@ internal fun ProtocolAddScreen(
         status = {
         // A refusal before any write (fixed admission vocabulary) shares the one status location.
         attempt.admissionRefusal?.takeIf { attempt.profileId == null || attempt.profileId == profileId }?.let { why ->
-            Text(why, color = MaterialTheme.colorScheme.error,
+            SelectableMessage(why, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS))
         }

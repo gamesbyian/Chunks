@@ -1,0 +1,139 @@
+package io.github.gamesbyian.chunks.media
+
+import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import java.io.IOException
+import java.net.URI
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * F12.08 completion handoff: one authenticated, copy-only scan command per
+ * folder, exact command readback, no resend after an uncertain reply, read-only
+ * resolution, and definite refusals that send nothing.
+ */
+class MediaManagerImportTest {
+    private val key = "0123456789abcdef0123456789abcdef"
+    private val path = "/downloads/complete/Example Show S01"
+
+    private class Fake(val kind: MediaManagerKind) : ServiceHttp {
+        val posts = mutableListOf<JSONObject>()
+        val gets = mutableListOf<String>()
+        var statuses = ArrayDeque(listOf("queued", "started", "completed"))
+        var postReply: () -> Pair<Int, ByteArray> = { 201 to command(41, "queued").toByteArray() }
+        var listReply: () -> String = { "[]" }
+        var anonymousStatus = 401
+
+        fun command(id: Long, status: String, path: String = "/downloads/complete/Example Show S01") = JSONObject()
+            .put("id", id).put("name", kind.scanCommand).put("status", status)
+            .put("message", "Scan $status")
+            .put("body", JSONObject().put("name", kind.scanCommand).put("path", path)).toString()
+
+        override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
+            gets += uri.rawPath
+            val signed = headers["X-Api-Key"] != null
+            return when (uri.rawPath) {
+                "/api/v3/system/status" -> if (!signed) anonymousStatus to ByteArray(0)
+                    else 200 to JSONObject().put("appName", kind.title)
+                        .put("version", if (kind == MediaManagerKind.SONARR) "4.0.20.3014" else "7.0.3.10918")
+                        .toString().toByteArray()
+                "/api/v3/health" -> 200 to "[]".toByteArray()
+                "/api/v3/command" -> 200 to listReply().toByteArray()
+                "/api/v3/command/41" -> 200 to command(41, statuses.removeFirstOrNull() ?: "completed").toByteArray()
+                else -> 404 to ByteArray(0)
+            }
+        }
+
+        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> {
+            check(uri.rawPath == "/api/v3/command" && headers["X-Api-Key"] != null)
+            posts += JSONObject(body.decodeToString())
+            return postReply()
+        }
+    }
+
+    private fun adapter(fake: Fake) = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(), pollDelayMs = 0)
+
+    @Test fun sendsOneCopyOnlyScanAndFollowsTheExactCommandToCompletion() = runBlocking {
+        for (kind in MediaManagerKind.entries) {
+            val fake = Fake(kind)
+            val result = adapter(fake).request("https://manager.example", key, "$path/", HASH)
+            assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.COMPLETED, "Scan completed"), result)
+            val sent = fake.posts.single()
+            assertEquals(kind.scanCommand, sent.getString("name"))
+            assertEquals(path, sent.getString("path"))
+            assertEquals("Copy", sent.getString("importMode"))
+            assertEquals(HASH.uppercase(), sent.getString("downloadClientId"))
+            // Authenticated identity is rechecked before the write.
+            assertTrue(fake.gets.indexOf("/api/v3/system/status") < fake.gets.indexOf("/api/v3/command/41"))
+        }
+    }
+
+    @Test fun aSecondRequestForTheSameFolderIsNeverSentAndCheckIsReadOnly() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val adapter = adapter(fake)
+        adapter.request("https://manager.example", key, path, null)
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L), adapter.request("https://manager.example", key, path, null))
+        val checked = adapter.check("https://manager.example", key, path)
+        assertTrue(checked is MediaManagerImport.Outcome.Observed)
+        assertEquals(1, fake.posts.size)
+    }
+
+    @Test fun aLostReplyIsUncertainNeverResentAndResolvedByReadOnlyLookup() = runBlocking {
+        val fake = Fake(MediaManagerKind.RADARR)
+        fake.postReply = { throw IOException("connection reset after the request") }
+        val adapter = adapter(fake)
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request("https://manager.example", key, path, null))
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null), adapter.request("https://manager.example", key, path, null))
+        assertEquals(1, fake.posts.size)
+        // The manager has no matching command: still uncertain, still nothing resent.
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.check("https://manager.example", key, path))
+        // Two matching commands are ambiguous; another folder's command never matches.
+        fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed")}]" }
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.check("https://manager.example", key, path))
+        fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed", "/other")}]" }
+        // The single match is then read back fresh by id; its live state is what is reported.
+        fake.statuses = ArrayDeque(listOf("completed"))
+        assertEquals(MediaManagerImport.Outcome.Observed(41, MediaManagerImport.CommandState.COMPLETED, "Scan completed"),
+            adapter.check("https://manager.example", key, path))
+        assertEquals(1, fake.posts.size)
+    }
+
+    @Test fun definiteRefusalsSendNothingOrReleaseOnlyAfterAuthorizationRefusal() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val adapter = adapter(fake)
+        for (bad in listOf("relative/folder", "/downloads/../etc", "/a\u0000b", "")) {
+            assertTrue(adapter.request("https://manager.example", key, bad, null) is MediaManagerImport.Outcome.Refused)
+        }
+        assertTrue(adapter.request("http://manager.example", key, path, null) is MediaManagerImport.Outcome.Refused)
+        assertTrue(adapter.request("https://manager.example", "short", path, null) is MediaManagerImport.Outcome.Refused)
+        assertTrue(adapter.request("https://manager.example", key, path, "not-a-hash") is MediaManagerImport.Outcome.Refused)
+        fake.anonymousStatus = 200
+        assertTrue(adapter.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Refused)
+        assertEquals(0, fake.posts.size)
+        fake.anonymousStatus = 401
+        fake.postReply = { throw ServiceRequestNotSent("refused before connecting") }
+        assertTrue(adapter.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Refused)
+        fake.postReply = { 401 to ByteArray(0) }
+        assertTrue(adapter.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Refused)
+        assertEquals(2, fake.posts.size)
+        // A wrong command echoed back is not acceptance.
+        fake.postReply = { 201 to fake.command(41, "queued", "/other").toByteArray() }
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request("https://manager.example", key, path, null))
+    }
+
+    @Test fun onlyAFinalFailureReadBackPermitsAnotherRequest() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        fake.statuses = ArrayDeque(listOf("failed"))
+        val adapter = adapter(fake)
+        val first = adapter.request("https://manager.example", key, path, null)
+        assertEquals(MediaManagerImport.CommandState.FAILED, (first as MediaManagerImport.Outcome.Observed).state)
+        fake.statuses = ArrayDeque(listOf("completed"))
+        assertTrue(adapter.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Observed)
+        assertEquals(2, fake.posts.size)
+    }
+
+    private companion object { const val HASH = "0123456789abcdef0123456789abcdef01234567" }
+}

@@ -58,7 +58,7 @@ internal fun LocalDownloadPlacePicker(
         val selected = resolution?.selected
         when {
             resolution == null -> Text("Checking where this device can save downloads…")
-            selected == null -> Text("No local download location is available.",
+            selected == null -> SelectableMessage("No local download location is available.",
                 color = MaterialTheme.colorScheme.error)
             else -> {
                 Text("Saves to: " + selected.title, fontWeight = FontWeight.Bold)
@@ -112,7 +112,7 @@ internal fun LocalDownloadPlacePicker(
             }
         }
         resolution?.notice?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+            SelectableMessage(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
         // Android 10 only: an explicit, user-started request. Granting it lets
