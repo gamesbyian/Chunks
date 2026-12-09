@@ -96,8 +96,9 @@ class LocalDetailsReachabilityTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Android reports a VPN as this device's active network (over Wi-Fi).").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1, networkReads.get())
         assertNotEquals("the network read runs off the main thread", main, networkThread)
-        rule.onNodeWithText("only if the VPN forwards a port", substring = true).assertExists()
-        rule.onNodeWithText("does not bind its peer, tracker or web seed connections to the VPN", substring = true).assertExists()
+        rule.onNodeWithText("If the VPN requires port forwarding", substring = true).assertExists()
+        rule.onNodeWithText("cannot verify their route or Android's traffic blocking for Chunks",
+            substring = true).assertExists()
         rule.onNodeWithText("Chunks runs no external port test.", substring = true).assertExists()
     }
 

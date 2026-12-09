@@ -3,14 +3,17 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
-import org.gradle.api.file.DirectoryProperty
 
 plugins {
     id("com.android.application")
@@ -147,7 +150,8 @@ android {
  */
 abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
     @get:InputFile abstract val lock: RegularFileProperty
-    @get:Optional @get:Input abstract val localAssets: Property<String>
+    @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val localAssets: DirectoryProperty
     @get:OutputDirectory abstract val jniLibs: DirectoryProperty
     @get:OutputDirectory abstract val desktop: DirectoryProperty
 
@@ -161,7 +165,7 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
             Triple("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", desktop.get().dir("lib/x86_64")))
         for ((asset, key, target) in assets) {
             val pinned = requireNotNull(pins[key]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }) { "missing pin $key" }
-            val bytes = localAssets.orNull?.let { File(it, asset).readBytes() } ?: download(
+            val bytes = localAssets.orNull?.file(asset)?.asFile?.readBytes() ?: download(
                 "https://github.com/gamesbyian/Chunks/releases/download/$tag/$asset")
             val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             if (actual != pinned) throw GradleException("$asset sha256 $actual does not match pinned $pinned; refusing it")
@@ -198,7 +202,8 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
 
 val fetchPinnedLibtorrent4jNative = tasks.register<FetchPinnedLibtorrent4jNative>("fetchPinnedLibtorrent4jNative") {
     lock.set(layout.projectDirectory.file("native/libtorrent4j-native.properties"))
-    localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir"))
+    val projectRoot = rootProject.layout.projectDirectory
+    localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir").map(projectRoot::dir))
     jniLibs.set(layout.buildDirectory.dir("pinned-native/jniLibs"))
     desktop.set(layout.buildDirectory.dir("pinned-native/desktop"))
 }

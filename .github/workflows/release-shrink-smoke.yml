@@ -67,6 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           lock=app/native/libtorrent4j-native.properties
           for pair in arm64-v8a:android_arm64_v8a_sha256 x86_64:android_x86_64_sha256; do
             abi=${pair%%:*}; key=${pair#*:}
@@ -86,9 +87,10 @@ jobs:
           bt="$ANDROID_HOME/build-tools/36.0.0"
           keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storepass throwaway -keypass throwaway \
             -alias t -keyalg RSA -keysize 2048 -validity 2 -dname "CN=throwaway"
-          "$bt/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:throwaway --key-pass pass:throwaway \
             --out "$RUNNER_TEMP/release-smoke.apk" "$RUNNER_TEMP/aligned.apk"
+          "$bt/zipalign" -c -P 16 4 "$RUNNER_TEMP/release-smoke.apk"
           sha256sum "$RUNNER_TEMP/release-smoke.apk"
       - name: Enable Android emulator KVM
         run: |
