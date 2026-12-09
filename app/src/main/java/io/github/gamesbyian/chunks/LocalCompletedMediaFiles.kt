@@ -142,10 +142,10 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
         }
     }
 
-    /** Largest completed file of a supported header-only format. */
-    val primaryInspectable: MediaFileHint? = byPath.values
-        .filter { it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE }
-        .maxByOrNull { it.sizeBytes }?.let { MediaFileHint(it.path, it.sizeBytes) }
+    /** Exact completed rows of formats the bounded header reader can inspect. */
+    val inspectableFiles: List<MediaFileHint> = byPath.values
+        .filter { it.wanted && it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE }
+        .map { MediaFileHint(it.path, it.sizeBytes) }
 
     companion object {
         const val MAX_COVER_BYTES = 6 * 1024 * 1024

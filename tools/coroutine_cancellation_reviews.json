@@ -448,14 +448,6 @@
   "reason": "MediaEnrichmentService.lookup is a plain (blocking) fun; settings and network are non-suspend () -> ... lambdas. The job.isActive check is cooperative and inside requestAllowed, not a thrown cancellation."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ui/MediaTechnicalDetails.kt",
-  "kind": "runCatching",
-  "fingerprint": "5d39f9e33dcb67ff59870b6f",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "open is a non-suspend () -> MediaByteSource? and MediaTrackInspector.inspect is a plain fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt",
   "kind": "runCatching",
   "fingerprint": "d9107595adc1726867de836b",
@@ -562,10 +554,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/TransmissionClient.kt",
   "kind": "broad-catch",
-  "fingerprint": "1d3899d2bc22f6c64d7b141e",
+  "fingerprint": "05191061f8b28bae73644f9a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "The try chooses strict parsing for the already-received queue and speed-unit responses and synchronously parses JSON. The suspending wire exchange is outside this catch."
+  "reason": "The try chooses strict numeric parsing for the already-received JSON and parses it synchronously. The suspending wire exchange is outside this catch."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/TransmissionClient.kt",

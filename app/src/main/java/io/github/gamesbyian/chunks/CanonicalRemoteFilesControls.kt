@@ -180,8 +180,14 @@ internal fun CanonicalRemoteFilesControls(
                         files = currentFiles, stale = readOnly,
                         onMutationStarted = onMutationStarted, onSettled = onSettled)
                     // Names only, from the exact-job list already read; nothing is renamed or re-read.
+                    val namingCopy = if (readOnly) null else DetailCopyOwner(
+                        Triple(aliasScope, transfer.hash, snapshotRevision)
+                    ) {
+                        expanded && permitted && !loading && problem == null &&
+                            files === currentFiles && remote.addAccountScope() == aliasScope
+                    }
                     io.github.gamesbyian.chunks.media.ui.PlexNameCheck(aliasScope + "|" + transfer.hash,
-                        remember(currentFiles) { currentFiles.map { it.path } })
+                        remember(currentFiles) { currentFiles.map { it.path } }, copyOwner = namingCopy)
                 }
                 if (!loading && permitted) OutlinedButton(
                     onClick = { refreshRevision++ },

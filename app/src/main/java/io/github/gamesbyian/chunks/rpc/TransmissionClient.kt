@@ -297,6 +297,23 @@ internal class TransmissionClient(
         return exactProtocolRow(get(listOf(exact)), exact) { it.optString("hashString") }?.let(::torrentOf)
     }
 
+    /** Read only. The native ID corroborates the exact hash across both stopped reports. */
+    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
+        if (sessionVersion != TransmissionPieceStates.VERSION) return null
+        return try {
+            val exact = ClientHashes.requireHash(hash)
+            suspend fun read() = TransmissionPieceStates.read(readFileRow(exact, TransmissionPieceStates.fields,
+                searchBounded = true, exactDecimals = true))
+            val snapshot = read() ?: return null
+            val map = snapshot.map() ?: return null
+            if (snapshot == read()) map else null
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** One exact torrent-get read. Transmission reports zero-based global queue positions. */
     suspend fun queuePosition(hash: String): Int? {
         val exact = ClientHashes.requireHash(hash)
@@ -387,10 +404,12 @@ internal class TransmissionClient(
         }
     }
 
-    private suspend fun readFileRow(exact: String, fields: List<String>, searchBounded: Boolean): JSONObject {
+    private suspend fun readFileRow(exact: String, fields: List<String>, searchBounded: Boolean,
+        exactDecimals: Boolean = false): JSONObject {
         val args = call("torrent-get", JSONObject()
             .put("ids", JSONArray().put(exact))
-            .put("fields", JSONArray(fields)), mutating = false, searchBounded = searchBounded)
+            .put("fields", JSONArray(fields)), mutating = false, searchBounded = searchBounded,
+            exactDecimals = exactDecimals)
         val rows = args.optJSONArray("torrents") ?: throw IOException("Transmission file list unavailable")
         return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
             ?: throw IOException("Transmission transfer not found")
@@ -598,7 +617,8 @@ internal class TransmissionClient(
      */
     private suspend fun call(
         method: String, args: JSONObject, mutating: Boolean, searchBounded: Boolean = false,
-        requireChallenge: Boolean = false, exactResponse: Boolean = false, beforeWrite: () -> Unit = {}
+        requireChallenge: Boolean = false, exactResponse: Boolean = false, exactDecimals: Boolean = false,
+        beforeWrite: () -> Unit = {}
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("method", method).put("arguments", args)
@@ -648,8 +668,9 @@ internal class TransmissionClient(
                             throw FileSearchLimitReached()
                         val observesSpeedUnits = method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"
                         val root = try {
-                            if (mutating || exactResponse || (method == "torrent-get" && args.has("ids")) || observesSpeedUnits)
-                                ExactRpcJson.objectBody(response.body, preserveDecimals = observesSpeedUnits)
+                            if (mutating || exactResponse || (method == "torrent-get" && args.has("ids")) ||
+                                observesSpeedUnits || exactDecimals)
+                                ExactRpcJson.objectBody(response.body, preserveDecimals = observesSpeedUnits || exactDecimals)
                             else JSONObject(response.body)
                         } catch (_: Exception) {
                             if (mutating) throw ClientWriteUncertainException("Invalid Transmission reply")

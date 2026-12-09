@@ -38,6 +38,53 @@ class QBittorrentReadOnlyRpcTest {
     private fun client(script: Scripted, url: String = root) =
         QBittorrentReadOnlyRpc(RemoteCredentials(url, "alice", "top-secret+password"), script)
 
+    private fun pieceIdentity(registeredAt: Long = 42, v1: String = hash, v2: String = "") = ok("""
+        [{"hash":"$hash","infohash_v1":"$v1","infohash_v2":"$v2","added_on":$registeredAt,
+        "state":"stoppedDL","total_size":49152,"save_path":"/private/probe"}]
+    """.trimIndent())
+
+    @Test fun pieceObservationUsesOnlyBoundedAuthenticatedExactReads() = runBlocking {
+        val properties = ok("""{"pieces_num":3,"total_size":49152}""")
+        val script = Scripted(loginOk(), pieceIdentity(), properties, ok("[2,0,2]"), pieceIdentity(), properties)
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        val map = requireNotNull(adapter.readPieceMap(hash, "v5.3.1"))
+        assertEquals(3, map.pieceCount)
+        assertEquals(listOf(1, 0, 1), map.ranges.map { it.downloaded })
+        assertEquals(listOf(0, 1, 0), map.ranges.map { it.notDownloaded })
+        val reads = script.calls.drop(1)
+        assertEquals(listOf("torrents/info", "torrents/properties", "torrents/pieceStates", "torrents/info",
+            "torrents/properties"), reads.map { it.url.path.substringAfter("/api/v2/") })
+        assertEquals(listOf("hashes=$hash", "hash=$hash", "hash=$hash", "hashes=$hash", "hash=$hash"),
+            reads.map { it.url.rawQuery })
+        assertTrue(reads.all { it.method == "GET" && it.cookie == "SID=$sid" && it.body == null })
+        assertEquals(QBittorrentClient.MAX_PIECE_RESPONSE, reads[2].maxResponseBytes)
+    }
+
+    @Test fun pieceObservationRejectsAmbiguousDefinitionsAndMalformedStates() = runBlocking {
+        val properties = ok("""{"pieces_num":3,"total_size":49152}""")
+        val cases = listOf(
+            listOf(pieceIdentity(v1 = "b".repeat(40))),
+            listOf(pieceIdentity(v2 = "b".repeat(64))),
+            listOf(pieceIdentity(), ok("""{"pieces_num":65537,"total_size":49152}""")),
+            listOf(pieceIdentity(), ok("""{"pieces_num":3,"total_size":49151}""")),
+            listOf(pieceIdentity(), properties, ok("[2,9,2]")),
+            listOf(pieceIdentity(), properties, ok("[2,1.0,2]")),
+            listOf(pieceIdentity(), properties, ok("[2,2]")),
+            listOf(pieceIdentity(), properties, ok("[2,1,2]"), pieceIdentity(43), properties)
+        )
+        for (replies in cases) {
+            val script = Scripted(loginOk(), *replies.toTypedArray())
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            assertNull(adapter.readPieceMap(hash, "v5.3.1"))
+            assertTrue(script.calls.size <= replies.size + 1)
+            assertTrue(script.calls.drop(1).all { it.method == "GET" })
+        }
+        val unsupported = Scripted()
+        assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), unsupported)
+            .readPieceMap(hash, "v5.3.0"))
+        assertTrue(unsupported.calls.isEmpty())
+    }
+
     @Test fun effectiveBandwidthUsesOnlyBoundedAuthenticatedAccessors() = runBlocking {
         val script = Scripted(loginOk(), ok("1"), ok("8192\n"), ok("0"), ok("1"), ok("8192"), ok("0"))
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)

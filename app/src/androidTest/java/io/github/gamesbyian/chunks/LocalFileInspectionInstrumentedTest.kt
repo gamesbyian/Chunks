@@ -176,6 +176,19 @@ class LocalFileInspectionInstrumentedTest {
                     }
                 }
             }
+            fun revealPieceText(label: String) = compose.onNodeWithText(label).performScrollTo()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("Review verified piece map…")).fetchSemanticsNodes().isNotEmpty()
+            }
+            revealPieceText("Review verified piece map…").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("At last review: 1 of 1 pieces verified.")).fetchSemanticsNodes().isNotEmpty()
+            }
+            revealPieceText("Peer availability").performClick()
+            revealPieceText("Peer availability: unknown for this observation.").assertExists()
+            revealPieceText("Shared boundaries").performClick()
+            revealPieceText("At last review: Shared boundaries in 0 of 1 pieces.").assertExists()
+            revealPieceText("Hide verified piece map").performClick()
             compose.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performScrollTo().performClick()
             compose.onNodeWithText("Inspect checksums…").performScrollTo().performClick()
             val label = "Inspect " + row.path + " (" + row.sizeBytes + " bytes)"

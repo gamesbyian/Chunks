@@ -447,7 +447,8 @@ class TransferRowArtworkTest {
         File(folder, movie).writeBytes(mkv)
         fun card(done: Long) = LocalTransferStatus(infoHash = hash, name = movie, state = LocalTransferState.SEEDING,
             stopped = false, progressPpm = 1_000_000, wantedBytes = mkv.size.toLong(), doneBytes = done,
-            payloadDownloadedBytes = 0, payloadUploadedBytes = 0, peers = 0, savePath = folder.absolutePath, error = null)
+            payloadDownloadedBytes = 0, payloadUploadedBytes = 0, peers = 0, savePath = folder.absolutePath, error = null,
+            nativeReviewToken = "exact-test-native-handle")
         var doneBytes by androidx.compose.runtime.mutableStateOf(mkv.size.toLong())
         rule.setContent {
             CompositionLocalProvider(io.github.gamesbyian.chunks.LocalMediaReadIO provides HostMediaReadPort) {
