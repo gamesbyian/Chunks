@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
-import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -207,14 +206,6 @@ internal fun describeSavedTransferView(view: CombinedViewPreferences.Named): Str
             else -> "${selection.ids.size} selected clients"
         }
     }
-    val filter = when (view.query.filter) {
-        UnifiedTransferFilter.ALL -> "All transfers"
-        UnifiedTransferFilter.STARTED -> "Started"
-        UnifiedTransferFilter.STOPPED -> "Stopped"
-        UnifiedTransferFilter.COMPLETE -> "Complete"
-        UnifiedTransferFilter.TRANSFERRING -> "Transferring"
-        UnifiedTransferFilter.ATTENTION -> "Needs attention"
-    }
-    return listOf(view.name, scope, filter, describeDisplay(view.query), if (view.pinned) "Pinned" else "Unpinned")
+    return listOf(view.name, scope, view.query.filter.label, describeDisplay(view.query), if (view.pinned) "Pinned" else "Unpinned")
         .joinToString("\n")
 }

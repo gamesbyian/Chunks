@@ -376,15 +376,18 @@ internal val CombinedSortChoices = listOf(
     UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
     UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
     UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
-    UnifiedSortKey.PEERS to "Peers")
+    UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.COMPLETED_BYTES to "Completed bytes",
+    UnifiedSortKey.SEED_RATIO to "Seed ratio", UnifiedSortKey.TRACKER_FAILURES to "Failed trackers")
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
     UnifiedSortKey.ADDED_AT -> TransferSortOrdering.Kind.ADDED
-    UnifiedSortKey.SIZE -> TransferSortOrdering.Kind.SIZE
+    UnifiedSortKey.SIZE, UnifiedSortKey.COMPLETED_BYTES -> TransferSortOrdering.Kind.SIZE
     UnifiedSortKey.PROGRESS -> TransferSortOrdering.Kind.PROGRESS
     UnifiedSortKey.DOWNLOAD_SPEED, UnifiedSortKey.UPLOAD_SPEED -> TransferSortOrdering.Kind.SPEED
     UnifiedSortKey.PEERS -> TransferSortOrdering.Kind.PEERS
+    UnifiedSortKey.SEED_RATIO -> TransferSortOrdering.Kind.RATIO
+    UnifiedSortKey.TRACKER_FAILURES -> TransferSortOrdering.Kind.TRACKERS
 }
 
 internal fun availabilityText(source: EnvironmentTransferSnapshot): String = when (source.availability) {
@@ -1835,15 +1838,7 @@ internal fun CombinedTransfersScreen(
                     else if (scope.ids.size == 1) labels[scope.ids.first()] ?: "One client"
                     else "${scope.ids.size} clients"
             }
-            val filterName = when (query.filter) {
-                UnifiedTransferFilter.ALL -> "All transfers"
-                UnifiedTransferFilter.STARTED -> "Started"
-                UnifiedTransferFilter.STOPPED -> "Stopped"
-                UnifiedTransferFilter.COMPLETE -> "Complete"
-                UnifiedTransferFilter.TRANSFERRING -> "Transferring"
-                UnifiedTransferFilter.ATTENTION -> "Needs attention"
-            }
-            Text("Viewing: " + scopeName + " · " + filterName,
+            Text("Viewing: " + scopeName + " · " + query.filter.label,
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
                 OutlinedButton(
@@ -1865,17 +1860,11 @@ internal fun CombinedTransfersScreen(
             FlowRow(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(
-                    UnifiedTransferFilter.ALL to "All transfers",
-                    UnifiedTransferFilter.STARTED to "Started",
-                    UnifiedTransferFilter.STOPPED to "Stopped",
-                    UnifiedTransferFilter.COMPLETE to "Complete",
-                    UnifiedTransferFilter.TRANSFERRING to "Transferring",
-                    UnifiedTransferFilter.ATTENTION to "Attention"
-                ).forEach { (filter, label) ->
+                UnifiedTransferFilter.entries.forEach { filter ->
                     FilterChip(selected = query.filter == filter,
                         onClick = { if (query.filter != filter) update(query.copy(filter = filter)) },
-                        label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+                        label = { Text(if (filter == UnifiedTransferFilter.ATTENTION) "Attention" else filter.label) },
+                        modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
         }
@@ -1931,6 +1920,12 @@ internal fun CombinedTransfersScreen(
                 }
             }
             val sortName = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
+            if (query.sortKey in setOf(UnifiedSortKey.COMPLETED_BYTES, UnifiedSortKey.SEED_RATIO, UnifiedSortKey.TRACKER_FAILURES) &&
+                result.transfers.isNotEmpty()) {
+                val reported = result.transfers.count { query.sortKey.metric(it) != null }
+                if (reported < result.transfers.size) Text("$sortName reported for $reported of ${result.transfers.size} transfers. " +
+                    "Transfers without a reported value appear last.", style = MaterialTheme.typography.bodySmall)
+            }
             TransferSortDirectionButton(sortName,
                 TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction),
                 onReverse = {
