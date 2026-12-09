@@ -550,4 +550,69 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertEquals(fixture.identity, store.boundIdentity(fixture.key))
         }
     }
+
+    /**
+     * libtorrent#8012 on the installed verified path: a fully verified v2 or hybrid job whose resume
+     * snapshot is over the store limit (lowered here so a small real payload crosses it) is saved
+     * without the leaf hashes of its complete files, restores with its bound full identity and no
+     * recheck, and still serves exact bytes to a reviewed receiver.
+     */
+    @Test fun oversizedVerifiedSnapshotIsSavedWithoutLeafHashesAndRestoresBoundWithoutRecheck() {
+        for (hybrid in listOf(false, true)) {
+            val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath()
+            val root = Files.createTempDirectory(cache, "chunks-large-v2-resume-").toFile()
+            try {
+                val state = File(root, "state").apply { check(mkdir()) }
+                val place = File(root, "approved-place").apply { check(mkdir()) }
+                val bytes = ByteArray(4 shl 20).also { java.util.Random(8012).nextBytes(it) }
+                val payload = File(place, "large-v2.bin").apply { writeBytes(bytes) }
+                val metainfo = TorrentBuilder().path(payload).pieceSize(1 shl 20).apply {
+                    if (!hybrid) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
+                val identity = TorrentMetainfoReader.inspectV2(metainfo).identity
+                val key = identity.legacyLocator()
+                val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state,
+                    allowMultipleConnectionsPerIp = true, resumeSnapshotLimitBytes = 4_000)
+                LocalTorrentEngine(config).use { engine ->
+                    engine.start()
+                    assertTrue(engine.addStoppedChecked(metainfo, place, identity) is LocalAddResult.AddedStopped)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(key).outcome)
+                    awaitTransfer { engine.exactStatus(identity)?.state == LocalTransferState.SEEDING }
+                    assertTrue(engine.saveResumeData() >= 1)
+                    assertTrue("hybrid=$hybrid", engine.trimmedResumeSaveCount >= 1)
+                    assertEquals(0, engine.oversizedResumeRefusalCount)
+                }
+                LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state)).use { store ->
+                    val saved = requireNotNull(store.current(key))
+                    assertTrue("Saved within the limit: ${saved.size}", saved.size <= 4_000)
+                    assertEquals(identity, store.boundIdentity(key))
+                    assertArrayEquals(metainfo, store.retainedMetainfo(key))
+                }
+                val receiverPlace = File(root, "receiver-place").apply { check(mkdir()) }
+                LocalTorrentEngine(config).use { restarted ->
+                    restarted.start()
+                    assertTrue(restarted.restoreProblems.toString(), restarted.restoreProblems.isEmpty())
+                    assertEquals(identity, requireNotNull(restarted.readVerifiedInfohashes(key)).identity)
+                    assertEquals("Restored verified without a recheck", 1_000_000,
+                        requireNotNull(restarted.exactStatus(identity)).progressPpm)
+                    assertEquals(LocalCommandOutcome.VERIFIED, restarted.resume(key).outcome)
+                    awaitTransfer { restarted.exactStatus(identity)?.state == LocalTransferState.SEEDING }
+                    LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                        allowMultipleConnectionsPerIp = true, stateDirectory = File(root, "receiver-state")
+                            .apply { check(mkdir()) })).use { receiver ->
+                        receiver.start()
+                        assertTrue(receiver.addStoppedChecked(metainfo, receiverPlace, identity) is LocalAddResult.AddedStopped)
+                        assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(key).outcome)
+                        assertTrue(receiver.connectPeer(key, InetSocketAddress("127.0.0.1", restarted.listenPort())))
+                        awaitTransfer { receiver.exactStatus(identity)?.state == LocalTransferState.SEEDING }
+                        assertTrue(receiver.flushCompletedForLibraryRead(key, timeoutMs = 30_000L))
+                    }
+                }
+                assertArrayEquals(bytes, File(receiverPlace, payload.name).readBytes())
+                assertArrayEquals(bytes, payload.readBytes())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
 }
