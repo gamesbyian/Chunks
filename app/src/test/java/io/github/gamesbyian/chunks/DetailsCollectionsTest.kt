@@ -93,6 +93,37 @@ class DetailsCollectionsTest {
     }
 
     @Test
+    fun aSavedOriginalNameRulePrefillsTheEditorAndRequiresTheExistingMembershipSave() {
+        val registry = CollectionNameRegistry(context)
+        val store = TransferCollectionStore(context)
+        assertTrue(registry.create(serverScope, "Series watchlist"))
+        rule.setContent {
+            ChunksTheme {
+                Surface {
+                    UnifiedTransferDetailPanel(detail(EnvironmentAvailability.LIVE), "Test client", onBack = {},
+                        privateOwnerScope = serverScope, copyOwner = rememberDetailsTestOwner())
+                }
+            }
+        }
+        rule.onNodeWithText("Review collection suggestions").performScrollTo().performClick()
+        waitText("Manage Collection rules")
+        rule.onNodeWithText("Manage Collection rules").performScrollTo().performClick()
+        rule.onNodeWithText("Original name contains").performScrollTo().performTextInput("SHOW S01")
+        rule.onNodeWithText("Series watchlist").performScrollTo().performClick()
+        rule.onNodeWithText("Save suggestion rule").performScrollTo().performClick()
+        waitText("Use Series watchlist in the editor")
+        val reopened = CollectionNameRegistry(context)
+        assertEquals("Series watchlist", reopened.nameRules(serverScope)?.single()?.collection)
+        assertTrue(reopened.nameRules(TransferCollectionStore.LOCAL_ENGINE_SCOPE).orEmpty().isEmpty())
+        rule.onNodeWithText("Use Series watchlist in the editor").performScrollTo().performClick()
+        assertTrue(store.readForEdit(serverScope, hash).isEmpty())
+        rule.onNodeWithTag("collection-name-input").performScrollTo()
+        rule.onNodeWithText("Add to collection").performScrollTo().performClick()
+        waitText("Membership saved on this device. Sharing is unchanged.")
+        assertEquals(listOf("Series watchlist"), store.readForEdit(serverScope, hash))
+    }
+
+    @Test
     @Config(sdk = [35], qualifiers = "w320dp-h700dp-xhdpi")
     fun narrowLargeTextCollectionEditorIsReachableAndLockDiscardsDraft() {
         val selected = mutableStateOf(detail(EnvironmentAvailability.LIVE))
@@ -127,4 +158,7 @@ class DetailsCollectionsTest {
         rule.onNodeWithText("Unsaved draft", substring = true).assertDoesNotExist()
         assertTrue(TransferCollectionStore(context).readForEdit(serverScope, hash).isEmpty())
     }
+
+    @androidx.compose.runtime.Composable
+    private fun rememberDetailsTestOwner() = androidx.compose.runtime.remember { DetailCopyOwner("authorized fixture") { true } }
 }

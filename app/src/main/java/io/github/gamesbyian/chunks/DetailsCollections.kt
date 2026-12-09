@@ -27,7 +27,8 @@ internal fun DetailsCollections(
     displayName: String,
     /** MF02: the exact Details read for an optional device-local outcome; null omits the section. */
     outcome: OutcomeObservation? = null,
-    noteCopyOwner: DetailCopyOwner? = null
+    noteCopyOwner: DetailCopyOwner? = null,
+    originalName: String? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
@@ -35,12 +36,18 @@ internal fun DetailsCollections(
     val coroutines = rememberCoroutineScope()
     var revision by remember(scope, infoHash) { mutableIntStateOf(0) }
     var known by remember(scope, infoHash) { mutableStateOf<List<String>>(emptyList()) }
+    var suggested by remember(scope, infoHash, noteCopyOwner?.generation) { mutableStateOf<String?>(null) }
     LaunchedEffect(scope, infoHash, revision) {
         known = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registry.names(scope) + store.forTransfer(scope, infoHash))
         }
     }
-    TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections") {
+    val owner = noteCopyOwner
+    if (originalName != null && owner != null && outcome?.current == true) {
+        CollectionSuggestionControls(scope, originalName, registry, revision, owner) { name -> suggested = name }
+    }
+    TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections",
+        suggestedName = suggested, onSuggestionOpened = { suggested = null }, canEdit = { owner?.current() != false }) {
         coroutines.launch {
             withContext(Dispatchers.IO) {
                 // Persist only names explicitly saved via manual membership.
