@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
+import android.util.Log
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -99,7 +101,17 @@ class InstalledLocalSpeedCalendarTest {
                 assertEquals(alternate, engine.rateLimits())
                 LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction())
                 LazyComposeActions.activateOnce(rule, hasText("Use normal limits until this window ends") and hasClickAction())
-                rule.waitUntil(15_000) { store.read()?.overrideWindow?.end == end.toInstant() }
+                try {
+                    rule.waitUntil(15_000) { store.read()?.overrideWindow?.end == end.toInstant() }
+                } catch (failure: ComposeTimeoutException) {
+                    val saved = store.read()
+                    Log.i("ChunksCalendarWitness", "CHUNKS_SAFE_DIAG speed-calendar " +
+                        "sameCalendar=${saved?.calendar == schedule} " +
+                        "hasOverride=${saved?.overrideWindow != null} " +
+                        "activeWindow=${schedule.windowAt(Instant.now()) != null} " +
+                        "nativeNormal=${engine.rateLimits() == normal}")
+                    throw failure
+                }
                 assertEquals(normal, engine.rateLimits())
                 assertEquals(normal, LocalEngineHolder.rateLimitsPreferred(context))
                 assertTrue("Manual resume needs an active window", Instant.now() < end.toInstant())

@@ -83,30 +83,38 @@ internal data class LocalSpeedCalendarStatus(
 internal class LocalSpeedCalendarStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "local-speed-calendar.json"))
 
-    fun read(): LocalSpeedCalendarState? = try {
-        file.openRead().use { input ->
-            val size = input.channel.size()
-            require(size in 1..4096)
-            val bytes = ByteArray(size.toInt())
-            val stream = DataInputStream(input)
-            stream.readFully(bytes)
-            require(stream.read() == -1)
-            decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
-        }
-    } catch (_: FileNotFoundException) {
-        if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
-    } catch (_: Exception) { null }
+    fun read(): LocalSpeedCalendarState? = synchronized(fileAccess) {
+        try {
+            file.openRead().use { input ->
+                val size = input.channel.size()
+                require(size in 1..4096)
+                val bytes = ByteArray(size.toInt())
+                val stream = DataInputStream(input)
+                stream.readFully(bytes)
+                require(stream.read() == -1)
+                decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
+            }
+        } catch (_: FileNotFoundException) {
+            if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
+        } catch (_: Exception) { null }
+    }
 
-    fun save(state: LocalSpeedCalendarState): Boolean {
-        val output = try { file.startWrite() } catch (_: Exception) { return false }
+    fun save(state: LocalSpeedCalendarState): Boolean = synchronized(fileAccess) {
+        val output = try { file.startWrite() } catch (_: Exception) { return@synchronized false }
         try {
             output.write(encode(state).toString().encodeToByteArray())
             file.finishWrite(output)
         } catch (_: Exception) {
             file.failWrite(output)
-            return false
+            return@synchronized false
         }
-        return read() == state
+        read() == state
+    }
+
+    private companion object {
+        // AtomicFile.openRead can remove a pending write. Every instance uses
+        // the same lock across the file operation and its independent readback.
+        val fileAccess = Any()
     }
 
     private fun encode(state: LocalSpeedCalendarState) = JSONObject().put("version", 1).apply {

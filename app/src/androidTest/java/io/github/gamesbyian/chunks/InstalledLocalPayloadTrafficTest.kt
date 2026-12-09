@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
+import android.util.Log
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -16,6 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -109,22 +112,49 @@ class InstalledLocalPayloadTrafficTest {
                     downloaded >= 16_384 && (seeder.status(exact)?.payloadUploadedBytes ?: 0) >= 16_384 &&
                         visible("Downloaded ${Units.bytes(downloaded)} ($downloaded bytes)") && visible("Completed.")
                 }
+
+                // Pause the only other peer after corroborating both native counters.
+                // Copy returns the displayed sample, so compare to the same bounded native read.
+                assertEquals(LocalCommandOutcome.VERIFIED, seeder.pause(exact).outcome)
+                var displayedCounters: Pair<String, String>? = null
+                waitFor {
+                    val actual = leecher.status(exact) ?: return@waitFor false
+                    val down = actual.payloadDownloadedBytes
+                    val up = actual.payloadUploadedBytes
+                    val download = "Downloaded ${Units.bytes(down)} ($down bytes)"
+                    val upload = "Uploaded ${Units.bytes(up)} ($up bytes)"
+                    if (down < 16_384 || !visible(download) || !visible(upload)) return@waitFor false
+                    displayedCounters = download to upload
+                    true
+                }
+                val (download, upload) = requireNotNull(displayedCounters)
                 val device = UiDevice.getInstance(instrumentation)
                 var recovered = false
-                waitFor {
+                fun hasFocus(): Boolean {
                     var focused = false
                     scenario.onActivity { focused = it.hasWindowFocus() }
                     if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
-                    focused
+                    return focused
                 }
-                activate("Copy payload counters")
+                waitFor { hasFocus() }
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
-                waitFor {
-                    val lines = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.lines().orEmpty()
-                    val actual = leecher.status(exact) ?: return@waitFor false
-                    lines.size == 3 && lines[0].startsWith("Observed ") &&
-                        lines[1] == "Downloaded ${Units.bytes(actual.payloadDownloadedBytes)} (${actual.payloadDownloadedBytes} bytes)" &&
-                        lines[2] == "Uploaded ${Units.bytes(actual.payloadUploadedBytes)} (${actual.payloadUploadedBytes} bytes)"
+                val sentinel = "Unrelated payload report clipboard value"
+                clipboard.setPrimaryClip(InformationClipboard.plainTextClip(sentinel, sensitive = true))
+                waitFor { hasFocus() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == sentinel }
+                activate("Copy payload counters")
+                try {
+                    waitFor {
+                        val lines = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.lines().orEmpty()
+                        lines.size == 3 && lines[0].startsWith("Observed ") &&
+                            lines[1] == download && lines[2] == upload
+                    }
+                } catch (failure: ComposeTimeoutException) {
+                    val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                    val lines = clip?.lines().orEmpty()
+                    Log.i("ChunksPayloadWitness", "CHUNKS_SAFE_DIAG payload-copy " +
+                        "hasClip=${clip != null} sentinel=${clip == sentinel} " +
+                        "downloadMatches=${lines.getOrNull(1) == download} uploadMatches=${lines.getOrNull(2) == upload}")
+                    throw failure
                 }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 val copied = requireNotNull(clipboard.primaryClip?.getItemAt(0)?.text?.toString())

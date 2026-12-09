@@ -313,6 +313,16 @@ for name in "${cases[@]}"; do
         if (( aligned_create_marked )); then
             record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
         fi
+        if [[ "$name" == InstalledLocalSpeedCalendarTest\#* ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksCalendarWitness:I '*:S' |
+                grep -Ex 'CHUNKS_SAFE_DIAG speed-calendar sameCalendar=(true|false) hasOverride=(true|false) activeWindow=(true|false) nativeNormal=(true|false)' |
+                tail -n 1 | tee -a "$out/$method-failure.txt" || true
+        fi
+        if [[ "$name" == InstalledLocalPayloadTrafficTest\#* ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksPayloadWitness:I '*:S' |
+                grep -Ex 'CHUNKS_SAFE_DIAG payload-copy hasClip=(true|false) sentinel=(true|false) downloadMatches=(true|false) uploadMatches=(true|false)' |
+                tail -n 1 | tee -a "$out/$method-failure.txt" || true
+        fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
