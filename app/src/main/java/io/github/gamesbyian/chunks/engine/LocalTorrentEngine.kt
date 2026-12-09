@@ -118,8 +118,17 @@ data class LocalEngineConfig(
     /** A fixed listening port must never fall back to a nearby or kernel-selected port. */
     val allowListenPortFallback: Boolean = true,
     /** A fresh, safe-to-display reason to hold peer activity, or null when conditions allow Start. */
-    val startHold: () -> String? = { null }
-)
+    val startHold: () -> String? = { null },
+    /**
+     * Largest resume snapshot written to the resume store; never above the store's own limit.
+     * Tests lower it to exercise oversized v2 Merkle-tree resume data (libtorrent#8012).
+     */
+    val resumeSnapshotLimitBytes: Int = LocalResumeDatabase.MAX_PAYLOAD_BYTES
+) {
+    init {
+        require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
+    }
+}
 
 /**
  * F13.01: one SOCKS5 proxy for this device's peer and tracker connections. [host] is a literal address or a DNS
@@ -480,14 +489,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             try {
                 // A magnet without metadata has nothing restorable yet; never persist it half-known.
                 if (alert is SaveResumeDataAlert && alert.params().torrentInfo?.isValid == true) {
-                    val bytes = AddTorrentParams.writeResumeDataBuf(alert.params())
-                    // The handle may have been removed while the alert was being decoded.
-                    // Lock across both identity recheck and disk commit; Remove uses this
-                    // same fence before recording durable retirement state.
-                    LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
-                        writeResume(key, bytes)
-                        persisted = true
-                        bindMetadataIdentity(key, bytes, alert.params())
+                    // Null: even without its leaf hashes the snapshot exceeds the store
+                    // limit. Keep the previous verified snapshot; this is not a save.
+                    val bytes = persistableResume(alert.params())
+                    if (bytes == null) {
+                        oversizedResumeRefusals.incrementAndGet()
+                    } else {
+                        // The handle may have been removed while the alert was being decoded.
+                        // Lock across both identity recheck and disk commit; Remove uses this
+                        // same fence before recording durable retirement state.
+                        LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
+                            writeResume(key, bytes)
+                            persisted = true
+                            bindMetadataIdentity(key, bytes, alert.params())
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -3934,6 +3949,68 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: java.io.IOException) {
             // The saved resume is unchanged; an uncertain binding is reconciled at the next open.
         }
+    }
+
+    /** Resume snapshots refused because they stay above the store limit without leaf hashes. */
+    private val oversizedResumeRefusals = java.util.concurrent.atomic.AtomicInteger()
+    internal val oversizedResumeRefusalCount: Int get() = oversizedResumeRefusals.get()
+    /** Snapshots that were saved without their v2 Merkle leaf hashes to fit the store. */
+    private val trimmedResumeSaves = java.util.concurrent.atomic.AtomicInteger()
+    internal val trimmedResumeSaveCount: Int get() = trimmedResumeSaves.get()
+
+    /**
+     * libtorrent#8012: libtorrent persists every verified 16 KiB block hash of a v2 or hybrid
+     * torrent (about 2 KiB of resume data per MiB of payload), so a fully verified torrent of
+     * roughly 8 GiB or more exceeds the resume store's snapshot limit and could not be saved.
+     * When, and only when, a snapshot is over [LocalEngineConfig.resumeSnapshotLimitBytes], drop
+     * the stored Merkle hashes of files whose every piece is already verified. Their piece-level
+     * verification ("pieces") stays; incomplete files keep theirs, so pieces still to download
+     * are verified exactly as before. A restored seed is not rechecked and still serves v2 peers
+     * (proven by LocalLargeV2ResumeTest). Returns null when the snapshot still does not fit; the
+     * caller then keeps the previous verified snapshot.
+     */
+    internal fun persistableResume(params: AddTorrentParams): ByteArray? {
+        val limit = config.resumeSnapshotLimitBytes
+        val full = AddTorrentParams.writeResumeDataBuf(params)
+        if (full.size <= limit) return full
+        val info = params.torrentInfo?.takeIf { it.isValid } ?: return null
+        val swig = params.swig()
+        val trees = swig.get_merkle_trees()
+        if (trees.isEmpty()) return null
+        val masks = swig.get_merkle_tree_mask()
+        val verified = swig.get_verified_leaf_hashes()
+        val have = swig.get_have_pieces()
+        val files = info.files()
+        val pieceLength = info.pieceLength().toLong()
+        if (trees.size != files.numFiles() || pieceLength <= 0) return null
+        val outTrees = org.libtorrent4j.swig.sha256_hash_vector_vector()
+        val outMasks = org.libtorrent4j.swig.bitfield_vector()
+        val outVerified = org.libtorrent4j.swig.bitfield_vector()
+        var dropped = 0
+        for (file in 0 until files.numFiles()) {
+            val size = files.fileSize(file)
+            val first = (files.fileOffset(file) / pieceLength).toInt()
+            val last = ((files.fileOffset(file) + size - 1) / pieceLength).toInt()
+            val complete = size > 0 && last < have.size() && (first..last).all { have.get_bit(it) }
+            if (complete && trees.get(file).size > 0) {
+                outTrees.add(org.libtorrent4j.swig.sha256_hash_vector())
+                outMasks.add(org.libtorrent4j.swig.bitfield())
+                outVerified.add(org.libtorrent4j.swig.bitfield())
+                dropped++
+            } else {
+                outTrees.add(trees.get(file))
+                outMasks.add(if (file < masks.size) masks.get(file) else org.libtorrent4j.swig.bitfield())
+                outVerified.add(if (file < verified.size) verified.get(file) else org.libtorrent4j.swig.bitfield())
+            }
+        }
+        if (dropped == 0) return null
+        swig.set_merkle_trees(outTrees)
+        swig.set_merkle_tree_mask(outMasks)
+        swig.set_verified_leaf_hashes(outVerified)
+        val trimmed = AddTorrentParams.writeResumeDataBuf(params)
+        if (trimmed.size > limit) return null
+        trimmedResumeSaves.incrementAndGet()
+        return trimmed
     }
 
     private fun writeResume(key: String, bytes: ByteArray) {
