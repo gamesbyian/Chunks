@@ -287,8 +287,8 @@ data class DiscoveryFilter(
         val hide = exclude.map { "\"$it\"" } + terms.filter { it.negated }.map { it.describe() }
         return listOfNotNull(
             keep.takeIf { it.isNotEmpty() }?.let { "Showing listings with " + it.joinToString(", ") },
-            hide.takeIf { it.isNotEmpty() }?.let { "hiding " + it.joinToString(", ") }
-        ).joinToString(". ").replaceFirstChar { it.uppercase() } +
+            hide.takeIf { it.isNotEmpty() }?.let { "Hiding " + it.joinToString(", ") }
+        ).joinToString(". ") +
             if (terms.any { !it.negated }) ". Listings with unknown required attributes are hidden." else "."
     }
 
