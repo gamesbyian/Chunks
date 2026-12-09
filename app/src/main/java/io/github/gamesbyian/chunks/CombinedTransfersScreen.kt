@@ -1345,7 +1345,7 @@ internal fun CombinedTransfersScreen(
                         LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash)
                         LocalMovedFolderRecovery(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash)
+                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
