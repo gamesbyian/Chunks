@@ -114,7 +114,7 @@ internal fun UniversalAddDestinationPicker(
         }
         if (importingSource) Text("Reading .torrent document; no transfer has been submitted.",
             style = MaterialTheme.typography.bodySmall)
-        sourceError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        sourceError?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
         Text("Add to", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
         routingSuggestion?.takeIf { showDraftOptions }?.let { (label, reason) ->

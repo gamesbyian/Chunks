@@ -642,7 +642,7 @@ internal fun VerifiedAddScreen(
                     style = MaterialTheme.typography.bodySmall)
             }
             if (fileError != null) {
-                Text(fileError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                SelectableMessage(fileError.orEmpty(), color = MaterialTheme.colorScheme.error)
             }
             if (selectedTorrent != null && sourceText.isNotBlank()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -784,7 +784,7 @@ internal fun VerifiedAddScreen(
                         else "The saved default folder could not be cleared."
                 }, enabled = !submitting, modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("Stop using a saved default folder") }
-            defaultSaveProblem?.let { Text(it, color = MaterialTheme.colorScheme.error,
+            defaultSaveProblem?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             if (!alreadyAttempted && plan != null) {
                 Text("Infohash: " + plan.expectedInfoHash, style = MaterialTheme.typography.bodySmall)
@@ -1452,7 +1452,7 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
         TextButton(onClick = { confirm = true; failed = false }, enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review clearing recent folders") }
     }
-    if (failed) Text("Could not clear recent folders. Reopen this client's Add before trying again.",
+    if (failed) SelectableMessage("Could not clear recent folders. Reopen this client's Add before trying again.",
         color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
