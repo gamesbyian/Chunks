@@ -194,6 +194,9 @@ record_aligned_create_focus() {
             marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy|after-aligned-clipboard-sentinel) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
                 witness = substr($0, RSTART, RLENGTH)
             }
+            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-root stage=(provider-row|folder-row|use-folder|confirm-grant) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false)$/) {
+                witness = substr($0, RSTART, RLENGTH)
+            }
             END { if (witness != "") print witness }
         '
 }
