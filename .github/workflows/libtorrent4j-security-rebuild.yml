@@ -5,20 +5,30 @@ name: libtorrent4j native security rebuild
 # OpenSSL thread support (upstream builds with `no-threads`; open upstream
 # PR aldenml/libtorrent4j#315). No Java, SWIG, libtorrent, Boost or
 # libdatachannel source change; no fork. This workflow only builds and
-# compares candidate artifacts; adopting them in the app is a separate,
+# compares candidate artifacts. Every candidate must equal the digest pinned in
+# app/native/libtorrent4j-native.properties (independently reproduced outside
+# Actions). Publishing is a separate job that runs only on a manual dispatch of
+# main with publish=true; adopting the published bytes in the app is a separate,
 # separately qualified change.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the pinned, reproduced libraries as release assets (main only)"
+        type: boolean
+        default: false
+        required: true
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/libtorrent4j-security-rebuild.yml"
       - "tools/compare_libtorrent4j_native.py"
+      - "app/native/libtorrent4j-native.properties"
 permissions:
   contents: read
 concurrency:
   group: libtorrent4j-security-rebuild-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   UPSTREAM_REPO: aldenml/libtorrent4j
@@ -56,6 +66,7 @@ jobs:
             maven: libtorrent4j-android-arm64
             maven_so: lib/arm64-v8a/libtorrent4j.so
             shipped_sha256: 6428158f8e012f048f85eb790317e55cf8557ba4018d53e543e86dd9c25cef2f
+            lock_key: android_arm64_v8a_sha256
           - abi: android-x86_64
             openssl_target: linux-x86_64
             openssl_extra: ""
@@ -67,6 +78,7 @@ jobs:
             maven: libtorrent4j-android-x86_64
             maven_so: lib/x86_64/libtorrent4j.so
             shipped_sha256: 5c48c09033912792451ebe8d0c495b9655ce44c921bed8c78b2e08a7c1d6a399
+            lock_key: android_x86_64_sha256
             lib64: "true"
           - abi: linux-x86_64
             openssl_target: linux-x86_64
@@ -78,6 +90,7 @@ jobs:
             maven: libtorrent4j-linux
             maven_so: lib/x86_64/libtorrent4j.so
             shipped_sha256: e0221f211189489c2c8676693b7575232dc7c284d0ef4111823da6d8b84e20e4
+            lock_key: linux_x86_64_sha256
     steps:
       - uses: actions/checkout@v5
         with:
@@ -197,9 +210,71 @@ jobs:
             echo "shipped_sha256=$(sha256sum shipped/${{ matrix.maven_so }} | cut -d' ' -f1)"
             cat comparison.txt
           } | tee receipt.txt
+      - name: candidate equals the pinned reproduced digest
+        run: |
+          lock=chunks/app/native/libtorrent4j-native.properties
+          grep -qx "upstream_commit=${UPSTREAM_COMMIT}" "$lock"
+          grep -qx "openssl_version=${OPENSSL_VERSION}" "$lock"
+          pinned=$(sed -n 's/^${{ matrix.lock_key }}=\([0-9a-f]\{64\}\)$/\1/p' "$lock")
+          test -n "$pinned"
+          echo "${pinned}  upstream/swig/${{ matrix.out }}/libtorrent4j.so" | sha256sum -c -
           mkdir out && cp upstream/swig/${{ matrix.out }}/libtorrent4j.so upstream/swig/${{ matrix.out }}/libtorrent4j.so.debug receipt.txt out/
       - uses: actions/upload-artifact@v4
         with:
           name: libtorrent4j-security-rebuild-${{ matrix.abi }}
           path: out/
           retention-days: 30
+
+  publish:
+    # Trusted-main manual arming only: never on pull_request, never on a re-run.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.publish &&
+          github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: chunks
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: libtorrent4j-security-rebuild-*
+          path: built
+      - name: verify every asset against the pinned digests
+        run: |
+          lock=chunks/app/native/libtorrent4j-native.properties
+          tag=$(sed -n 's/^release_tag=\([A-Za-z0-9._-]*\)$/\1/p' "$lock"); test -n "$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          mkdir assets
+          for pair in android-arm64:android_arm64_v8a_sha256 android-x86_64:android_x86_64_sha256 linux-x86_64:linux_x86_64_sha256; do
+            abi=${pair%%:*}; key=${pair#*:}
+            pinned=$(sed -n "s/^${key}=\([0-9a-f]\{64\}\)$/\1/p" "$lock"); test -n "$pinned"
+            echo "${pinned}  built/libtorrent4j-security-rebuild-${abi}/libtorrent4j.so" | sha256sum -c -
+            cp "built/libtorrent4j-security-rebuild-${abi}/libtorrent4j.so" "assets/libtorrent4j-${abi}.so"
+            cp "built/libtorrent4j-security-rebuild-${abi}/receipt.txt" "assets/receipt-${abi}.txt"
+          done
+          (cd assets && sha256sum libtorrent4j-*.so > SHA256SUMS)
+          cat assets/SHA256SUMS
+      - name: create the release (exclusive; never replaces an existing tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::release $TAG already exists; publication never replaces assets"; exit 1
+          fi
+          {
+            echo "Rebuilt libtorrent4j ${UPSTREAM_MAVEN_VERSION} native engine for Chunks: OpenSSL ${OPENSSL_VERSION} with thread support."
+            echo
+            echo "Source: ${UPSTREAM_REPO}@${UPSTREAM_COMMIT} (${UPSTREAM_TAG}), unmodified. Recipe: .github/workflows/libtorrent4j-security-rebuild.yml at ${GITHUB_SHA}."
+            echo "Each library equals the digest pinned in app/native/libtorrent4j-native.properties, which an independent rebuild reproduced bit-for-bit."
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "Embedded components and licences: libtorrent4j (MIT), libtorrent and try_signal (BSD-3-Clause), Boost (BSL-1.0), OpenSSL (Apache-2.0), libdatachannel and libjuice (MPL-2.0, source at the pinned upstream submodule revisions), usrsctp (BSD-3-Clause), plog (MIT)."
+            echo
+            echo '```'; cat assets/SHA256SUMS; echo '```'
+          } > notes.md
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --notes-file notes.md --latest=false
