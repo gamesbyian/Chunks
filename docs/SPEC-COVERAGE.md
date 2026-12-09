@@ -81,7 +81,7 @@ The [2026-10-30 research-derived acceptance gaps](SPEC-COVERAGE-HISTORY-2026-11-
 
 ## Native engine controls and full-queue acceptance
 
-[Binding contract](NATIVE-ENGINE-CAPABILITIES.md) defines O214–O225 plus strengthened existing native requirements. Installed Local and real capable remote proof: select any subset/all/surplus active jobs, mixed Pause/Return, queue next/force/cancel, actual native slot effect, all approved outcomes, no bystander changes, process death/uncertainty, policy gates and accessible selection. For each adopted native mode/settings/discovery/tracker/web-seed/metadata/privacy/statistic, require actual backend effect, source-bound packaged capability, independent peer/byte/traffic or appropriate readback evidence, safe reset and negative controls. No new runtime evidence from this docs change.
+[Binding contract](NATIVE-ENGINE-CAPABILITIES.md) defines O214–O225 plus strengthened existing native requirements. Installed Local and real capable remote proof: select any subset/all/surplus active jobs, mixed Pause/Stop/Return/Remove/Remove & delete data, separate destructive consent, exact shared-backing/target refusal, session-only bytes preserved and independent authorized payload deletion proof, queue next/force/cancel, actual native slot effect, all approved outcomes, no bystander changes, process death/uncertainty, policy gates and accessible selection. For each adopted native mode/settings/discovery/tracker/web-seed/metadata/privacy/statistic, require actual backend effect, source-bound packaged capability, independent peer/byte/traffic or appropriate readback evidence, safe reset and negative controls. No new runtime evidence from this docs change.
 
 ## Unified current-specification closure audit (2026-12-09)
 
