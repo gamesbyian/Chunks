@@ -6,6 +6,11 @@ import org.junit.Test
 
 /** The Options index only points to existing screens; it holds no values. */
 class OptionsSettingIndexTest {
+    @Test fun remotePollingSearchOpensTheForegroundRefreshPreference() {
+        val result = LocalOptionsShortcut.search("remote polling").first()
+        assertEquals(LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH, result)
+        assertEquals(OptionsCategory.PRIVACY, result.category)
+    }
     @Test fun authenticatedServerDestinationsAreSearchableWithoutInventingSettingWrites() {
         assertTrue(LocalOptionsShortcut.SERVER_PLACES in LocalOptionsShortcut.search("server folder"))
         assertTrue(LocalOptionsShortcut.SERVER_ORGANIZE in LocalOptionsShortcut.search("server collections"))

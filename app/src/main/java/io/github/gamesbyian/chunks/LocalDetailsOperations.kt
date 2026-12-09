@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
@@ -63,6 +64,7 @@ internal interface LocalDetailsPort {
     fun reachability(infoHash: String): io.github.gamesbyian.chunks.model.LocalReachability? = null
     /** F08.13 read-only: this transfer's .torrent definition, for an on-request review; null when not held. */
     fun metainfo(infoHash: String): ByteArray? = null
+    fun verifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = null
     fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
@@ -122,6 +124,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
+    override fun verifiedInfohashes(infoHash: String) = engine.readVerifiedInfohashes(infoHash)
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
@@ -253,9 +256,12 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(infoHash)
+            LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
-            if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
+            if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
+            if (!locked) androidx.compose.runtime.key(infoHash) {
+                LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+            }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
         outcome?.let {
@@ -346,7 +352,7 @@ private fun LocalDetailsFiles(
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
-        LocalArchiveInventoryPanel(infoHash, engine)
+        LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
         LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)

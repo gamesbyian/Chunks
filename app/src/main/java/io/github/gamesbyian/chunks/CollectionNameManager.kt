@@ -28,6 +28,7 @@ internal fun CollectionNameManager(
     scope: String,
     registry: CollectionNameRegistry,
     registeredNames: List<String>,
+    createActionModifier: Modifier = Modifier,
     onNamesChanged: (List<String>) -> Unit
 ) {
     var draft by remember(scope) { mutableStateOf("") }
@@ -55,7 +56,7 @@ internal fun CollectionNameManager(
             enabled = scope.isNotBlank() &&
                 CollectionNameRegistryRules.add(registeredNames, draft) != null &&
                 draft.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            modifier = createActionModifier.fillMaxWidth().heightIn(min = 48.dp)
         ) { Text("Create empty collection") }
         if (note != null) Text(requireNotNull(note), style = MaterialTheme.typography.bodySmall)
         if (registeredNames.isNotEmpty()) {

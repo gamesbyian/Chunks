@@ -155,6 +155,9 @@ internal class LocalWatchedFolder(context: Context) {
         }
     }
 
+    fun canReviewNames(folder: Uri, listing: Scan.Listed): Boolean =
+        selectedGeneration(folder) == listing.generation && AndroidTreeReadGrants.hasRead(app, folder)
+
     /** Re-admit the chosen item in the exact folder before opening the shared Add review. */
     fun review(
         folder: Uri,

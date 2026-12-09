@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -96,7 +96,7 @@ cases=(
     'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
     'InstalledLocalMediaChoiceTest#canonicalFilesInspectsTheSelectedCompletedMp4AndDropsItsDetailsAfterScopeRevocation'
 )
-if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=(
         'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
         'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
@@ -105,9 +105,10 @@ if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
         'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
         'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
         'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+        'InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain'
     )
 fi
-if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
+if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=('InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText')
 fi
 if [[ "$scope" == storage ]]; then
@@ -123,12 +124,15 @@ if [[ "$scope" == storage ]]; then
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )
 fi
-if [[ "$scope" == e1-registration ]]; then
+if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=(
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
+        'InstalledLocalTransferIdTest#canonicalDetailsLabelsPureV2LocatorAndCopiesItsSeparateFullDigest'
         'engine.LocalVerifiedRegistrationInstrumentedTest#unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#typedStatusNeedsTheRetainedOriginalDefinition'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#reviewedV2AndHybridFetchVerifiedBytesFromAnExactLoopbackPeer'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
@@ -136,6 +140,32 @@ if [[ "$scope" == e1-registration ]]; then
 fi
 protocol_args=()
 b64() { printf '%s' "$1" | base64 -w 0; }
+declare -A local_observation_cases=()
+if [[ "$scope" == local-observations || "$scope" == local-observations-and-e1 || "$scope" == local-observations-e1-and-archives ]]; then
+    observation_cases=(
+        'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
+        'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
+        'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
+        'InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues'
+        'InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation'
+        'InstalledForeignPartialScanCopyTest#copiesRealScanResultsBeforeAddAndFromTheStoppedNativeJob'
+        'InstalledPrivateTaskCheckpointCopyTest#copiesOnlyTheExactReviewedSavedCheckpoint'
+        'LocalRenamedFileReviewInstrumentedTest#sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes'
+        'InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage'
+    )
+    for observation_case in "${observation_cases[@]}"; do
+        local_observation_cases["$observation_case"]=1
+    done
+    if [[ "$scope" == local-observations ]]; then
+        cases=("${observation_cases[@]}")
+    else
+        cases+=("${observation_cases[@]}")
+    fi
+fi
+if [[ "$scope" == metered-budget ]]; then
+    protocol_args=(-e chunksMeteredBaseline authorized)
+    cases=('InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage')
+fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
     protocol_args=(
@@ -193,6 +223,9 @@ record_aligned_create_focus() {
             marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy|after-aligned-clipboard-sentinel) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
                 witness = substr($0, RSTART, RLENGTH)
             }
+            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-root stage=(provider-row|folder-row|use-folder|confirm-grant) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false)$/) {
+                witness = substr($0, RSTART, RLENGTH)
+            }
             END { if (witness != "") print witness }
         '
 }
@@ -204,10 +237,19 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    case_timeout=4m
     case_args=()
+    if [[ -n "${local_observation_cases[$name]:-}" ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        case_timeout=6m
+        case_args=(-e chunksLocalObservations authorized)
+    fi
     large_text=false
     case "$name" in
-        InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
+        InstalledLocalMeteredBaselineTest\#*)
+            if [[ -n "${local_observation_cases[$name]:-}" ]]; then case_args+=(-e chunksMeteredBaseline authorized); fi
+            ;;
+        InstalledLocalSpeedHistoryTest\#*|InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
         InstalledPinnedTransferViewsTest\#*)
             large_text=true
             case_args=(-e chunksPinnedViews authorized)
@@ -246,7 +288,7 @@ for name in "${cases[@]}"; do
         aligned_create_marked=1
     fi
     status=0
-    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+    timeout --signal=TERM --kill-after=15s "$case_timeout" adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     if [[ "$large_text" == true ]]; then
@@ -270,6 +312,16 @@ for name in "${cases[@]}"; do
         record_platform_failure | tee "$out/$method-failure.txt"
         if (( aligned_create_marked )); then
             record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
+        fi
+        if [[ "$name" == InstalledLocalSpeedCalendarTest\#* ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksCalendarWitness:I '*:S' |
+                grep -Ex 'CHUNKS_SAFE_DIAG speed-calendar sameCalendar=(true|false) hasOverride=(true|false) activeWindow=(true|false) nativeNormal=(true|false)' |
+                tail -n 1 | tee -a "$out/$method-failure.txt" || true
+        fi
+        if [[ "$name" == InstalledLocalPayloadTrafficTest\#* ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksPayloadWitness:I '*:S' |
+                grep -Ex 'CHUNKS_SAFE_DIAG payload-copy hasClip=(true|false) sentinel=(true|false) downloadMatches=(true|false) uploadMatches=(true|false)' |
+                tail -n 1 | tee -a "$out/$method-failure.txt" || true
         fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
@@ -315,7 +367,7 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
 fi
-if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]] && (( failed == 0 )); then
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views || "$scope" == local-observations-e1-and-archives ]] && (( failed == 0 )); then
     bash tools/batch_cold_restore_probe.sh "$api" nested | tee "$out/archive-nested-cold-restore.txt"
 fi
 exit "$failed"

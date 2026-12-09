@@ -44,12 +44,14 @@ internal object LocalArchiveAutomaticRunner {
                 for (observed in inventory) {
                     if (!canRun()) break
                     if (!observed.metadataKnown || observed.error != null) continue
-                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath) ?: continue
+                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath, observed.nativeReviewToken)
+                        ?: continue
                     if (!approval.values.early && observed.progressPpm != 1_000_000) continue
                     val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
                     if (review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
                         !approval.values.allows(review)) continue
-                    fun authorized() = settings.stillApproved(approval) && canRun()
+                    fun authorized() = settings.stillApproved(approval) && canRun() &&
+                        engine.fileCopyGeneration(observed.infoHash) == review.nativeToken
                     for (candidate in review.candidates) {
                         if (!authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||

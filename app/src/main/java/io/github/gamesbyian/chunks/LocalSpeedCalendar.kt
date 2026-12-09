@@ -9,6 +9,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.json.JSONObject
@@ -42,13 +43,19 @@ internal fun activeLocalCalendarWindow(
 ): LocalCalendarWindow? {
     val date = now.atZone(zone).toLocalDate()
     return listOf(date.minusDays(1), date).mapNotNull { day ->
-        if (day.dayOfWeek !in days) return@mapNotNull null
-        // A time inside a spring gap moves forward by the gap's length.
-        val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
-        val lastDay = if (end < start) day.plusDays(1) else day
-        val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
-        if (now >= from && now < until) LocalCalendarWindow(from, until) else null
+        localCalendarWindowStartingOn(day, zone, days, start, end)?.takeIf { now >= it.start && now < it.end }
     }.maxByOrNull { it.end }
+}
+
+internal fun localCalendarWindowStartingOn(
+    day: LocalDate, zone: ZoneId, days: Set<DayOfWeek>, start: LocalTime, end: LocalTime
+): LocalCalendarWindow? {
+    if (day.dayOfWeek !in days) return null
+    // A time inside a spring gap moves forward by the gap's length.
+    val from = day.atTime(start).atZone(zone).withEarlierOffsetAtOverlap().toInstant()
+    val lastDay = if (end < start) day.plusDays(1) else day
+    val until = lastDay.atTime(end).atZone(zone).withLaterOffsetAtOverlap().toInstant()
+    return if (from < until) LocalCalendarWindow(from, until) else null
 }
 
 internal data class LocalSpeedCalendarState(
@@ -76,30 +83,38 @@ internal data class LocalSpeedCalendarStatus(
 internal class LocalSpeedCalendarStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "local-speed-calendar.json"))
 
-    fun read(): LocalSpeedCalendarState? = try {
-        file.openRead().use { input ->
-            val size = input.channel.size()
-            require(size in 1..4096)
-            val bytes = ByteArray(size.toInt())
-            val stream = DataInputStream(input)
-            stream.readFully(bytes)
-            require(stream.read() == -1)
-            decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
-        }
-    } catch (_: FileNotFoundException) {
-        if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
-    } catch (_: Exception) { null }
+    fun read(): LocalSpeedCalendarState? = synchronized(fileAccess) {
+        try {
+            file.openRead().use { input ->
+                val size = input.channel.size()
+                require(size in 1..4096)
+                val bytes = ByteArray(size.toInt())
+                val stream = DataInputStream(input)
+                stream.readFully(bytes)
+                require(stream.read() == -1)
+                decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
+            }
+        } catch (_: FileNotFoundException) {
+            if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
+        } catch (_: Exception) { null }
+    }
 
-    fun save(state: LocalSpeedCalendarState): Boolean {
-        val output = try { file.startWrite() } catch (_: Exception) { return false }
+    fun save(state: LocalSpeedCalendarState): Boolean = synchronized(fileAccess) {
+        val output = try { file.startWrite() } catch (_: Exception) { return@synchronized false }
         try {
             output.write(encode(state).toString().encodeToByteArray())
             file.finishWrite(output)
         } catch (_: Exception) {
             file.failWrite(output)
-            return false
+            return@synchronized false
         }
-        return read() == state
+        read() == state
+    }
+
+    private companion object {
+        // AtomicFile.openRead can remove a pending write. Every instance uses
+        // the same lock across the file operation and its independent readback.
+        val fileAccess = Any()
     }
 
     private fun encode(state: LocalSpeedCalendarState) = JSONObject().put("version", 1).apply {

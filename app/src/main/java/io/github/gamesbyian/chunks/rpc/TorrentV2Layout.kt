@@ -10,7 +10,8 @@ internal class TorrentV2Definition(
     val pieceLength: Long,
     val files: List<TorrentV2File>,
     private val rooted: Boolean,
-    private val pieceLayers: Map<String, ByteArray>
+    private val pieceLayers: Map<String, ByteArray>,
+    private val hybridPieces: HybridV1Pieces?
 ) {
     fun declaredBackingPath(file: TorrentV2File): String = if (rooted) "$name/${file.path}" else file.path
 
@@ -21,14 +22,16 @@ internal class TorrentV2Definition(
         if (ordinal < 0L || ordinal > (file.length - 1) / pieceLength) return null
         val offset = ordinal * pieceLength
         val length = minOf(pieceLength, file.length - offset).toInt()
+        val hybrid = hybridPieces?.piece(file.offset + offset, pieceLength, length)
+        if (hybridPieces != null && hybrid == null) return null
         if (file.length <= pieceLength) {
             val blocks = (length - 1) / TorrentV2Merkle.BLOCK_BYTES + 1
-            return TorrentV2Piece(offset, length, TorrentV2Merkle.paddedCount(blocks), root.hexToByteArray())
+            return TorrentV2Piece(offset, length, TorrentV2Merkle.paddedCount(blocks), root.hexToByteArray(), hybrid)
         }
         val layer = pieceLayers[root] ?: return null
         val start = (ordinal * TorrentV2Merkle.HASH_BYTES).toInt()
         val hash = layer.copyOfRange(start, start + TorrentV2Merkle.HASH_BYTES)
-        return TorrentV2Piece(offset, length, (pieceLength / TorrentV2Merkle.BLOCK_BYTES).toInt(), hash)
+        return TorrentV2Piece(offset, length, (pieceLength / TorrentV2Merkle.BLOCK_BYTES).toInt(), hash, hybrid)
     }
 }
 
@@ -39,20 +42,60 @@ internal class TorrentV2Piece(
     val offsetInFile: Long,
     val length: Int,
     private val leaves: Int,
-    private val expectedRoot: ByteArray
+    private val expectedRoot: ByteArray,
+    private val hybrid: HybridV1Piece?
 ) {
     fun matches(bytes: ByteArray): Boolean {
         if (bytes.size != length) return false
         val digest = MessageDigest.getInstance("SHA-256")
+        val v1Digest = hybrid?.let { MessageDigest.getInstance("SHA-1") }
+        val scratch = v1Digest?.let { ByteArray(TorrentV2Merkle.BLOCK_BYTES) }
         val hashes = Array(leaves) { index ->
             val offset = index * TorrentV2Merkle.BLOCK_BYTES
             if (offset >= bytes.size) ByteArray(TorrentV2Merkle.HASH_BYTES) else {
-                digest.update(bytes, offset, minOf(TorrentV2Merkle.BLOCK_BYTES, bytes.size - offset))
+                val length = minOf(TorrentV2Merkle.BLOCK_BYTES, bytes.size - offset)
+                if (v1Digest != null && scratch != null) {
+                    // Both digests must describe the same bytes, even if a
+                    // future caller shares a mutable input buffer.
+                    bytes.copyInto(scratch, 0, offset, offset + length)
+                    digest.update(scratch, 0, length)
+                    v1Digest.update(scratch, 0, length)
+                } else {
+                    digest.update(bytes, offset, length)
+                }
                 digest.digest()
             }
         }
+        if (hybrid != null && !hybrid.matches(checkNotNull(v1Digest))) return false
         return MessageDigest.isEqual(expectedRoot, TorrentV2Merkle.root(hashes, digest))
     }
+}
+
+internal class HybridV1Pieces(private val totalLength: Long, private val hashes: ByteArray) {
+    fun piece(offset: Long, pieceLength: Long, payloadLength: Int): HybridV1Piece? {
+        if (offset < 0L || offset % pieceLength != 0L) return null
+        val v1Length = minOf(pieceLength, totalLength - offset)
+        val start = offset / pieceLength * SHA1_BYTES
+        if (v1Length < payloadLength || start > hashes.size - SHA1_BYTES) return null
+        return HybridV1Piece(hashes.copyOfRange(start.toInt(), start.toInt() + SHA1_BYTES),
+            (v1Length - payloadLength).toInt())
+    }
+
+    private companion object { const val SHA1_BYTES = 20 }
+}
+
+internal class HybridV1Piece(private val hash: ByteArray, private val padding: Int) {
+    fun matches(digest: MessageDigest): Boolean {
+        var remaining = padding
+        while (remaining > 0) {
+            val chunk = minOf(remaining, ZEROES.size)
+            digest.update(ZEROES, 0, chunk)
+            remaining -= chunk
+        }
+        return MessageDigest.isEqual(hash, digest.digest())
+    }
+
+    private companion object { val ZEROES = ByteArray(TorrentV2Merkle.BLOCK_BYTES) }
 }
 
 internal object TorrentV2Layout {
@@ -65,6 +108,7 @@ internal object TorrentV2Layout {
         layers: Any?,
         pieceLength: Long,
         hasV1FileList: Boolean,
+        hybridPieces: HybridV1Pieces?,
         cleanPart: (Any?) -> String
     ): TorrentV2Definition {
         val files = ArrayList<TorrentV2File>()
@@ -122,7 +166,7 @@ internal object TorrentV2Layout {
             verifiedLayers[expectedRoot.toHexString()] = layer
         }
         val isRooted = hasV1FileList || files.size != 1 || files.single().path.contains('/')
-        return TorrentV2Definition(identity, name, pieceLength, files.toList(), isRooted, verifiedLayers)
+        return TorrentV2Definition(identity, name, pieceLength, files.toList(), isRooted, verifiedLayers, hybridPieces)
     }
 
     fun requireHybridMatch(

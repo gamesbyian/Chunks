@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,24 +70,66 @@ internal object LocalDataBudgetText {
             ". Resets ${date(next, zone)}."
     }
 
+    fun approachingLimit(state: LocalDataBudgetStore.State, now: Long, zone: ZoneId): Boolean {
+        val settings = state.settings
+        val sample = state.usage ?: return false
+        val observedAt = sample.lastObservedMillis ?: return false
+        val limit = settings.limitBytes
+        val currentPeriod = LocalDataBudgetPolicy.periodStart(now, settings.resetDay, zone)
+        return settings.enabled && sample.periodStartMillis == currentPeriod && observedAt in currentPeriod..now &&
+            sample.usedBytes >= limit - limit / 5 && sample.usedBytes < limit
+    }
+
     fun status(state: LocalDataBudgetStore.State): String? {
-        val held = state.held
-        if (held == 0) return null
-        return (if (held == 1) "1 transfer is paused for the data limit" else "$held transfers are paused for the data limit") +
-            ". Chunks will not resume them by itself; resume each in Transfers when you are ready." +
-            (if (state.unconfirmed > 0) " ${state.unconfirmed} pause request" +
-                (if (state.unconfirmed == 1) " was" else "s were") + " not confirmed; check Transfers." else "")
+        val pending = state.unconfirmed
+        val confirmed = state.held - pending
+        val heldText = if (confirmed > 0) {
+            (if (confirmed == 1) "1 transfer is paused for the data limit" else "$confirmed transfers are paused for the data limit") +
+                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
+        } else null
+        val pendingText = if (pending > 0) {
+            if (pending == 1) "1 data-limit pause request is unconfirmed. Check Transfers."
+            else "$pending data-limit pause requests are unconfirmed. Check Transfers."
+        } else null
+        return listOfNotNull(heldText, pendingText).joinToString(" ").takeIf(String::isNotEmpty)
+    }
+
+    fun exactUsage(state: LocalDataBudgetStore.State, zone: ZoneId): String? {
+        val settings = state.settings
+        val usage = state.usage ?: return null
+        val sampled = usage.lastObservedMillis ?: return null
+        if (!settings.enabled) return null
+        return buildList {
+            add("Local monthly data usage")
+            add("Recorded payload · ${usage.usedBytes} bytes")
+            add("Monthly limit · ${settings.limitBytes} bytes")
+            add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
+            add("Counting began · ${Instant.ofEpochMilli(usage.countingSinceMillis)}")
+            add("Last reading · ${Instant.ofEpochMilli(sampled)}")
+            if (approachingLimit(state, sampled, zone)) add("Recorded usage was at least 80% of the data limit.")
+            if (LocalDataBudgetPolicy.periodStart(sampled, settings.resetDay, zone) == usage.periodStartMillis) {
+                val reset = Instant.ofEpochMilli(LocalDataBudgetPolicy.nextReset(usage.periodStartMillis, zone))
+                add("Next reset · ${reset.atZone(zone).toOffsetDateTime()} (${zone.id})")
+            }
+        }.joinToString("\n")
     }
 }
 
 /** Options → Downloads & storage: the opt-in monthly data limit for This device. */
 @Composable
-internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> LocalDataBudgetStore = ::LocalDataBudgetStore) {
+internal fun LocalDataBudgetOptions(
+    storeFactory: (android.content.Context) -> LocalDataBudgetStore = ::LocalDataBudgetStore,
+    reviewVisible: () -> Boolean = { true }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalDataBudgetStore?>(null) }
     var state by remember { mutableStateOf<LocalDataBudgetStore.State?>(null) }
+    var reportClock by remember { mutableStateOf(System.currentTimeMillis()) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<Pair<LocalDataBudgetStore.State, ZoneId>?>(null) }
+    var copying by remember { mutableStateOf(false) }
+    var writesPending by remember { mutableIntStateOf(0) }
     // One lock for the periodic reread and every save: a reread that began before a save can never replace the
     // saved state afterwards, and each save changes the freshly stored settings, never a stale copy of them.
     val lock = remember { Mutex() }
@@ -93,15 +137,26 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
         // The service counts on its own lane; reread while this panel is shown.
-        while (true) { lock.withLock { state = withContext(Dispatchers.IO) { s.read() } }; delay(5_000) }
+        while (true) {
+            lock.withLock {
+                state = withContext(Dispatchers.IO) { s.read() }
+                reportClock = System.currentTimeMillis()
+            }
+            delay(5_000)
+        }
     }
     fun save(change: (LocalDataBudgetPolicy.Settings) -> LocalDataBudgetPolicy.Settings) {
         val s = store ?: return
+        writesPending++
         scope.launch {
-            lock.withLock {
-                val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
-                state = withContext(Dispatchers.IO) { s.read() }
-                notice = if (ok) null else "The data limit setting could not be saved."
+            try {
+                lock.withLock {
+                    val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
+                    state = withContext(Dispatchers.IO) { s.read() }
+                    notice = if (ok) null else "The data limit setting could not be saved."
+                }
+            } finally {
+                writesPending--
             }
         }
     }
@@ -122,8 +177,19 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
             "limit is reached, running transfers are paused once. Chunks never resumes them by itself, even " +
             "after the monthly reset. Turning this on starts a new count.",
             style = MaterialTheme.typography.bodySmall)
-        if (settings.enabled) {
-            Text("Limit per month:", style = MaterialTheme.typography.bodyMedium)
+        if (current != null && settings.enabled) {
+            val networkLabel = if (settings.meteredOnly) "Mobile and other metered data" else "All networks"
+            val confirmed = buildList {
+                add("Monthly data limit · ${settings.limitBytes} B")
+                add(networkLabel)
+                add("Resets on day ${settings.resetDay} of each month")
+                current.usage?.let { add("Counted payload · ${it.usedBytes} B") }
+            }
+            CopyableClientSettingValues(
+                owner = current, displayed = listOf("Monthly limit · ${LocalDataBudgetText.size(settings.limitBytes)}"),
+                complete = confirmed, copyLabel = "Copy saved data limit",
+                current = { state == current && writesPending == 0 }
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LocalDataBudgetPolicy.LIMITS.forEach { limit ->
                     FilterChip(selected = settings.limitBytes == limit, onClick = { save { it.copy(limitBytes = limit) } },
@@ -139,8 +205,8 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
                 FilterChip(selected = !settings.meteredOnly, onClick = { save { it.copy(meteredOnly = false) } },
                     label = { Text("All networks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.all"))
             }
-            if (settings.meteredOnly) Text("Android decides which networks are metered. If it cannot tell, the data is " +
-                "counted. Transfers are paused only while you are on a metered network.",
+            if (settings.meteredOnly) Text("Chunks uses Android's network classification at each payload reading. " +
+                "Readings with unknown metering count toward the limit. Transfers are paused only on a confirmed metered network.",
                 style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay - 1).coerceAtLeast(1)) } },
@@ -156,9 +222,52 @@ internal fun LocalDataBudgetOptions(storeFactory: (android.content.Context) -> L
         current?.let { LocalDataBudgetText.usage(it) }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$TAG.usage"))
         }
+        if (current != null && LocalDataBudgetText.approachingLimit(current, reportClock, ZoneId.systemDefault())) {
+            Text("Recorded usage for this period is at least 80% of the data limit.",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         current?.let(LocalDataBudgetText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.status"))
+        }
+        val checked = review
+        val source = checked?.first
+        val zone = checked?.second
+        val report = if (source != null && zone != null) LocalDataBudgetText.exactUsage(source, zone) else null
+        val reportCurrent = {
+            reviewVisible() && review === checked && settings.enabled && state?.settings == source?.settings &&
+                state?.settingsRevision == source?.settingsRevision &&
+                state?.usage?.periodStartMillis == source?.usage?.periodStartMillis && ZoneId.systemDefault() == zone
+        }
+        val open = report != null && reportCurrent()
+        BackHandler(open) { review = null }
+        LaunchedEffect(checked, open) { if (!open && review === checked) review = null }
+        if (report != null && open) {
+            val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = reportCurrent)
+            SelectableInformation(clipboard) { Text(report) }
+            OutlinedButton(onClick = {
+                val journal = store ?: return@OutlinedButton
+                if (copying || !reportCurrent()) return@OutlinedButton
+                copying = true
+                scope.launch {
+                    try {
+                        lock.withLock {
+                            val observed = withContext(Dispatchers.IO) { journal.read() }
+                            state = observed
+                            if (reportCurrent()) clipboard.copy(report)
+                        }
+                    } finally {
+                        copying = false
+                    }
+                }
+            }, enabled = !copying, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy recorded data usage") }
+            OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Done reviewing data usage")
+            }
+        } else if (settings.enabled && current?.usage?.lastObservedMillis != null) {
+            OutlinedButton(onClick = {
+                if (reviewVisible() && state === current) review = current to ZoneId.systemDefault()
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review exact data usage") }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }

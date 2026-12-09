@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -15,6 +17,8 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,6 +82,36 @@ class CombinedProtocolPrivacyLockTest {
         // Positive control for the locked case: the same job really is read and shown.
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("SecretTitle", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun foregroundingRetiresAnInFlightReadWithoutBlockingTheNextManualRead() {
+        val readCount = AtomicInteger()
+        val oldRead = CompletableDeferred<Unit>()
+        val client = profile.copy(inspect = {
+            if (readCount.incrementAndGet() == 1) oldRead.await()
+            profile.inspect()
+        })
+        rule.setContent {
+            val inventory = rememberCombinedProtocolSources(listOf(client), setOf(client.environment),
+                System.currentTimeMillis(), RemoteInventoryRefresh.MANUAL)
+            Button(onClick = { inventory.reload(client.environment) }) { Text("Refresh exact client") }
+            if (inventory.listings[client.environment]?.loading == true) Text("Reading inventory")
+            if (inventory.sources.single().availability == EnvironmentAvailability.LIVE) Text("Verified inventory")
+        }
+        try {
+            rule.onNodeWithText("Refresh exact client").performClick()
+            rule.waitUntil(5_000) { readCount.get() == 1 }
+            rule.onNodeWithText("Reading inventory").assertExists()
+            rule.runOnIdle { TransferPrivacyRuntime.onForeground() }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Reading inventory").fetchSemanticsNodes().isEmpty() }
+            oldRead.complete(Unit)
+            rule.onNodeWithText("Verified inventory").assertDoesNotExist()
+            rule.onNodeWithText("Refresh exact client").performClick()
+            rule.waitUntil(5_000) { readCount.get() == 2 }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Verified inventory").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            oldRead.complete(Unit)
         }
     }
 

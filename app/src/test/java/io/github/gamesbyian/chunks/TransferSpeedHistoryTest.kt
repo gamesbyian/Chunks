@@ -36,6 +36,14 @@ class TransferSpeedHistoryTest {
 
     private fun s(at: Long, down: Long?, up: Long? = 0) = SpeedSample(at, down, up)
 
+    @Test fun copyTextPreservesExactRatesUnknownValuesAndGaps() {
+        val first = SpeedSample(1_000L, 1025, null)
+        val second = SpeedSample(17_000L, 0, 123_456, startsAfterGap = true)
+        assertEquals("1970-01-01T00:00:01Z · Download: 1025 B/s · Upload: Unreported\n" +
+            "1970-01-01T00:00:17Z · Download: 0 B/s · Upload: 123456 B/s · Gap before this sample",
+            exactSpeedSampleText(listOf(first, second)))
+    }
+
     @Test fun onePollIsOneSampleAndTheHistoryIsBounded() {
         val history = TransferSpeedHistory(maxSamples = 3, windowMillis = 60_000)
         assertTrue(history.record(s(1_000, 10)))

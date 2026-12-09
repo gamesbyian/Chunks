@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.io.File
 import java.net.InetSocketAddress
 import kotlin.random.Random
@@ -45,13 +47,19 @@ class LocalSwarmHealthTest {
         val hash = (seeder.addStopped(torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped).status.infoHash
         seeder.resume(hash)
         wait(30_000) { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        val seeded = UnifiedTransferObservations.fromLocal(EnvironmentId("local"), requireNotNull(seeder.status(hash)))
+        val initial = requireNotNull(seeded.localPayloadTraffic)
+        assertEquals(2L * 1024 * 1024, seeded.completedPayloadBytes)
+        assertEquals(0L, initial.downloaded)
+        assertEquals(0L, initial.uploaded)
 
         val leecher = engine(rateLimitLocal = true)
         leecher.addStopped(torrent, temp.newFolder("leech"), listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())))
         leecher.resume(hash)
         wait(30_000) {
             val swarm = leecher.status(hash)?.swarm
-            swarm?.connectedSeeds == 1 && (leecher.status(hash)?.doneBytes ?: 0) > 0
+            swarm?.connectedSeeds == 1 && (leecher.status(hash)?.doneBytes ?: 0) > 0 &&
+                (seeder.status(hash)?.payloadUploadedBytes ?: 0) > 0
         }
         val swarm = requireNotNull(leecher.status(hash)?.swarm)
         assertEquals("Local engine", swarm.source)
@@ -64,6 +72,17 @@ class LocalSwarmHealthTest {
         assertNotNull("availability is computed while downloading", availability)
         availability!!
         assertTrue("one complete connected seed is at least one full copy: $availability", availability >= 1_000)
+        val sender = requireNotNull(UnifiedTransferObservations.fromLocal(EnvironmentId("local"),
+            requireNotNull(seeder.status(hash))).localPayloadTraffic)
+        val receiver = requireNotNull(UnifiedTransferObservations.fromLocal(EnvironmentId("local"),
+            requireNotNull(leecher.status(hash))).localPayloadTraffic)
+        assertEquals(initial.nativeGeneration, sender.nativeGeneration)
+        assertEquals(0L, sender.downloaded)
+        assertTrue(sender.uploaded >= 16 * 1024)
+        assertTrue(receiver.downloaded >= 16 * 1024)
+        assertEquals(0L, receiver.uploaded)
+        println("CHUNKS_LOCAL_PAYLOAD_COUNTERS: initial verified disk=2097152, received=${receiver.downloaded}, " +
+            "sent=${sender.uploaded}, seed downloaded=0")
         println("CHUNKS_SWARM_HEALTH: connected=${swarm.connectedPeers} seeds=${swarm.connectedSeeds} " +
             "known=${swarm.knownPeerAddresses} availability=$availability tracker=none")
     }

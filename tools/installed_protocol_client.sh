@@ -119,7 +119,16 @@ run_one() {
   tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode finished after $((SECONDS - phase_started))s (instrumentation status=$status)"
   if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1; then
-    tail -80 "$raw"
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" <<'PY' || true
+from pathlib import Path
+import sys
+from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness
+
+receipt = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witness(receipt))
+for location in failure_locations(receipt)[:4]:
+    print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE_LOCATION: " + location)
+PY
     abort_on_instrument_timeout "$status" "$kind-$mode"
     if [ "$kind" = DELUGE ]; then
       # Do not reconnect the selected daemon or change the failed receipt.

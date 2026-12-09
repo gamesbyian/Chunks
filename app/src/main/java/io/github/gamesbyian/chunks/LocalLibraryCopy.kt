@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,6 +88,12 @@ internal fun LocalLibraryCopyPanel(
     var batchOutcome by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
         androidx.compose.runtime.mutableStateOf<LocalMultiLibraryMediaStoreCopy.Result?>(null)
     }
+    var plexReview by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
+        androidx.compose.runtime.mutableStateOf<LocalSingleLibraryMediaStoreCopy.PlexReview?>(null)
+    }
+    var plexNotice by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
     androidx.compose.material3.Card {
         androidx.compose.foundation.layout.Column(
             androidx.compose.ui.Modifier.padding(16.dp),
@@ -121,7 +129,7 @@ internal fun LocalLibraryCopyPanel(
                         busy = false
                     }
                 },
-                enabled = !busy && outcome == null &&
+                enabled = !busy && plexReview == null && outcome == null &&
                     (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed file…" else "Copy single file to Downloads") }
@@ -153,11 +161,79 @@ internal fun LocalLibraryCopyPanel(
                         busy = false
                     }
                 },
-                enabled = !busy && batchOutcome == null &&
+                enabled = !busy && plexReview == null && batchOutcome == null &&
                     (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed files…" else "Copy multiple files to Downloads") }
             Text("Multiple-file copies are independent: if a later file fails, earlier verified copies remain and an uncertain file needs review.")
+            val reviewed = plexReview
+            if (reviewed != null) {
+                val details = "Source file · ${reviewed.source.outputPath}\n" +
+                    "Suggested copy name · ${reviewed.proposedName}\n" +
+                    "Exact bytes · ${reviewed.source.sizeBytes}"
+                val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
+                    !busy && plexReview === reviewed
+                }
+                SelectableInformation(clipboard) { Text(details) }
+                Text("Create a new file in Downloads/Chunks Exports with a unique suffix. The original keeps seeding.")
+                OutlinedButton(onClick = {
+                    if (busy || plexReview !== reviewed) return@OutlinedButton
+                    plexReview = null
+                    busy = true
+                    scope.launch {
+                        try {
+                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val engine = engineProvider() ?: return@withContext LocalSingleLibraryMediaStoreCopy.Result(
+                                    LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
+                                    "The local transfer engine is unavailable. Try again when it is ready.")
+                                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                                try {
+                                    LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed) {
+                                        job?.isActive == false
+                                    }
+                                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    LocalSingleLibraryMediaStoreCopy.Result(LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
+                                        "The Downloads copy is unconfirmed. Review the saved operation record.")
+                                }
+                            }
+                            outcome = result
+                            onResult?.invoke(result)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Create named Downloads copy") }
+                OutlinedButton(onClick = { plexReview = null }, enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel name review") }
+            } else {
+                OutlinedButton(onClick = {
+                    if (busy) return@OutlinedButton
+                    busy = true
+                    plexNotice = null
+                    outcome = null
+                    batchOutcome = null
+                    scope.launch {
+                        try {
+                            plexReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                engineProvider()?.let { LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(it, transfer) }
+                            }
+                            if (plexReview == null) plexNotice = "A suggested Downloads name is unavailable for this transfer. " +
+                                "This review supports one completed wanted MP4 or MKV file up to 64 MiB."
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            plexNotice = "The current media file could not be checked."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }, enabled = !busy && (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED) &&
+                    (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review a copy with a suggested Plex name") }
+            }
+            plexNotice?.let { Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall) }
             batchOutcome?.let { result ->
                 Text(result.message + " Verified files: " + result.published.size +
                     ". Not confirmed: " + result.remaining + ".",

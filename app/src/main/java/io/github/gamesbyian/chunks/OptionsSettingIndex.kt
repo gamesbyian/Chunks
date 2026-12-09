@@ -71,6 +71,8 @@ private fun <T> rankedOptions(
 internal enum class LocalOptionsShortcut(val title: String, val where: String, private val words: String) {
     CONNECTIONS("Clients & connections", "Manage device and remote client connections · opens Connections",
         "clients client connections connection server remote local account accounts login endpoint profile profiles password authentication"),
+    REMOTE_INVENTORY_REFRESH("Remote transfer refresh", "Foreground inventory reads · in Privacy & network",
+        "remote foreground inventory refresh polling update interval adaptive manual automatic reconnect list"),
     REMOTE_CLIENT_SETTINGS("Remote client settings",
         "Bandwidth, speed schedule, queue, seeding limits, network and download defaults of a verified remote client · opens the connected client's settings, or Connections",
         "remote client server settings setting native bandwidth speed limit limits queue queueing active slots " +
@@ -121,6 +123,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "download downloads export save publication archive receipt receipts recovery verify"),
     DISCOVER("Discover", "Enable Discovery and read RSS or Atom feeds; results open in Add · in Downloads & storage",
         "discover discovery rss atom feed feeds subscribe subscription subscriptions search indexer find new releases"),
+    AUTOMATION("Completion rules", "Review Local completion notices and session history · in Automation",
+        "automation completion notify notification when if then rule history dry run"),
     WATCHED_FOLDER("Watched folder", "Scan a folder for .torrent files to review in Add · in Downloads & storage",
         "watched watch folder directory scan torrent files intake"),
     ZIP_REVIEW("Review ZIP archives", "Inspect and extract downloaded ZIP files · opens ZIP review",

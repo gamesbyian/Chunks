@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -8,6 +9,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -176,7 +178,9 @@ class LocalDetailsOperationsInstrumentedTest {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                             .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            LocalDetailsOperations(hash, current = true, stale = false, engine = { EngineLocalDetailsPort(engine) })
+                            LocalDetailsOperations(hash, current = true, stale = false,
+                                copyOwner = DetailCopyOwner(hash) { engine.status(hash)?.stopped == true },
+                                engine = { EngineLocalDetailsPort(engine) })
                         }
                     }
                 }
@@ -236,6 +240,18 @@ class LocalDetailsOperationsInstrumentedTest {
             rule.onNodeWithText("Review proposed file mapping").performScrollTo().performClick()
             waitText("Source: cross-seed.bin")
             waitText("Candidate: candidate-renamed.bin")
+            rule.onNodeWithText("Review mapping text for copying").performScrollTo().performClick()
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            val displayed = "Source: cross-seed.bin\nCandidate: candidate-renamed.bin · ${bytes.size} bytes"
+            waitText(displayed)
+            LazyComposeActions.activateOnce(rule, hasText("Copy displayed mapping") and hasClickAction(),
+                scrollToTarget = false)
+            rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == displayed }
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            assertArrayEquals(bytes, payload.readBytes())
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertFalse(renamedFile.exists())
+            LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction(), scrollToTarget = false)
             rule.onNodeWithText(verifyMapping).performScrollTo().performClick()
             waitText("The proposed mapping matches the candidate bytes.")
             assertFalse(renamedFile.exists())

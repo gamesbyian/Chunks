@@ -212,10 +212,13 @@ private fun ScopedTransferOutcome(
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit your goal") }
                         }
                     }
-                    if (!editingGoal) TransferTaskCheckpoint(current.checkpoint, observation, saving) { step, onVerified ->
-                        requestSave(current, current.withNextStep(step, observation, clock()),
-                            if (step == null) "Next step cleared." else "Next step saved on this device.", onVerified)
-                    }
+                    if (!editingGoal) TransferTaskCheckpoint(current.checkpoint, observation, saving,
+                        reviewCopy = if (!saving && !writeUnverified && observation.current && copyOwner != null) {
+                            { step -> TransferNextStepCopy(scope, infoHash, store, step, copyOwner) }
+                        } else null) { step, onVerified ->
+                            requestSave(current, current.withNextStep(step, observation, clock()),
+                                if (step == null) "Next step cleared." else "Next step saved on this device.", onVerified)
+                        }
                     Text("Stopping tracking keeps the transfer, its files and its note.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { requestSave(current, null, "Stopped tracking this outcome.") },
@@ -233,6 +236,7 @@ private fun TransferTaskCheckpoint(
     checkpoint: OutcomeCheckpoint?,
     observation: OutcomeObservation,
     saving: Boolean,
+    reviewCopy: (@Composable (OutcomeCheckpoint) -> Unit)?,
     onSave: (String?, () -> Unit) -> Unit
 ) {
     var draft by remember { mutableStateOf<String?>(null) }
@@ -269,6 +273,7 @@ private fun TransferTaskCheckpoint(
                 before == now -> "The client still reports ${now / 10_000}% verified."
                 else -> "Verified progress when saved was ${before / 10_000}%. The client now reports ${now / 10_000}%."
             }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            reviewCopy?.invoke(checkpoint)
             OutlinedButton(onClick = { draft = checkpoint.nextStep }, enabled = !saving,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit next step") }
             OutlinedButton(onClick = { onSave(null) { opened = false } }, enabled = !saving,
