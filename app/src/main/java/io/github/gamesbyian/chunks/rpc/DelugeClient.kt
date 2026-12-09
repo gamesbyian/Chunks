@@ -578,6 +578,7 @@ internal class DelugeClientCore(
             QueueField.SEEDS -> DELUGE_QUEUE_KEYS[1]
             QueueField.TOTAL -> DELUGE_QUEUE_KEYS[2]
             QueueField.QUEUEING -> throw ClientRefusedException("Deluge has no queueing switch")
+            QueueField.CHECKING -> throw ClientRefusedException("Deluge has no checking limit")
         }
         val value = when (target) {
             QueueTarget.Unlimited -> -1L

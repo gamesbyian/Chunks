@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 /** One client-wide queue limit a person can change. */
-internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING }
+internal enum class QueueField { DOWNLOADS, SEEDS, TOTAL, QUEUEING, CHECKING }
 
 /** The requested state of ONE queue limit. */
 internal sealed interface QueueTarget {
@@ -43,6 +43,7 @@ internal class ClientQueueEditor(
             QueueField.SEEDS -> queue.seeds
             QueueField.TOTAL -> queue.total
             QueueField.QUEUEING -> null
+            QueueField.CHECKING -> queue.checking
         }
 
         fun present(queue: NativeQueue, field: QueueField): Boolean =
@@ -55,6 +56,13 @@ internal class ClientQueueEditor(
                 else -> null
             }
             if (target is QueueTarget.Switch) return "Choose a number of transfers"
+            if (field == QueueField.CHECKING) {
+                if (reviewed.checking == null) return "This client has no checking limit"
+                // qBittorrent documents no unlimited or zero value for this key; offer only counts it accepts.
+                val count = (target as? QueueTarget.Slots)?.count ?: return "Choose a number of checking transfers"
+                if (count !in 1L..MAX_SLOTS) return "Choose between 1 and $MAX_SLOTS checking transfers"
+                return null
+            }
             if (limitOf(reviewed, field) == null) return "This client has no overall active-transfer limit"
             val count = (target as? QueueTarget.Slots)?.count ?: return null
             // A client with a per-queue switch (Transmission) turns a queue off instead of using 0.
@@ -79,6 +87,8 @@ internal class ClientQueueEditor(
                 (field == QueueField.DOWNLOADS || observed.downloads == reviewed.downloads) &&
                 (field == QueueField.SEEDS || observed.seeds == reviewed.seeds) &&
                 ((observed.total == null) == (reviewed.total == null)) &&
-                (field == QueueField.TOTAL || observed.total == reviewed.total)
+                (field == QueueField.TOTAL || observed.total == reviewed.total) &&
+                ((observed.checking == null) == (reviewed.checking == null)) &&
+                (field == QueueField.CHECKING || observed.checking == reviewed.checking)
     }
 }

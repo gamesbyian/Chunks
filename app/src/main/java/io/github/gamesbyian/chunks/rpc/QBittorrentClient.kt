@@ -124,7 +124,10 @@ internal class QBittorrentClient(
             preferences.opt("queueing_enabled") as? Boolean ?: return@optionalRead null,
             limit("max_active_downloads") ?: return@optionalRead null,
             limit("max_active_uploads") ?: return@optionalRead null,
-            limit("max_active_torrents") ?: return@optionalRead null)
+            limit("max_active_torrents") ?: return@optionalRead null,
+            // Absent on qBittorrent before 4.4: then there is no checking limit to show or change.
+            if (preferences.has("max_active_checking_torrents"))
+                limit("max_active_checking_torrents") ?: return@optionalRead null else null)
     }
 
     override suspend fun queueRoster(): ReviewedQueueRoster {
@@ -375,11 +378,14 @@ internal class QBittorrentClient(
             QueueField.DOWNLOADS -> "max_active_downloads"
             QueueField.SEEDS -> "max_active_uploads"
             QueueField.TOTAL -> "max_active_torrents"
+            QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
+                else throw ClientRefusedException("This qBittorrent has no checking limit")
             QueueField.QUEUEING -> error("handled above")
         }
         val value = when (target) {
-            QueueTarget.Unlimited -> -1L
-            is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
+            QueueTarget.Unlimited -> if (field == QueueField.CHECKING)
+                throw ClientRefusedException("Choose a number of checking transfers") else -1L
+            is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
                 ?: throw ClientRefusedException("Invalid qBittorrent active limit")
             is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
         }

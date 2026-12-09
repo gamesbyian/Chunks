@@ -279,6 +279,7 @@ internal class TransmissionClient(
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
             QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
             QueueField.QUEUEING -> throw ClientRefusedException("Transmission has no single queueing switch")
+            QueueField.CHECKING -> throw ClientRefusedException("Transmission has no checking limit")
         }
         val args = JSONObject()
         when (target) {

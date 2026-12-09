@@ -260,7 +260,9 @@ internal data class NativeQueue(
     val queueing: Boolean?,
     val downloads: Limit,
     val seeds: Limit,
-    val total: Limit?
+    val total: Limit?,
+    /** Torrents hashing at once; only clients that expose it (qBittorrent). */
+    val checking: Limit? = null
 ) {
     data class Limit(val limited: Boolean, val slots: Long)
 }

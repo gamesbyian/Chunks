@@ -127,6 +127,14 @@ class RealClientInteropTest {
             editor.apply(original, QueueField.SEEDS, QueueTarget.Unlimited))
         current = set(current, QueueField.SEEDS, QueueTarget.Unlimited)
         if (original.total != null) current = set(current, QueueField.TOTAL, QueueTarget.Slots(original.total.slots.coerceAtLeast(0) + 4))
+        // qBittorrent 4.4+ exposes its checking limit; the others have none and must refuse it unsent.
+        assertEquals(kind == RemoteBackendKind.QBITTORRENT, original.checking != null)
+        if (original.checking == null) assertTrue(editor.apply(current, QueueField.CHECKING, QueueTarget.Slots(2))
+            is SettingEditOutcome.Refused)
+        original.checking?.takeIf { it.limited }?.let { checking -> // -1 cannot be written back
+            current = set(current, QueueField.CHECKING, QueueTarget.Slots(checking.slots.coerceAtLeast(1) + 1))
+            assertTrue(editor.apply(current, QueueField.CHECKING, QueueTarget.Unlimited) is SettingEditOutcome.Refused)
+        }
         original.queueing?.let { on ->
             current = set(current, QueueField.QUEUEING, QueueTarget.Switch(!on))
             current = set(current, QueueField.QUEUEING, QueueTarget.Switch(on))
@@ -134,6 +142,7 @@ class RealClientInteropTest {
         // Restore each field: the saved value first, then its original limited state.
         for (field in QueueField.entries) {
             val before = ClientQueueEditor.limitOf(original, field) ?: continue
+            if (field == QueueField.CHECKING && !before.limited) continue // never changed above
             if (before.slots >= 1 || (before.slots == 0L && before.limited))
                 current = set(current, field, QueueTarget.Slots(before.slots))
             if (!before.limited) current = set(current, field, QueueTarget.Unlimited)
