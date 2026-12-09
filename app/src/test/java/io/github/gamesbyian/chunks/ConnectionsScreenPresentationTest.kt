@@ -279,6 +279,54 @@ class ConnectionsScreenPresentationTest {
         rule.onNodeWithText("Close client settings").assertDoesNotExist()
     }
 
+    @Test fun optionsSearchForASavedDisconnectedProfileOpensOnlyThatProfileAndReadsNothing() {
+        val studio = RememberedRemoteProfileRoster.Profile(
+            id = RememberedRemoteProfileRoster.identityOf("https://example.test/RPC2", "one"),
+            label = "Studio",
+            credentials = RemoteCredentials("https://example.test/RPC2", "one", "example-only")
+        )
+        val other = RememberedRemoteProfileRoster.Profile(
+            id = RememberedRemoteProfileRoster.identityOf("https://other.test/RPC2", "two"),
+            label = "Archive",
+            credentials = RemoteCredentials("https://other.test/RPC2", "two", "example-only")
+        )
+        var consumed = 0
+        var opened = 0
+        render(profiles = listOf(studio, other), onProfile = { opened++ },
+            openClientSettings = NativeClientSettingsTarget.Saved(other.id),
+            onClientSettingsOpened = { consumed++ })
+        rule.waitForIdle()
+        assertEquals(1, consumed)
+        // That exact profile's Manage panel is open without a tap, and nothing connected or read.
+        rule.onNodeWithText("View available inventory (read only)").assertExists()
+        rule.onNodeWithText("Close client settings").assertDoesNotExist()
+        assertEquals(0, opened)
+    }
+
+    @Test fun anUnknownSavedProfileRequestLeavesTheRosterUnchanged() {
+        val studio = RememberedRemoteProfileRoster.Profile(
+            id = RememberedRemoteProfileRoster.identityOf("https://example.test/RPC2", "one"),
+            label = "Studio",
+            credentials = RemoteCredentials("https://example.test/RPC2", "one", "example-only")
+        )
+        var consumed = 0
+        render(profiles = listOf(studio), openClientSettings = NativeClientSettingsTarget.Saved("forgotten"),
+            onClientSettingsOpened = { consumed++ })
+        rule.waitForIdle()
+        assertEquals(1, consumed)
+        rule.onNodeWithText("Manage").assertExists()
+        rule.onNodeWithText("View available inventory (read only)").assertDoesNotExist()
+    }
+
+    @Test fun savedSettingsShortcutsMatchTheGeneralEntryOrTheirOwnName() {
+        val saved = SavedClientSettingsShortcut("id-1", "Studio box", "Deluge")
+        assertEquals(true, saved.matches("seeding ratio", settingsMatched = true))
+        assertEquals(true, saved.matches("studio", settingsMatched = false))
+        assertEquals(true, saved.matches("DELUGE", settingsMatched = false))
+        assertEquals(false, saved.matches("s", settingsMatched = false))
+        assertEquals(false, saved.matches("transmission", settingsMatched = false))
+    }
+
     @Test fun aReplacementConnectionWithTheSameLabelCannotInheritAnOptionsRequest() {
         withBandwidthFixture { first, firstReads ->
             withBandwidthFixture { replacement, replacementReads ->

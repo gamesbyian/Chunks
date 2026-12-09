@@ -29,7 +29,7 @@ import org.json.JSONObject
 internal class MediaManagerImport(
     private val kind: MediaManagerKind,
     private val http: ServiceHttp = PinnedServiceHttp(),
-    private val receipts: Receipts = Receipts.process,
+    private val receipts: Receipts = Receipts(),
     private val pollDelayMs: Long = 1_000L,
     private val polls: Int = 30
 ) {
@@ -40,25 +40,113 @@ internal class MediaManagerImport(
         data class Observed(val commandId: Long, val state: CommandState, val message: String?) : Outcome
         /** The command may have been received. It is never sent again automatically. */
         data object Uncertain : Outcome
-        /** This exact folder already has a request in this app session; use [check]. */
+        /** This exact folder already has a recorded request on this device; use [check]. */
         data class AlreadyRequested(val commandId: Long?) : Outcome
     }
 
     enum class CommandState { QUEUED, STARTED, COMPLETED, FAILED, ABORTED, CANCELLED, UNKNOWN }
 
-    /** One request per manager address + folder per process; values are command IDs (null = uncertain). */
-    class Receipts {
+    /**
+     * One request per manager address + folder; values are command IDs (null = uncertain).
+     *
+     * With a [directory], a claim is created exclusively and synced to storage BEFORE the request
+     * is sent, so process death after dispatch can never permit a second send: after a restart the
+     * folder reads as already requested, and only the read-only [check] resolves it. A command ID
+     * is a second exclusively created record. Records are removed only when the request was
+     * definitely not sent or a final state was read back; an unreadable record stays uncertain.
+     * Without a directory (tests), receipts last for the process, as before.
+     */
+    class Receipts(private val directory: java.io.File? = null) {
+        /** Keyed by the record digest, so an unreadable record still blocks its own key. */
         private val sent = HashMap<String, Long?>()
-        @Synchronized fun claim(key: String): Boolean = if (key in sent) false else { sent[key] = null; true }
-        @Synchronized fun record(key: String, commandId: Long) { sent[key] = commandId }
-        @Synchronized fun lookup(key: String): Pair<Boolean, Long?> = (key in sent) to sent[key]
+        private var loaded = directory == null
+
+        @Synchronized fun claim(key: String): Boolean {
+            load()
+            val record = digest(key)
+            if (record in sent) return false
+            // An unrecorded claim must not be sent: refuse rather than risk an unguarded write.
+            if (directory != null && !createRecord(claimFile(record), key)) return false
+            sent[record] = null
+            return true
+        }
+        @Synchronized fun record(key: String, commandId: Long) {
+            load()
+            val record = digest(key)
+            if (directory != null && record in sent && sent[record] == null)
+                createRecord(idFile(record), commandId.toString())
+            sent[record] = commandId
+        }
+        @Synchronized fun lookup(key: String): Pair<Boolean, Long?> {
+            load()
+            val record = digest(key)
+            return (record in sent) to sent[record]
+        }
         /** Only when the request definitely was not queued (not sent, or refused before acceptance). */
-        @Synchronized fun releaseUnsent(key: String) { if (sent[key] == null) sent.remove(key) }
+        @Synchronized fun releaseUnsent(key: String) {
+            load()
+            val record = digest(key)
+            if (record in sent && sent[record] == null) { sent.remove(record); forget(record) }
+        }
         /** Only after a final failed state was independently read back. */
         @Synchronized fun releaseAfterFinalFailure(key: String, commandId: Long) {
-            if (sent[key] == commandId) sent.remove(key)
+            load()
+            val record = digest(key)
+            if (sent[record] == commandId) { sent.remove(record); forget(record) }
         }
-        companion object { val process = Receipts() }
+        /**
+         * A completed command was read back: nothing is ambiguous any more, so the durable record
+         * goes; this process still reports the folder as requested, as before.
+         */
+        @Synchronized fun settledComplete(key: String, commandId: Long) {
+            load()
+            val record = digest(key)
+            if (sent[record] == commandId) forget(record)
+        }
+
+        private fun load() {
+            if (loaded) return
+            loaded = true
+            val dir = directory ?: return
+            dir.mkdirs()
+            dir.listFiles()?.filter { it.name.endsWith(CLAIM) }?.forEach { claim ->
+                val record = claim.name.removeSuffix(CLAIM)
+                // An unreadable or partial ID leaves the claim uncertain: resolved only by [check].
+                val id = try { java.io.File(dir, record + ID).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() }
+                    catch (_: IOException) { null }
+                sent[record] = id
+            }
+        }
+
+        private fun createRecord(file: java.io.File, text: String): Boolean = try {
+            file.parentFile?.mkdirs()
+            java.nio.file.Files.write(file.toPath(), text.toByteArray(Charsets.UTF_8),
+                java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE,
+                java.nio.file.StandardOpenOption.SYNC)
+            true
+        } catch (_: Exception) { false }
+
+        private fun forget(record: String) {
+            if (directory == null) return
+            idFile(record).delete()
+            claimFile(record).delete()
+        }
+
+        private fun claimFile(record: String) = java.io.File(checkNotNull(directory), record + CLAIM)
+        private fun idFile(record: String) = java.io.File(checkNotNull(directory), record + ID)
+
+        companion object {
+            private const val CLAIM = ".claim"
+            private const val ID = ".id"
+            private fun digest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+            private var app: Receipts? = null
+            /** The one durable store for this app's process, in no-backup app storage. */
+            @Synchronized fun forApp(context: android.content.Context): Receipts = app ?: Receipts(
+                java.io.File(context.applicationContext.noBackupFilesDir, "media-manager-import-receipts")
+            ).also { app = it }
+        }
     }
 
     suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?): Outcome {
@@ -67,7 +155,7 @@ internal class MediaManagerImport(
         val path = normalPath(managerPath) ?: return Outcome.Refused(PATH)
         val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH) }
         val receipt = receiptKey(base, path)
-        receipts.lookup(receipt).let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
+        io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
         // The same authenticated identity check as the connection check, immediately before the write.
         when (val checked = MediaManagerConnectionCheck(kind, http).read(base, key)) {
             is MediaManagerCheckResult.Checked -> Unit
@@ -80,12 +168,15 @@ internal class MediaManagerImport(
             .put("importMode", "Copy")
             .apply { if (hash != null) put("downloadClientId", hash.uppercase(Locale.ROOT)) }
             .toString().toByteArray(Charsets.UTF_8)
-        if (!receipts.claim(receipt)) return Outcome.AlreadyRequested(receipts.lookup(receipt).second)
+        if (!io { receipts.claim(receipt) }) {
+            val (present, id) = io { receipts.lookup(receipt) }
+            return if (present) Outcome.AlreadyRequested(id) else Outcome.Refused(NOT_RECORDED)
+        }
         currentCoroutineContext().ensureActive()
         val reply = try {
             runInterruptible(Dispatchers.IO) { http.postJson(URI("$base/api/v3/command"), signed(key), body) }
         } catch (notSent: ServiceRequestNotSent) {
-            receipts.releaseUnsent(receipt)
+            io { receipts.releaseUnsent(receipt) }
             return Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
         } catch (_: IOException) {
             return Outcome.Uncertain
@@ -93,7 +184,7 @@ internal class MediaManagerImport(
         val (status, bytes) = reply
         if (status in 300..399 || status in 400..499 && status != 408 && status != 409 && status != 429) {
             // A definite refusal before acceptance: the manager queued nothing.
-            receipts.releaseUnsent(receipt)
+            io { receipts.releaseUnsent(receipt) }
             return refused(when (status) {
                 in 300..399 -> MediaManagerCheckResult.Refused.REDIRECT
                 401, 403 -> MediaManagerCheckResult.Refused.AUTHORIZATION
@@ -102,7 +193,7 @@ internal class MediaManagerImport(
         }
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
-        receipts.record(receipt, accepted.first)
+        io { receipts.record(receipt, accepted.first) }
         return follow(base, key, receipt, accepted.first, accepted.second, accepted.third)
     }
 
@@ -112,7 +203,7 @@ internal class MediaManagerImport(
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
         val path = normalPath(managerPath) ?: return Outcome.Refused(PATH)
         val receipt = receiptKey(base, path)
-        val (present, known) = receipts.lookup(receipt)
+        val (present, known) = io { receipts.lookup(receipt) }
         if (!present) return Outcome.Refused(NOT_REQUESTED)
         val id = known ?: run {
             val (status, bytes) = get(URI("$base/api/v3/command"), key) ?: return Outcome.Uncertain
@@ -126,11 +217,11 @@ internal class MediaManagerImport(
             // Zero: the manager has no such command now (it may have expired). Two: ambiguous.
             matches.singleOrNull()?.first ?: return Outcome.Uncertain
         }
-        receipts.record(receipt, id)
+        io { receipts.record(receipt, id) }
         val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
         if (status != 200) return Outcome.Uncertain
         val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
-        if (observed.second in FAILED_FINAL) receipts.releaseAfterFinalFailure(receipt, id)
+        settle(receipt, id, observed.second)
         return Outcome.Observed(id, observed.second, observed.third)
     }
 
@@ -147,9 +238,17 @@ internal class MediaManagerImport(
             state = observed.second
             message = observed.third
         }
-        if (state in FAILED_FINAL) receipts.releaseAfterFinalFailure(receipt, id)
+        settle(receipt, id, state)
         return Outcome.Observed(id, state, message)
     }
+
+    private suspend fun settle(receipt: String, id: Long, state: CommandState) = io {
+        if (state in FAILED_FINAL) receipts.releaseAfterFinalFailure(receipt, id)
+        else if (state == CommandState.COMPLETED) receipts.settledComplete(receipt, id)
+    }
+
+    /** Receipt records touch storage; never on the caller's (UI) thread. */
+    private suspend fun <T> io(block: () -> T): T = kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
 
     private suspend fun get(uri: URI, key: String): Pair<Int, ByteArray>? = try {
         currentCoroutineContext().ensureActive()
@@ -185,7 +284,8 @@ internal class MediaManagerImport(
     companion object {
         const val PATH = "Enter the completed download folder exactly as the media manager sees it (an absolute path)."
         const val HASH = "The transfer identity is not a v1 infohash; nothing was sent."
-        const val NOT_REQUESTED = "No import request for this folder was sent in this app session."
+        const val NOT_REQUESTED = "No import request for this folder is recorded on this device."
+        const val NOT_RECORDED = "This request could not be recorded on this device, so it was not sent."
         private val API_KEY = Regex("[A-Fa-f0-9]{32}")
         private val V1_HASH = Regex("[0-9a-f]{40}")
         private val WINDOWS_PATH = Regex("^(?:[A-Za-z]:\\\\|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)")
