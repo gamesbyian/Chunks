@@ -238,6 +238,38 @@ class DiscoveryWatchTest {
         assertEquals(listOf("/public" to emptyMap<String, String>()), requests)
     }
 
+    @Test fun onlySelectedFeedsAreCheckedAndReenabledFeedStartsWithANewBaseline() {
+        val store = DiscoveryWatchStore(context)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        var body = rss("Before source selection")
+        var current = listOf(feed, other)
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {}, { now }) },
+            subscriptions = { current }, savedFilters = { emptyList() }, notifier = { error("Changes must begin with a baseline") })
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertEquals(0, pass(0))
+        assertEquals(listOf(feed.host, other.host), requests.map { it.host })
+        val (oldTicket) = store.beginWatch()
+        assertTrue(store.setSourceWatched(other.id, current.mapTo(mutableSetOf()) { it.id }, false) { true })
+        assertTrue(!store.currentWatch(oldTicket))
+        assertTrue(other.id !in store.states())
+        val newFeed = FeedSubscription("f3", "New feed", "https://new.example/rss", 0)
+        current = listOf(feed, other, newFeed)
+        requests.clear()
+        assertEquals(0, pass(hour))
+        assertEquals(listOf(feed.host), requests.map { it.host })
+        assertEquals(setOf(feed.id), DiscoveryWatchStore(context).settings().selectedSources)
+        assertTrue(store.setSourceWatched(other.id, current.mapTo(mutableSetOf()) { it.id }, true) { true })
+        current = listOf(other, newFeed)
+        body = rss("Arrived while the feed was unwatched")
+        requests.clear()
+        assertEquals(0, pass(2 * hour))
+        assertEquals(listOf(other.host), requests.map { it.host })
+        assertTrue(DiscoveryResults.states[other.id] is FeedRefreshState.Updated)
+    }
+
     @Test fun notificationOptOutKeepsCurrentResultsAndDoesNotReplayThemAfterReenable() {
         val store = DiscoveryWatchStore(context)
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
