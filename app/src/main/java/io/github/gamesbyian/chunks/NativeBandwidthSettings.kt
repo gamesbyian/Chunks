@@ -122,7 +122,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                         client.effectiveBandwidth()?.let(BandwidthReading::Effective) else null
             }
         }
-        NativeQueueSettings(profile.label, kind, queueEditor) { client.nativeQueue() }
+        NativeQueueSettings(profile.label, kind, queueEditor,
+            queueActivity = if (client is TransmissionClient) client::queueLimitActivity else null) { client.nativeQueue() }
         val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
         NativeSeedingLimitSettings(profile.label, kind, seedingEditor, explain = { limits ->
             // Saved rules are read off the main thread; the client's bandwidth is a fresh separate read.

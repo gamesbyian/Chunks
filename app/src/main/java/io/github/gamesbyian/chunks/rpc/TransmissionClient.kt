@@ -330,6 +330,18 @@ internal class TransmissionClient(
             ?: throw IOException("Transmission queue unavailable"))
     }
 
+    /** Confirm exact active/waiting categories and order through two complete observations. */
+    suspend fun queueLimitActivity(): TransmissionQueueActivity? {
+        suspend fun read(): TransmissionQueueActivity {
+            val reply = call("torrent-get", JSONObject().put("fields", JSONArray(TransmissionQueueActivity.fields)),
+                mutating = false, searchBounded = true, exactResponse = true)
+            return TransmissionQueueActivity.read(reply.optJSONArray("torrents")
+                ?: throw IOException("Transmission did not report a complete queue"))
+        }
+        val first = read()
+        return read().takeIf { it == first }
+    }
+
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction) { exact, beforeWrite ->
