@@ -144,7 +144,7 @@ android {
 }
 /**
  * Dependency assurance #2660 (O123): download the native libtorrent4j libraries named in
- * app/native/libtorrent4j-native.properties from this repository's immutable release and
+ * app/native/libtorrent4j-native.properties from this repository's pinned release and
  * refuse any byte whose SHA-256 differs from the pin. `-Pchunks.pinnedNativeDir=<dir>`
  * reads the same three assets from a local directory instead; they are verified identically.
  */
