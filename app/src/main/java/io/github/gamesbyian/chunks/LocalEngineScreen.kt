@@ -56,7 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -900,7 +902,7 @@ internal fun LocalEngineScreen(
     }
     // The footer occupies measured space and never overlays a transfer action.
     Column(Modifier.fillMaxSize()) {
-    Box(Modifier.weight(1f)) {
+    Box(Modifier.weight(1f).onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scrollState)
             .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
@@ -3468,12 +3470,7 @@ internal fun LocalEngineScreen(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
             registry = nameRegistry,
             registeredNames = registeredNames,
-            createActionModifier = Modifier.bringIntoViewRequester(scrollTargets.namesRequester)
-                .onGloballyPositioned { coordinates ->
-                    if (coordinates.size.height > 0) {
-                        optionsNavigation.onCollectionActionPlaced(scrollTargets.namesRequester)
-                    }
-                },
+            createActionModifier = Modifier.onGloballyPositioned(optionsNavigation::onCollectionActionPlaced),
             onNamesChanged = { registeredNames = it }
         )
         } // names anchor
@@ -3638,6 +3635,7 @@ private class LocalOptionsNavigation(
     private val scope: CoroutineScope
 ) {
     private var collectionNamesPending = false
+    private var viewportCoordinates: LayoutCoordinates? = null
 
     fun showsIndex() = category.value == null || search.value.isNotBlank()
 
@@ -3645,12 +3643,21 @@ private class LocalOptionsNavigation(
         collectionNamesPending = true
     }
 
-    fun onCollectionActionPlaced(requester: BringIntoViewRequester) {
+    fun onViewportPlaced(coordinates: LayoutCoordinates) {
+        viewportCoordinates = coordinates
+    }
+
+    fun onCollectionActionPlaced(coordinates: LayoutCoordinates) {
         if (!collectionNamesPending || category.value != OptionsCategory.DOWNLOADS || search.value.isNotBlank()) return
+        val viewport = viewportCoordinates?.takeIf { it.isAttached } ?: return
+        if (coordinates.size.height == 0 || viewport.size.height == 0) return
         collectionNamesPending = false
-        // The search result may be clicked while the Downloads controls still
-        // occupy their hidden layout. Scroll only after the action is placed.
-        scope.launch { requester.bringIntoView() }
+        // Use the measured action, including its position outside the clipped viewport.
+        // Center it with room for the archive controls above it to finish loading.
+        val actionCenter = coordinates.positionInRoot().y + coordinates.size.height / 2
+        val viewportCenter = viewport.positionInRoot().y + viewport.size.height / 2
+        val destination = scroll.value + (actionCenter - viewportCenter).toInt()
+        scope.launch { scroll.scrollTo(destination.coerceIn(0, scroll.maxValue)) }
     }
 
     fun returnToIndex() {
@@ -3776,7 +3783,6 @@ private class LocalScrollTargets {
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()
-    val namesRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
     val downloadReceiptsRequester = BringIntoViewRequester()
