@@ -99,7 +99,7 @@ internal fun LocalArchiveTransferActions(
     val scope = rememberCoroutineScope()
     LaunchedEffect(settings, review) {
         withContext(Dispatchers.IO) {
-            LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath)
+            LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken)
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
@@ -131,13 +131,15 @@ internal fun LocalArchiveTransferActions(
                 val saved = runInterruptible(Dispatchers.IO) {
                     val current = engine()?.status(review.infoHash)
                     (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath)) &&
-                        settings.setApproved(review.infoHash, review.savePath, next)
+                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next)
                 }
                 if (saved) approved = next
                 else message = "Could not confirm the extraction approval."
             } finally { busy = false }
         }
     }
+    Text("Review automatic extraction again after the Local engine restarts or this transfer is added again.",
+        style = MaterialTheme.typography.bodySmall)
     if (busy) Text("Checking the archive operation…")
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
