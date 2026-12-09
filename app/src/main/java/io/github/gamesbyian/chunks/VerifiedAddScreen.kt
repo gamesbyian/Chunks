@@ -158,7 +158,9 @@ internal fun VerifiedAddScreen(
     },
     /** Isolated Compose race tests supply actual foreground focus as a fixture; ordinary app uses Android window focus. */
     testForegroundClipboardFocus: Boolean? = null,
-    onDiscover: (() -> Unit)? = null
+    onDiscover: (() -> Unit)? = null,
+    pinnedPlace: String? = null,
+    onChangePinnedPlace: (suspend (expected: String?, parent: String?, authorized: () -> Boolean) -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -800,7 +802,7 @@ internal fun VerifiedAddScreen(
             // the effective default and manually editable custom Place above.
             // Disclosing or hiding a list must not invalidate an Add review or
             // trigger a new server command; selecting a path invalidates review.
-            if (!alreadyAttempted && (recentPlaces.isNotEmpty() || observedPlaces.isNotEmpty())) {
+            if (!alreadyAttempted && (pinnedPlace != null || recentPlaces.isNotEmpty() || observedPlaces.isNotEmpty())) {
                 OutlinedButton(
                     onClick = { showFolderShortcuts = !showFolderShortcuts },
                     enabled = !submitting,
@@ -813,17 +815,25 @@ internal fun VerifiedAddScreen(
                     val observedCount = observedPlaces.take(8).size
                     Text(
                         (if (showFolderShortcuts) "Hide" else "Choose") +
-                            " remote folder suggestions · $recentCount recent · $observedCount observed"
+                            " remote folder suggestions · $recentCount recent · $observedCount observed" +
+                            if (pinnedPlace == null) "" else " · 1 pinned"
                     )
                 }
                 if (showFolderShortcuts) RemoteAddFolderText(
-                    recentPlaces, observedPlaces, placeCopy, available = !submitting
+                    recentPlaces, observedPlaces, placeCopy, available = !submitting, pinned = pinnedPlace
                 ) {
+                    RemotePlaceFavorite(pinnedPlace, destination.takeIf { it in recentPlaces }, !submitting,
+                        placeCopy, onChangePinnedPlace) { parent ->
+                        onDestination(parent)
+                        awaitingConfirmation = false
+                    }
                     if (recentPlaces.isNotEmpty()) {
-                        RecentRemotePlaces(recentPlaces, enabled = !submitting, onClear = onClearRecentPlaces) { parent ->
+                        RecentRemotePlaces(recentPlaces, enabled = !submitting, onClear = onClearRecentPlaces?.let { clear ->
+                            { placeCopy.current() && clear() }
+                        }) { parent ->
+                            if (!placeCopy.current()) return@RecentRemotePlaces
                             onDestination(parent)
                             awaitingConfirmation = false
-                            showFolderShortcuts = false
                         }
                     }
                     if (observedPlaces.isNotEmpty()) {
@@ -1427,6 +1437,49 @@ internal fun RecentRemotePlaces(
             style = MaterialTheme.typography.bodySmall)
         if (onClear != null) ClearRecentRemotePlaces(enabled, onClear)
     }
+}
+
+@Composable
+internal fun RemotePlaceFavorite(
+    pinned: String?,
+    selectedRecent: String?,
+    enabled: Boolean,
+    owner: DetailCopyOwner,
+    onChange: (suspend (expected: String?, parent: String?, authorized: () -> Boolean) -> Boolean)?,
+    onChoose: (String) -> Unit
+) {
+    if (onChange == null || (pinned == null && selectedRecent == null)) return
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    fun change(next: String?) {
+        if (!enabled || busy || !owner.current()) return
+        busy = true
+        scope.launch {
+            try {
+                failed = !onChange(pinned, next, owner.current)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    if (pinned != null) {
+        Text("Pinned save folder", fontWeight = FontWeight.Bold)
+        OutlinedButton(onClick = { if (owner.current()) onChoose(pinned) }, enabled = enabled && !busy,
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Use pinned remote folder: $pinned" }) {
+            Text(pinned)
+        }
+        TextButton(onClick = { change(null) }, enabled = enabled && !busy,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Unpin folder") }
+    }
+    if (selectedRecent != null && selectedRecent != pinned) {
+        TextButton(onClick = { change(selectedRecent) }, enabled = enabled && !busy,
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (pinned == null) "Pin selected folder" else "Replace pin with selected folder")
+        }
+    }
+    if (failed) SelectableMessage("Could not confirm the folder pin. Reopen this client's Add before trying again.",
+        color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
