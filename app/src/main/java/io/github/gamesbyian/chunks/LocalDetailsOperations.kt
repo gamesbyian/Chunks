@@ -348,7 +348,7 @@ private fun LocalDetailsFiles(
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
-        LocalArchiveInventoryPanel(infoHash, engine)
+        LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
         LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)

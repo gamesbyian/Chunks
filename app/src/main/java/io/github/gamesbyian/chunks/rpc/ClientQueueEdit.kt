@@ -29,8 +29,10 @@ internal class ClientQueueEditor(
             Companion.unchangedExcept(reviewed, observed, field)
     }, readbackAttempts, readbackDelayMillis)
 
-    suspend fun apply(reviewed: NativeQueue, field: QueueField, target: QueueTarget): SettingEditOutcome<NativeQueue> =
-        edit.apply(reviewed, field, target)
+    suspend fun apply(
+        reviewed: NativeQueue, field: QueueField, target: QueueTarget,
+        checkBeforeWrite: (suspend () -> String?)? = null
+    ): SettingEditOutcome<NativeQueue> = edit.apply(reviewed, field, target, checkBeforeWrite)
 
     companion object {
         /** The largest slot count offered; native clients accept far more than any phone should manage. */

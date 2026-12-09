@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpc
-import io.github.gamesbyian.chunks.rpc.BiglyBtReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
@@ -49,7 +49,7 @@ internal enum class InspectableRemoteClient(val title: String, val versionHint: 
 }
 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
-    val positionContext: String? = null) {
+    val positionContext: String? = null, val ariaQueue: Pair<Aria2Rpc, Aria2Rpc.QueueReview>? = null) {
     class Row(val name: String, val identityLabel: String, val reportedHash: String, val bytes: Long?,
         val position: String? = null, val readFiles: (suspend () -> List<FileFact>)? = null,
         val readPieces: (suspend () -> ReportedPieceLayout)? = null)
@@ -71,7 +71,7 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
     withTimeout(45_000L) {
         when (kind) {
             InspectableRemoteClient.BIGLYBT -> {
-                val rpc = BiglyBtReadOnlyRpc(credentials)
+                val rpc = BiglyBtRpc(credentials)
                 val result = rpc.inspect()
                 ClientInventoryReview("BiglyBT ${result.engineVersion} · XMWebUI ${result.webUiVersion}",
                     result.jobs.map { job ->
@@ -91,7 +91,7 @@ private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, crede
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
             }
             InspectableRemoteClient.ARIA2 -> {
-                val rpc = Aria2ReadOnlyRpc(credentials.endpoint, credentials.password)
+                val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
                 val result = rpc.inspect()
                 ClientInventoryReview("aria2 ${result.version}",
                     result.torrents.map { torrent ->
@@ -120,20 +120,40 @@ internal fun AdditionalClientInspection(
     load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview = ::inspectAdditionalClient
 ) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Inspect an additional client")
+    var queueClient by remember { mutableStateOf<InspectableRemoteClient?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Inspect an additional client")
+        }
+        OutlinedButton(onClick = { queueClient = InspectableRemoteClient.ARIA2 },
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review aria2 queue")
+        }
+        OutlinedButton(onClick = { queueClient = InspectableRemoteClient.BIGLYBT },
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Review BiglyBT queue")
+        }
     }
     if (open) AdditionalClientInspectionDialog(load) { open = false }
+    when (queueClient) {
+        InspectableRemoteClient.ARIA2 -> AdditionalClientInspectionDialog(load = { _, credentials ->
+            val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
+            ClientInventoryReview("aria2 1.37.0", emptyList(), ariaQueue = rpc to rpc.reviewQueue())
+        }, queueMode = true) { queueClient = null }
+        InspectableRemoteClient.BIGLYBT -> BiglyBtQueueReviewDialog { queueClient = null }
+        null -> Unit
+    }
 }
 
 @Composable
 private fun AdditionalClientInspectionDialog(
     load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview,
+    queueMode: Boolean = false,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var client by remember { mutableStateOf(InspectableRemoteClient.BIGLYBT) }
+    var client by remember { mutableStateOf(if (queueMode) InspectableRemoteClient.ARIA2 else InspectableRemoteClient.BIGLYBT) }
     var endpoint by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
@@ -187,11 +207,12 @@ private fun AdditionalClientInspectionDialog(
     }
     AlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("Read-only client inspection") },
+        title = { Text(if (queueMode) "Review aria2 queue" else "Read-only client inspection") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Inspect this endpoint for the current session using temporary credentials.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (queueMode) "Read the full paused waiting queue using a temporary RPC secret."
+                    else "Inspect this endpoint for the current session using temporary credentials.")
+                if (!queueMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     InspectableRemoteClient.entries.forEach { choice ->
                         FilterChip(selected = choice == client, onClick = {
                             if (choice != client) {
@@ -240,10 +261,13 @@ private fun AdditionalClientInspectionDialog(
                 result?.let { current ->
                     val open = jobReport
                     val authorized = { result === current && jobReport === open && job == null }
+                    val queue = current.ariaQueue
                     when (open) {
                         is InspectedJobReport.Files -> InspectedFileResults(open, authorized) { jobReport = null }
                         is InspectedJobReport.Pieces -> InspectedPieceResults(open, authorized) { jobReport = null }
-                        null -> {
+                        null -> if (queue != null) {
+                            ReviewedAria2Queue(queue.first, queue.second, authorized)
+                        } else {
                             val reviewedPage = page
                             val clipboard = rememberInformationClipboard(current to reviewedPage, sensitive = true) {
                                 authorized() && page == reviewedPage
@@ -268,7 +292,7 @@ private fun AdditionalClientInspectionDialog(
         },
         dismissButton = {
             OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (busy) "Cancel inspection" else "Close inspection")
+                Text(if (queueMode) "Close aria2 queue" else if (busy) "Cancel inspection" else "Close inspection")
             }
         },
         confirmButton = {
@@ -296,7 +320,7 @@ private fun AdditionalClientInspectionDialog(
                 read.start()
             }, enabled = !busy && endpoint.isNotBlank() && secret.isNotEmpty() &&
                 (client != InspectableRemoteClient.BIGLYBT || username.isNotBlank()),
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Read inventory") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (queueMode) "Read aria2 queue" else "Read inventory") }
         }
     )
 }

@@ -55,12 +55,14 @@ class NativeNetworkEditTest {
 
     @Test fun enablingDhtIsReviewedWithItsDiscoveryEffectAndSentOnce() {
         val daemon = Daemon(NativeNetwork(51413, NativeNetwork.Encryption.PREFERRED, false, true, false, false,
-            NativeNetwork.Limit(true, 200), NativeNetwork.Limit(true, 50), unlimitedPeersExpressible = false))
+            NativeNetwork.Limit(true, 200), NativeNetwork.Limit(true, 50), unlimitedPeersExpressible = false,
+            randomPortOnRestart = true))
         rule.setContent {
             ChunksTheme { NativeNetworkSettings("Studio", "Transmission", ClientNetworkEditor(daemon, 2, 0)) { daemon.nativeNetwork() } }
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("DHT · off")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Listening port · 51413 (read-only here)").assertExists()
+        rule.onNodeWithText("Configured peer port · 51413 (read-only here)").assertExists()
+        rule.onNodeWithText("Choose a random peer port on restart · on").assertExists()
         rule.onNodeWithText(PEER_PORT_DISTINCTION).assertExists()
         rule.onNodeWithText("Encryption · preferred (read-only here)").assertExists()
         rule.onNodeWithText("Change DHT").performClick()

@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.rpc
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,13 +15,23 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The staged aria2 1.37.0 inventory reader. It exposes no JSON-RPC mutation method. */
-internal class Aria2ReadOnlyRpc(
+/** Exact aria2 1.37.0 inspection and explicitly reviewed paused-queue ordering. */
+internal class Aria2Rpc(
     endpoint: String,
     private val token: String,
     private val wire: Wire = HttpWire
 ) {
     private val endpoint = validateEndpoint(endpoint)
+    private val queueBinding = Any()
+
+    val queueScope: String by lazy {
+        val address = this.endpoint
+        val normalized = listOf(address.scheme.lowercase(Locale.ROOT), address.host.lowercase(Locale.ROOT),
+            (if (address.port != -1) address.port else if (address.scheme.equals("https", true)) 443 else 80).toString(),
+            address.rawPath)
+        val digest = MessageDigest.getInstance("SHA-256").digest(JSONArray(normalized).toString().encodeToByteArray())
+        "aria2-queue:" + digest.joinToString("") { "%02x".format(it) }
+    }
 
     init {
         require(token.length in 1..512 && token.none { it.isISOControl() }) { "Invalid aria2 RPC secret" }
@@ -64,6 +76,8 @@ internal class Aria2ReadOnlyRpc(
         override fun toString() = "aria2 file (redacted)"
     }
 
+    class QueueReview internal constructor(internal val binding: Any, val roster: Aria2WaitingQueue)
+
     private data class Counts(val active: Int, val waiting: Int, val stopped: Int)
     private data class Job(val gid: String, val state: State, val torrent: Torrent?) {
         override fun toString() = "aria2 job (redacted)"
@@ -72,7 +86,7 @@ internal class Aria2ReadOnlyRpc(
     private enum class Method(val wire: String) {
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
-        STATUS("tellStatus"), FILES("getFiles")
+        STATUS("tellStatus"), FILES("getFiles"), QUEUE_MOVE("changePosition")
     }
 
     suspend fun inspect(): Snapshot = withTimeout(40_000) {
@@ -100,6 +114,77 @@ internal class Aria2ReadOnlyRpc(
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
         Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+    }
+
+    suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
+        verifyEndpoint()
+        QueueReview(queueBinding, readWaitingQueue())
+    }
+
+    suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
+        move: Aria2QueueMove): ClientOperationOutcome {
+        val hash = row.torrent?.infoHash.orEmpty()
+        if (review.binding !== queueBinding || hash.isEmpty())
+            return ClientOperationOutcome.Refused(hash, "Review this authenticated aria2 waiting queue again.")
+        val reviewed = review.roster
+        val target = reviewed.target(reviewed.rows.indexOf(row) + 1, move)
+            ?: return ClientOperationOutcome.Refused(hash, "Pause all waiting jobs before moving this torrent.")
+        val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
+            ?: return ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt.")
+        var dispatched = false
+        return try {
+            verifyEndpoint()
+            if (readWaitingQueue() != reviewed)
+                return ClientOperationOutcome.Refused(hash, "The aria2 waiting queue changed. Review it again.")
+            val selected = result(Method.STATUS, row.gid, keys) as? JSONObject
+            if (selected == null || waitingRow(selected) != row || readWaitingQueue() != reviewed)
+                return ClientOperationOutcome.Refused(hash, "The selected aria2 registration changed.")
+            currentCoroutineContext().ensureActive()
+            boundary.beforeWrite()
+            dispatched = true
+            val moved = response(Method.QUEUE_MOVE, authenticated = true, row.gid, target - 1, "POS_SET")
+            if (exactWireInteger(moved.opt("result")) != (target - 1).toLong())
+                return ClientOperationOutcome.Uncertain(hash, "aria2 did not confirm the requested position.")
+            if (readWaitingQueue() == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
+            else ClientOperationOutcome.Pending(hash, null, "The full aria2 waiting queue differed from the reviewed order.")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(hash, "The aria2 queue order could not be verified.")
+            else ClientOperationOutcome.Refused(hash, "Could not confirm the exact aria2 waiting queue.")
+        }
+    }
+
+    private suspend fun readWaitingQueue(): Aria2WaitingQueue {
+        suspend fun rows(): List<Aria2WaitingQueue.Row> {
+            val raw = result(Method.WAITING, 0, MAX_JOBS + 1, keys) as? JSONArray
+                ?: throw IOException("The exact aria2 waiting list is unavailable")
+            if (raw.length() > MAX_JOBS) throw IOException("The aria2 waiting list exceeds the review limit")
+            return List(raw.length()) { waitingRow(raw.getJSONObject(it)) }
+        }
+        val before = counts()
+        val waiting = rows()
+        if (waiting.size != before.waiting || waiting.map { it.gid }.toSet().size != waiting.size ||
+            waiting.mapNotNull { it.torrent?.infoHash }.let { it.toSet().size != it.size } ||
+            waiting != rows() || counts() != before) throw IOException("The aria2 waiting list changed during the read")
+        return Aria2WaitingQueue(before.active, before.stopped, waiting)
+    }
+
+    private fun waitingRow(row: JSONObject): Aria2WaitingQueue.Row {
+        val gid = (row.opt("gid") as? String)?.takeIf { GID.matches(it) && it != "0000000000000000" }
+            ?: throw IOException("Invalid aria2 waiting GID")
+        val state = when (row.opt("status")) {
+            "waiting" -> State.WAITING
+            "paused" -> State.PAUSED
+            else -> throw IOException("Unrecognized aria2 waiting state")
+        }
+        val torrent = if (row.has("bittorrent") || row.has("infoHash")) torrent(row, gid, state) else null
+        val directory = row.exactFilePath("dir").takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
+            ?: throw IOException("The aria2 waiting directory is unavailable")
+        val total = row.exactCounter("totalLength")
+        val completed = row.exactCounter("completedLength")
+        if (completed > total) throw IOException("Inconsistent aria2 waiting bytes")
+        return Aria2WaitingQueue.Row(gid, torrent, state, directory, total, completed, row.exactCounter("uploadLength"))
     }
 
     fun canInspectFiles(torrent: Torrent): Boolean = torrent.state != State.REMOVED &&

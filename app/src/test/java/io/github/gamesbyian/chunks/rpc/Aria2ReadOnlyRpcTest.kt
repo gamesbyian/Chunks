@@ -45,7 +45,7 @@ class Aria2ReadOnlyRpcTest {
         var statsReads = 0
         private var waitingReads = 0
         private var statusReads = 0
-        val wire = Aria2ReadOnlyRpc.Wire { _, bytes ->
+        val wire = Aria2Rpc.Wire { _, bytes ->
             val request = JSONObject(bytes.decodeToString())
             val id = request.getString("id")
             assertTrue(ids.add(id))
@@ -58,7 +58,7 @@ class Aria2ReadOnlyRpcTest {
             if (!hasToken && !authorizeAnonymous) {
                 assertEquals("aria2.getVersion", method)
                 assertEquals(0, params.length())
-                Aria2ReadOnlyRpc.Reply(400, reply.put("error", JSONObject().put("code", 1)
+                Aria2Rpc.Reply(400, reply.put("error", JSONObject().put("code", 1)
                     .put("message", "Unauthorized")).toString())
             } else {
                 val result = when (method) {
@@ -86,20 +86,20 @@ class Aria2ReadOnlyRpcTest {
                     }
                     else -> error("The reader issued a write")
                 }
-                Aria2ReadOnlyRpc.Reply(200, reply.put("result", result).toString())
+                Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
         }
     }
 
     @Test fun authenticatedReadPreservesTorrentIdentityAndCountsOtherDownloads(): Unit = runBlocking {
         val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "waiting", false))
-        val snapshot = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect()
+        val snapshot = Aria2Rpc(endpoint, secret, fixture.wire).inspect()
         val torrent = snapshot.torrents.single()
         assertEquals(gid, torrent.gid)
         assertEquals(hash, torrent.infoHash)
         assertEquals("Fixture café", torrent.name)
         assertEquals("/fixture", torrent.reportedDirectory)
-        assertEquals(Aria2ReadOnlyRpc.State.PAUSED, torrent.state)
+        assertEquals(Aria2Rpc.State.PAUSED, torrent.state)
         assertEquals(32768L, torrent.totalBytes ?: -1L)
         assertFalse(torrent.toString().contains("Fixture"))
         assertEquals(1, snapshot.nonTorrentCount)
@@ -111,7 +111,7 @@ class Aria2ReadOnlyRpcTest {
 
     @Test fun waitingPositionIncludesOtherDownloadsInNativeOrder(): Unit = runBlocking {
         val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false), otherFirst = true)
-        val snapshot = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect()
+        val snapshot = Aria2Rpc(endpoint, secret, fixture.wire).inspect()
         assertEquals(2, snapshot.waitingCount)
         assertEquals(2, snapshot.torrents.single().waitingPosition)
         assertEquals(1, snapshot.nonTorrentCount)
@@ -126,12 +126,12 @@ class Aria2ReadOnlyRpcTest {
         val files = JSONArray(listOf(file("1", "Cafe\u0301.txt", "16783", "true"), file("2", "skip.bin", "31885", "false")))
         val torrent = job(gid, "paused", true).put("totalLength", "0").put("files", files)
         val fixture = Fixture(torrent, job("b123000000000001", "paused", false), fileReply = files)
-        val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+        val reader = Aria2Rpc(endpoint, secret, fixture.wire)
         val selected = reader.inspect().torrents.single()
         val report = reader.inspectFiles(selected)
         assertEquals(listOf(
-            Aria2ReadOnlyRpc.FileFact("/fixture/Fixture café/Cafe\u0301.txt", 16783, 0, true),
-            Aria2ReadOnlyRpc.FileFact("/fixture/Fixture café/skip.bin", 31885, 0, false)
+            Aria2Rpc.FileFact("/fixture/Fixture café/Cafe\u0301.txt", 16783, 0, true),
+            Aria2Rpc.FileFact("/fixture/Fixture café/skip.bin", 31885, 0, false)
         ), report)
         assertFalse(report.toString().contains("Cafe"))
         assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.getFiles",
@@ -150,7 +150,7 @@ class Aria2ReadOnlyRpcTest {
         )) {
             val fixture = Fixture(initial, other, statusReadback = readback,
                 expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
-            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            val reader = Aria2Rpc(endpoint, secret, fixture.wire)
             assertEquals(expected, reader.inspectPieces(reader.inspect().torrents.single()))
             assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.tellStatus"),
                 fixture.methods.takeLast(4))
@@ -165,7 +165,7 @@ class Aria2ReadOnlyRpcTest {
         for ((field, value) in changes) {
             val changed = JSONObject(exact.toString()).put(field, value)
             val fixture = Fixture(exact, other, statusReadback = changed, expectedStatusFields = setOf("bitfield"))
-            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            val reader = Aria2Rpc(endpoint, secret, fixture.wire)
             val selected = reader.inspect().torrents.single()
             assertTrue(runCatching { reader.inspectPieces(selected) }.exceptionOrNull() is IOException)
         }
@@ -187,7 +187,7 @@ class Aria2ReadOnlyRpcTest {
             Fixture(expected, other, fileReply = duplicatedPath),
             Fixture(expected, other, fileReply = unsafePath)
         )) {
-            val reader = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire)
+            val reader = Aria2Rpc(endpoint, secret, fixture.wire)
             val selected = reader.inspect().torrents.single()
             try {
                 reader.inspectFiles(selected)
@@ -207,7 +207,7 @@ class Aria2ReadOnlyRpcTest {
             Fixture(job(gid, "paused", true).put("completedLength", 0), ordinary)
         )) {
             try {
-                Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect()
+                Aria2Rpc(endpoint, secret, fixture.wire).inspect()
                 fail("Malformed, ambiguous or unauthorized inventory must not be published")
             } catch (_: IOException) { }
         }
@@ -219,7 +219,7 @@ class Aria2ReadOnlyRpcTest {
         val replacement = job(gid, "paused", true).put("infoHash", "cb".repeat(20))
         for (readback in listOf(listOf(ordinary, torrent), listOf(replacement, ordinary))) {
             val fixture = Fixture(torrent, ordinary, waitingReadback = readback)
-            val error = runCatching { Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect() }.exceptionOrNull()
+            val error = runCatching { Aria2Rpc(endpoint, secret, fixture.wire).inspect() }.exceptionOrNull()
             assertTrue(error is IOException)
             assertEquals(2, fixture.statsReads)
         }
@@ -228,7 +228,7 @@ class Aria2ReadOnlyRpcTest {
     @Test fun unallocatedPausedRegistrationKeepsTotalUnknown(): Unit = runBlocking {
         val pending = job(gid, "paused", true).put("totalLength", "0")
         val fixture = Fixture(pending, job("b123000000000001", "waiting", false))
-        val observed = Aria2ReadOnlyRpc(endpoint, secret, fixture.wire).inspect().torrents.single()
+        val observed = Aria2Rpc(endpoint, secret, fixture.wire).inspect().torrents.single()
         assertNull(observed.totalBytes)
         assertEquals(0L, observed.completedBytes)
     }
@@ -238,7 +238,7 @@ class Aria2ReadOnlyRpcTest {
             "https://a:secret@example.invalid/jsonrpc", "https://example.invalid/jsonrpc?token=secret",
             "https://example.invalid/jsonrpc#detail", "https://example.invalid/other")) {
             try {
-                Aria2ReadOnlyRpc(address, secret, Aria2ReadOnlyRpc.Wire { _, _ -> error("Unexpected access") })
+                Aria2Rpc(address, secret, Aria2Rpc.Wire { _, _ -> error("Unexpected access") })
                 fail("Unreviewed endpoint accepted")
             } catch (_: IllegalArgumentException) { }
         }
