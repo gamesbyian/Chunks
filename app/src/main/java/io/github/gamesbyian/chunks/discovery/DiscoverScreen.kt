@@ -105,6 +105,7 @@ internal fun DiscoverScreen(
     var searchStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
     var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
     var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
+    var watchSourceChanging by remember { mutableStateOf(false) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
     val jobs = DiscoveryResults.foregroundJobs
 
@@ -136,6 +137,26 @@ internal fun DiscoverScreen(
             }
             watch = withContext(Dispatchers.IO) { DiscoveryWatchStore(context).settings() }
             notice = if (ok) null else "The background check setting could not be saved."
+        }
+    }
+
+    fun setSourceWatched(sub: FeedSubscription, checked: Boolean) {
+        val subscriptions = store ?: return
+        val source = subscriptions.ticket(sub) ?: return
+        if (watchSourceChanging || !source.current || sub.id in signInUpdating) return
+        watchSourceChanging = true
+        scope.launch {
+            try {
+                val (saved, observed) = withContext(Dispatchers.IO) {
+                    val ids = subscriptions.list().filter { it.kind == FeedSubscription.Kind.FEED }.mapTo(mutableSetOf()) { it.id }
+                    val settings = DiscoveryWatchStore(context)
+                    val committed = settings.setSourceWatched(sub.id, ids, checked) { source.current }
+                    syncWatch(context)
+                    committed to settings.settings()
+                }
+                watch = observed
+                notice = if (saved) null else "The watched-source change could not be confirmed."
+            } finally { watchSourceChanging = false }
         }
     }
 
@@ -282,7 +303,7 @@ internal fun DiscoverScreen(
         }
         if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
         item {
-            FeedsSection(subs, enabled, jobs.keys, signInUpdating, gate = gate,
+            FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched, gate = gate,
                 sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
@@ -566,6 +587,9 @@ private fun BackgroundChecksSection(
             "Options → Notifications controls feed alerts. Nothing is " +
             "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
             style = MaterialTheme.typography.bodySmall)
+        Text(if (settings.selectedSources == null) "Background checks include saved RSS and Atom feeds. Choose individual feeds in Sources."
+            else "Background checks use the feeds you select in Sources. New feeds need your selection.",
+            style = MaterialTheme.typography.bodySmall)
         if (settings.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DiscoveryWatchPolicy.INTERVALS_MINUTES.forEach { minutes ->
                 androidx.compose.material3.FilterChip(selected = settings.intervalMinutes == minutes,
@@ -656,6 +680,9 @@ private fun FeedsSection(
     enabled: Boolean,
     refreshing: Set<String>,
     signInUpdating: Set<String>,
+    watch: DiscoveryWatchStore.Settings?,
+    watchSourceChanging: Boolean,
+    onWatchSource: (FeedSubscription, Boolean) -> Unit,
     gate: DiscoveryGate?,
     sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
@@ -735,6 +762,16 @@ private fun FeedsSection(
                             needsSignIn -> DiscoveryFeedFetcher.SIGN_IN_REQUIRED
                             else -> "Uses a sign-in saved only for this feed."
                         }, style = MaterialTheme.typography.bodySmall)
+                        if (!indexer && watch != null) {
+                            val watched = watch.watches(sub.id)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(watched,
+                                enabled = enabled && !watchSourceChanging && sub.id !in signInUpdating,
+                                role = Role.Switch, onValueChange = { onWatchSource(sub, it) })
+                                .testTag("chunks.discover.watch_source"), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Include ${sub.label} in background checks", Modifier.weight(1f))
+                                Switch(checked = watched, onCheckedChange = null)
+                            }
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!indexer) Button(onClick = { onRefresh(sub) },
                                 enabled = enabled && sub.id !in refreshing && sub.id !in signInUpdating && !expired && !needsSignIn,

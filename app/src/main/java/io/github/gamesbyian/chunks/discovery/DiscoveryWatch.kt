@@ -109,19 +109,33 @@ internal class DiscoveryWatchStore(context: Context) {
 
     data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
         /** Existing users who opted into background alerts keep that choice on upgrade. */
-        val notifyNewItems: Boolean = true)
+        val notifyNewItems: Boolean = true,
+        /** Null preserves the original all-feeds selection until the person configures individual sources. */
+        val selectedSources: Set<String>? = null) {
+        fun watches(id: String): Boolean = selectedSources?.contains(id) ?: true
+    }
 
-    fun settings(): Settings = try {
-        Settings(prefs.getBoolean(K_ENABLED, false),
-            prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
-                .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
-            prefs.getBoolean(K_NOTIFY, true))
-    } catch (_: RuntimeException) { Settings() }
+    fun settings(): Settings = synchronized(settingsLock) {
+        try {
+            val selected = when {
+                unconfirmedSelections.containsKey(prefs) -> emptySet()
+                !prefs.contains(K_SELECTED) -> null
+                else -> prefs.getStringSet(K_SELECTED, null)?.toSet()?.takeIf(::validSelection).orEmpty()
+            }
+            Settings(prefs.getBoolean(K_ENABLED, false),
+                prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+                    .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
+                prefs.getBoolean(K_NOTIFY, true), selected)
+        } catch (_: RuntimeException) { Settings(selectedSources = emptySet()) }
+    }
 
     fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
         generation = Any()
         prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
-            .putBoolean(K_NOTIFY, settings.notifyNewItems).commit()
+            .putBoolean(K_NOTIFY, settings.notifyNewItems).apply {
+                if (settings.selectedSources == null) remove(K_SELECTED)
+                else putStringSet(K_SELECTED, settings.selectedSources)
+            }.commit().also { if (it) unconfirmedSelections.remove(prefs) }
     }
 
     fun setWatchSchedule(enabled: Boolean, minutes: Int): Boolean = synchronized(settingsLock) {
@@ -133,6 +147,29 @@ internal class DiscoveryWatchStore(context: Context) {
         generation = Any()
         prefs.edit().putBoolean(K_NOTIFY, allowed).commit() && settings().notifyNewItems == allowed
     }
+
+    /** Update source admission and discard that source's old baseline in the same write. */
+    fun setSourceWatched(id: String, currentFeeds: Set<String>, watched: Boolean, current: () -> Boolean): Boolean =
+        synchronized(settingsLock) {
+            if (!validSelection(currentFeeds) || id !in currentFeeds || !current()) return@synchronized false
+            val previous = settings().selectedSources
+            val before = (previous ?: currentFeeds).intersect(currentFeeds)
+            val selected = if (watched) before + id else before - id
+            if (selected == previous && !unconfirmedSelections.containsKey(prefs)) return@synchronized true
+            generation = Any()
+            val remaining = encodeStates(states() - id)
+            val saved = try {
+                prefs.edit().putStringSet(K_SELECTED, selected).putString(K_STATES, remaining).commit() &&
+                    prefs.getStringSet(K_SELECTED, null) == selected && id !in states()
+            } catch (_: RuntimeException) { false }
+            if (saved) {
+                unconfirmedSelections.remove(prefs)
+                true
+            } else {
+                unconfirmedSelections[prefs] = true
+                false
+            }
+        }
 
     fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }
 
@@ -158,13 +195,17 @@ internal class DiscoveryWatchStore(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean {
+        return prefs.edit().putString(K_STATES, encodeStates(states))
+            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+    }
+
+    private fun encodeStates(states: Map<String, DiscoveryWatchPolicy.FeedState>): String {
         val json = JSONObject()
         states.forEach { (id, s) ->
             json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
                 .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics))
         }
-        return prefs.edit().putString(K_STATES, json.toString())
-            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+        return json.toString()
     }
 
     val lastCheckMillis: Long? get() = prefs.getLong(K_LAST, -1).takeIf { it >= 0 }
@@ -172,11 +213,16 @@ internal class DiscoveryWatchStore(context: Context) {
     internal companion object {
         private val settingsLock = Any()
         @Volatile private var generation: Any = Any()
+        private val unconfirmedSelections = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
 
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
         private const val K_NOTIFY = "notify_new_feed_items"
+        private const val K_SELECTED = "selected_feed_ids"
         const val K_STATES = "states"; const val K_LAST = "last_check"
+
+        private fun validSelection(ids: Set<String>) = ids.size <= 50 &&
+            ids.all { it.length in 1..64 && it.all { char -> char.isLetterOrDigit() || char == '-' } }
     }
 }
 
@@ -197,7 +243,7 @@ internal object DiscoveryWatch {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         val gate = DiscoveryRuntime.gate(context)
         val settings = DiscoveryWatchStore(context).settings()
-        if (!gate.enabled || !settings.enabled) {
+        if (!gate.enabled || !settings.enabled || settings.selectedSources?.isEmpty() == true) {
             scheduler.cancel(JOB_ID)
             return false
         }
@@ -225,7 +271,8 @@ internal object DiscoveryWatch {
         val ticket = gate.begin() ?: return 0
         fun watchActive() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
         if (!settings.enabled || !watchActive()) return 0
-        val feeds = (subscriptions?.invoke() ?: sourceStore.list()).filter { it.kind == FeedSubscription.Kind.FEED }
+        val feeds = (subscriptions?.invoke() ?: sourceStore.list())
+            .filter { it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id) }
         val sourceTickets = if (subscriptions == null) {
             feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
         } else emptyMap()
