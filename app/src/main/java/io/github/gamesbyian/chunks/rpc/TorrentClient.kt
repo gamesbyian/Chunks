@@ -123,6 +123,8 @@ internal interface TorrentClient {
         validateSnapshot: (List<ClientFile>) -> Boolean
     ) = setFilePriorities(hash, priorities)
     suspend fun setLocation(hash: String, directory: String, moveData: Boolean)
+    /** True when a normal recheck return observes completion of this exact job's check. */
+    val observesRecheckCompletionOnReturn: Boolean get() = false
     suspend fun recheck(hash: String)
 
     /**

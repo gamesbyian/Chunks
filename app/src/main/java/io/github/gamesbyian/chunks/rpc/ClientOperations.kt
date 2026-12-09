@@ -284,12 +284,16 @@ internal class ClientOperations(
         }
     }
 
-    suspend fun recheck(hash: String): ClientOperationOutcome =
-        mutateExisting(hash, ClientCapability.RECHECK, { client.recheck(hash) }) { observed ->
-            // A fast recheck may finish before any read: presence is the only
-            // honest postcondition; callers must not claim verified pieces.
+    suspend fun recheck(hash: String): ClientOperationOutcome {
+        val result = mutateExisting(hash, ClientCapability.RECHECK, { client.recheck(hash) }) { observed ->
             if (observed == null) "Transfer disappeared" else null
         }
+        // The exact read confirms registration. Only a client that observes
+        // the check's completion can report a verified recheck.
+        return if (result is ClientOperationOutcome.Verified && !client.observesRecheckCompletionOnReturn)
+            ClientOperationOutcome.Pending(result.hash, result.observed, "Piece verification was not reported")
+        else result
+    }
 
     /**
      * Priorities are verified against a fresh file list, after mapping each

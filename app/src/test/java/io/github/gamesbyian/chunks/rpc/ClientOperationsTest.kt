@@ -18,6 +18,7 @@ class ClientOperationsTest {
         override val kind = TorrentClientKind.TRANSMISSION
         override var verifiesPayloadDeletionOnReturn = false
         override var provesNoSharedPayloadBeforeDelete = false
+        override var observesRecheckCompletionOnReturn = false
         /** Other jobs in the same client, each with the file list the client reports. */
         var siblings: Map<ClientTorrent, List<ClientFile>> = emptyMap()
         var failFilesFor: String? = null
@@ -72,6 +73,27 @@ class ClientOperationsTest {
         ClientTorrent(hash, "n", state, 1, 0, 0, 0, dir)
 
     private fun ops(fake: Fake) = ClientOperations(fake, readbackAttempts = 3, readbackDelayMillis = 1)
+
+    @Test fun recheckAcknowledgmentAndExactRegistrationDoNotProveCompletion() = runBlocking {
+        val job = torrent(ClientRunState.STOPPED)
+        val fake = Fake(job)
+        val result = ops(fake).recheck(hash)
+        assertEquals(ClientOperationOutcome.Pending(hash, job, "Piece verification was not reported"), result)
+        assertEquals(1, fake.writes)
+        assertEquals(2, fake.reads)
+    }
+
+    @Test fun recheckKeepsObservedCompletionAndLostReplyDistinct() = runBlocking {
+        val job = torrent(ClientRunState.STOPPED)
+        val complete = Fake(job).apply { observesRecheckCompletionOnReturn = true }
+        assertEquals(ClientOperationOutcome.Verified(hash, job), ops(complete).recheck(hash))
+        assertEquals(1, complete.writes)
+
+        val lostReply = Fake(job).apply { failWrite = ClientWriteUncertainException("lost") }
+        assertTrue(ops(lostReply).recheck(hash) is ClientOperationOutcome.Uncertain)
+        assertEquals(1, lostReply.writes)
+        assertEquals(1, lostReply.reads)
+    }
 
     @Test fun lostWriteIsUncertainAndNeverReplayed() = runBlocking {
         val fake = Fake(torrent(ClientRunState.STOPPED)).apply {

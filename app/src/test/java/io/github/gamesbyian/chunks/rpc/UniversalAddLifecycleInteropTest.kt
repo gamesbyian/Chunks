@@ -189,7 +189,9 @@ class UniversalAddLifecycleInteropTest {
         assertTrue("$run", run is UniversalAddRun.Completed && run.result is ClientOperationOutcome.Verified)
         assertEquals(UniversalAddCoordinator.Phase.VERIFIED, coordinator.phase)
         stage("add=verified_new_registration")
-        assertEquals(ClientOperationOutcome.Verified::class, ops.recheck(fx.result.infoHashV1)::class)
+        val recheck = ops.recheck(fx.result.infoHashV1)
+        assertTrue("Expected a recheck acknowledgment: $recheck",
+            recheck is ClientOperationOutcome.Pending && recheck.observed?.hash == fx.result.infoHashV1)
         awaitPiecesVerified(client, fx)
 
         // 2. A second reviewed ticket for the same hash never writes a second job.

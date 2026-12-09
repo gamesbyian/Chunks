@@ -449,7 +449,10 @@ class RealClientInteropTest {
         //    must verify every piece and reach seeding.
         assertVerified("start", ops.setStarted(hash, true))
         if (payloadRoot != null) {
-            assertVerified("recheck_requested", ops.recheck(hash))
+            val recheck = ops.recheck(hash)
+            assertTrue("Expected a recheck acknowledgment: $recheck",
+                recheck is ClientOperationOutcome.Pending && recheck.observed?.hash == hash)
+            stage("recheck_requested=acknowledged")
             var seeded: ClientTorrent? = null
             for (i in 0 until 120) {
                 val t = client.torrent(hash)
