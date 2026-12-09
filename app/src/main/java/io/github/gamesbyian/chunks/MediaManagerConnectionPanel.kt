@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -56,6 +57,40 @@ internal fun MediaManagerConnectionPanel() {
     }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }
     importer?.let { MediaManagerImportDialog(it, initialPath = "", infoHash = null) { importer = null } }
+}
+
+/**
+ * F12.08 from Details: a complete remote transfer suggests its own payload path (the folder the
+ * client reports plus the torrent name) and its hash. The suggestion is editable; nothing is sent
+ * until the person reviews it and presses Send in the same dialog.
+ */
+@Composable
+internal fun MediaManagerDetailsHandoff(reportedFolder: String, torrentName: String, infoHash: String?) {
+    var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
+    val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MediaManagerKind.entries.forEach { kind ->
+            OutlinedButton(onClick = { importer = kind }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Ask ${kind.title} to import this download")
+            }
+        }
+        Text("The suggested folder joins the folder this client reports with the torrent name. " +
+            "Check it matches the path the media manager sees before sending.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    importer?.let { MediaManagerImportDialog(it, initialPath = suggestion, infoHash = infoHash) { importer = null } }
+}
+
+/** Reported folder plus one plain torrent-name segment, unless the folder already ends with it. */
+internal fun mediaManagerPathSuggestion(reportedFolder: String, torrentName: String): String {
+    val folder = reportedFolder.trim()
+    val windows = Regex("^[A-Za-z]:\\\\").containsMatchIn(folder) || folder.startsWith("\\\\")
+    val separator = if (windows) '\\' else '/'
+    val trimmed = folder.trimEnd('/', '\\')
+    val name = torrentName.takeIf {
+        it.isNotBlank() && it != "." && it != ".." && it.none { c -> c == '/' || c == '\\' || c.isISOControl() }
+    } ?: return folder
+    return if (trimmed.substringAfterLast(separator) == name) trimmed else trimmed + separator + name
 }
 
 /**
