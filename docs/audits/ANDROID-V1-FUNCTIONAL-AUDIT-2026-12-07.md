@@ -76,9 +76,9 @@ Comprehensive UI refinement remains gated on functional work. The largest gaps a
 | F12.08 media manager completion | `TransferOutcomeSection` and Local library publication exist | No shipping idempotent media-manager completion adapter and opt-in handoff UI found. |
 | F12.12 cloud/sync/backup | Local owned Downloads publication, Android document shares and snapshots | No shipping destination-configured cloud copy/sync executor with independent quota/collision/readback found. |
 | F14.03 expert views | Canonical Combined Transfers persists view and sorting through `CombinedViewPreferences` | Saved configurable visible fields, density and grouping entry points remain. |
-| F14.10 refresh and background sync | Typed Combined read owner has scheduler, single flight, no mutation retry and positive/failed intervals | Configurable refresh scope and wider background policy remain. Distinguish pending reads from genuinely stale evidence. |
+| F14.10 refresh and background sync | Combined runs the saved-profile and typed-client read owners. The foreground preference candidate adds Adaptive, Manual and two bounded intervals under Options → Privacy & network | Qualify the preference, manual refresh and lifecycle on installed Android and real clients. The separately authenticated rTorrent live-list owner and optional background monitoring still need scope coverage. |
 | F14.11 preferences portability | `PortableSetup` and snapshot settings comparison/apply own narrower export/import flows | Full approved preference/template diff and application, separately authorized secret recovery and cross-version evidence remain. |
-| F14.12 help and updates | Options → About uses `OfflineHelp` and `DiagnosticSummary` for bundled help/changelog and reviewed diagnostics | A supported update discovery/verification route and broader reviewed reports remain to be established. |
+| F14.12 help and updates | Options → About uses `OfflineHelp` and `DiagnosticSummary` for bundled help/changelog and reviewed diagnostics | Publisher-signed update and distribution-channel acceptance remain. An external release-notes link is optional under F14.12. |
 
 ## Specialist gaps and dependencies
 
