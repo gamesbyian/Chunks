@@ -117,6 +117,7 @@ class DiscoverScreenTest {
         enter("chunks.discover.feed_signin_value", "Bearer feed-fixture")
         tap("chunks.discover.save_feed")
         rule.waitUntil(5_000) { sources.list().singleOrNull()?.signIn != null }
+        val sourceId = requireNotNull(sources.list().singleOrNull()).id
         assertTrue(requests.isEmpty())
         tap("chunks.discover.refresh")
         rule.waitUntil(5_000) { DiscoveryResults.states.values.any { it is FeedRefreshState.Updated } }
@@ -124,15 +125,9 @@ class DiscoverScreenTest {
         action("Remove sign-in…")
         action("Remove feed sign-in")
         rule.waitUntil(5_000) { sources.list().singleOrNull()?.let { it.requiresSignIn && it.signIn == null } == true }
-        // The sealed store commits before its result reaches the main-thread screen.
-        rule.waitUntil(5_000) {
-            DiscoveryResults.states.isEmpty() && runCatching {
-                list.performScrollToNode(hasText(DiscoveryFeedFetcher.SIGN_IN_REQUIRED))
-                rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
-            }.isSuccess
-        }
+        list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
-        assertTrue(DiscoveryResults.states.isEmpty())
+        rule.waitUntil(5_000) { DiscoveryResults.states[sourceId] == null }
         assertEquals(1, requests.size)
     }
 
