@@ -1677,8 +1677,7 @@ internal fun ChunksApp(
                 },
                 onChangePinnedPlace = { expected, path, authorized ->
                     val saved = currentRemoteDraft() && withContext(Dispatchers.IO) {
-                        runCatching { recentPlaceStore.replacePin(exactScope, expected, path, authorized) }
-                            .getOrDefault(false)
+                        recentPlaceStore.replacePin(exactScope, expected, path, authorized)
                     }
                     if (saved && currentRemoteDraft()) recentPlaceRevision++
                     saved
