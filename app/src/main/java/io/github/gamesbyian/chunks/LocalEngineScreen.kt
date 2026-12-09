@@ -1534,8 +1534,10 @@ internal fun LocalEngineScreen(
                         val selection = if (magnet.isBlank()) "Selected .torrent" else "Previously selected .torrent"
                         Text("$selection: ${add.preview.name}", fontWeight = FontWeight.Bold)
                         add.preview.v2InfoHash?.let { v2 ->
-                            // Both verified digests, never a v2 value presented as v1.
-                            androidx.compose.foundation.text.selection.SelectionContainer {
+                            // Both verified digests, never a v2 value presented as v1. Selection and
+                            // copying follow this exact review through the shared clipboard owner.
+                            val identityClipboard = rememberInformationClipboard(add, sensitive = true) { pending === add }
+                            SelectableInformation(identityClipboard) {
                                 Text(hybridAddReviewText(add.preview.infoHashV1, v2),
                                     style = MaterialTheme.typography.bodySmall)
                             }
