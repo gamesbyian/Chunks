@@ -77,3 +77,7 @@ Apply [storage extraction contract](STORAGE-AND-EXTRACTION.md#archive-extraction
 
 <a id="research-derived-ux-friction-acceptance-gaps-2026-10-30"></a>
 The [2026-10-30 research-derived acceptance gaps](SPEC-COVERAGE-HISTORY-2026-11-09.md#research-derived-ux-friction-acceptance-gaps-2026-10-30) remain preserved as historical evidence; use the current matrix and queue for live disposition.
+
+## Independent original-v1 closure checkpoint (2026-12-09)
+
+[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 127 provisional deduplicated original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 72 partial, 3 no end-to-end path identified, 3 blocked, 20 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 and E1–E4 separately. No new deferrals.

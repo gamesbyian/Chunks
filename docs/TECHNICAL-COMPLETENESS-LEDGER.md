@@ -39,7 +39,7 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 | Archives and media | Nested ZIP selected/batch publication, encrypted 7z selected member, generation-scoped automatic archive approval, verified media inspection and bounded Plex-named copies. Remaining format/destination breadth, worker packaging, ARM64, external imports and physical acceptance. [#2639](https://github.com/gamesbyian/Chunks/pull/2639) [#2644](https://github.com/gamesbyian/Chunks/pull/2644). |
 | Policies, organization, diagnostics | Local calendar/override, network/power/time holds, native stopped queues, named expert views, pins, typed annotations, observed history, five-client piece maps and Local notification rules. Remaining native settings breadth, active queue/slot policy, remote parity, VPN/interface enforcement, portable preferences and general automation. [#2640](https://github.com/gamesbyian/Chunks/pull/2640) [#2643](https://github.com/gamesbyian/Chunks/pull/2643). |
 
-Owner-facing planning estimate at this checkpoint: original functional scope ~99%, expanded functional scope ~96%, expanded overall completion ~93%. These are subjective continuity estimates, not measured requirements coverage or acceptance; major incomplete workflows above remain blockers to their respective scope. Do not use percentages to waive gates.
+Historical subjective estimates superseded for closure decisions by the outcome register below; no measured release-acceptance percentage established.
 
 ## Explicit separate scope
 
@@ -48,3 +48,7 @@ Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer w
 ## Update discipline
 
 Revalidate only affected rows when choosing work. Change this index for a material capability-boundary change, not every PR or run. Record exact source, tests, failures, limitations and independent functional/experience proof in the owning PR/issue; update queue disposition only when it changes.
+
+## Independent original-v1 closure checkpoint (2026-12-09)
+
+[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 127 provisional deduplicated original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 72 partial, 3 no end-to-end path identified, 3 blocked, 20 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 and E1–E4 separately. No new deferrals.

@@ -183,3 +183,9 @@ These compatibility links preserve old citations; their archived assignments are
 
 <a id="cross-environment-delivery-and-shared-acceptance-optimization-owner-direction-2026-11-02"></a>
 - [2026-11-02 shared acceptance direction](WORK-QUEUE-HISTORY-2026-11-09.md#cross-environment-delivery-and-shared-acceptance-optimization-owner-direction-2026-11-02).
+
+## Independent original-v1 closure checkpoint (2026-12-09)
+
+[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 127 provisional deduplicated original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 72 partial, 3 no end-to-end path identified, 3 blocked, 20 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 and E1–E4 separately. No new deferrals.
+
+Use D0–D7 in the register as dependencies within the existing R0/R5/R2/R4 priority order, not a second queue. Reconcile the retained-foundations decision D-A2611-04-FOUNDATIONS-20261203; no new owner decision is needed to retain those seven foundations, but production usage remains to verify.

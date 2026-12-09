@@ -12,7 +12,7 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## Active verification priorities
 
-Integration backlog cleared through `8a8fd61a`; only #2596 remains, blocked on vendor permission/maintenance. Resume implementation. Prioritize original five-client missing workflows/settings and public E1 intake; advance E2 independently verified reuse and staged E3 adapters when their prerequisites are satisfied. Do not reopen integrated bounded slices. The [capability index](TECHNICAL-COMPLETENESS-LEDGER.md) records the remaining boundaries; the queue alone ranks tasks.
+Live checkpoint: #2663 remains open with exact saved-profile settings, completed remote Details and durable manager receipt work; native Add instrumentation failed at d95b16ff. #2659 is README-only; #2596 remains later-scope license-gated. Do not resume ordinary feature development until #2176 audit exit; continue safety/qualification as appropriate.
 
 1. Qualify per-file reattachment with a compatible provider on ARM64 Android. Keep exact descriptor-to-Place proof, both mapped modes, path canaries, the stopped-registration journal, and separate native cleanup and payload-absence receipts. Hosted ARM64 built the native library and lacked guest KVM. [Recovery contract](TRANSFER-FILE-RECOVERY.md) · [Joint JNI](https://github.com/gamesbyian/Chunks/actions/runs/47941085305)
 2. Use the qualified private v2/hybrid registration as the basis for subsequent public intake work. Public Add uses v1. Preserve the exact Place, stopped registration, durable definition, hybrid piece checks and uncertainty fence. [E1/E2 contract](PROTOCOL-AND-CLIENT-EXPANSION.md)
@@ -32,3 +32,7 @@ Integration backlog cleared through `8a8fd61a`; only #2596 remains, blocked on v
 Use exact-head acceptance and installed byte provenance. Preserve client/account/hash/Place/Start review, exclusive reservations, destructive consent and read-only reconciliation. Record runs and failures in their owning PRs or issues. The visual atlas stays deferred. [Real transfer acceptance](REAL-TRANSFER-ACCEPTANCE.md)
 
 Physical provider and TalkBack, OEM/VPN, protected-account and publisher-signed release proof have distinct gates. [Physical provider and TalkBack](https://github.com/gamesbyian/Chunks/issues/1786) · [OEM/VPN](https://github.com/gamesbyian/Chunks/issues/569) · [Release and protected account](https://github.com/gamesbyian/Chunks/issues/10)
+
+## Independent original-v1 closure checkpoint (2026-12-09)
+
+[Outcome register and source/evidence audit](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) anchors work at `6006700a`. It maps all 58 advanced IDs to 127 provisional deduplicated original-v1 outcomes, including core, specialist and release rows. 27 bounded integrated, 2 branch-only, 72 partial, 3 no end-to-end path identified, 3 blocked, 20 unresolved traces. These are first-pass counts, not exhaustive coverage or release acceptance. #2176 remains open; finish independent caller/capability/case-evidence tracing and denominator review before declaring closure. Preserve C1 and E1–E4 separately. No new deferrals.
