@@ -9,11 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -476,7 +481,11 @@ internal object LocalCrossSeedComparison {
 }
 
 @Composable
-internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalCrossSeedDefinitionPicker(
+    infoHash: String,
+    copyOwner: DetailCopyOwner? = null,
+    engine: () -> LocalDetailsPort?
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
@@ -660,14 +669,24 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                         Text(if (showMapping) "Hide proposed file mapping" else "Review proposed file mapping")
                     }
                     if (showMapping) {
-                        val physical = ticket.members.filterNot { it.padding }
-                        for ((index, candidate) in ticket.candidateMembers.withIndex()) {
-                            val sourceOrdinal = ticket.candidateSourceOrdinals[index]
-                            Text(if (sourceOrdinal == null) "Source: virtual zeros"
-                                else "Source: ${physical[sourceOrdinal].path}", style = MaterialTheme.typography.bodyMedium)
-                            Text("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
-                                if (candidate.padding) " · zero padding" else "",
-                                style = MaterialTheme.typography.bodySmall)
+                        val pairs = remember(ticket) {
+                            val physical = ticket.members.filterNot { it.padding }
+                            ticket.candidateMembers.mapIndexed { index, candidate ->
+                                val source = ticket.candidateSourceOrdinals[index]?.let { physical[it].path }
+                                    ?: "virtual zeros"
+                                "Source: $source" to ("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
+                                    if (candidate.padding) " · zero padding" else "")
+                            }
+                        }
+                        pairs.forEach { (source, candidate) ->
+                            Text(source, style = MaterialTheme.typography.bodyMedium)
+                            Text(candidate, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (copyOwner != null) {
+                            ReviewedCrossSeedMappingCopy(ticket, pairs, working) {
+                                !working && showMapping && result === observed && copyOwner.current() &&
+                                    runCatching { ticket.source.current(currentEngine()?.status(infoHash)) }.getOrDefault(false)
+                            }
                         }
                     }
                 }
@@ -741,6 +760,49 @@ internal fun LocalCrossSeedDefinitionPicker(infoHash: String, engine: () -> Loca
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewedCrossSeedMappingCopy(
+    ticket: LocalCrossSeedComparison.VerificationTicket,
+    pairs: List<Pair<String, String>>,
+    working: Boolean,
+    authorized: () -> Boolean
+) {
+    var open by remember(ticket) { mutableStateOf(false) }
+    var page by remember(ticket) { mutableIntStateOf(0) }
+    OutlinedButton(onClick = {
+        if (authorized()) {
+            page = 0
+            open = true
+        }
+    }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review mapping text for copying") }
+
+    if (open) {
+        val pageSize = 4
+        val start = page * pageSize
+        val displayed = pairs.drop(start).take(pageSize)
+        val report = displayed.joinToString("\n\n") { (source, candidate) -> "$source\n$candidate" }
+        val clipboard = rememberInformationClipboard(ticket to start, sensitive = true) {
+            open && page * pageSize == start && authorized()
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Proposed file mapping") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Pairs ${start + 1}–${start + displayed.size} of ${pairs.size}")
+                    SelectableInformation(clipboard) { Text(report) }
+                    if (pairs.size > pageSize) {
+                        TextButton(onClick = { page-- }, enabled = page > 0) { Text("Previous pairs") }
+                        TextButton(onClick = { page++ }, enabled = start + pageSize < pairs.size) { Text("Next pairs") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { clipboard.copy(report) }) { Text("Copy displayed mapping") } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
+        )
     }
 }
 

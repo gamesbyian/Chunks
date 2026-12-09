@@ -260,11 +260,12 @@ internal object LocalDataBudget {
             byHash[hash]?.singleOrNull()?.takeIf { it.nativeReviewToken.isNotBlank() }
         }
         if (targets.isEmpty()) {
-            // Counters are cumulative and stored with the total, so a skipped write is simply
-            // recounted from the stored snapshot next time: nothing is lost or counted twice.
+            // The meter is sampled per observation. Keep a changed baseline even for an
+            // unmetered read so a later metered poll cannot charge its already observed bytes.
+            val meteredBaselineChanged = settings.meteredOnly && usage?.counters != state.usage?.counters
             val stale = usage != null && (state.usage == null || newPeriod ||
                 now - (state.usage.lastObservedMillis ?: 0L) >= PERSIST_EVERY_MS || usage.counters.keys != state.usage.counters.keys)
-            if (marks != state.marks || stale || (usage == null) != (state.usage == null))
+            if (marks != state.marks || stale || meteredBaselineChanged || (usage == null) != (state.usage == null))
                 store.writeIfCurrent(state, usage, marks.toMap())
             return TickResult(0, usage, settings.limitBytes)
         }

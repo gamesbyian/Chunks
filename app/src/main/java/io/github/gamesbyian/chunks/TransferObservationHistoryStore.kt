@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.model.ObservedChange
-import io.github.gamesbyian.chunks.model.ObservedTransferState
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import java.security.MessageDigest
 import java.util.Locale
@@ -19,7 +18,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
 
     /** Removes expired entries and accepts events from at most one current Details observation. */
     fun observe(scope: String, hash: String, at: Long?, changes: List<ObservedChange>): History? = synchronized(lock) {
-        val key = key(scope, hash)
+        val key = transferObservationHistoryKey(scope, hash)
         val current = readKey(key) ?: return@synchronized null
         val now = clock()
         if (current.expired(now)) {
@@ -29,7 +28,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         val recent = current.recent(now)
         val newRows = if (at != null && at > current.enabledAfter && at in (now - RETENTION_MILLIS)..now &&
             at >= (recent.changes.lastOrNull()?.atEpochMillis ?: 0L)) {
-            changes.filter { it.atEpochMillis == at && it.text in labels }
+            changes.filter { it.atEpochMillis == at && it.text in TransferChangeRecord.changeLabels }
         } else emptyList()
         val next = recent.copy(changes = (recent.changes + newRows).distinct().takeLast(TransferChangeRecord.MAX_CHANGES))
         if (next != current) commit(key, next)
@@ -38,7 +37,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
 
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
     fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit): History? = synchronized(lock) {
-        val key = key(scope, hash)
+        val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
         pruneExpired(now)
         val before = readKey(key)
@@ -56,6 +55,13 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         }
         commit(key, next)
         next
+    }
+
+    /** Read-only visibility check for text copied from an already displayed history. */
+    fun confirmsReview(scope: String, hash: String, reviewed: History): Boolean = synchronized(lock) {
+        val now = clock()
+        val current = readKey(key(scope, hash)) ?: return@synchronized false
+        !current.expired(now) && current.recent(now) == reviewed
     }
 
     /** Also expires histories belonging to transfers that are no longer reachable in Details. */
@@ -109,7 +115,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
             check(row.length() == 2)
             val at = timestamp(row, 0)
             val text = row.get(1) as? String
-            check(at > enabledAfter && text in labels)
+            check(at > enabledAfter && text in TransferChangeRecord.changeLabels)
             ObservedChange(at, requireNotNull(text))
         }
         check(changes.zipWithNext().all { (before, after) -> before.atEpochMillis <= after.atEpochMillis } &&
@@ -123,12 +129,6 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         else -> error("Invalid history timestamp")
     }
 
-    private fun key(scope: String, hash: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash))
-        val identity = (scope + '\u0000' + hash.uppercase(Locale.ROOT)).toByteArray(Charsets.UTF_8)
-        return MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
-
     companion object {
         const val MAX_HISTORIES = 32
         const val RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
@@ -136,12 +136,15 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         internal const val PREFS = "chunks_observed_transfer_history_v1"
         private val lock = Any()
         private val unverified = mutableSetOf<String>()
-        private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
         private val digestPattern = Regex("[0-9a-f]{64}")
         private val generationPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-        private val absent = ObservedTransferState(false, false, false, false, false)
-        private val present = ObservedTransferState(true, true, true, true, true)
-        private val labels = (TransferChangeRecord.differences(absent, present) +
-            TransferChangeRecord.differences(present, absent)).toSet()
     }
+}
+
+private val historyHashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+
+internal fun transferObservationHistoryKey(scope: String, hash: String): String {
+    require(scope.isNotBlank() && scope.length <= 8192 && historyHashPattern.matches(hash))
+    val identity = (scope + '\u0000' + hash.uppercase(Locale.ROOT)).toByteArray(Charsets.UTF_8)
+    return MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }

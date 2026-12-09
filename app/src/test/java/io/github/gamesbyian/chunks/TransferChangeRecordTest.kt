@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,42 @@ class TransferChangeRecordTest {
         rule.onNodeWithText("their cause is unknown", substring = true).assertExists()
     }
 
+    @Test fun reportsUseOnlyBoundedStateLabelsAndExactUtcTimes() {
+        val changes = listOf(ObservedChange(1_000, "Started"), ObservedChange(2_000, "Completed"))
+        val report = requireNotNull(reviewedChangeReport(changes, saved = true, dropped = 0))
+        assertEquals(listOf("1970-01-01T00:00:02Z · Completed", "1970-01-01T00:00:01Z · Started"),
+            report.lines().takeLast(2))
+        assertTrue(report.contains("Saved observations on this device."))
+        assertNull(reviewedChangeReport(changes + ObservedChange(3_000, "https://private.example/passkey"), false, 0))
+        assertNull(reviewedChangeReport(List(51) { ObservedChange(it.toLong(), "Started") }, false, 0))
+    }
+
+    @Test fun detailsCopiesOnlyTheReviewedReportAndRevokesItOnLock() {
+        val current = mutableStateOf(detail(1_000, true))
+        val owner = DetailCopyOwner("exact-client-generation") { current.value.observation != null &&
+            current.value.readState == io.github.gamesbyian.chunks.model.TransferDetailReadState.CURRENT }
+        rule.setContent {
+            ChunksTheme {
+                Surface { UnifiedTransferDetailPanel(current.value, "Private account", onBack = {}, copyOwner = owner) }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("No change seen since", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle { current.value = detail(2_000, false) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Review change report…").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Copy change report").assertDoesNotExist()
+        rule.onNodeWithText("Review change report…").performScrollTo().performClick()
+        rule.onNodeWithText("Copy change report").performScrollTo().performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        val report = requireNotNull(reviewedChangeReport(listOf(ObservedChange(2_000, "Stopped")), false, 0))
+        rule.runOnIdle {
+            assertEquals(report, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            current.value = detail(3_000, false, availability = EnvironmentAvailability.LOCKED)
+        }
+        rule.onNodeWithText("Copy change report").assertDoesNotExist()
+        rule.onNodeWithText("Changes seen by Chunks", substring = true).assertDoesNotExist()
+    }
+
     @Test fun savedObservationsAreOptInScopedFilteredBoundedAndExpired() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val owner = "exact-account-one"
@@ -128,7 +165,12 @@ class TransferChangeRecordTest {
         assertFalse(persisted.contains(owner))
         assertFalse(persisted.contains(hash))
         assertFalse(persisted.contains("private-passkey"))
+        assertTrue(reopened.confirmsReview(owner, hash, stored))
+        assertFalse(reopened.confirmsReview(otherOwner, hash, stored))
         now += TransferObservationHistoryStore.RETENTION_MILLIS + 1
+        assertFalse(reopened.confirmsReview(owner, hash, stored))
+        assertEquals(persisted, context.getSharedPreferences(TransferObservationHistoryStore.PREFS,
+            Context.MODE_PRIVATE).all.entries.joinToString())
         assertNull(reopened.observe(owner, hash, null, emptyList()))
         assertTrue(context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all.isEmpty())
     }

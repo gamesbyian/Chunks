@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -51,6 +51,26 @@ fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
+if [[ "$scope" == reviewed-aria2-queue || "$scope" == reviewed-additional-client-queues ]]; then
+    mkdir -p "$out/aria2-queue"
+    python3 experiments/remote-client-expansion/aria2_installed_queue.py /usr/bin/aria2c \
+        bash tools/installed_aria2_queue_case.sh "$out/aria2-queue" "$scratch"
+fi
+if [[ "$scope" == reviewed-biglybt-queue || "$scope" == reviewed-additional-client-queues ]]; then
+    if [[ "$scope" == reviewed-additional-client-queues ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    fi
+    fixture="$RUNNER_TEMP/chunks-biglybt-fixture"
+    mkdir -p "$out/biglybt-inspection" "$out/biglybt-queue"
+    python3 experiments/biglybt-app-inventory/run.py "$fixture/BiglyBT.jar" "$fixture/xmwebui.zip" \
+        bash tools/installed_biglybt_inspection_case.sh "$out/biglybt-inspection" "$scratch"
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    python3 experiments/biglybt-app-inventory/queue_installed.py "$fixture/BiglyBT.jar" "$fixture/xmwebui.zip" \
+        bash tools/installed_biglybt_queue_case.sh "$out/biglybt-queue" "$scratch"
+fi
+case "$scope" in
+    reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) exit 0 ;;
+esac
 if [[ "$scope" == additional-client-inspection ]]; then
     bash tools/installed_additional_client_inspection.sh "$out" "$scratch"
     exit
@@ -85,6 +105,7 @@ if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
         'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
         'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
         'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+        'InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain'
     )
 fi
 if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
@@ -119,6 +140,26 @@ if [[ "$scope" == e1-registration ]]; then
 fi
 protocol_args=()
 b64() { printf '%s' "$1" | base64 -w 0; }
+case_timeout=4m
+if [[ "$scope" == local-observations ]]; then
+    case_timeout=6m
+    protocol_args=(-e chunksLocalObservations authorized)
+    cases=(
+        'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
+        'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
+        'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
+        'InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues'
+        'InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation'
+        'InstalledForeignPartialScanCopyTest#copiesRealScanResultsBeforeAddAndFromTheStoppedNativeJob'
+        'InstalledPrivateTaskCheckpointCopyTest#copiesOnlyTheExactReviewedSavedCheckpoint'
+        'LocalRenamedFileReviewInstrumentedTest#sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes'
+        'InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage'
+    )
+fi
+if [[ "$scope" == metered-budget ]]; then
+    protocol_args=(-e chunksMeteredBaseline authorized)
+    cases=('InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage')
+fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null
     protocol_args=(
@@ -187,10 +228,16 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    if [[ "$scope" == local-observations ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    fi
     case_args=()
     large_text=false
     case "$name" in
-        InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
+        InstalledLocalMeteredBaselineTest\#*)
+            if [[ "$scope" == local-observations ]]; then case_args=(-e chunksMeteredBaseline authorized); fi
+            ;;
+        InstalledLocalSpeedHistoryTest\#*|InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
         InstalledPinnedTransferViewsTest\#*)
             large_text=true
             case_args=(-e chunksPinnedViews authorized)
@@ -229,7 +276,7 @@ for name in "${cases[@]}"; do
         aligned_create_marked=1
     fi
     status=0
-    timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+    timeout --signal=TERM --kill-after=15s "$case_timeout" adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
     if [[ "$large_text" == true ]]; then

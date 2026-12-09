@@ -256,10 +256,12 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(infoHash)
+            LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
-            if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
+            if (!locked) androidx.compose.runtime.key(infoHash) {
+                LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+            }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
         outcome?.let {
@@ -350,7 +352,7 @@ private fun LocalDetailsFiles(
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
-        LocalArchiveInventoryPanel(infoHash, engine)
+        LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
         LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         LocalPayloadAccessPanel(infoHash, engine)
         LocalPreviewPanel(infoHash, engine)

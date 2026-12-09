@@ -23,12 +23,20 @@ class LocalDetailsWatchdogTest {
     private val hash = "b".repeat(40)
 
     private class Port(var current: LocalWatchdogPolicy.Watch? = null) : LocalWatchdogPort {
+        var native = "fixture-registration"
         override fun watch(infoHash: String) = current
-        override fun setWatched(infoHash: String, watched: Boolean): Boolean {
-            current = if (watched) LocalWatchdogPolicy.Watch() else null; return true
+        override fun currentRegistration(infoHash: String) = native
+        override fun setWatched(infoHash: String, registration: String, watched: Boolean): Boolean {
+            if (registration != native) return false
+            current = if (watched) LocalWatchdogPolicy.Watch(nativeRegistration = registration) else null
+            return true
         }
-        override fun setUnmeteredOnly(infoHash: String, checked: Boolean): Boolean {
+        override fun setUnmeteredOnly(infoHash: String, registration: String, checked: Boolean): Boolean {
             current = current?.copy(unmeteredOnly = checked) ?: return false
+            return true
+        }
+        override fun setNotifyWhenEnded(infoHash: String, registration: String, checked: Boolean): Boolean {
+            current = current?.copy(notifyWhenEnded = checked) ?: return false
             return true
         }
     }
@@ -45,23 +53,43 @@ class LocalDetailsWatchdogTest {
         rule.onNodeWithTag(WATCHDOG_TAG).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Chunks watches this transfer for errors.")
         waitText("Watching starts the next time this transfer is running.")
-        assertEquals(LocalWatchdogPolicy.Watch(), port.current)
+        assertEquals(LocalWatchdogPolicy.Watch(nativeRegistration = port.native), port.current)
         rule.onNodeWithText("Retry only on unmetered networks").performClick()
         waitText("Retries wait for an unmetered connection.")
         assertEquals(true, port.current?.unmeteredOnly)
+        assertEquals(false, port.current?.notifyWhenEnded)
+        rule.onNodeWithText("Notify when retries end after a failure").assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Watch end notice enabled.")
+        assertEquals(true, port.current?.notifyWhenEnded)
+        rule.onNodeWithText("Notify when retries end after a failure").performClick()
+        waitText("Watch end notice disabled.")
+        assertEquals(false, port.current?.notifyWhenEnded)
         rule.onNodeWithTag(WATCHDOG_TAG).performClick()
         waitText("Chunks no longer watches this transfer.")
         assertNull(port.current)
     }
 
     @Test fun anUnconfirmedRetryEndsTheWatchVisibly() {
-        val port = Port(LocalWatchdogPolicy.Watch(armed = true, attempts = 1, lastAttemptAt = 0,
-            ended = LocalWatchdogPolicy.Ended.UNCERTAIN))
+        val port = Port().apply {
+            current = LocalWatchdogPolicy.Watch(armed = true, attempts = 1, lastAttemptAt = 0,
+                ended = LocalWatchdogPolicy.Ended.UNCERTAIN, nativeRegistration = native)
+        }
         rule.setContent { LocalDetailsWatchdog(hash, portFactory = { port }) }
         waitText("could not confirm its last retry")
         waitText("Watch again")
         rule.onNodeWithTag(WATCHDOG_TAG).performClick()
         waitText("Chunks watches this transfer for errors.")
         assertEquals("watching again starts a fresh count", 0, port.current?.attempts)
+    }
+
+    @Test fun theSameHashWithANewNativeRegistrationRequiresAnExplicitWatchAgain() {
+        val old = LocalWatchdogPolicy.Watch(armed = true, attempts = 1, nativeRegistration = "retired")
+        val port = Port(old)
+        rule.setContent { LocalDetailsWatchdog(hash, portFactory = { port }) }
+        waitText("Review the current native transfer before watching it again.")
+        assertEquals(old, port.current)
+        rule.onNodeWithTag(WATCHDOG_TAG).performClick()
+        waitText("Chunks watches this transfer for errors.")
+        assertEquals(LocalWatchdogPolicy.Watch(nativeRegistration = port.native), port.current)
     }
 }

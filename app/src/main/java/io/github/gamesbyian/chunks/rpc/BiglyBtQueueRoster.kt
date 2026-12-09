@@ -1,0 +1,95 @@
+package io.github.gamesbyian.chunks.rpc
+
+import java.io.IOException
+import java.math.BigDecimal
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class BiglyBtQueueMove(val method: String, val label: String) {
+    FRONT("queue-move-top", "Move to front"), EARLIER("queue-move-up", "Move one position earlier"),
+    LATER("queue-move-down", "Move one position later"), BACK("queue-move-bottom", "Move to back")
+}
+
+/** One complete XMWebUI queue. Native identifiers are confined to this exact authenticated review. */
+@ConsistentCopyVisibility
+internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) {
+    data class Row(val hash: String, val id: Long, val name: String, val nativeStatus: Long,
+        val metadataComplete: Boolean, private val directory: String?, private val metainfo: String?,
+        private val addedAt: Long?, private val downloaded: Long?, private val uploaded: Long?) {
+        val stoppedAndKnown: Boolean get() = nativeStatus == 0L && metadataComplete && directory != null &&
+            metainfo != null && addedAt != null && downloaded != null && uploaded != null
+
+        fun reportName(): String = name.takeIf { text -> text.none {
+            it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
+        } } ?: "Job name unavailable"
+
+        override fun toString() = "BiglyBT queue row (redacted)"
+    }
+
+    val allStoppedAndKnown: Boolean get() = rows.isNotEmpty() && rows.all(Row::stoppedAndKnown)
+
+    fun targetPosition(position: Int, move: BiglyBtQueueMove): Int? {
+        if (!allStoppedAndKnown || position !in 1..rows.size) return null
+        val target = when (move) {
+            BiglyBtQueueMove.FRONT -> 1
+            BiglyBtQueueMove.EARLIER -> position - 1
+            BiglyBtQueueMove.LATER -> position + 1
+            BiglyBtQueueMove.BACK -> rows.size
+        }
+        return target.takeIf { it in 1..rows.size && it != position }
+    }
+
+    fun move(row: Row, move: BiglyBtQueueMove): BiglyBtQueueRoster? {
+        val position = rows.indexOf(row) + 1
+        val target = targetPosition(position, move) ?: return null
+        val reordered = rows.toMutableList().apply { add(target - 1, removeAt(position - 1)) }
+        return BiglyBtQueueRoster(reordered)
+    }
+
+    override fun toString() = "BiglyBT complete queue (redacted)"
+
+    companion object {
+        const val MAX_ROWS = 512
+        val fields = listOf("queuePosition", "hashString", "id", "name", "status", "metadataPercentComplete",
+            "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver")
+        private val hashPattern = Regex("[A-Fa-f0-9]{40}")
+
+        fun read(torrents: JSONArray): BiglyBtQueueRoster {
+            if (torrents.length() > MAX_ROWS) throw IOException("BiglyBT queue exceeds the review limit")
+            val ordered = arrayOfNulls<Row>(torrents.length())
+            val ids = HashSet<Long>()
+            val hashes = HashSet<String>()
+            for (index in 0 until torrents.length()) {
+                val raw = torrents.optJSONObject(index) ?: throw IOException("Invalid BiglyBT queue row")
+                val (position, row) = readRow(raw, ordered.size)
+                if (ordered[position - 1] != null || !ids.add(row.id) || !hashes.add(row.hash.lowercase(Locale.ROOT)))
+                    throw IOException("Ambiguous BiglyBT queue roster")
+                ordered[position - 1] = row
+            }
+            return BiglyBtQueueRoster(ordered.map { requireNotNull(it) })
+        }
+
+        fun readRow(row: JSONObject, rosterSize: Int): Pair<Int, Row> {
+            val position = row.exactFileInteger("queuePosition")?.takeIf { it in 1..rosterSize.toLong() }?.toInt()
+                ?: throw IOException("Invalid BiglyBT queue position")
+            val hash = row.text("hashString", 40)?.takeIf(hashPattern::matches)
+                ?: throw IOException("Invalid BiglyBT queue hash")
+            val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: throw IOException("Invalid BiglyBT queue ID")
+            val name = row.text("name", 2048) ?: throw IOException("Missing BiglyBT queue name")
+            val status = row.exactFileInteger("status")?.takeIf { it in 0..6 }
+                ?: throw IOException("Invalid BiglyBT queue state")
+            val metadata = exactWireDecimal(row.opt("metadataPercentComplete"))?.takeIf {
+                it.signum() >= 0 && it <= BigDecimal.ONE
+            } ?: throw IOException("Invalid BiglyBT metadata state")
+            return position to Row(hash, id, name, status, metadata.compareTo(BigDecimal.ONE) == 0,
+                row.text("downloadDir", 4096), row.text("torrentFile", 4096),
+                row.exactFileInteger("addedDate")?.takeIf { it > 0 },
+                row.exactFileInteger("downloadedEver")?.takeIf { it >= 0 },
+                row.exactFileInteger("uploadedEver")?.takeIf { it >= 0 })
+        }
+
+        private fun JSONObject.text(field: String, max: Int) =
+            (opt(field) as? String)?.takeIf { it.isNotBlank() && it.length <= max && '\u0000' !in it }
+    }
+}

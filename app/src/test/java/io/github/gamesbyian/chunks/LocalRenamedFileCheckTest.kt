@@ -49,15 +49,15 @@ class LocalRenamedFileCheckTest {
             val first = sharedReviews.first()
             val firstFile = members.getValue("first")
             val following = members.getValue("shared")
-            val afterFirst = requireNotNull(first.window.sibling)
+            val afterFirst = first.window.siblings.single()
             assertEquals(firstFile.size.toLong(), afterFirst.windowOffset)
             assertEquals(0L, afterFirst.fileOffset)
             assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalRenamedFileCheck.verify(
                 firstFile.inputStream(), first.window, first.pieceLength, first.pieceHashes, sha256(firstFile),
                 ByteArray(4_093), { false }
-            ) { it.accept(following, following.size) })
+            ) { _, pieces -> pieces.accept(following, following.size) })
             val tail = sharedReviews.last()
-            val sibling = requireNotNull(tail.window.sibling)
+            val sibling = tail.window.siblings.single()
             assertEquals("Series/first", sibling.path)
             assertEquals(16_384L, sibling.fileOffset)
             assertEquals(1_393L, sibling.length)
@@ -66,7 +66,7 @@ class LocalRenamedFileCheckTest {
             fun verifyWithSibling(input: ByteArray) = LocalRenamedFileCheck.verify(
                 renamed.inputStream(), tail.window, tail.pieceLength, tail.pieceHashes, sha256(renamed),
                 ByteArray(4_093), { false }
-            ) { it.accept(input, input.size) }
+            ) { _, pieces -> pieces.accept(input, input.size) }
             assertEquals(LocalCrossSeedComparison.Verification.MATCH, verifyWithSibling(boundary))
             boundary[0] = boundary[0].inc()
             assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, verifyWithSibling(boundary))
@@ -107,7 +107,33 @@ class LocalRenamedFileCheckTest {
         val realEdges = files.map { it.copy(padding = false) }
         val twoSiblings = TorrentMetainfoPreview("Series", "a".repeat(40), realEdges.size,
             realEdges.sumOf { it.sizeBytes }, pieceLength, files = realEdges)
-        assertFalse(LocalRenamedFileCheck.windows(twoSiblings, withSibling = true).any { it.index == selected.index })
+        val withBoth = LocalRenamedFileCheck.windows(twoSiblings, withSibling = true).single { it.index == selected.index }
+        assertEquals(listOf(1, 3), withBoth.siblings.map { it.index })
+        val prefix = ByteArray(selected.prefixLength.toInt()) { (it * 5).toByte() }
+        val suffix = ByteArray(selected.suffixLength.toInt()) { (it * 7).toByte() }
+        val exact = prefix + content + suffix
+        val expected = sha1.digest(exact.copyOfRange(0, pieceLength.toInt())) +
+            sha1.digest(exact.copyOfRange(pieceLength.toInt(), exact.size))
+        fun verifyBoth(left: ByteArray, right: ByteArray) = LocalRenamedFileCheck.verify(
+            content.inputStream(), withBoth, pieceLength.toInt(), expected, sha256(content),
+            ByteArray(4_093), { false }
+        ) { span, accumulator ->
+            val bytes = if (span.index == 1) left else right
+            accumulator.accept(bytes, bytes.size)
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, verifyBoth(prefix, suffix))
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH,
+            verifyBoth(prefix.copyOf().apply { this[0] = this[0].inc() }, suffix))
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH,
+            verifyBoth(prefix, suffix.copyOf().apply { this[lastIndex] = this[lastIndex].inc() }))
+
+        val threeSiblings = realEdges.toMutableList().apply {
+            this[1] = TorrentMetainfoFile("Series/prefix-one", 1_000, false)
+            add(2, TorrentMetainfoFile("Series/prefix-two", 1_000, false))
+        }
+        val unsupported = TorrentMetainfoPreview("Series", "a".repeat(40), threeSiblings.size,
+            threeSiblings.sumOf { it.sizeBytes }, pieceLength, files = threeSiblings)
+        assertFalse(LocalRenamedFileCheck.windows(unsupported, withSibling = true).any { it.path == selected.path })
     }
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")

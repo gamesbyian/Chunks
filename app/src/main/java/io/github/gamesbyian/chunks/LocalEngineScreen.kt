@@ -2965,9 +2965,14 @@ internal fun LocalEngineScreen(
                         if (onOpenAdd != null) onOpenAdd.invoke()
                         else { addExpanded = true; addNavigationRevision++ }
                     }
+                    LocalOptionsShortcut.AUTOMATION -> Unit
                     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
                         scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
                     LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
+                    LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.remoteInventoryRefreshRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
                     LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
                     LocalOptionsShortcut.COLLECTION_NAMES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.namesRequester.bringIntoView() }
@@ -2996,7 +3001,8 @@ internal fun LocalEngineScreen(
         ) {
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
         if (optionsCategory == OptionsCategory.DOWNLOADS)
-            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester))
+            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
+                reviewVisible = { localOptionsSearch.isBlank() })
         if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
             onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
             // The local Options route is independently privacy-gated from
@@ -3040,6 +3046,7 @@ internal fun LocalEngineScreen(
         io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.let { controls ->
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
         }
+        RemoteInventoryRefreshOptions(Modifier.bringIntoViewRequester(scrollTargets.remoteInventoryRefreshRequester))
         // Settings first, then occasional tools: the person looking for a
         // speed limit does not have to scroll past snapshot and export panels.
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -3094,11 +3101,14 @@ internal fun LocalEngineScreen(
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
-            DownloadSignInOptions()
+            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalSpeedLimits(); LocalConnectionPresetOptions() }
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LocalSpeedLimits()
+                LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+            }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
             if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
@@ -3457,8 +3467,16 @@ internal fun LocalEngineScreen(
         )
         } // names anchor
         // After the existing panels, so their scroll targets keep their place.
-        LocalSpaceGuardOptions()
-        LocalDataBudgetOptions()
+        if (localOptionsSearch.isBlank()) {
+            var storageOpen by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { storageOpen = !storageOpen },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (storageOpen) "Hide local device storage" else "Check local device storage")
+            }
+            if (storageOpen) LocalStoragePanel()
+        }
+        LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+        LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
         }
@@ -3497,6 +3515,9 @@ internal fun LocalEngineScreen(
             ".torrent document is affected, never downloaded files. Delete always asks again first.",
             style = MaterialTheme.typography.bodySmall)
         LocalZipInterruptedExtractions()
+        }
+        if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
+            LocalCompletionAutomationOptions(onCombined)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
             val notificationsEnabled = remember(resumeTick, optionsCategory) {
@@ -3724,6 +3745,7 @@ private class LocalScrollTargets {
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()
     val listenPortRequester = BringIntoViewRequester()
+    val remoteInventoryRefreshRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()
     val restoreRequester = BringIntoViewRequester()
     val exportsRequester = BringIntoViewRequester()

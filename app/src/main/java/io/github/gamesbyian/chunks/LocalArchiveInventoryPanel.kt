@@ -31,7 +31,11 @@ import kotlinx.coroutines.withContext
 
 /** Exact Local archive review and explicitly approved output actions. */
 @Composable
-internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalArchiveInventoryPanel(
+    infoHash: String,
+    copyOwner: DetailCopyOwner? = null,
+    engine: () -> LocalDetailsPort?
+) {
     val app = LocalContext.current.applicationContext
     var expanded by remember(infoHash) { mutableStateOf(false) }
     var busy by remember(infoHash) { mutableStateOf(false) }
@@ -160,12 +164,31 @@ internal fun LocalArchiveInventoryPanel(infoHash: String, engine: () -> LocalDet
                 val lastPage = (candidate.volumes.size - 1) / 8
                 Text("Volumes " + (page * 8 + 1) + "–" +
                     minOf((page + 1) * 8, candidate.volumes.size) + " of " + candidate.volumes.size)
-                candidate.volumes.drop(page * 8).take(8).forEach { volume ->
-                    val file = volume.file
-                    Text(file.path.substringAfterLast('/') + " · " + Units.bytes(file.doneBytes) +
-                        " of " + Units.bytes(file.sizeBytes) + " verified" + if (!file.wanted) " · Skipped" else "",
-                        style = MaterialTheme.typography.bodySmall)
+                val displayed = candidate.volumes.drop(page * 8).take(8)
+                val reviewedGroup = group
+                val reviewedPage = page
+                val volumeCopy = copyOwner?.let { owner ->
+                    DetailCopyOwner(listOf(owner.generation, shown.nativeToken, reviewedGroup, reviewedPage)) {
+                        expanded && review === shown && group == reviewedGroup && page == reviewedPage &&
+                            !busy && !inspecting && owner.current() && runCatching {
+                                engine()?.status(infoHash)?.let { status ->
+                                    status.nativeReviewToken == shown.nativeToken && status.savePath == shown.savePath
+                                } == true
+                            }.getOrDefault(false)
+                    }
                 }
+                SelectableDetailText(volumeCopy, displayed) {
+                    Column {
+                        displayed.forEach { volume ->
+                            val file = volume.file
+                            Text(file.path.substringAfterLast('/') + " · " + Units.bytes(file.doneBytes) +
+                                " of " + Units.bytes(file.sizeBytes) + " verified" + if (!file.wanted) " · Skipped" else "",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                CopyDetailValue(volumeCopy, "Copy displayed RAR volume names",
+                    displayed.joinToString("\n") { it.file.path.substringAfterLast('/') })
                 if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { page-- }, enabled = page > 0,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous volumes") }

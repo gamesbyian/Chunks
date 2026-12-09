@@ -89,6 +89,13 @@ internal fun localStartConditionReport(
             check.observedValue?.let { append(" · $it") }
             appendLine()
         }
+        rules.activityWindow?.let { window ->
+            window.nextBoundary(now)?.let { next ->
+                val boundary = next.at.atZone(window.zone).toOffsetDateTime()
+                val transition = if (next.opens) "opens" else "closes"
+                appendLine("Local activity window $transition $boundary (${window.zone.id}).")
+            }
+        }
         append("For a fresh reading, check again. Starting a transfer is a separate action.")
     }
 }

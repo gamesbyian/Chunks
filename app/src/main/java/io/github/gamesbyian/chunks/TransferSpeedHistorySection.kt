@@ -5,15 +5,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -21,11 +28,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.model.SpeedSample
 import io.github.gamesbyian.chunks.model.SpeedSummary
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
@@ -33,6 +46,12 @@ import io.github.gamesbyian.chunks.model.TransferSpeedHistories
 import io.github.gamesbyian.chunks.model.TransferSpeedHistory
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
 import io.github.gamesbyian.chunks.model.Units
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun rate(value: Long?) = value?.let { Units.bytes(it) + "/s" } ?: "not reported"
 
@@ -48,9 +67,10 @@ private fun duration(millis: Long): String {
 /** Plain-language lines; the same text is the chart's accessible description. */
 internal fun speedHistoryLines(summary: SpeedSummary): List<String> {
     if (summary.samples < 2) return listOf("Collecting samples: ${summary.samples} so far.")
+    val timing = summary.typicalIntervalMillis?.let { ", about every " + duration(it) + "." }
+        ?: ". Usual sampling interval unavailable."
     val lines = mutableListOf(
-        "${summary.samples} samples over ${duration(summary.spanMillis)}, about every " +
-            duration(requireNotNull(summary.typicalIntervalMillis)) + ".",
+        "${summary.samples} samples over ${duration(summary.spanMillis)}$timing",
         "Download: average ${rate(summary.downloadAverage)}, peak ${rate(summary.downloadPeak)}.",
         "Upload: average ${rate(summary.uploadAverage)}, peak ${rate(summary.uploadPeak)}.")
     if (summary.gaps > 0) lines += (if (summary.gaps == 1) "1 gap" else "${summary.gaps} gaps") +
@@ -60,17 +80,103 @@ internal fun speedHistoryLines(summary: SpeedSummary): List<String> {
     return lines
 }
 
-/**
- * F08.10: optional speed history for the exact transfer in canonical Details. Sampled only from current reads
- * while Chunks runs; no I/O and no command.
- */
+/** Current reported rates, with separately authorized device-local retention. */
 @Composable
-internal fun TransferSpeedHistorySection(detail: UnifiedTransferDetail) {
+internal fun TransferSpeedHistorySection(
+    detail: UnifiedTransferDetail,
+    ownerScope: String? = null,
+    owner: DetailCopyOwner? = null
+) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    val generation = owner?.generation
+    val currentOwner by rememberUpdatedState(owner)
+    var interval by remember(detail.key, ownerScope, generation) { mutableStateOf(UUID.randomUUID()) }
+    var active by remember(lifecycle) { mutableStateOf(lifecycle.currentState == Lifecycle.State.RESUMED) }
     var revision by remember(detail.key) { mutableIntStateOf(0) }
-    LaunchedEffect(detail.key, detail.observedAtEpochMillis, detail.readState) {
-        if (TransferSpeedHistories.record(detail)) revision++
+    var durable by remember(detail.key, ownerScope, generation) { mutableStateOf<TransferSpeedHistoryStore.History?>(null) }
+    var loaded by remember(detail.key, ownerScope, generation) { mutableStateOf(false) }
+    var writing by remember(detail.key, ownerScope, generation) { mutableStateOf(false) }
+    var review by remember(detail.key, ownerScope, generation) {
+        mutableStateOf<Pair<TransferSpeedHistoryStore.Edit, UUID>?>(null)
     }
-    val samples = remember(detail.key, revision) { TransferSpeedHistories.of(detail.key).snapshot() }
+    var notice by remember(detail.key, ownerScope, generation) { mutableStateOf<String?>(null) }
+    fun authorized(): Boolean = lifecycle.currentState == Lifecycle.State.RESUMED &&
+        generation != null && currentOwner?.generation == generation && currentOwner?.current?.invoke() == true
+
+    DisposableEffect(lifecycle, detail.key, ownerScope, generation) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                interval = UUID.randomUUID()
+                active = true
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                active = false
+                loaded = false
+                durable = null
+                review = null
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(detail.key, ownerScope, generation, detail.observedAtEpochMillis, detail.readState, active, writing) {
+        if (TransferSpeedHistories.record(detail)) revision++
+        if (ownerScope == null || writing || !active || !authorized()) return@LaunchedEffect
+        val observation = detail.observation
+        val time = detail.observedAtEpochMillis
+        val sample = if (detail.readState == TransferDetailReadState.CURRENT && observation != null && time != null) {
+            SpeedSample(time, observation.downloadBytesPerSecond, observation.uploadBytesPerSecond)
+        } else null
+        val currentInterval = interval
+        try {
+            val observed = withContext(Dispatchers.IO) {
+                TransferSpeedHistoryStore(context).observe(ownerScope, detail.key.infoHash, sample, currentInterval, ::authorized)
+            }
+            if (authorized()) {
+                durable = observed
+                loaded = true
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            durable = null
+            loaded = false
+            notice = "Saved speed samples could not be read."
+        }
+    }
+
+    fun edit(action: TransferSpeedHistoryStore.Edit, expected: UUID?) {
+        val exact = ownerScope ?: return
+        if (writing || !loaded || !authorized()) return
+        review = null
+        writing = true
+        scope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    TransferSpeedHistoryStore(context).edit(exact, detail.key.infoHash, expected, action, ::authorized)
+                }
+                if (authorized()) {
+                    durable = updated
+                    notice = when (action) {
+                        TransferSpeedHistoryStore.Edit.ENABLE -> "Future speed samples will be saved on this device."
+                        TransferSpeedHistoryStore.Edit.CLEAR -> "Saved speed samples cleared."
+                        TransferSpeedHistoryStore.Edit.DISABLE -> "Saving stopped and saved speed samples cleared."
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = "The saved speed history change could not be confirmed."
+            } finally {
+                writing = false
+            }
+        }
+    }
+
+    val saved = durable.takeIf { active && authorized() }
+    val liveSamples = remember(detail.key, revision) { TransferSpeedHistories.of(detail.key).snapshot() }
+    val samples = saved?.samples ?: liveSamples
     val summary = TransferSpeedHistory.summarize(samples)
     val lines = speedHistoryLines(summary)
     Card(Modifier.fillMaxWidth()) {
@@ -91,6 +197,81 @@ internal fun TransferSpeedHistorySection(detail: UnifiedTransferDetail) {
                 Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
             }
             lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (active && !writing && authorized() && detail.readState == TransferDetailReadState.CURRENT &&
+                samples.isNotEmpty()) {
+                key(detail.key, generation, interval, saved?.generation) {
+                    ReviewedSpeedSamples(samples, ::authorized)
+                }
+            }
+            if (loaded && active && authorized()) {
+                val touchTarget = Modifier.heightIn(min = 48.dp)
+                if (saved == null) {
+                    OutlinedButton(onClick = { edit(TransferSpeedHistoryStore.Edit.ENABLE, null) },
+                        enabled = !writing, modifier = touchTarget) { Text("Save future speed samples") }
+                } else {
+                    Text("Keeps up to 120 speed samples for 24 hours. Saves at most one every 15 seconds from current reads in Details.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (saved.samples.isNotEmpty())
+                        OutlinedButton(onClick = { review = TransferSpeedHistoryStore.Edit.CLEAR to saved.generation },
+                            enabled = !writing, modifier = touchTarget) { Text("Clear saved speed samples…") }
+                    OutlinedButton(onClick = { review = TransferSpeedHistoryStore.Edit.DISABLE to saved.generation },
+                        enabled = !writing, modifier = touchTarget) { Text("Stop saving speed samples…") }
+                    review?.let { (action, expected) ->
+                        val stopping = action == TransferSpeedHistoryStore.Edit.DISABLE
+                        Text(if (stopping) "Stop saving and clear this transfer's saved speed samples?"
+                            else "Clear this transfer's saved speed samples and continue saving future samples?")
+                        LocalTransferConfirmationActions(
+                            confirmLabel = if (stopping) "Stop and clear speed samples" else "Clear saved speed samples",
+                            cancelLabel = "Cancel", enabled = !writing,
+                            onConfirm = { edit(action, expected) }, onCancel = { review = null }
+                        )
+                    }
+                }
+            }
+            notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        }
+    }
+}
+
+internal fun exactSpeedSampleText(samples: List<SpeedSample>): String = samples.joinToString("\n") { sample ->
+    fun rate(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "Unreported"
+    listOfNotNull(Instant.ofEpochMilli(sample.atEpochMillis).toString(),
+        "Download: " + rate(sample.downloadBytesPerSecond), "Upload: " + rate(sample.uploadBytesPerSecond),
+        "Gap before this sample".takeIf { sample.startsAfterGap }).joinToString(" · ")
+}
+
+@Composable
+private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> Boolean) {
+    val available by rememberUpdatedState(samples)
+    val permitted by rememberUpdatedState(authorized)
+    var selected by remember { mutableStateOf<List<SpeedSample>?>(null) }
+    var page by remember { mutableIntStateOf(0) }
+    val current = selected?.takeIf { permitted() && available.containsAll(it) }
+    val target = Modifier.heightIn(min = 48.dp)
+
+    OutlinedButton(onClick = {
+        if (!permitted()) return@OutlinedButton
+        selected = if (current == null) available.toList() else null
+        page = 0
+    }, modifier = target) {
+        Text(if (current == null) "Review exact speed samples" else "Hide exact speed samples")
+    }
+    if (current == null) return
+    val pageSize = 8
+    val first = page * pageSize
+    val shown = current.drop(first).take(pageSize)
+    val report = exactSpeedSampleText(shown)
+    val owner = DetailCopyOwner(current to page) {
+        permitted() && selected === current && page * pageSize == first && available.containsAll(current)
+    }
+    Text("Samples ${first + 1}–${first + shown.size} of ${current.size}", style = MaterialTheme.typography.bodySmall)
+    SelectableDetailText(owner, report) { Text(report, style = MaterialTheme.typography.bodySmall) }
+    CopyDetailValue(owner, "Copy displayed speed samples", report)
+    if (current.size > pageSize) {
+        ResponsiveActionGroup(maxColumns = 2) { modifier ->
+            OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = modifier) { Text("Previous samples") }
+            OutlinedButton(onClick = { page++ }, enabled = first + pageSize < current.size,
+                modifier = modifier) { Text("Next samples") }
         }
     }
 }

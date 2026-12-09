@@ -7,6 +7,7 @@ import java.net.URI
 import java.security.SecureRandom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -139,6 +140,73 @@ class RealClientInteropTest {
         }
         assertEquals(original, requireNotNull(client.nativeQueue()))
         stage("queue_edit=verified_one_field_writes_and_exact_restore")
+    }
+
+    /** Use only the fresh disposable Transmission daemon's synthetic jobs and restore its limits. */
+    private suspend fun transmissionQueueActivityJourney(client: TransmissionClient) {
+        assertTrue("Queue activity fixture requires an empty disposable client", client.torrents().isEmpty())
+        val original = requireNotNull(client.nativeQueue())
+        val editor = ClientQueueEditor(client)
+        val fixtures = listOf(fixture(privateTorrent = true), fixture(privateTorrent = true))
+        val hashes = fixtures.map { it.result.infoHashV1 }
+        val field = QueueField.DOWNLOADS
+
+        suspend fun observe(hash: String, state: ClientRunState) = withTimeout(15_000) {
+            while (client.torrent(hash)?.runState != state) delay(150)
+        }
+
+        suspend fun slots(current: NativeQueue, target: QueueTarget): NativeQueue =
+            when (val result = editor.apply(current, field, target)) {
+                is SettingEditOutcome.Verified -> result.observed
+                is SettingEditOutcome.Unchanged -> result.observed
+                else -> error("Disposable Transmission did not apply the reviewed queue limit")
+            }
+
+        try {
+            val reviewed = slots(original, QueueTarget.Slots(1))
+            for ((index, fixture) in fixtures.withIndex()) {
+                client.add(ClientAddRequest(ClientAddSource.TorrentFile(fixture.result.torrent),
+                    directory = null, startNow = false))
+                client.setStarted(hashes[index], true)
+                observe(hashes[index], if (index == 0) ClientRunState.DOWNLOADING else ClientRunState.QUEUED)
+            }
+
+            val target = QueueTarget.Slots(2)
+            val activity = requireNotNull(client.queueLimitActivity())
+            val lines = requireNotNull(activity.preview(field, target, reviewed))
+            assertTrue(lines.any { it.endsWith(" · " + fixtures[1].name) })
+            assertFalse(lines.any { it.endsWith(" · " + fixtures[0].name) })
+
+            client.setStarted(hashes[1], false)
+            observe(hashes[1], ClientRunState.STOPPED)
+            val changed = "the waiting or active jobs changed since this review"
+            assertEquals(SettingEditOutcome.Refused(changed), editor.apply(reviewed, field, target) {
+                changed.takeIf { client.queueLimitActivity() != activity }
+            })
+            assertEquals(reviewed, client.nativeQueue())
+
+            client.setStarted(hashes[1], true)
+            observe(hashes[1], ClientRunState.QUEUED)
+            val refreshed = requireNotNull(client.queueLimitActivity())
+            val expanded = editor.apply(reviewed, field, target) {
+                changed.takeIf { client.queueLimitActivity() != refreshed }
+            }
+            assertTrue("The changed limit must be read back", expanded is SettingEditOutcome.Verified)
+            observe(hashes[1], ClientRunState.DOWNLOADING)
+            assertEquals(ClientRunState.DOWNLOADING, client.torrent(hashes[0])?.runState)
+            stage("queue_activity=real_waiting_job_stale_review_refused_then_slot_readback_and_start")
+        } finally {
+            try {
+                for (hash in hashes) {
+                    if (client.torrent(hash) != null) client.remove(hash, deleteData = false)
+                }
+            } finally {
+                var current = requireNotNull(client.nativeQueue())
+                if (original.downloads.slots > 0) current = slots(current, QueueTarget.Slots(original.downloads.slots))
+                if (!original.downloads.limited) slots(current, QueueTarget.Unlimited)
+                assertEquals(original, client.nativeQueue())
+            }
+        }
     }
 
     /**
@@ -313,6 +381,7 @@ class RealClientInteropTest {
         }
         if (disposableLoopback) bandwidthEditJourney(client, ::stage)
         if (disposableLoopback) queueEditJourney(client)
+        if (disposableLoopback && client is TransmissionClient) transmissionQueueActivityJourney(client)
         if (disposableLoopback) seedingLimitEditJourney(client)
         if (disposableLoopback) networkEditJourney(client, ::stage)
         if (disposableLoopback) downloadsEditJourney(client)

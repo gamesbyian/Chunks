@@ -81,6 +81,25 @@ class LocalDataBudgetPolicyTest {
         }
     }
 
+    @Test fun fastNetworkChangesPreserveObservedMeteredBytesAndExcludeObservedUnmeteredBytes() {
+        val now = at(2026, 12, 4)
+        val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)
+        val initial = LocalDataBudgetPolicy.Usage(period, 0, mapOf("a" to 100L), now, period)
+        val metered = Journal(on.copy(meteredOnly = true), failWrites = false).also { it.usage = initial }
+        val allNetworks = Journal(on, failWrites = false).also { it.usage = initial }
+        val samples = listOf(500L to false, 550L to true, 1000L to false, 1300L to false, 1315L to true)
+        val cannotPause = LocalDataBudget.Port { error("This reading is below the limit or confirmed unmetered") }
+        samples.forEachIndexed { index, (counter, network) ->
+            LocalDataBudget.tick(metered, cannotPause, listOf(t("a", counter)), now + index + 1, network, zone)
+        }
+        assertEquals(65L, metered.usage?.usedBytes)
+        assertEquals(1315L, metered.usage?.counters?.get("a"))
+        assertTrue(metered.marks.isEmpty())
+        val recent = LocalDataBudget.tick(allNetworks, cannotPause, listOf(t("a", 550L)), now + 1, true, zone)
+        assertEquals(450L, recent.usage?.usedBytes)
+        assertEquals(initial, allNetworks.usage)
+    }
+
     @Test fun freshMeteringAndTheCurrentBillingPeriodGateThePendingPause() {
         val now = at(2026, 12, 4)
         val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)

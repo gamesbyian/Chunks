@@ -61,7 +61,8 @@ class LocalWatchdogEngineTest {
         val dl = temp.newFolder("dl")
         val hash = (device.addStopped(torrent, dl, listOf(seed)) as LocalAddResult.AddedStopped).status.infoHash
         val journal = Journal()
-        assertTrue(LocalWatchdog.watch(journal, hash))
+        val registration = requireNotNull(device.status(hash)).nativeReviewToken
+        assertTrue(LocalWatchdog.watch(journal, hash, registration))
         var sent = 0
         val port = LocalWatchdog.Port { review, allow ->
             sent++
@@ -116,7 +117,15 @@ class LocalWatchdogEngineTest {
         assertEquals("a person's Pause is never undone", 1, sent)
         assertEquals(true, device.status(hash)?.stopped)
         assertNotNull(journal.saved[hash])
+        // The controller can miss the removal if the same hash is added before its next poll.
+        assertTrue(device.removeKeepingData(hash))
+        val replacement = device.addStopped(torrent, temp.newFolder("same-definition-replacement")) as LocalAddResult.AddedStopped
+        assertEquals(hash, replacement.status.infoHash)
+        assertTrue(registration != replacement.status.nativeReviewToken)
+        assertEquals(LocalWatchdog.TickResult(0, 0), tick(3_000 + 4 * LocalWatchdogPolicy.COOLDOWN_MS))
+        assertEquals(LocalWatchdogPolicy.Ended.REVIEW_REQUIRED, journal.saved[hash]?.ended)
+        assertEquals(1, sent)
         println("CHUNKS_LOCAL_WATCHDOG: error=${failed.error} retryable=true starts=$sent verified_after_retry=$progressed " +
-            "paused_respected=true")
+            "paused_respected=true replacement_requires_review=true")
     }
 }
