@@ -27,6 +27,46 @@ for name,sha,date in recent:
         remaining.append((name,sha,prod))
 print("RECENT_DELTA_COUNTS",json.dumps(unique,sort_keys=True))
 print("RECENT_PROD_DELTA_REFS",len(remaining))
+for name,sha,prod in remaining:
+    mb=git("merge-base",MAIN,sha)
+    raw=subprocess.check_output(["git","diff","--binary","--no-ext-diff","--unified=0",mb,sha,"--","app/src/main","app/build.gradle.kts"])
+    p=subprocess.run(["git","apply","--reverse","--check","--unidiff-zero","--whitespace=nowarn","-"],input=raw,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    # Literal added-hunk containment, allowing later unrelated edits. Not a semantic match.
+    diff=raw.decode("utf-8",errors="replace").splitlines()
+    file=None; added=[]; missing=[]; count=0
+    def flush():
+        global added,count
+        if added and file:
+            count+=1
+            data=pathlib.Path(file)
+            s=data.read_text(errors="replace") if data.is_file() else ""
+            h="\n".join(added)
+            if h not in s:
+                defs=[l.strip() for l in added if re.search(r"\b(?:fun|class|object|interface|typealias)\s+\w+",l)]
+                significant=[l.strip() for l in added if l.strip() and not l.lstrip().startswith(("//","*","import "))]
+                missing.append((file,len(added), (defs or significant or added)[0][:180]))
+        added=[]
+    for l in diff:
+        if l.startswith("diff --git "):
+            flush(); file=None
+        elif l.startswith("+++ b/"):
+            file=l[6:]
+        elif l.startswith("@@"):
+            flush()
+        elif l.startswith("+") and not l.startswith("+++"):
+            added.append(l[1:])
+    flush()
+    print("PATCH_COMPARE",name,sha[:12],"reverse_check",p.returncode==0,"hunks",count,"missing_literal",len(missing))
+    # A representative missing line per changed file makes the audit actionable.
+    grouped={}
+    for f,n,line in missing:
+        grouped.setdefault(f,(n,line))
+    for f,(n,line) in grouped.items():
+        # only source identifiers/ordinary code text; redact any string literals (logs are public).
+        line=re.sub(r'\"[^\"\\]*(?:\\.[^\"\\]*)*\"','"<literal>"',line)
+        if len(grouped)<=6 or re.search(r"\b(?:fun|class|object|interface)\b",line):
+            print("PATCH_RESIDUAL",name,pathlib.Path(f).name,n,line)
+
 # Compare exact evidence blobs for bounded outcomes on tested heads (not a regression verdict).
 evidence={
  "archive":"64b9480b9526eb512f55056559362afde99150b9",
