@@ -1241,8 +1241,8 @@ internal fun CombinedTransfersScreen(
                         acceptsAdd = true, placeKnown = true
                     )
                 },
-                fileNames
-            )?.let { it.environmentId to (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(it.kind).lowercase() + " rule") }
+                fileNames, sizeBytes = details.observation?.sizeBytes
+            )?.let { it.environmentId to it.basis }
         val protocolMoveTargets = protocolProfiles.filter {
             it.operations != null && it.environment in protocolAllowed
         }.distinctBy { it.id }.map {
