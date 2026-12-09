@@ -1518,6 +1518,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
             return LocalAddResult.Refused("This magnet link could not be read")
         }
+        admitNativeTrackersOnly(params)
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
             .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
@@ -3812,6 +3813,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
                         .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
                         .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
+                    // Resume data written by an earlier build may still carry
+                    // a ws:// or wss:// tracker from a magnet.
+                    admitNativeTrackersOnly(params)
                     val addError = error_code()
                     val handle = session.swig().add_torrent(params.swig(), addError)
                     if (addError.value() != 0 || !handle.is_valid) null
@@ -4004,8 +4008,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun trackerTiers(torrentBytes: ByteArray): Pair<List<String>, List<Int>> = try {
         val root = Entry.bdecode(torrentBytes).dictionary()
-        fun usable(url: String) = url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
-            (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("udp://"))
+        fun usable(url: String) = nativeTrackerUrlAdmitted(url)
         val tiers: List<List<String>> = root["announce-list"]
             ?.takeIf { it.swig().type() == entry.data_type.list_t }
             ?.list()?.mapNotNull { tier ->
@@ -4025,6 +4028,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         urls to indexes
     } catch (_: RuntimeException) { emptyList<String>() to emptyList() }
+
+    /**
+     * The only tracker transports Chunks hands to the native engine: http(s)
+     * and udp. libtorrent4j 2.1.0-39 compiles in WebTorrent (ws/wss trackers
+     * signalling WebRTC data channels over DTLS) against its embedded
+     * OpenSSL 3.5.5; DTLS fixes since then (3.5.8, 3.5.9) are not in that
+     * artifact, so a WebTorrent tracker would expose that stack to any remote
+     * peer. Keeping WebRTC off also matches what Chunks reviews and shows at
+     * Add. Remove only with a native build carrying a current OpenSSL
+     * (issue #2660) and an owner decision to support WebTorrent peers.
+     */
+    internal fun nativeTrackerUrlAdmitted(url: String): Boolean =
+        url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&
+            (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("udp://"))
+
+    /** Applies [nativeTrackerUrlAdmitted] to [params] in place, keeping tiers aligned. */
+    internal fun admitNativeTrackersOnly(params: AddTorrentParams) {
+        val urls = params.trackers
+        if (urls.all(::nativeTrackerUrlAdmitted)) return
+        val tiers = params.trackerTiers
+        val kept = urls.indices.filter { nativeTrackerUrlAdmitted(urls[it]) }
+        params.trackers = kept.map { urls[it] }
+        params.trackerTiers = if (tiers.size == urls.size) kept.map { tiers[it] } else emptyList()
+    }
 
     /** Only plain http(s) web seeds, bounded in number and length. */
     private fun webSeeds(torrentBytes: ByteArray): List<String> = try {
