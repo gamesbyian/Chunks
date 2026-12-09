@@ -225,7 +225,7 @@ internal object DiscoveryWatch {
             intervalMs = settings.intervalMinutes * 60_000L,
             now = now,
             isSeen = seen::isSeen,
-            fetch = { sub -> f.refresh(sub.url, ticket, ::active) },
+            fetch = { sub -> f.refresh(sub.url, ticket, sub, ::active) },
             onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
                 sourceTickets[sub.id]) })

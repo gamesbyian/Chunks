@@ -77,6 +77,58 @@ class DiscoverScreenTest {
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
     }
 
+    @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<URI, Map<String, String>>>())
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unexpected anonymous read")
+
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>): TorrentLinkHop {
+                requests += uri to headers
+                return object : TorrentLinkHop {
+                    override val status = 200
+                    override val contentLength = -1L
+                    override fun header(name: String): String? = null
+                    override fun body() = ByteArrayInputStream(feed.toByteArray())
+                    override fun close() = Unit
+                }
+            }
+        }
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("Refresh cannot open Add") },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport, { 1_000L }) },
+                storeFactory = { sources }, filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") },
+                syncWatch = {})
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        fun enter(tag: String, text: String) {
+            list.performScrollToNode(hasTestTag(tag))
+            rule.onNodeWithTag(tag).performTextInput(text)
+        }
+        fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        enter("chunks.discover.feed_url", "https://private-feed.example/rss")
+        tap("chunks.discover.require_feed_signin")
+        enter("chunks.discover.feed_signin_name", "Authorization")
+        enter("chunks.discover.feed_signin_value", "Bearer feed-fixture")
+        tap("chunks.discover.save_feed")
+        rule.waitUntil(5_000) { sources.list().singleOrNull()?.signIn != null }
+        assertTrue(requests.isEmpty())
+        tap("chunks.discover.refresh")
+        rule.waitUntil(5_000) { DiscoveryResults.states.values.any { it is FeedRefreshState.Updated } }
+        assertEquals(listOf(URI("https://private-feed.example/rss") to mapOf("Authorization" to "Bearer feed-fixture")), requests)
+        action("Remove sign-in…")
+        action("Remove feed sign-in")
+        rule.waitUntil(5_000) { sources.list().singleOrNull()?.let { it.requiresSignIn && it.signIn == null } == true }
+        rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
+        assertTrue(DiscoveryResults.states.isEmpty())
+        assertEquals(1, requests.size)
+    }
+
     @Test fun checkedSourceStatusCopiesOnlyTheVisibleAccountFactsAndRevokesOnDisable() {
         val sources = FeedSubscriptionStore(context, Keys())
         val name = "Lab Cafe\u0301"
@@ -142,7 +194,8 @@ class DiscoverScreenTest {
         // A feed can be saved while off; the outgoing host is disclosed before any request.
         list.performScrollToNode(hasTestTag("chunks.discover.feed_url"))
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
-        rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will contact feeds.example when you refresh or turn on background feed checks",
+            substring = true).assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
         rule.onNodeWithTag("chunks.discover.save_feed").assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
