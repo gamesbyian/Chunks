@@ -133,6 +133,7 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
         'engine.LocalVerifiedRegistrationInstrumentedTest#changedCommittedDefinitionFailsReadbackAndStaysUnpublished'
         'engine.LocalVerifiedRegistrationInstrumentedTest#typedStatusNeedsTheRetainedOriginalDefinition'
         'engine.LocalVerifiedRegistrationInstrumentedTest#reviewedV2AndHybridFetchVerifiedBytesFromAnExactLoopbackPeer'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#hybridMagnetMetadataGainsTheVerifiedFullIdentityWithoutARestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
