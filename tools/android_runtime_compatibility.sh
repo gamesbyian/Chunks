@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -124,7 +124,7 @@ if [[ "$scope" == storage ]]; then
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )
 fi
-if [[ "$scope" == e1-registration ]]; then
+if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 ]]; then
     cases+=(
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
@@ -140,11 +140,9 @@ if [[ "$scope" == e1-registration ]]; then
 fi
 protocol_args=()
 b64() { printf '%s' "$1" | base64 -w 0; }
-case_timeout=4m
-if [[ "$scope" == local-observations ]]; then
-    case_timeout=6m
-    protocol_args=(-e chunksLocalObservations authorized)
-    cases=(
+declare -A local_observation_cases=()
+if [[ "$scope" == local-observations || "$scope" == local-observations-and-e1 ]]; then
+    observation_cases=(
         'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
         'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
         'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
@@ -155,6 +153,14 @@ if [[ "$scope" == local-observations ]]; then
         'LocalRenamedFileReviewInstrumentedTest#sharedPieceUsesTheExplicitSiblingDocumentAndRejectsItsWrongBytes'
         'InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage'
     )
+    for observation_case in "${observation_cases[@]}"; do
+        local_observation_cases["$observation_case"]=1
+    done
+    if [[ "$scope" == local-observations ]]; then
+        cases=("${observation_cases[@]}")
+    else
+        cases+=("${observation_cases[@]}")
+    fi
 fi
 if [[ "$scope" == metered-budget ]]; then
     protocol_args=(-e chunksMeteredBaseline authorized)
@@ -228,14 +234,17 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
-    if [[ "$scope" == local-observations ]]; then
-        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
-    fi
+    case_timeout=4m
     case_args=()
+    if [[ -n "${local_observation_cases[$name]:-}" ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+        case_timeout=6m
+        case_args=(-e chunksLocalObservations authorized)
+    fi
     large_text=false
     case "$name" in
         InstalledLocalMeteredBaselineTest\#*)
-            if [[ "$scope" == local-observations ]]; then case_args=(-e chunksMeteredBaseline authorized); fi
+            if [[ -n "${local_observation_cases[$name]:-}" ]]; then case_args+=(-e chunksMeteredBaseline authorized); fi
             ;;
         InstalledLocalSpeedHistoryTest\#*|InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
         InstalledPinnedTransferViewsTest\#*)
