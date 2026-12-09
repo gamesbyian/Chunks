@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent / "acceptance_gates.json"
@@ -25,6 +26,14 @@ PASSED, FAILED = "passed", "failed"
 NOT_EXECUTED, PENDING, NOT_REPORTED = "not-executed", "pending", "not-reported"
 
 NATIVE_WORKFLOW = ".github/workflows/native-add-instrumentation.yml"
+READY_PR_WORKFLOWS = {
+    NATIVE_WORKFLOW: {"build-once", "add-review-device-test (0)", "add-review-device-test (1)",
+                      "verify-complete-native-add", "api29 / api29-downloads",
+                      "combined / two-server-combined", "remove / remote-delete-data"},
+    ".github/workflows/android-check.yml": {"build"},
+    ".github/workflows/minified-smoke.yml": {"minified-smoke"},
+    ".github/workflows/installed-rtorrent-magnets.yml": {"installed-magnet-lifecycle"},
+}
 NATIVE_EXECUTION_STEPS = {
     "build-once": "Compile immutable installed debug app/test APK pair once",
     "add-review-device-test (0)": "Run full native Add review suite from exact-source installed APKs",
@@ -333,6 +342,77 @@ def exclude_superseded_native_pr_run(repo: str, sha: str, checks: list[dict], ru
     return remaining
 
 
+def exclude_skipped_draft_run(repo: str, sha: str, checks: list[dict],
+                             pr_number: int, ready_id: int, skipped_id: int) -> list[dict]:
+    """Remove one proven unallocated draft snapshot older than the actual ready execution."""
+    api = f"https://api.github.com/repos/{repo}"
+    pull = _get(f"{api}/pulls/{pr_number}")
+    if (pull.get("number"), pull.get("state"), pull.get("draft"),
+            pull.get("head", {}).get("sha"), pull.get("base", {}).get("ref")) != (
+            pr_number, "open", False, sha, "main"):
+        raise ValueError("Ready recovery requires the current exact head of an open ready pull request")
+
+    def pull_run(run_id, suffix=""):
+        run = _get(f"{api}/actions/runs/{run_id}{suffix}")
+        pulls = run.get("pull_requests", [])
+        if (run.get("id") != run_id or run.get("head_sha") != sha
+                or (run.get("head_repository") or {}).get("full_name") != repo
+                or run.get("event") != "pull_request" or run.get("status") != "completed"
+                or len(pulls) != 1 or pulls[0].get("number") != pr_number
+                or pulls[0].get("head", {}).get("sha") != sha
+                or pulls[0].get("base", {}).get("ref") != "main"):
+            raise ValueError("Ready recovery must use completed runs of the same exact pull request")
+        return run
+
+    ready = pull_run(ready_id)
+    first_attempt = pull_run(ready_id, "/attempts/1")
+    skipped = pull_run(skipped_id)
+    attempt = ready.get("run_attempt")
+    workflow = ready.get("path")
+    if (ready_id >= skipped_id or workflow not in READY_PR_WORKFLOWS
+            or first_attempt.get("path") != workflow or skipped.get("path") != workflow
+            or type(attempt) is not int or attempt < 2 or ready.get("conclusion") != "success"
+            or first_attempt.get("run_attempt") != 1 or first_attempt.get("conclusion") != "cancelled"
+            or skipped.get("run_attempt") != 1 or skipped.get("conclusion") != "skipped"):
+        raise ValueError("Ready recovery requires a successful rerun and a wholly skipped matching workflow")
+    timestamp_format = "%Y-%m-%dT%H:%M:%SZ"
+    if datetime.strptime(ready.get("run_started_at") or "", timestamp_format) <= datetime.strptime(
+            skipped.get("updated_at") or "", timestamp_format):
+        raise ValueError("The successful ready attempt must have started after the skipped snapshot ended")
+    ready_prefix = f"https://github.com/{repo}/actions/runs/{ready_id}/job/"
+    executed = {check.get("name") for check in checks
+                if (check.get("details_url") or "").startswith(ready_prefix)
+                and check.get("head_sha") == sha and check.get("status") == "completed"
+                and check.get("conclusion") == "success"}
+    if not READY_PR_WORKFLOWS[workflow] <= executed:
+        raise ValueError("The ready workflow must report every required executed check for its scope")
+
+    def unallocated_jobs(run_id, conclusions):
+        data = _get(f"{api}/actions/runs/{run_id}/attempts/1/jobs?per_page=100")
+        jobs = data.get("jobs", [])
+        if not jobs or len(jobs) != data.get("total_count"):
+            raise ValueError("Incomplete job inventory for ready recovery")
+        job_ids = {job.get("id") for job in jobs}
+        if (len(job_ids) != len(jobs) or any(type(job_id) is not int or job_id <= 0 for job_id in job_ids)
+                or any(job.get("head_sha") != sha or job.get("run_id") != run_id
+                       or job.get("run_attempt") != 1 or job.get("status") != "completed"
+                       or job.get("conclusion") not in conclusions or job.get("steps") != []
+                       or job.get("runner_id") not in (None, 0) for job in jobs)):
+            raise ValueError("Ready recovery found allocated or unverified jobs in an earlier run")
+        return {f"https://github.com/{repo}/actions/runs/{run_id}/job/{job_id}" for job_id in job_ids}
+
+    unallocated_jobs(ready_id, {"cancelled", "skipped"})
+    skipped_links = unallocated_jobs(skipped_id, {"skipped"})
+    artifacts = _get(f"{api}/actions/runs/{skipped_id}/artifacts?per_page=1")
+    if artifacts.get("total_count") != 0 or artifacts.get("artifacts") != []:
+        raise ValueError("Skipped draft workflow has artifacts or its artifact inventory is incomplete")
+    skipped_checks = [check for check in checks if check.get("details_url") in skipped_links]
+    if (not skipped_checks or any(check.get("head_sha") != sha or check.get("status") != "completed"
+                                  or check.get("conclusion") != "skipped" for check in skipped_checks)):
+        raise ValueError("Ready recovery cannot identify an exclusively skipped exact-source placeholder")
+    return [check for check in checks if check.get("details_url") not in skipped_links]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default="gamesbyian/Chunks")
@@ -344,6 +424,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="disclose one cancelled native PR duplicate that stopped before build and execution")
     parser.add_argument("--native-execution", type=int, action="append", default=[], metavar="RUN_ID",
                         help="verify a successful exact-source manual native run when another scope skipped its gates")
+    parser.add_argument("--ready-pr-recovery", action="append", default=[], metavar="PR:READY_RUN:SKIPPED_RUN",
+                        help="verify an unallocated draft snapshot superseded by a later-started exact ready rerun")
     parser.add_argument("--waive", action="append", default=[], metavar="GATE=REASON",
                         help="explicit named waiver; echoed in the report")
     args = parser.parse_args(argv)
@@ -356,8 +438,8 @@ def main(argv: list[str] | None = None) -> int:
         waivers[gate] = reason.strip()
     verified_native = []
     if args.fixture:
-        if args.native_execution:
-            parser.error("Native execution attribution requires live GitHub evidence")
+        if args.native_execution or args.ready_pr_recovery:
+            parser.error("Execution attribution requires live GitHub evidence")
         if args.superseded_native_pr_run is not None:
             parser.error("Superseded native PR run attribution requires live GitHub evidence")
         checks = json.loads(Path(args.fixture).read_text(encoding="utf-8"))["check_runs"]
@@ -367,6 +449,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--sha must be a full immutable 40-hex commit SHA")
         try:
             checks, sha = fetch_checks(args.repo, args.sha), args.sha
+            recovered = []
+            for recovery in args.ready_pr_recovery:
+                if args.draft or not re.fullmatch(r"[1-9]\d*:[1-9]\d*:[1-9]\d*", recovery):
+                    raise ValueError("Ready recovery requires PR:READY_RUN:SKIPPED_RUN for an open ready PR")
+                pr_number, ready_id, skipped_id = map(int, recovery.split(":"))
+                checks = exclude_skipped_draft_run(args.repo, sha, checks, pr_number, ready_id, skipped_id)
+                recovered.append((ready_id, skipped_id))
             if args.superseded_native_pr_run is not None:
                 if args.superseded_native_pr_run <= 0:
                     raise ValueError("Superseded native PR run ID must be positive")
@@ -378,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
         attach_steps(args.repo, checks)
+        for ready_id, skipped_id in recovered:
+            print(f"Exact ready run {ready_id} executed after verified unallocated skipped run {skipped_id}")
     report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft, verified_native)
     if args.fixture:
         print("OFFLINE FIXTURE: synthetic input, not live commit acceptance evidence.")

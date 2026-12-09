@@ -362,6 +362,69 @@ class AcceptanceReportTest(unittest.TestCase):
                 with patch.object(r, "_get", side_effect=[run, inventory]), self.assertRaises(ValueError):
                     r.fetch_verified_native_execution(repo, sha, 20)
 
+    def ready_recovery_fixture(self):
+        repo, sha = "gamesbyian/Chunks", "a" * 40
+        pull = {"number": 7, "state": "open", "draft": False, "head": {"sha": sha}, "base": {"ref": "main"}}
+        ready = {"id": 20, "event": "pull_request", "status": "completed", "head_sha": sha,
+                 "conclusion": "success", "head_repository": {"full_name": repo}, "run_attempt": 2,
+                 "path": ".github/workflows/android-check.yml", "pull_requests": [pull],
+                 "run_started_at": "2026-12-09T04:03:16Z"}
+        first = dict(ready, run_attempt=1, conclusion="cancelled")
+        skipped = dict(ready, id=21, run_attempt=1, conclusion="skipped", updated_at="2026-12-09T04:02:27Z")
+        cancelled_job = dict(check("build", "cancelled"), id=30, run_id=20,
+                             run_attempt=1, head_sha=sha, runner_id=0)
+        skipped_job = dict(check("build", "skipped"), id=31, run_id=21,
+                           run_attempt=1, head_sha=sha, runner_id=None)
+        proof = [pull, ready, first, skipped,
+                 {"total_count": 1, "jobs": [cancelled_job]},
+                 {"total_count": 1, "jobs": [skipped_job]}, {"total_count": 0, "artifacts": []}]
+        finished = dict(check("build"), id=41, head_sha=sha,
+                        details_url=f"https://github.com/{repo}/actions/runs/20/job/41")
+        placeholder = dict(skipped_job, details_url=f"https://github.com/{repo}/actions/runs/21/job/31")
+        return repo, sha, proof, finished, placeholder
+
+    def test_ready_recovery_retains_executed_check_and_rejects_any_other_newer_red(self):
+        repo, sha, proof, finished, placeholder = self.ready_recovery_fixture()
+        gates = ["build"]
+        self.assertFalse(r.evaluate([finished, placeholder], gates, CONFIG, {})["acceptable"])
+        with patch.object(r, "_get", side_effect=proof):
+            remaining = r.exclude_skipped_draft_run(repo, sha, [finished, placeholder], 7, 20, 21)
+        self.assertEqual([finished], remaining)
+        self.assertTrue(r.evaluate(remaining, gates, CONFIG, {})["acceptable"])
+        for status, result in (("in_progress", None), ("completed", "failure"), ("completed", "cancelled")):
+            with self.subTest(status=status, result=result):
+                later = dict(check("build", result, status), id=45, head_sha=sha,
+                             details_url=f"https://github.com/{repo}/actions/runs/22/job/45")
+                with patch.object(r, "_get", side_effect=proof):
+                    remaining = r.exclude_skipped_draft_run(repo, sha, [finished, placeholder, later], 7, 20, 21)
+                self.assertFalse(r.evaluate(remaining, gates, CONFIG, {})["acceptable"])
+
+    def test_ready_recovery_requires_later_exact_execution_and_no_placeholder_work(self):
+        for index, values in (
+            (0, {"draft": True}),
+            (1, {"head_sha": "b" * 40}),
+            (1, {"run_started_at": "2026-12-09T04:01:00Z"}),
+            (2, {"conclusion": "failure"}),
+            (3, {"path": ".github/workflows/minified-smoke.yml"}),
+            (4, {"total_count": 2}),
+            (6, {"total_count": 1}),
+        ):
+            with self.subTest(index=index, values=values):
+                repo, sha, proof, finished, placeholder = self.ready_recovery_fixture()
+                proof[index].update(values)
+                with patch.object(r, "_get", side_effect=proof), self.assertRaises(ValueError):
+                    r.exclude_skipped_draft_run(repo, sha, [finished, placeholder], 7, 20, 21)
+        for kind in ("ran", "missing check", "red check"):
+            with self.subTest(kind=kind):
+                repo, sha, proof, finished, placeholder = self.ready_recovery_fixture()
+                if kind == "ran":
+                    proof[5]["jobs"][0].update(runner_id=15, steps=[{"name": "Build", "conclusion": "success"}])
+                if kind == "red check":
+                    placeholder.update(conclusion="failure")
+                checks = [placeholder] if kind == "missing check" else [finished, placeholder]
+                with patch.object(r, "_get", side_effect=proof), self.assertRaises(ValueError):
+                    r.exclude_skipped_draft_run(repo, sha, checks, 7, 20, 21)
+
     def test_offline_fixture_is_explicitly_not_live_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory) / "checks.json"
