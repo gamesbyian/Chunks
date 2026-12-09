@@ -65,12 +65,16 @@ internal fun TransferCollectionEditor(
     availableCollections: List<String> = emptyList(),
     /** Card title; screens that already name the transfer (canonical Details) pass "Collections". */
     title: String = displayName,
+    suggestedName: String? = null,
+    onSuggestionOpened: () -> Unit = {},
+    canEdit: () -> Boolean = { true },
     onMembershipChanged: () -> Unit
 ) {
     // Both editor state and its coroutine lifetime belong to this exact transfer.
     // Changing profiles with the same hash must not display the previous result.
     key(scope, infoHash) {
-        ScopedCollectionEditor(infoHash, scope, store, availableCollections, title, onMembershipChanged)
+        ScopedCollectionEditor(infoHash, scope, store, availableCollections, title, suggestedName, onSuggestionOpened,
+            canEdit, onMembershipChanged)
     }
 }
 
@@ -81,6 +85,9 @@ private fun ScopedCollectionEditor(
     store: TransferCollectionStore,
     availableCollections: List<String>,
     title: String,
+    suggestedName: String?,
+    onSuggestionOpened: () -> Unit,
+    canEdit: () -> Boolean,
     onMembershipChanged: () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -93,6 +100,14 @@ private fun ScopedCollectionEditor(
     var reload by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val coroutines = rememberCoroutineScope()
+
+    LaunchedEffect(suggestedName) {
+        if (suggestedName != null && !saving && canEdit()) {
+            draft = suggestedName
+            expanded = true
+            onSuggestionOpened()
+        }
+    }
 
     LaunchedEffect(reload, store) {
         readFailed = false
@@ -117,13 +132,13 @@ private fun ScopedCollectionEditor(
         success: String,
         clearDraft: Boolean = false
     ) {
-        if (saving || memberships == null) return
+        if (saving || memberships == null || !canEdit()) return
         saving = true
         message = "Saving collection membership…"
         coroutines.launch {
             try {
                 val (committed, observed) = withContext(Dispatchers.IO) {
-                    val saved = action()
+                    val saved = canEdit() && action()
                     saved to store.observeForEdit(scope, infoHash)
                 }
                 memberships = observed.names
