@@ -396,12 +396,24 @@ object DiscoveryResults {
                 )
             }
         }
-        val rows = byKey.map { (key, listings) -> DiscoverRow(key, listings) }
-        return when (sort) {
-            DiscoverSort.NEWEST -> rows.sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
-            DiscoverSort.SEEDERS -> rows.sortedWith(compareByDescending<DiscoverRow> { it.entry.seeders ?: -1 }
-                .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })
+        return sortRows(byKey.map { (key, listings) -> DiscoverRow(key, listings) }, sort)
+    }
+
+    internal fun sortRows(rows: List<DiscoverRow>, sort: DiscoverSort): List<DiscoverRow> = when (sort) {
+        DiscoverSort.NEWEST -> rows.sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
+        DiscoverSort.SEEDERS -> rows.sortedWith(compareByDescending<DiscoverRow> { it.entry.seeders ?: -1 }
+            .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })
+    }
+
+    internal fun filterRows(rows: List<DiscoverRow>, filter: DiscoveryFilter, now: Long, sort: DiscoverSort,
+        hiddenByHistory: (DiscoverListing) -> Boolean): List<DiscoverRow> {
+        val filtered = rows.mapNotNull { row ->
+            val matching = row.listings.filter { listing ->
+                filter.matches(listing.entry, now, listing.host) && !hiddenByHistory(listing)
+            }
+            matching.takeIf { it.isNotEmpty() }?.let { row.copy(listings = it) }
         }
+        return sortRows(filtered, sort)
     }
 
 }

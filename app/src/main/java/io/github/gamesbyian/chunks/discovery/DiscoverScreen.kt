@@ -239,20 +239,17 @@ internal fun DiscoverScreen(
     }
 
     val activeQuery = DiscoveryResults.searchQuery.value
-    val allRows = remember(subs, activeQuery, sort, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
-        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates, sort)
-        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
+    val allRows = remember(subs, activeQuery, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates)
+        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states)
     }
     val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
     // "Now" for age: terms, re-read whenever the results or the filter change.
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
-    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
-        allRows.mapNotNull { row ->
-            val matching = row.listings.filter { listing ->
-                filter.matches(listing.entry, now, listing.host) && !(hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
-            }
-            matching.takeIf { it.isNotEmpty() }?.let { row.copy(listings = it) }
+    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore, sort) {
+        DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
+            hideSeen && seenStore?.isSeen(listing.reviewKey) == true
         }
     }
 

@@ -505,6 +505,34 @@ class DiscoveryFeedTest {
         assertTrue(rows.all { it.listings.size == 1 })
     }
 
+    @Test fun oneItemWithConflictingHybridTopicsOffersNeitherCandidate() {
+        val xml = """<rss><channel><item><title>Conflicting hybrid listing</title>
+            <link>magnet:?xt=urn:btih:$hashA&amp;xt=urn:btmh:1220${"b".repeat(64)}</link>
+            <guid>magnet:?xt=urn:btih:$hashA&amp;xt=urn:btmh:1220${"c".repeat(64)}</guid>
+            <enclosure url="https://source.example/item.torrent" type="application/x-bittorrent"/>
+            </item></channel></rss>"""
+        val item = (FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed).entries.single()
+        assertTrue(item.conflictingIdentity)
+        assertFalse(item.addable)
+        assertNull(item.magnetIdentity)
+    }
+
+    @Test fun seederSortUsesTheListingThatSurvivesTheProviderFilter() {
+        val first = FeedSubscription("one", "One", "https://one.example/rss", 0)
+        val second = FeedSubscription("two", "Two", "https://two.example/rss", 0)
+        fun entry(hash: String, seeders: Int) = FeedEntry("btih:$hash", "Sample", "magnet:?xt=urn:btih:$hash",
+            null, hash, null, null, null, seeders = seeders)
+        val rows = DiscoveryResults.rows(listOf(first, second), mapOf(
+            first.id to FeedRefreshState.Updated(null, listOf(entry(hashA, 2)), 1, false),
+            second.id to FeedRefreshState.Updated(null, listOf(entry(hashA, 90), entry(hashB, 50)), 2, false)),
+            DiscoverSort.SEEDERS)
+        assertEquals(listOf(hashB, hashA), rows.map { it.entry.infoHash })
+        val retained = DiscoveryResults.filterRows(rows, DiscoveryFilter.parse("provider:two.example"), 3, DiscoverSort.SEEDERS) { false }
+        assertEquals(listOf(hashA, hashB), retained.map { it.entry.infoHash })
+        assertEquals(listOf(90, 50), retained.map { it.entry.seeders })
+        assertTrue(retained.all { it.listings.single().host == "two.example" })
+    }
+
     @Test fun providerIdsKeepSeparateRowsAndReviewHistory() {
         val subscriptions = listOf(
             FeedSubscription("first", "Feed A", "https://a.example/rss", 0),
