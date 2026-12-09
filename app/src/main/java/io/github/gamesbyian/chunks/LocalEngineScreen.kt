@@ -3094,7 +3094,7 @@ internal fun LocalEngineScreen(
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
-            DownloadSignInOptions()
+            DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
         } // privacy and network
         OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING) {

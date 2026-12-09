@@ -140,6 +140,9 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
         DownloadSignInEntry(r.optString("origin"), opened?.kind, opened?.name, r.optLong("expiresAt", 0L).takeIf { it > 0 }, opened != null)
     }
 
+    @Synchronized
+    fun hasUniqueOrigin(origin: String): Boolean = records().count { it.optString("origin") == origin } == 1
+
     /** Save or replace the sign-in for its site. False when it could not be sealed or saved; nothing changes then. */
     @Synchronized
     fun save(signIn: DownloadSignIn): Boolean {
@@ -173,6 +176,7 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
 
 internal interface DownloadSignInPort {
     fun entries(): List<DownloadSignInEntry>
+    fun hasUniqueOrigin(origin: String): Boolean
     fun save(signIn: DownloadSignIn): Boolean
     fun remove(origin: String): Boolean
 }
@@ -180,6 +184,7 @@ internal interface DownloadSignInPort {
 internal class StoreDownloadSignInPort(context: Context) : DownloadSignInPort {
     private val store = DownloadSignInStore(context)
     override fun entries() = store.entries()
+    override fun hasUniqueOrigin(origin: String) = store.hasUniqueOrigin(origin)
     override fun save(signIn: DownloadSignIn) = store.save(signIn)
     override fun remove(origin: String) = store.remove(origin)
 }
@@ -201,7 +206,8 @@ internal fun describeLinkSignIn(source: DownloadSignInSource, uri: java.net.URI,
 @androidx.compose.runtime.Composable
 internal fun DownloadSignInOptions(
     portFactory: (Context) -> DownloadSignInPort = ::StoreDownloadSignInPort,
-    clock: () -> Long = System::currentTimeMillis
+    clock: () -> Long = System::currentTimeMillis,
+    showSiteCopy: () -> Boolean = { true }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val port = androidx.compose.runtime.remember(context) { portFactory(context) }
@@ -248,15 +254,35 @@ internal fun DownloadSignInOptions(
                 else -> "no end date"
             }
             val what = when (entry.kind) { DownloadSignIn.Kind.HEADER -> "header ${entry.name}"; DownloadSignIn.Kind.COOKIE -> "cookie ${entry.name}"; null -> "sign-in" }
+            val origin = entry.origin.takeIf { DownloadSignIn.origin(it) == it }
+            val canCopy = origin != null && !busy && showSiteCopy() && list?.count { it.origin == origin } == 1
+            val clipboard = if (canCopy) rememberInformationClipboard(entry, sensitive = true) {
+                !busy && showSiteCopy() && entries === list
+            } else null
             androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.Text("${entry.origin.removePrefix("https://")} · $what · $state",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, modifier = androidx.compose.ui.Modifier.weight(1f))
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
+                    if (origin != null) {
+                        if (clipboard != null) {
+                            SelectableInformation(clipboard) { androidx.compose.material3.Text(origin) }
+                        } else androidx.compose.material3.Text(origin)
+                    }
+                    androidx.compose.material3.Text("$what · $state", style = small)
+                }
                 androidx.compose.material3.TextButton(onClick = { change {
                     if (port.remove(entry.origin)) "Removed the sign-in for ${entry.origin.removePrefix("https://")}."
                     else "The sign-in could not be removed." } }, enabled = !busy,
                     modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp).testTag("$DOWNLOAD_SIGNIN_TAG.remove.${entry.origin.removePrefix("https://")}")) {
                     androidx.compose.material3.Text("Remove")
+                }
+            }
+            if (origin != null && clipboard != null) {
+                androidx.compose.material3.TextButton(onClick = {
+                    scope.launch {
+                        if (io(false) { port.hasUniqueOrigin(origin) }) clipboard.copy(origin)
+                    }
+                }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)) {
+                    androidx.compose.material3.Text("Copy site address for ${origin.removePrefix("https://")}")
                 }
             }
         }
