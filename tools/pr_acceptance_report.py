@@ -24,6 +24,17 @@ CONFIG = Path(__file__).resolve().parent / "acceptance_gates.json"
 PASSED, FAILED = "passed", "failed"
 NOT_EXECUTED, PENDING, NOT_REPORTED = "not-executed", "pending", "not-reported"
 
+NATIVE_WORKFLOW = ".github/workflows/native-add-instrumentation.yml"
+NATIVE_EXECUTION_STEPS = {
+    "build-once": "Compile immutable installed debug app/test APK pair once",
+    "add-review-device-test (0)": "Run full native Add review suite from exact-source installed APKs",
+    "add-review-device-test (1)": "Run full native Add review suite from exact-source installed APKs",
+    "verify-complete-native-add": "Require accepted JUnit coverage and 24 real Android screenshots",
+    "combined / two-server-combined": "Installed app Combined union, distinct origins and remembered reconnect",
+    "remove / remote-delete-data": "Installed app Remove transfer and data, real collector and independent witness",
+    "api29 / api29-downloads": "API 29 shared Downloads write, resume and seed",
+}
+
 
 def load_config(text: str | None = None) -> dict:
     config = json.loads(text if text is not None else CONFIG.read_text(encoding="utf-8"))
@@ -73,7 +84,7 @@ def failure_class(check: dict, config: dict) -> str:
 
 
 def evaluate(checks: list[dict], gates: list[str], config: dict, waivers: dict[str, str],
-             draft: bool = False) -> dict:
+             draft: bool = False, verified_native: list[dict] | None = None) -> dict:
     # Exact, explicitly enumerated aliases for reusable installed jobs. Do not
     # match arbitrary suffixes or treat a successful coordinator as test proof.
     aliases = {"combined / two-server-combined": "two-server-combined",
@@ -86,6 +97,7 @@ def evaluate(checks: list[dict], gates: list[str], config: dict, waivers: dict[s
     for check in checks:
         name = aliases.get(check["name"], check["name"])
         grouped.setdefault(name, []).append(check)
+    verified_native = verified_native or []
     # GitHub reports a wholly skipped reusable call under the caller job ID,
     # with no child check (observed on draft runs 45565806452 and 45565309738).
     # A newer such check must invalidate an older successful child. A caller
@@ -135,6 +147,16 @@ def evaluate(checks: list[dict], gates: list[str], config: dict, waivers: dict[s
                     detail += "; caller or matrix summary, no exact child execution"
             if state == FAILED:
                 detail += "; " + failure_class(check, config)
+        if state in (NOT_EXECUTED, NOT_REPORTED):
+            executed = newest([job for job in verified_native if aliases.get(job["name"], job["name"]) == gate])
+            if executed is not None:
+                # A skipped caller or child never executed. Pending, failed, or
+                # canceled newer work remains a blocker even if a skip follows it.
+                later = [job for job in candidates if newest([executed, job]) is job]
+                harmless = all(job["status"] == "completed" and job["conclusion"] == "skipped"
+                               for job in later if job.get("id") != executed["id"])
+                if harmless:
+                    state, detail = PASSED, f"exact gate execution in native run {executed['run_id']}, attempt {executed['run_attempt']}"
         rows.append({"gate": gate, "state": state, "detail": detail})
         if state != PASSED:
             blockers.append(gate)
@@ -220,12 +242,48 @@ def attach_steps(repo: str, checks: list[dict]) -> None:
                 check["steps"] = []
 
 
+def fetch_verified_native_execution(repo: str, sha: str, run_id: int) -> list[dict]:
+    """Read only executed gates from one successful exact-source manual native run."""
+    base = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
+    run = _get(base)
+    attempt = run.get("run_attempt")
+    if (run.get("id") != run_id or run.get("head_sha") != sha.lower() or
+            (run.get("head_repository") or {}).get("full_name") != repo or
+            run.get("path") != NATIVE_WORKFLOW or run.get("event") != "workflow_dispatch" or
+            run.get("status") != "completed" or run.get("conclusion") != "success" or
+            type(attempt) is not int or attempt <= 0):
+        raise ValueError("Native execution must be a successful same-repository manual run on the exact SHA")
+    data = _get(base + f"/attempts/{attempt}/jobs?per_page=100")
+    jobs = data.get("jobs", [])
+    if not jobs or len(jobs) != data.get("total_count"):
+        raise ValueError("Native execution has incomplete job inventory")
+
+    checked = []
+    seen = set()
+    for job in jobs:
+        identity = job.get("id")
+        if (type(identity) is not int or identity <= 0 or identity in seen or
+                job.get("run_id") != run_id or job.get("run_attempt") != attempt or
+                job.get("head_sha") != sha.lower() or job.get("status") != "completed"):
+            raise ValueError("Native execution has an unverified job identity")
+        seen.add(identity)
+        step_name = NATIVE_EXECUTION_STEPS.get(job["name"])
+        if step_name and job.get("conclusion") == "success":
+            executed = [step for step in job.get("steps", []) if step.get("name") == step_name]
+            if len(executed) != 1 or executed[0].get("conclusion") != "success":
+                raise ValueError("Native execution lacks its required executed step")
+            checked.append(dict(job, details_url=f"https://github.com/{repo}/actions/runs/{run_id}/job/{identity}"))
+    if not checked:
+        raise ValueError("Native execution did not execute any recognized gate")
+    return checked
+
+
 def exclude_superseded_native_pr_run(repo: str, sha: str, checks: list[dict], run_id: int) -> list[dict]:
     """Exclude one disclosed duplicate that stopped before building or installed execution."""
     base = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
     run = _get(base)
     if (run.get("id") != run_id or run.get("head_sha") != sha.lower() or
-            run.get("path") != ".github/workflows/native-add-instrumentation.yml" or
+            run.get("path") != NATIVE_WORKFLOW or
             run.get("event") != "pull_request" or run.get("run_attempt") != 1 or
             run.get("status") != "completed" or run.get("conclusion") != "cancelled"):
         raise ValueError("Superseded run must be a first-attempt cancelled native PR run on this exact SHA")
@@ -284,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--draft", action="store_true", help="the pull request is still a draft")
     parser.add_argument("--superseded-native-pr-run", type=int, metavar="RUN_ID",
                         help="disclose one cancelled native PR duplicate that stopped before build and execution")
+    parser.add_argument("--native-execution", type=int, action="append", default=[], metavar="RUN_ID",
+                        help="verify a successful exact-source manual native run when another scope skipped its gates")
     parser.add_argument("--waive", action="append", default=[], metavar="GATE=REASON",
                         help="explicit named waiver; echoed in the report")
     args = parser.parse_args(argv)
@@ -294,7 +354,10 @@ def main(argv: list[str] | None = None) -> int:
         if not reason.strip():
             parser.error("a waiver needs a reason: GATE=REASON")
         waivers[gate] = reason.strip()
+    verified_native = []
     if args.fixture:
+        if args.native_execution:
+            parser.error("Native execution attribution requires live GitHub evidence")
         if args.superseded_native_pr_run is not None:
             parser.error("Superseded native PR run attribution requires live GitHub evidence")
         checks = json.loads(Path(args.fixture).read_text(encoding="utf-8"))["check_runs"]
@@ -308,10 +371,14 @@ def main(argv: list[str] | None = None) -> int:
                 if args.superseded_native_pr_run <= 0:
                     raise ValueError("Superseded native PR run ID must be positive")
                 checks = exclude_superseded_native_pr_run(args.repo, sha, checks, args.superseded_native_pr_run)
+            for run_id in dict.fromkeys(args.native_execution):
+                if run_id <= 0:
+                    raise ValueError("Native execution run ID must be positive")
+                verified_native.extend(fetch_verified_native_execution(args.repo, sha, run_id))
         except ValueError as exc:
             parser.error(str(exc))
         attach_steps(args.repo, checks)
-    report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft)
+    report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft, verified_native)
     if args.fixture:
         print("OFFLINE FIXTURE: synthetic input, not live commit acceptance evidence.")
     if args.superseded_native_pr_run is not None:

@@ -61,7 +61,11 @@ class LaneTests(unittest.TestCase):
     def test_workflow_and_script_preserve_all_journeys(self):
         workflow = (ROOT / ".github/workflows/installed-protocol-client.yml").read_text()
         runner = (ROOT / "tools/installed_protocol_client.sh").read_text()
-        self.assertEqual(1, workflow.count("gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest"))
+        build = ("bash tools/retry_gradle_maven_central_429.sh --no-daemon "
+                 ":app:assembleDebug :app:assembleDebugAndroidTest")
+        self.assertEqual(1, workflow.count(build))
+        self.assertLess(workflow.index("bash tools/install_android35_image_retry.sh"),
+                        workflow.index("uses: reactivecircus/android-emulator-runner@v2"))
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("if: inputs.artifact_name == ''", workflow)
         self.assertIn("inputs.artifact_name || (inputs.diagnostic_local_document && "
