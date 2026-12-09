@@ -57,7 +57,7 @@ def body_for(method, **arguments):
     return json.dumps({"method": method, "arguments": arguments, "tag": 23}).encode()
 
 
-def seed_inventory(container, secret, payload_directory):
+def seed_inventory(container, secret, payload_directory, *, queue=False):
     hello = body_for("session-get", fields=["biglybt-version", "version", "rpc-version"])
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -80,12 +80,13 @@ def seed_inventory(container, secret, payload_directory):
 
     hashes = []
     markers = {}
-    for index in range(2):
+    for index in range(3 if queue else 2):
         name = f"Witness-{index}.bin".encode()
         payload = bytes(range(256)) * (100 + index)
-        path = payload_directory / name.decode()
-        path.write_bytes(payload)
-        markers[path] = hashlib.sha256(payload).digest()
+        if not queue:
+            path = payload_directory / name.decode()
+            path.write_bytes(payload)
+            markers[path] = hashlib.sha256(payload).digest()
         pieces = b"".join(hashlib.sha1(payload[start:start + 16384]).digest() for start in range(0, len(payload), 16384))
         info = (b"d6:lengthi%de4:name%d:%s12:piece lengthi16384e6:pieces%d:%se"
                 % (len(payload), len(name), name, len(pieces), pieces))
@@ -95,8 +96,12 @@ def seed_inventory(container, secret, payload_directory):
         assert row["hashString"].lower() == digest
         hashes.append(digest)
     pending = "e" * 40
-    call("torrent-add", filename=f"magnet:?xt=urn:btih:{pending}&dn=Pending", paused=True,
-         **{"download-dir": "/fixture/payloads"})
+    expected = dict.fromkeys(hashes, 1.0)
+    if not queue:
+        call("torrent-add", filename=f"magnet:?xt=urn:btih:{pending}&dn=Pending", paused=True,
+             **{"download-dir": "/fixture/payloads"})
+        expected[pending] = 0.0
+
     def snapshot():
         rows = call("torrent-get", fields=["id", "hashString", "metadataPercentComplete", "status"])["torrents"]
         result = {}
@@ -111,7 +116,7 @@ def seed_inventory(container, secret, payload_directory):
     while time.monotonic() < deadline:
         before = snapshot()
         by_hash = {digest: fields[1] for digest, fields in before.items()}
-        if by_hash == ({item: 1.0 for item in hashes} | {pending: 0.0}) and all(before[h][2] == 0 for h in hashes):
+        if by_hash == expected and all(before[h][2] == 0 for h in hashes):
             return hashes[0], markers, before, snapshot
         time.sleep(0.15)
     raise AssertionError("Incomplete or wrong fixture roster")
@@ -164,7 +169,7 @@ def serve(container, secret, expected_hash, command):
             thread.join()
 
 
-def main(engine, plugin, command):
+def main(engine, plugin, command, *, queue_exercise=None):
     assert hashlib.sha256(engine.read_bytes()).hexdigest() == ENGINE
     assert hashlib.sha256(plugin.read_bytes()).hexdigest() == PLUGIN
     with tempfile.TemporaryDirectory(prefix="chunks-bigly-app-") as stage:
@@ -187,11 +192,16 @@ def main(engine, plugin, command):
                            "-Dazureus.install.path=/fixture", "-cp", "/fixture/BiglyBT.jar",
                            "/fixture/HeadlessBigly.java").stdout.decode().strip()
         try:
-            expected_hash, markers, before, snapshot = seed_inventory(container, secret, root / "payloads")
-            serve(container, secret, expected_hash, command)
-            assert snapshot() == before
-            assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
-            print("CHUNKS_BIGLY_FIXTURE: both exact stopped rows, unresolved metadata and original payload bytes preserved", flush=True)
+            expected_hash, markers, before, snapshot = seed_inventory(
+                container, secret, root / "payloads", queue=queue_exercise is not None
+            )
+            if queue_exercise is None:
+                serve(container, secret, expected_hash, command)
+                assert snapshot() == before
+                assert {path: hashlib.sha256(path.read_bytes()).digest() for path in markers} == markers
+                print("CHUNKS_BIGLY_FIXTURE: both exact stopped rows, unresolved metadata and original payload bytes preserved", flush=True)
+            else:
+                queue_exercise(container, secret, command)
         finally:
             docker("stop", "--time", "3", container, check=False)
 

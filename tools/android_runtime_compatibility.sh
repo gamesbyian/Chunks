@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|reviewed-aria2-queue) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -51,11 +51,26 @@ fi
 printf 'version=%s\n' "$version" | tee -a "$out/installed-identity.txt"
 printf 'scope=%s\n' "$scope" | tee -a "$out/installed-identity.txt"
 
-if [[ "$scope" == reviewed-aria2-queue ]]; then
+if [[ "$scope" == reviewed-aria2-queue || "$scope" == reviewed-additional-client-queues ]]; then
+    mkdir -p "$out/aria2-queue"
     python3 experiments/remote-client-expansion/aria2_installed_queue.py /usr/bin/aria2c \
-        bash tools/installed_aria2_queue_case.sh "$out" "$scratch"
-    exit
+        bash tools/installed_aria2_queue_case.sh "$out/aria2-queue" "$scratch"
 fi
+if [[ "$scope" == reviewed-biglybt-queue || "$scope" == reviewed-additional-client-queues ]]; then
+    if [[ "$scope" == reviewed-additional-client-queues ]]; then
+        timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    fi
+    fixture="$RUNNER_TEMP/chunks-biglybt-fixture"
+    mkdir -p "$out/biglybt-inspection" "$out/biglybt-queue"
+    python3 experiments/biglybt-app-inventory/run.py "$fixture/BiglyBT.jar" "$fixture/xmwebui.zip" \
+        bash tools/installed_biglybt_inspection_case.sh "$out/biglybt-inspection" "$scratch"
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    python3 experiments/biglybt-app-inventory/queue_installed.py "$fixture/BiglyBT.jar" "$fixture/xmwebui.zip" \
+        bash tools/installed_biglybt_queue_case.sh "$out/biglybt-queue" "$scratch"
+fi
+case "$scope" in
+    reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) exit 0 ;;
+esac
 if [[ "$scope" == additional-client-inspection ]]; then
     bash tools/installed_additional_client_inspection.sh "$out" "$scratch"
     exit
