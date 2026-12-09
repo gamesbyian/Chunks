@@ -379,7 +379,7 @@ internal fun ProtocolAddScreen(
                 style = MaterialTheme.typography.bodyMedium)
         }
         (fileError ?: SharedTorrentDocument.REMOTE_HYBRID_REFUSED.takeIf { torrent?.preview?.v2InfoHash != null })
-            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            ?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
         },
         destination = {
             destinationPicker()
