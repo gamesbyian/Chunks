@@ -1,0 +1,159 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class TransferShortcutsTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+    private val hash = "c4".repeat(20)
+    private val local = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash)
+    private val remote = UnifiedTransferKey.of(EnvironmentId("b".repeat(64)), hash)
+
+    private fun row(key: UnifiedTransferKey, name: String, pending: Boolean = false) =
+        UnifiedTransferObservation(key, name, name, 100L, 500_000, false,
+            0L, 0L, null, metadataPending = pending)
+
+    private fun source(transfer: UnifiedTransferObservation, availability: EnvironmentAvailability, time: Long = 100L) =
+        EnvironmentTransferSnapshot(transfer.key.environment, availability, true, time, listOf(transfer))
+
+    @Test fun exactProfilesStayIndependentThroughBoundedRecentsAndClear() {
+        val store = TransferShortcuts(context)
+        assertTrue(store.setPinned(local, true) { true })
+        assertFalse(store.setPinned(remote, true) { false })
+        assertTrue(store.setPinned(remote, true) { true })
+        assertTrue(store.recordOpened(remote) { true })
+        assertFalse(store.recordOpened(local) { false })
+        assertEquals(listOf(remote), TransferShortcuts(context).read()?.recent)
+        assertTrue(store.recordOpened(local) { true })
+        assertEquals(listOf(local, remote), TransferShortcuts(context).read()?.recent)
+        repeat(TransferShortcuts.MAX_RECENT + 2) { index ->
+            val another = UnifiedTransferKey.of(local.environment, "%040x".format(index))
+            assertTrue(store.recordOpened(another) { true })
+        }
+        assertEquals(TransferShortcuts.MAX_RECENT, store.read()?.recent?.size)
+        assertFalse(store.read()?.recent?.contains(remote) == true)
+        assertTrue(store.clearRecents())
+        assertEquals(TransferShortcuts.Snapshot(listOf(local, remote)), TransferShortcuts(context).read())
+        assertFalse(store.removePinned(listOf(remote)) { false })
+        assertTrue(store.removePinned(listOf(remote)) { true })
+        assertEquals(listOf(local), store.read()?.pins)
+    }
+
+    @Test fun resolutionUsesLiveCompleteExactRosterWithoutLookingUpASameHashElsewhere() {
+        val reference = row(local, "Local title")
+        val other = row(remote, "Other client")
+        val live = source(reference, EnvironmentAvailability.LIVE)
+        val locked = source(other, EnvironmentAvailability.LOCKED)
+        assertEquals(reference, TransferShortcuts.resolve(local, listOf(live, locked), 110L))
+        assertNull(TransferShortcuts.resolve(remote, listOf(live, locked), 110L))
+        assertNull(TransferShortcuts.resolve(remote, listOf(live), 110L))
+        assertNull(TransferShortcuts.resolve(local, listOf(live.copy(inventoryComplete = false)), 110L))
+        assertNull(TransferShortcuts.resolve(local, listOf(live), 100L + EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS + 1))
+        assertNull(TransferShortcuts.resolve(local,
+            listOf(source(row(local, "Acquiring metadata", true), EnvironmentAvailability.LIVE)), 110L))
+    }
+
+    @Test fun canonicalDetailsPinsAndTheShortcutHidesUnavailableNamesAcrossExactProfiles() {
+        val store = TransferShortcuts(context)
+        assertTrue(store.setPinned(remote, true) { true })
+        val fromLocal = row(local, "Device fixture")
+        val fromRemote = row(remote, "Other profile fixture")
+        val selected = mutableStateOf<UnifiedTransferKey?>(local)
+        val localVisible = mutableStateOf(true)
+        rule.setContent {
+            val localSource = source(fromLocal,
+                if (localVisible.value) EnvironmentAvailability.LIVE else EnvironmentAvailability.LOCKED)
+            val sources = listOf(localSource, source(fromRemote, EnvironmentAvailability.LIVE))
+            ChunksTheme {
+                val key = selected.value
+                if (key == null) Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TransferShortcutControls(
+                        resolve = { TransferShortcuts.resolve(it, sources, 110L) },
+                        label = { if (it == local.environment) "Local Device" else "Second client" },
+                        onOpen = { selected.value = it }
+                    )
+                } else {
+                    val detail = UnifiedTransferDetails.resolve(key, sources, null, 110L)
+                    UnifiedTransferDetailPanel(detail, "Test fixture", onBack = { selected.value = null },
+                        copyOwner = DetailCopyOwner(key) { selected.value == key && localVisible.value })
+                }
+            }
+        }
+        fun waitText(label: String) = rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitText("Pin transfer")
+        rule.onNodeWithText("Pin transfer").performScrollTo().performClick()
+        waitText("Unpin transfer")
+        assertEquals(listOf(remote, local), store.read()?.pins)
+        assertEquals(listOf(local), store.read()?.recent)
+        rule.runOnIdle { selected.value = null }
+        rule.onNodeWithText("Pinned and recent transfers").performClick()
+        waitText("Other profile fixture")
+        rule.runOnIdle { localVisible.value = false }
+        rule.onNodeWithText("Device fixture").assertDoesNotExist()
+        rule.onNodeWithText("Some pinned transfers are unavailable.").assertExists()
+        rule.onNodeWithText("Other profile fixture").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(remote, selected.value); selected.value = null }
+        rule.onNodeWithText("Pinned and recent transfers").performClick()
+        waitText("Clear recent transfers")
+        rule.onNodeWithText("Clear recent transfers").performScrollTo().performClick()
+        waitText("Recent transfers cleared.")
+        assertEquals(TransferShortcuts.Snapshot(listOf(remote, local)), store.read())
+    }
+
+    @Test fun matchingLabelAndNameShowTheExactHashAndDisambiguateIdenticalHashesAcrossClients() {
+        val store = TransferShortcuts(context)
+        val sameName = UnifiedTransferKey.of(local.environment, "de".repeat(20))
+        val unique = UnifiedTransferKey.of(local.environment, "fa".repeat(20))
+        val transfers = listOf(row(local, "Repeated fixture"), row(sameName, "Repeated fixture"),
+            row(remote, "Repeated fixture"), row(unique, "Unique fixture"))
+        transfers.forEach { assertTrue(store.setPinned(it.key, true) { true }) }
+        var opened: UnifiedTransferKey? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TransferShortcutControls(resolve = { key -> transfers.singleOrNull { it.key == key } },
+                        label = { "Same client label" }, onOpen = { opened = it })
+                }
+            }
+        }
+        rule.onNodeWithText("Pinned and recent transfers").performClick()
+        val id = "Connection ID ${remote.environment.value}"
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(id).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Info hash ${unique.infoHash}").assertDoesNotExist()
+        rule.onNodeWithText("Info hash ${sameName.infoHash}").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(sameName, opened) }
+        rule.onNodeWithText(id).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(remote, opened) }
+    }
+}

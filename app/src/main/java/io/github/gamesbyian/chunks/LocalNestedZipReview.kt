@@ -12,7 +12,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.zip.ZipFile
 
-/** Bounded ZIP integrity review and readback of one explicitly selected, verified nested file. */
+/** Bounded ZIP integrity review and readback of explicitly selected, verified nested files. */
 internal object LocalNestedZipReview {
     const val MAX_ROOT_BYTES = 32L * 1024 * 1024
     const val MAX_MEMBER_INPUT = 8L * 1024 * 1024
@@ -37,37 +37,52 @@ internal object LocalNestedZipReview {
 
     data class FileChoice(val archives: List<String>, val name: String, val bytes: Long, val crc: Long)
 
-    data class Report(val levels: List<Level>, val complete: Boolean, val choices: List<FileChoice> = emptyList())
+    data class Report(
+        val levels: List<Level>, val complete: Boolean, val choices: List<FileChoice> = emptyList(),
+        val selectionBudget: Long = 0
+    )
 
     fun inspect(staged: File, cache: File, cancelled: () -> Boolean = { false }): Report =
-        traverse(staged, cache, null, cancelled).first
+        traverse(staged, cache, emptySet(), cancelled).first
 
     fun readSelected(staged: File, cache: File, choice: FileChoice, cancelled: () -> Boolean): ByteArray? =
-        traverse(staged, cache, choice, cancelled).second
+        readSelection(staged, cache, listOf(choice), cancelled)?.single()
 
-    private fun traverse(staged: File, cache: File, choice: FileChoice?, cancelled: () -> Boolean):
-        Pair<Report, ByteArray?> {
+    fun readSelection(staged: File, cache: File, selection: List<FileChoice>, cancelled: () -> Boolean): List<ByteArray>? {
+        val distinct = selection.toSet()
+        if (distinct.size != selection.size || selection.size !in 1..LocalMultiZipMediaStoreExport.MAX_FILES ||
+            selection.any { it.archives.isEmpty() || it.bytes !in 0L..LocalMultiZipMediaStoreExport.MAX_EACH_BYTES.toLong() } ||
+            selection.sumOf { it.bytes } > LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES) return null
+        val (report, bytes) = traverse(staged, cache, distinct, cancelled)
+        if (!report.complete || bytes.keys != distinct) return null
+        return selection.map { bytes.getValue(it) }
+    }
+
+    private fun traverse(staged: File, cache: File, selection: Set<FileChoice>, cancelled: () -> Boolean):
+        Pair<Report, Map<FileChoice, ByteArray>> {
         val length = staged.length()
         if (length !in 1..MAX_ROOT_BYTES) {
-            return Report(listOf(Level(emptyList(), problem = "The outer ZIP exceeds the input limit or is empty.")), false) to null
+            return Report(listOf(Level(emptyList(), problem = "The outer ZIP exceeds the input limit or is empty.")), false) to emptyMap()
         }
         val deadline = System.nanoTime() + REVIEW_NANOS
-        val traversal = Traversal(cache, minOf(MAX_INFLATED, length * MAX_RATIO), choice,
-            stopped = { cancelled() || Thread.currentThread().isInterrupted || System.nanoTime() - deadline >= 0L })
+        val stopped = { cancelled() || Thread.currentThread().isInterrupted || System.nanoTime() - deadline >= 0L }
+        val traversal = Traversal(cache, minOf(MAX_INFLATED, length * MAX_RATIO), selection, stopped)
         traversal.visit(staged, emptyList())
-        val complete = traversal.levels.all { it.problem == null } && !cancelled()
-        return Report(traversal.levels.toList(), complete, if (complete) traversal.availableChoices() else emptyList()) to
-            traversal.selectedBytes.takeIf { complete }
+        if (stopped() || traversal.levels.any { it.problem != null }) {
+            return Report(traversal.levels.toList(), false) to emptyMap()
+        }
+        return Report(traversal.levels.toList(), true, traversal.availableChoices(), traversal.selectionBudget) to
+            traversal.selectedBytes
     }
 
     private class Traversal(
-        private val cache: File, private var bytes: Long, private val selected: FileChoice?, private val stopped: () -> Boolean
+        private val cache: File, private var bytes: Long, private val selection: Set<FileChoice>, private val stopped: () -> Boolean
     ) {
         private var entries = MAX_ENTRIES
         val levels = mutableListOf<Level>()
         val choices = mutableListOf<FileChoice>()
-        var selectedBytes: ByteArray? = null
-            private set
+        val selectedBytes = mutableMapOf<FileChoice, ByteArray>()
+        val selectionBudget get() = minOf(bytes, LocalMultiZipMediaStoreExport.MAX_TOTAL_BYTES.toLong())
 
         fun availableChoices(): List<FileChoice> = choices.filter { it.bytes <= bytes }
 
@@ -104,14 +119,16 @@ internal object LocalNestedZipReview {
                     val members = zip.entries()
                     while (members.hasMoreElements()) {
                         val member = members.nextElement()
-                        if (path.isNotEmpty() && !member.isDirectory && LocalSingleZipMediaStoreExport.supports(member.name) &&
+                        if (path.isNotEmpty() && !member.isDirectory &&
+                            LocalSingleZipMediaStoreExport.supportedExtension(member.name) != null &&
+                            ZipEntryPreflight.canonicalPath(member.name, directory = false, maxDepth = 1) != null &&
                             member.size in 0L..LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES.toLong() && member.crc >= 0) {
                             val choice = FileChoice(path, member.name, member.size, member.crc)
                             choices += choice
-                            if (selected == choice) {
-                                if (selectedBytes != null || member.size > bytes)
+                            if (choice in selection) {
+                                if (choice in selectedBytes || member.size > bytes)
                                     throw IOException("The selected nested member exceeds its remaining read budget")
-                                selectedBytes = LocalSingleZipMediaStoreExport.readChecked(zip, member, stopped)
+                                selectedBytes[choice] = LocalSingleZipMediaStoreExport.readChecked(zip, member, stopped)
                                 bytes -= member.size
                             }
                         }

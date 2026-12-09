@@ -579,12 +579,14 @@ class CombinedTransfersScreenTest {
 
     @Test fun clearSearchRestoresAllMatchesWithoutChangingSelectedEnvironments() {
         show()
+        val originalScope = CombinedViewPreferences(context).load().scope
         rule.onNodeWithText("Search names or hashes").assertExists()
         openFilters()
         revealText("Search names or hashes")
         rule.onNodeWithText("Search names or hashes").performTextInput("Small Episode")
         revealText("1 of 2 transfers")
         rule.onNodeWithText("1 of 2 transfers", substring = true).assertExists()
+        revealText("A new download may be hidden by this search.")
         rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
             .assertExists()
         // This 411dp Robolectric viewport has 16dp list padding on each side:
@@ -594,10 +596,17 @@ class CombinedTransfersScreenTest {
         // variants must expose an accessible, 48dp-class real click target.
         val clearAction = hasText("Clear search") or hasContentDescription("Clear search")
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(clearAction)
-        rule.onNode(clearAction).assertIsDisplayed().performClick()
-        rule.onNodeWithText("2 transfers", substring = true).assertExists()
+        rule.onNode(clearAction).assertIsDisplayed()
+        LazyComposeActions.activateOnce(rule, clearAction)
+        val fullCount = SemanticsMatcher("unfiltered count for both transfers") { node ->
+            node.config.getOrElseNullable(SemanticsProperties.Text) { null }
+                ?.any { it.text.startsWith("2 transfers") } == true
+        }
+        reveal(fullCount)
+        rule.onNode(fullCount).assertExists()
         rule.onNodeWithText("A new download may be hidden by this search.", substring = true)
             .assertDoesNotExist()
+        assertEquals(originalScope, CombinedViewPreferences(context).load().scope)
         assertTrue("Viewing and clearing a search must issue no server lifecycle commands",
             commands.isEmpty())
     }

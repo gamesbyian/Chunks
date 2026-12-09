@@ -23,20 +23,14 @@ import java.util.zip.ZipFile
  */
 internal object LocalSingleZipMediaStoreExport {
     const val MAX_MEMBER_BYTES = 8 * 1024 * 1024
-    private val supportedName =
-        Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
+    fun supports(name: String): Boolean =
+        OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null
 
-    fun supports(name: String): Boolean = supportedName.matches(name)
-
-    fun mime(name: String): String = when (name.substringAfterLast('.')) {
-        "txt" -> "text/plain"
-        "json" -> "application/json"
-        "torrent" -> "application/x-bittorrent"
-        else -> "application/octet-stream"
-    }
+    fun supportedExtension(name: String): String? =
+        name.substringAfterLast('.', "").takeIf { supports("file.$it") }
 
     fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
-        if (entry.isDirectory || !supports(entry.name) || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
+        if (entry.isDirectory || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
             entry.crc < 0) throw IOException("Unexpected ZIP member")
         val output = ByteArrayOutputStream(entry.size.toInt())
         val buffer = ByteArray(32 * 1024)
@@ -136,9 +130,10 @@ internal object LocalSingleZipMediaStoreExport {
                 inventory.names.size != 1 ||
                 !supports(inventory.names.single()))
                 return@use Result(State.BLOCKED,
-                    "This adapter supports only one verified flat .txt, .json, .bin, .torrent or .chunksnap member up to 8 MiB. Nothing was published.")
+                    "Save one verified flat file up to 8 MiB. Supported types are .txt, .json, .bin, .torrent, .chunksnap, .mp4, .mkv, .srt and .vtt. Nothing was published.")
 
             val name = inventory.names.single()
+            val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
             // Check size and CRC before any user-visible destination row is created.
             val payload = try {
                 ZipFile(file).use { zip ->
@@ -155,7 +150,7 @@ internal object LocalSingleZipMediaStoreExport {
             if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             try {
                 val receipt = OwnedMediaStoreDocumentPublication.publish(
-                    context, name, mime(name), payload, cancelled)
+                    context, name, mime, payload, cancelled)
                 Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
                     receipt.publishedName, receipt.uri)
             } catch (_: Exception) {

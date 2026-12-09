@@ -131,13 +131,14 @@ internal object LocalZipDocumentInspector {
      * Android kernel/filesystem cannot provide either, fail closed instead
      * of reopening a named cache path for destructive writing.
      */
-    fun stage(context: Context, uri: Uri, maxInputBytes: Long = MAX_INPUT_BYTES): Staged {
+    fun stage(context: Context, uri: Uri, maxInputBytes: Long = MAX_INPUT_BYTES,
+              cancelled: () -> Boolean = { false }): Staged {
         require(maxInputBytes in 1..MAX_INPUT_BYTES)
         if (uri.scheme != "content")
             return Staged(null, 0, "Choose a document using Android's file picker.")
         return try {
             val owned = AnonymousZipReviewStage.stage(context.contentResolver, uri,
-                context.cacheDir, maxInputBytes)
+                context.cacheDir, maxInputBytes, cancelled)
             Staged(owned.file, owned.copiedBytes, null, owned)
         } catch (_: SecurityException) {
             Staged(null, 0, "Android did not grant access to this document.")

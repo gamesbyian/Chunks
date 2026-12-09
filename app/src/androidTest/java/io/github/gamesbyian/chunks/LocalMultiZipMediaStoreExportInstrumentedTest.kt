@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -171,6 +172,55 @@ class LocalMultiZipMediaStoreExportInstrumentedTest {
                 } finally {
                     saved.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
                 }
+            }
+        }
+    }
+
+    @Test fun checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal() {
+        val base = freshBase()
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val android10 = Build.VERSION.SDK_INT == Build.VERSION_CODES.Q
+        val fixtures = linkedMapOf(
+            "$base.mp4" to (assets.open("tracks.mp4").use { it.readBytes() } to "video/mp4"),
+            "$base.mkv" to (assets.open("tracks.mkv").use { it.readBytes() } to "video/x-matroska"),
+            "$base.srt" to ("1\n00:00:00,000 --> 00:00:01,000\nExact subtitle\n".toByteArray() to
+                if (android10) "text/plain" else "application/x-subrip"),
+            "$base.vtt" to ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nExact subtitle\n".toByteArray() to
+                if (android10 || Build.VERSION.SDK_INT == 37) "application/octet-stream" else "text/vtt")
+        )
+        // The ZIP writer verifies member bytes and their provider receipts.
+        // Decoder acceptance is a separate capability.
+        val original = zipWithContents(fixtures.mapValues { it.value.first })
+        createOwned("$base-source.zip", original) { source ->
+            val earlierAlerts = OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context)
+            val review = LocalZipDocumentInspector.inspect(context, source)
+            assertTrue(LocalMultiZipMediaStoreExport.eligible(review))
+            val outcome = AtomicReference<LocalMultiZipMediaStoreExport.Result?>()
+            compose.setContent {
+                MaterialTheme { LocalZipExtractionPanel(source, review, onMultiResult = outcome::set) }
+            }
+            compose.onNodeWithText("Extract new files to Downloads").performClick()
+            compose.waitUntil(90_000) { outcome.get() != null }
+            val result = requireNotNull(outcome.get())
+            try {
+                assertEquals(result.message, LocalMultiZipMediaStoreExport.State.EXPORTED, result.state)
+                assertEquals(fixtures.keys.toList(), result.published.map { it.originalName })
+                assertEquals(fixtures.size, result.published.map { it.uri }.distinct().size)
+                for (row in result.published) {
+                    val (content, mime) = fixtures.getValue(row.originalName)
+                    assertArrayEquals(content, bytes(row.uri))
+                    val columns = arrayOf(MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.IS_PENDING)
+                    requireNotNull(resolver.query(row.uri, columns, null, null, null)).use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertEquals(mime, cursor.getString(0))
+                        assertEquals(0, cursor.getInt(1))
+                    }
+                    assertTrue(row.publishedName.endsWith("." + row.originalName.substringAfterLast('.')))
+                }
+                assertEquals(earlierAlerts, OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context))
+                assertArrayEquals(original, bytes(source))
+            } finally {
+                result.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
             }
         }
     }

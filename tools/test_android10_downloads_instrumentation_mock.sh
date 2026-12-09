@@ -98,6 +98,12 @@ case "$1" in
               echo 'secret-fixture-sentinel'
               exit 124
             fi
+            if [[ "${MOCK_DOWNLOADS_INTERRUPTED:-0}" == 1 ]]; then
+              printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.LocalPublicDownloadsPlaceInstrumentedTest' \
+                'INSTRUMENTATION_STATUS: test=magnetAutoStartsOverExistingRegularPayloadInPublicDownloadsAndRestores' \
+                'INSTRUMENTATION_STATUS_CODE: 1' 'secret-fixture-sentinel'
+              exit 0
+            fi
             [[ "$MOCK_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
             printf 'OK (19 tests)\n'
             ;;
@@ -156,6 +162,7 @@ ln -s "$root" tools
 mkdir -p "$(dirname "$MOCK_APP_APK")"
 printf 'test APK fixture\n' > "$MOCK_APP_APK"
 receipt="$RUNNER_TEMP/chunks-api29-downloads/installed-identity.txt"
+failure_receipt="$RUNNER_TEMP/chunks-api29-downloads/failure-diagnostics.txt"
 : > "$MOCK_DIR/instruments"
 bash -n "$root/android10_downloads_instrumentation.sh"
 bash -n "$root/test_android10_downloads_instrumentation_mock.sh"
@@ -235,6 +242,19 @@ if grep -Fq 'secret-fixture-sentinel' "$temp/downloads-timeout.log"; then
   exit 1
 fi
 
+# An apparently successful adb exit with an unfinished case still fails.
+# Its artifact must retain the safe readbacks, never the raw stream.
+: > "$MOCK_DIR/instruments"
+if MOCK_DOWNLOADS_INTERRUPTED=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/downloads-interrupted.log" 2>&1; then
+  echo 'An interrupted API29 stream was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 2 ]]
+interrupted_receipt="$(dirname "$receipt")/failure-diagnostics.txt"
+grep -Eq '^CHUNKS_ANDROID10_INTERRUPTED: adb_exit=0 started=1 .* terminator=missing ' "$interrupted_receipt"
+grep -Fxq 'CHUNKS_ANDROID10_INTERRUPTED_DEVICE: adb_state=device boot=complete target_process=present' "$interrupted_receipt"
+! grep -Fq 'secret-fixture-sentinel' "$interrupted_receipt" "$temp/downloads-interrupted.log"
+
 : > "$MOCK_DIR/instruments"
 if MOCK_RESUME_SKIP=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-resume.log" 2>&1; then
   echo 'Skipped native resume API29 instrumentation was accepted' >&2
@@ -262,6 +282,12 @@ for mode in CRASH FAILURE; do
     exit 1
   fi
 done
+grep -Fx 'CHUNKS_ANDROID10_FAILURE_PHASE: Android 10 pinned private journal recovery' "$failure_receipt"
+grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION:' "$failure_receipt"
+if grep -Fq 'secret-fixture-sentinel' "$failure_receipt"; then
+  echo 'Raw instrumentation contents leaked into the artifact' >&2
+  exit 1
+fi
 grep -F 'terminator=rejected process_crash=true' "$temp/journal-CRASH.log"
 grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest.fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal(ExclusiveFsyncJournalInstrumentedTest.kt:42)' "$temp/journal-FAILURE.log"
 : > "$MOCK_DIR/instruments"

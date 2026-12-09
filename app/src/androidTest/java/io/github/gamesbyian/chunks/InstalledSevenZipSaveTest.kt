@@ -41,17 +41,32 @@ import org.junit.runner.RunWith
 class InstalledSevenZipSaveTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay() {
+    @Test fun detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay() =
+        saveExactMember("checked-volumes.b64", "payload.bin", 2300,
+            "345475a88a87a0920938777d89bde1074337a7b1f5c26b1e99a9d9fe692b149b",
+            "Review save to Downloads")
+
+    @Test fun detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive() {
+        val content = "Verified second member\n".toByteArray()
+        saveExactMember("checked-members.b64", "second.txt", content.size, sha256(content),
+            "Review save for second.txt", sibling = "first.txt")
+    }
+
+    private fun saveExactMember(
+        fixture: String, member: String, size: Int, digest: String, reviewAction: String,
+        sibling: String? = null
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "chunks-7z-save-fixture-").toFile()
         val title = "Encrypted volume fixture"
         val source = File(root, title).apply { check(mkdir()) }
-        val volumes = instrumentation.context.assets.open("chunks/sevenzip/checked-volumes.b64").bufferedReader()
+        val volumes = instrumentation.context.assets.open("chunks/sevenzip/$fixture").bufferedReader()
             .use { it.readLines() }.mapIndexed { index, data ->
-                ("fixture.7z.00" + (index + 1)) to Base64.decode(data, Base64.DEFAULT)
+                val name = if (sibling == null) "fixture.7z.00" + (index + 1) else "fixture.7z"
+                name to Base64.decode(data, Base64.DEFAULT)
             }
-        require(volumes.size == 3)
+        require(volumes.size == if (sibling == null) 3 else 1)
         val sourceFiles = volumes + ("other.7z" to byteArrayOf(7, 3, 11))
         sourceFiles.forEach { (name, bytes) -> File(source, name).writeBytes(bytes) }
         val request = TorrentMetainfoBuilder.Request(
@@ -101,13 +116,18 @@ class InstalledSevenZipSaveTest {
             tap("Review 7z contents check")
             password("Archive password (optional)")
             tap("Verify archive contents")
-            val digest = "345475a88a87a0920938777d89bde1074337a7b1f5c26b1e99a9d9fe692b149b"
-            await("Verified payload.bin · 2300 bytes\nSHA-256 $digest")
+            await("Verified $member · $size bytes\nSHA-256 $digest")
+            sibling?.let { await("Review save for $it") }
             assertEquals(before, receipts())
 
-            tap("Review save to Downloads")
+            tap(reviewAction)
             await("Save verified archive file")
             assertEquals(before, receipts())
+            tap("Cancel save review")
+            rule.onNodeWithText("Save verified archive file").assertDoesNotExist()
+            assertEquals(before, receipts())
+            tap(reviewAction)
+            await("Save verified archive file")
             LazyComposeActions.activateOnce(rule, hasText("Next archive") and hasClickAction())
             await("Archive 2 of 2")
             selectedArchive.assertTextEquals(decoy.path)
@@ -122,8 +142,8 @@ class InstalledSevenZipSaveTest {
             tap("Review 7z contents check")
             password("Archive password (optional)")
             tap("Verify archive contents")
-            await("Verified payload.bin · 2300 bytes\nSHA-256 $digest")
-            tap("Review save to Downloads")
+            await("Verified $member · $size bytes\nSHA-256 $digest")
+            tap(reviewAction)
             password("Re-enter archive password if required")
             tap("Save verified archive file")
             await("Saved to Downloads / Chunks Exports", substring = true)
@@ -136,11 +156,10 @@ class InstalledSevenZipSaveTest {
             assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
                 OwnedMediaStorePublicationJournal.assess(context, id).verdict)
             val bytes = requireNotNull(context.contentResolver.openInputStream(output)).use { it.readBytes() }
-            assertEquals(2300, bytes.size)
-            assertEquals(digest, MessageDigest.getInstance("SHA-256").digest(bytes)
-                .joinToString("") { "%02x".format(it.toInt() and 255) })
+            assertEquals(size, bytes.size)
+            assertEquals(digest, sha256(bytes))
 
-            tap("Review save to Downloads")
+            tap(reviewAction)
             password("Re-enter archive password if required")
             tap("Save verified archive file")
             await("This exact archive file was already saved.")
@@ -158,6 +177,9 @@ class InstalledSevenZipSaveTest {
             }
         }
     }
+
+    private fun sha256(content: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(content)
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
 
     private fun await(text: String, substring: Boolean = false) {
         rule.waitUntil(45_000) { rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }

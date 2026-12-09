@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.graphics.Point
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
@@ -8,7 +9,6 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiObject2
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import java.util.regex.Pattern
 
@@ -44,12 +44,16 @@ internal class DebugFixtureFolderPicker(
     private fun pickerForeground() = device.currentPackageName in
         setOf("com.android.documentsui", "com.google.android.documentsui")
 
-    private fun awaitPickerNode(selector: BySelector, stage: String): UiObject2? {
+    private fun awaitPickerCenter(selector: BySelector, stage: String): Point? {
         val deadline = SystemClock.elapsedRealtime() + 15_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             if (pickerForeground()) {
                 observeForegroundRecovery()
-                device.findObject(selector)?.let { return it }
+                // A transition can invalidate the node between finding it and
+                // reading its bounds. Resolve the coordinates before any tap.
+                val center = try { device.findObject(selector)?.visibleCenter }
+                catch (_: StaleObjectException) { null }
+                if (center != null && pickerForeground()) return center
             } else recoverKnownLauncher(stage)
             SystemClock.sleep(100)
         }
@@ -150,22 +154,22 @@ internal class DebugFixtureFolderPicker(
             folderWitness(device, "provider-row", roots, drawerOpens, launcherWaitClicks > 0)
             error("The local fixture provider was absent from the Android folder chooser drawer")
         }
+        fun tap(selector: BySelector, stage: String, unavailable: String) {
+            val center = requireNotNull(awaitPickerCenter(selector, stage)) {
+                folderWitness(device, stage, roots, drawerOpens, launcherWaitClicks > 0)
+                unavailable
+            }
+            // The gesture can change navigation or grant state. A failed or
+            // uncertain dispatch aborts the fixture and is never repeated.
+            check(device.click(center.x, center.y)) { "Android did not accept the $stage tap" }
+        }
         if (!folderAlreadyOpen) {
-            requireNotNull(awaitPickerNode(By.text(folderName), "folder-row")) {
-                folderWitness(device, "folder-row", roots, drawerOpens, launcherWaitClicks > 0)
-                "The exact fixture folder was absent from its provider"
-            }.click()
+            tap(By.text(folderName), "folder-row", "The exact fixture folder was absent from its provider")
         }
         val use = By.text(Pattern.compile("(?i)^use this folder$")).enabled(true)
-        requireNotNull(awaitPickerNode(use, "use-folder")) {
-            folderWitness(device, "use-folder", roots, drawerOpens, launcherWaitClicks > 0)
-            "Android did not offer the selected folder"
-        }.click()
+        tap(use, "use-folder", "Android did not offer the selected folder")
         val allow = By.text(Pattern.compile("(?i)^allow$")).enabled(true)
-        requireNotNull(awaitPickerNode(allow, "confirm-grant")) {
-            folderWitness(device, "confirm-grant", roots, drawerOpens, launcherWaitClicks > 0)
-            "Android did not ask for confirmation of this folder grant"
-        }.click()
+        tap(allow, "confirm-grant", "Android did not ask for confirmation of this folder grant")
     }
 
     // Only coarse fixture-specific state is exported. Never dump provider
@@ -215,11 +219,17 @@ internal class DebugFixtureFolderPicker(
         val surface = when (device.currentPackageName) {
             "com.android.documentsui", "com.google.android.documentsui" -> "documents-ui"
             "com.google.android.apps.nexuslauncher", "com.android.launcher3" -> "launcher"
+            "com.android.systemui" -> "system-ui"
+            "android" -> "framework"
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller" -> "permission-controller"
             context.packageName -> "chunks"
+            null -> "unavailable"
             else -> "other"
         }
+        val reportedSurface = if (diagnostic == "aligned-create" ||
+            surface in setOf("documents-ui", "launcher", "chunks")) surface else "other"
         val launcherAnr = device.findObject(By.text("Pixel Launcher isn't responding")) != null
-        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG ${diagnostic}-picker stage=$stage surface=$surface " +
+        Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG ${diagnostic}-picker stage=$stage surface=$reportedSurface " +
             "launcherAnr=$launcherAnr waitClicked=$launcherWaitClicked")
     }
 }

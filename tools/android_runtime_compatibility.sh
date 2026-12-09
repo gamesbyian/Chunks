@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|media-manager-read-only|additional-client-inspection|archive-family|saved-views|archive-and-saved-views) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -73,7 +73,22 @@ cases=(
     'LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes'
     'InstalledSevenZipSaveTest#detailsVerifiesAndPublishesOneExactEncryptedMemberWithoutReplay'
     'LocalNestedZipWitnessTest#savingOneNestedFileRequiresReviewAndKeepsTheOriginalAndExactReceipt'
+    'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
 )
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]]; then
+    cases+=(
+        'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
+        'LocalNestedZipWitnessTest#nestedReviewChecksActualChildBytesAndLeavesItsAndroidDocumentUntouched'
+        'LocalNestedZipWitnessTest#nestedTraversalAndGlobalDepthRemainReadOnlyRefusals'
+        'LocalNestedZipWitnessTest#reviewedNestedSetPublishesOnlyExplicitFilesAndRefusesReplay'
+        'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
+        'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
+        'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+    )
+fi
+if [[ "$scope" == saved-views || "$scope" == archive-and-saved-views ]]; then
+    cases+=('InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText')
+fi
 if [[ "$scope" == storage ]]; then
     cases+=(
         'LocalOwnedAddFolderInstrumentedTest#aFolderNameCannotLeaveTheLocalAppOwnedDownloadRoot'
@@ -133,6 +148,19 @@ for value in list(dict.fromkeys(exceptions))[:8] + list(dict.fromkeys(locations)
     print("CHUNKS_RUNTIME_FAILURE", value)
 PY
 }
+
+record_aligned_create_focus() {
+    # Retain only the test's fixed vocabulary and only after this case's own marker.
+    timeout 12s adb logcat -d -v brief -s ChunksFocusWitness:I '*:S' |
+        awk '
+            /CHUNKS_ALIGNED_CREATE_BEGIN$/ { marked = 1; witness = ""; next }
+            marked && match($0, /CHUNKS_SAFE_DIAG aligned-create-picker stage=(before-aligned-folder-launch|after-aligned-folder-grant|before-aligned-hash-copy) surface=(documents-ui|launcher|system-ui|framework|permission-controller|chunks|unavailable|other) launcherAnr=(true|false) waitClicked=(true|false)$/) {
+                witness = substr($0, RSTART, RLENGTH)
+            }
+            END { if (witness != "") print witness }
+        '
+}
+
 failed=0
 for name in "${cases[@]}"; do
     # The real picker has its own system task. Give each picker method the
@@ -140,13 +168,40 @@ for name in "${cases[@]}"; do
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then
         timeout 15s adb shell pm clear --user 0 "$pkg" | grep -Fx Success
     fi
+    case_args=()
+    large_text=false
+    case "$name" in
+        InstalledTransferDisplayPortabilityTest\#*) large_text=true ;;
+        InstalledPinnedTransferViewsTest\#*)
+            large_text=true
+            case_args=(-e chunksPinnedViews authorized)
+            ;;
+    esac
+    if [[ "$large_text" == true ]]; then
+        display_font_scale="$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')"
+        timeout 15s adb shell settings put system font_scale 2.0
+        [[ "$(timeout 15s adb shell settings get system font_scale | tr -d '\r\n')" == 2.0 ]]
+        printf 'display_font_scale=2.0\n' >> "$out/installed-identity.txt"
+    fi
     case_name="$pkg.$name"
     method="${name#*#}"
     printf 'CHUNKS_RUNTIME_CASE: %s\n' "$case_name"
+    aligned_create_marked=0
+    if [[ "$name" == InstalledCreateShareHandoffInstrumentedTest\#* ]] &&
+            timeout 10s adb shell log -t ChunksFocusWitness CHUNKS_ALIGNED_CREATE_BEGIN; then
+        aligned_create_marked=1
+    fi
     status=0
     timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-        -e class "$case_name" "${protocol_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
+        -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
         > "$scratch/instrumentation.txt" 2>&1 || status=$?
+    if [[ "$large_text" == true ]]; then
+        if [[ "$display_font_scale" == null ]]; then
+            timeout 15s adb shell settings delete system font_scale >/dev/null
+        else
+            timeout 15s adb shell settings put system font_scale "$display_font_scale"
+        fi
+    fi
     receipt=0
     python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt" \
         --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
@@ -154,6 +209,9 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        if (( aligned_create_marked )); then
+            record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
+        fi
     fi
     # A timed-out invocation might still be running in Android. Do not reuse it.
     if (( status == 124 || status == 137 )); then
@@ -191,5 +249,8 @@ if [[ "$scope" == resume-death ]] && (( failed == 0 )); then
     fi
     printf 'CHUNKS_RUNTIME_RESUME_DEATH: api=%s status=%s\n' "$api" "$resume_status"
     exit "$resume_status"
+fi
+if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views ]] && (( failed == 0 )); then
+    bash tools/batch_cold_restore_probe.sh "$api" nested | tee "$out/archive-nested-cold-restore.txt"
 fi
 exit "$failed"

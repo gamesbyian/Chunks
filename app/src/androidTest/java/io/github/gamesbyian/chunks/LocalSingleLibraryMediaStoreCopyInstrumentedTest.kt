@@ -14,7 +14,9 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import java.io.DataInputStream
 import java.io.File
+import java.io.InputStream
 import java.util.Random
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -281,22 +283,51 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
+    private class BatchPayload(private val size: Int, private val seed: Long) {
+        private fun forEachChunk(consume: (ByteArray, Int) -> Unit) {
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val random = Random(seed)
+            var remaining = size
+            while (remaining > 0) {
+                val count = minOf(remaining, buffer.size)
+                random.nextBytes(buffer)
+                if (count < buffer.size) buffer.fill(0, count)
+                consume(buffer, count)
+                remaining -= count
+            }
+        }
+
+        fun writeTo(file: File) = file.outputStream().use { output ->
+            forEachChunk { bytes, count -> output.write(bytes, 0, count) }
+        }
+
+        fun assertMatches(stream: InputStream) = DataInputStream(stream).use { input ->
+            val actual = ByteArray(DEFAULT_BUFFER_SIZE)
+            forEachChunk { expected, count ->
+                input.readFully(actual, 0, count)
+                if (count < actual.size) actual.fill(0, count)
+                assertArrayEquals(expected, actual)
+            }
+            assertEquals("The copy must end after the exact payload", -1, input.read())
+        }
+    }
+
     private fun withCompletedBatch(
         marker: String,
         paths: List<String>,
         payloadSize: (String) -> Int = { 51_000 + it.length },
         block: (LocalTorrentEngine, io.github.gamesbyian.chunks.engine.LocalTransferStatus,
-            File, Map<String, ByteArray>) -> Unit
+            File, Map<String, BatchPayload>) -> Unit
     ) {
         val root = File(context.filesDir, marker).apply { assertTrue(mkdir()) }
         var engine: LocalTorrentEngine? = null
         try {
             val source = File(root, "Source").apply { assertTrue(mkdir()) }
-            val payload = paths.associateWith { name ->
-                ByteArray(payloadSize(name)).also { Random(name.hashCode().toLong()).nextBytes(it) }
-            }
+            val payload = paths.associateWith { name -> BatchPayload(payloadSize(name), name.hashCode().toLong()) }
             payload.forEach { (name, bytes) ->
-                File(source, name).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+                val file = File(source, name)
+                file.parentFile?.mkdirs()
+                bytes.writeTo(file)
             }
             val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).generate().entry().bencode()
             val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
@@ -311,7 +342,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             }
             val status = requireNotNull(local.status(added.infoHash))
             block(local, status, source, payload)
-            payload.forEach { (name, bytes) -> assertArrayEquals(bytes, File(source, name).readBytes()) }
+            payload.forEach { (name, bytes) -> bytes.assertMatches(File(source, name).inputStream()) }
             assertEquals(LocalTransferState.SEEDING, local.status(status.infoHash)?.state)
         } finally {
             engine?.close()
@@ -366,8 +397,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 assertEquals(2, response.published.map { it.uri }.distinct().size)
                 response.published.forEach { row ->
                     assertNotEquals(canary, row.uri)
-                    assertArrayEquals(requireNotNull(payload[row.originalName]),
-                        requireNotNull(resolver.openInputStream(row.uri)).use { it.readBytes() })
+                    payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
                 }
                 assertEquals(before + response.published.map { it.uri }, ownRows(marker, includePending = true))
                 assertArrayEquals(foreign, requireNotNull(resolver.openInputStream(canary)).use { it.readBytes() })
@@ -396,8 +426,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 assertEquals(1, result.remaining)
                 val row = result.published.single()
                 assertEquals(before + row.uri, ownRows(marker, includePending = true))
-                assertArrayEquals(requireNotNull(payload[row.originalName]),
-                    requireNotNull(resolver.openInputStream(row.uri)).use { it.readBytes() })
+                payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
                 val warnings = batchWarnings()
                 assertEquals(warningsBefore + 1, warnings.size)
                 assertTrue(warnings.any { it.contains("library copy batch was stopped after 1 of 2") })

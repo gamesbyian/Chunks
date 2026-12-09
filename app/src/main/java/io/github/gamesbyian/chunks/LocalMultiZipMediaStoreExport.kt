@@ -23,9 +23,6 @@ internal object LocalMultiZipMediaStoreExport {
     const val MAX_FILES = 8
     const val MAX_TOTAL_BYTES = 16 * 1024 * 1024
     const val MAX_EACH_BYTES = LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES
-    private val safeName =
-        Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}\\.(json|chunksnap|torrent|txt|bin)")
-
     enum class State { EXPORTED, PARTIAL, BLOCKED, NEEDS_ATTENTION }
     data class Published(val originalName: String, val publishedName: String, val uri: Uri)
     data class Result(
@@ -36,13 +33,6 @@ internal object LocalMultiZipMediaStoreExport {
     )
     private data class Member(val name: String, val bytes: ByteArray, val mime: String)
 
-    private fun mime(name: String): String = when (name.substringAfterLast('.')) {
-        "txt" -> "text/plain"
-        "json" -> "application/json"
-        "torrent" -> "application/x-bittorrent"
-        else -> "application/octet-stream"
-    }
-
     /** The preview is informative only. Actual bytes are restaged and checked. */
     fun eligible(review: LocalZipReview): Boolean {
         val inventory = review.inventory ?: return false
@@ -51,7 +41,7 @@ internal object LocalMultiZipMediaStoreExport {
             checked.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
             inventory.fileCount in 2..MAX_FILES &&
             inventory.names.size == inventory.fileCount &&
-            inventory.names.all { safeName.matches(it) } &&
+            inventory.names.all(LocalSingleZipMediaStoreExport::supports) &&
             checked.verifiedFiles == inventory.fileCount &&
             (checked.actualOutputBytes ?: -1L) in 0L..MAX_TOTAL_BYTES.toLong()
     }
@@ -74,7 +64,7 @@ internal object LocalMultiZipMediaStoreExport {
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 inventory.fileCount !in 2..MAX_FILES ||
                 names.size != inventory.fileCount ||
-                names.any { !safeName.matches(it) } ||
+                names.any { !LocalSingleZipMediaStoreExport.supports(it) } ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != inventory.fileCount ||
                 (verified.actualOutputBytes ?: -1L) !in 0L..MAX_TOTAL_BYTES.toLong())
@@ -91,7 +81,8 @@ internal object LocalMultiZipMediaStoreExport {
                     while (entries.hasMoreElements()) {
                         if (cancelled()) throw IOException("Cancelled")
                         val entry = entries.nextElement()
-                        if (entry.isDirectory || !safeName.matches(entry.name) ||
+                        val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(entry.name)
+                        if (entry.isDirectory || mime == null ||
                             entry.size !in 0L..MAX_EACH_BYTES.toLong() ||
                             entry.size > budget || entry.crc < 0 || entry.compressedSize < 0)
                             throw IOException("Unsafe ZIP member")
@@ -114,7 +105,7 @@ internal object LocalMultiZipMediaStoreExport {
                         if (received != entry.size || crc.value != entry.crc)
                             throw IOException("ZIP CRC/length changed")
                         budget -= received
-                        out += Member(entry.name, output.toByteArray(), mime(entry.name))
+                        out += Member(entry.name, output.toByteArray(), mime)
                         if (out.size > MAX_FILES) throw IOException("Too many members")
                     }
                     if (out.map { it.name } != names || out.size != inventory.fileCount ||
