@@ -227,11 +227,35 @@
       "id": "cold-resume-admits-native-file-map",
       "invariant": "A cold resume with effective backing names outside the declared roster must stay out of the native session",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "if (!usesDeclaredLayout) {",
-      "new": "if (false) {",
+      "old": "if (native.isEmpty() && !LocalRetainedFileMap.present(bytes)) Result.success(null)",
+      "new": "if (true) Result.success(null)",
       "tests": [
         "*LocalTorrentEngineTest.mappedResumeIsRetainedWithoutRegisteringItsNativeHandle"
       ]
+    },
+    {
+      "id": "cold-resume-replays-lossy-native-file-map",
+      "invariant": "A reviewed per-file layout is restored from Chunks' exact retained record, never from the native export that drops the torrent folder",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "record?.let { params.swig().set_renamed_files(",
+      "new": "record?.takeIf { false }?.let { params.swig().set_renamed_files(",
+      "tests": ["*LocalFileRelinkEngineTest.aRenamedFileIsReattachedVerifiedRestoredColdAndServedToARealPeer"]
+    },
+    {
+      "id": "unverified-reattachment-starts",
+      "invariant": "A reattached file layout cannot Start until a complete stopped check verifies every mapped file",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "if (effectiveMaps[key]?.verified == false) {",
+      "new": "if (false) {",
+      "tests": ["*LocalFileRelinkEngineTest.wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart"]
+    },
+    {
+      "id": "reattachment-accepts-shared-backing",
+      "invariant": "Reattachment binds only an existing single-link regular file of the declared length",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalEffectivePayloadRoster.kt",
+      "old": "require(PayloadLinkCount.of(target) == 1) {",
+      "new": "require((PayloadLinkCount.of(target) ?: 0) >= 1) {",
+      "tests": ["*LocalFileRelinkEngineTest.unsafeOrStaleRelinksChangeNothing"]
     },
     {
       "id": "reservation-allows-path-escape",
