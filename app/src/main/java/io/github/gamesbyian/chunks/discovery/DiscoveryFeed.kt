@@ -12,6 +12,12 @@ import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.TimeZone
 
+private fun discoveryMagnetTopics(magnet: String): TorrentMagnetTopics? = try {
+    TorrentMagnetTopics.parse(magnet)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 /**
  * One item of an RSS 2.0 or Atom feed, reduced to what Discover shows and what the
  * one existing Add review accepts (INTAKE-QUEUE-AND-POLICIES F01.05, D-DISCOVERY-20261029).
@@ -42,14 +48,9 @@ data class FeedEntry(
 ) {
     // A hash claim alone cannot identify the bytes behind a provider URL. Compare only
     // complete parsed magnet topics and keep a hybrid distinct from a v1-only listing.
-    internal val magnetIdentity: String? = magnet?.let {
-        try {
-            val topics = TorrentMagnetTopics.parse(it)
-            topics.btih?.takeIf { it == infoHash && !conflictingIdentity }?.let { hash ->
-                "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "")
-            }
-        } catch (_: IllegalArgumentException) {
-            null
+    internal val magnetIdentity: String? = magnet?.let(::discoveryMagnetTopics)?.let { topics ->
+        topics.btih?.takeIf { it == infoHash && !conflictingIdentity }?.let { hash ->
+            "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "")
         }
     }
 
@@ -237,7 +238,11 @@ object FeedParser {
             }
         }
         val hashes = d.reportedHashes + magnets.map { it.second }
-        val conflictingIdentity = hashes.size > 1 ||
+        val topicsByLink = checkedMagnets.associate { (magnet, _) -> magnet to discoveryMagnetTopics(magnet) }
+        val exactTopics = topicsByLink.values.filterNotNull()
+            .map { it.btih to it.btmh }.toSet()
+        val conflictingIdentity = hashes.size > 1 || exactTopics.size > 1 ||
+            magnets.any { (magnet, _) -> topicsByLink[magnet] == null } ||
             checkedMagnets.any { (_, checked) -> checked == MagnetDraftCheck.Problem(MagnetDraftCheck.SEVERAL_HASHES) }
         val hash = if (conflictingIdentity) null else hashes.singleOrNull()
         val title = d.title?.takeIf { it.isNotBlank() } ?: return null
