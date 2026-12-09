@@ -127,6 +127,7 @@ class DiscoverScreenTest {
         // The sealed store commits before its result reaches the main-thread screen.
         rule.waitUntil(5_000) {
             DiscoveryResults.states.isEmpty() && runCatching {
+                list.performScrollToNode(hasText(DiscoveryFeedFetcher.SIGN_IN_REQUIRED))
                 rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
             }.isSuccess
         }

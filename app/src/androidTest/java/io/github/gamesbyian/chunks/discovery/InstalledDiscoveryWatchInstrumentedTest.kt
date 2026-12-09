@@ -228,6 +228,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 action("Remove feed sign-in")
                 rule.waitUntil(10_000) { readSource()?.let { it.requiresSignIn && it.signIn == null } == true &&
                     DiscoveryResults.states[id] == null && runCatching {
+                        rule.onNodeWithTag("chunks.discover").performScrollToNode(hasText(DiscoveryFeedFetcher.SIGN_IN_REQUIRED))
                         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
                     }.isSuccess }
                 assertEquals(listOf("/rss", "/rss"), paths.toList())
