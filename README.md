@@ -42,7 +42,7 @@ Features are capability-aware: the available controls depend on the actual clien
 | µTorrent Web | Separate feasibility investigation |
 | KTorrent and other maintained alternatives | Conditional candidates |
 
-The first five integrations form the original Android release scope. Additional clients are being introduced in independently tested increments, not advertised as fully supported before they are ready. BiglyBT and aria2 currently use a separate temporary inspection experience rather than full saved connections.
+The first five integrations are the established Android baseline. The Android release includes the adopted client roadmap, with compatibility verified for each client's supported versions and operations. BiglyBT and aria2 currently use a temporary inspection experience while their saved connections are in development.
 
 See the [protocol and client expansion roadmap](docs/PROTOCOL-AND-CLIENT-EXPANSION.md), [connection design](docs/SMART-REMOTE-CONNECTION.md) and [rTorrent compatibility matrix](docs/RTORRENT-COMPATIBILITY-MATRIX.md).
 
