@@ -115,12 +115,18 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
                 tap("chunks.discover.review_add")
-                rule.waitUntil(10_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
+            // Marking the listing seen is independent of Compose consuming the retained Add offer.
+            val sourceField = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+            rule.waitUntil(15_000) { rule.onAllNodes(sourceField).fetchSemanticsNodes().isNotEmpty() }
+            val selectedMagnet = "magnet:?xt=urn:btih:$hash&dn=second"
+            rule.onNode(sourceField and hasText(selectedMagnet)).assertExists()
                 scenario.onActivity {
                     val add = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
-                    assertEquals("magnet:?xt=urn:btih:$hash&dn=second", add.sourceDraft.value)
+                assertEquals(selectedMagnet, add.sourceDraft.value)
+                assertNull(add.pendingSharedMagnet.value)
                     assertNull(add.session.attemptedTicket)
                 }
+            rule.waitUntil(10_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
                 assertNull(LocalEngineHolder.current()?.status(hash))
                 assertEquals(2, requests.size)
             }
