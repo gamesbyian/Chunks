@@ -287,4 +287,43 @@ class LocalDetailsReachabilityTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_METAINFO_SHARE + ".full").assertDoesNotExist()
     }
+
+    @Test fun webSeedChangeUnderTheSameInfoHashRequiresASeparateReview() {
+        fun definition(seed: String) = io.github.gamesbyian.chunks.create.Bencode.encode(mapOf(
+            "info" to mapOf("length" to 10L, "name" to "Film", "piece length" to 16384L, "pieces" to ByteArray(20)),
+            "rtorrent" to mapOf("directory" to "/private/not-for-share"),
+            "url-list" to listOf(seed)
+        ))
+        val original = definition("https://webseed.example/movie?token=FIRST-FIXTURE")
+        val changed = definition("https://webseed.example/movie?token=OTHER-FIXTURE")
+        val exact = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(original).infoHashV1
+        assertEquals(exact, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(changed).infoHashV1)
+        val source = java.util.concurrent.atomic.AtomicReference(original)
+        val shared = mutableListOf<ByteArray>()
+        rule.setContent { ChunksTheme {
+            MetainfoReviewSection(exact, read = { source.get() }, enabled = true, reviewTag = "test-review",
+                shareTag = "test-share", explainFailure = null, shareCopy = { _, _, bytes -> shared += bytes },
+                offerIdentityShare = false)
+        } }
+        rule.onNodeWithTag("test-review").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("test-share.full").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("test-share.full").performClick()
+        rule.onNodeWithText("Web Seeds: 1 recognized address on webseed.example.", substring = true).assertExists()
+        rule.onNodeWithText("FIRST-FIXTURE", substring = true).assertDoesNotExist()
+        source.set(changed)
+        rule.onNodeWithTag("test-share.full_confirm").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("The complete definition changed. Review it again before sharing.").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(shared.isEmpty())
+        rule.onNodeWithTag("test-review").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("test-share.full").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("test-share.full").performClick()
+        rule.onNodeWithTag("test-share.full_confirm").performClick()
+        rule.waitUntil(5_000) { shared.size == 1 }
+        val bytes = shared.single()
+        assertEquals(exact, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(bytes).infoHashV1)
+        assertTrue(bytes.decodeToString().contains("OTHER-FIXTURE"))
+        assertTrue(!bytes.decodeToString().contains("/private/not-for-share"))
+    }
 }

@@ -24,7 +24,11 @@ data class TorrentMetainfoPreview(
      * independently verified to agree ([TorrentMetainfoReader.reviewForAdd] only).
      * Null for v1 metainfo. [infoHashV1] is always a genuine v1 digest, never a v2 locator.
      */
-    val v2InfoHash: String? = null
+    val v2InfoHash: String? = null,
+    /** Standard BEP 17/19 fields. Their URL path and credentials never enter the preview. */
+    val webSeedCount: Int = 0,
+    val webSeedHosts: List<String> = emptyList(),
+    val webSeedFieldsPresent: Boolean = false
 ) {
     /** Both exact digests the person reviewed; null for v1 metainfo. */
     internal fun hybridIdentity(): TorrentIdentity? = v2InfoHash?.let { TorrentIdentity(infoHashV1, it) }
@@ -53,7 +57,10 @@ object TorrentMetainfoReader {
      * Copy every retained entry verbatim, especially the original info bytes,
      * trackers and private flag. The source document itself is never modified.
      */
-    internal fun forNewRemoteAdd(bytes: ByteArray): ByteArray {
+    internal fun forNewRemoteAdd(bytes: ByteArray): ByteArray = withoutClientResume(bytes)
+
+    /** Leave client session dictionaries out of new Add and transfer exports. */
+    internal fun withoutClientResume(bytes: ByteArray): ByteArray {
         preview(bytes)
         val reader = Reader(bytes)
         reader.readRoot()
@@ -223,9 +230,22 @@ object TorrentMetainfoReader {
         require(expectedPieces == pieces.size.toLong() / 20L) {
             "Torrent piece hashes do not match payload size and piece length"
         }
+        val webSeeds = webSeedUrls(root)
         return TorrentMetainfoPreview(name, requireNotNull(identity.v1), fileCount, total, pieceLength, trackerCount(root),
-            trackerHosts(root), info["private"] == 1L, layout)
+            trackerHosts(root), info["private"] == 1L, layout, webSeedCount = webSeeds.size,
+            webSeedHosts = webSeeds.mapNotNull { java.net.URI(it).host?.lowercase(java.util.Locale.ROOT) }.distinct(),
+            webSeedFieldsPresent = root.containsKey("url-list") || root.containsKey("httpseeds"))
     }
+
+    private fun webSeedUrls(root: Map<*, *>): List<String> = listOf("url-list", "httpseeds").flatMap { key ->
+        when (val value = root[key]) {
+            is ByteArray -> listOf(value)
+            is List<*> -> value.filterIsInstance<ByteArray>()
+            else -> emptyList()
+        }
+    }.map { it.toString(Charsets.UTF_8).trim() }.filter { url ->
+        plausibleTrackerUrl(url) && (url.startsWith("http://", true) || url.startsWith("https://", true))
+    }.distinct()
 
     /**
      * Tracker presence is advisory for hosts that discard trackerless Adds.
