@@ -184,7 +184,8 @@ internal class EngineLocalConnectionPort(private val context: Context) : LocalCo
 internal fun LocalConnectionPresetOptions(
     portFactory: (Context) -> LocalConnectionPort = ::EngineLocalConnectionPort,
     clock: () -> Long = System::currentTimeMillis,
-    sampleEveryMs: Long = 2_000
+    sampleEveryMs: Long = 2_000,
+    reviewVisible: () -> Boolean = { true }
 ) {
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
@@ -194,6 +195,7 @@ internal fun LocalConnectionPresetOptions(
     var limits by remember { mutableStateOf<LocalConnectionLimits?>(null) }
     var comparison by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     suspend fun <T> io(fallback: T, work: () -> T): T = withContext(Dispatchers.IO) {
         try { work() }
@@ -232,9 +234,46 @@ internal fun LocalConnectionPresetOptions(
         Text("Connections", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Optional. Standard keeps libtorrent's defaults. Chunks does not run speed tests; it only compares speeds " +
             "it already sees while this screen is open.", style = MaterialTheme.typography.bodySmall)
-        limits?.let { Text("The engine now uses ${LocalConnectionTuning.describe(it)}.",
-            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$CONNECTION_TAG.current")) }
         val choice = saved
+        val current = limits
+        if (choice != null && current != null) {
+            val line = "The engine now uses ${LocalConnectionTuning.describe(current)}."
+            val report = "Saved preset · ${choice.first.label}\n$line"
+            val stillDisplayed = { reviewVisible() && !busy && saved == choice && limits == current }
+            val clipboard = rememberInformationClipboard(choice to current, sensitive = true, authorized = stillDisplayed)
+            SelectableInformation(clipboard) {
+                Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$CONNECTION_TAG.current"))
+            }
+            OutlinedButton(onClick = {
+                if (copying || !stillDisplayed()) return@OutlinedButton
+                copying = true
+                scope.launch {
+                    try {
+                        val checked = io(null) {
+                            val stored = port.read()
+                            val live = port.limits()
+                            (stored to live).takeIf { port.read() == stored }
+                        }
+                        if (stillDisplayed()) {
+                            if (checked != null && checked.first == choice && checked.second == current) {
+                                clipboard.copy(report)
+                            } else {
+                                limits = checked?.second
+                                checked?.first?.let { saved = it }
+                                message = "The current connection limits need a fresh reading."
+                            }
+                        }
+                    } finally {
+                        copying = false
+                    }
+                }
+            }, enabled = !busy && !copying, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Copy current connection limits")
+            }
+        } else if (current != null) {
+            Text("The engine now uses ${LocalConnectionTuning.describe(current)}.",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$CONNECTION_TAG.current"))
+        }
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             LocalConnectionPreset.entries.forEach { preset ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = choice?.first == preset,
@@ -253,9 +292,19 @@ internal fun LocalConnectionPresetOptions(
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CONNECTION_TAG.revert")) {
             Text("Go back to ${previous.label}")
         }
-        comparison?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$CONNECTION_TAG.compare")) }
-        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$CONNECTION_TAG.message")) }
+        comparison?.let { shown ->
+            val clipboard = rememberInformationClipboard(shown, sensitive = true) { reviewVisible() && !busy && comparison == shown }
+            SelectableInformation(clipboard) {
+                Text(shown, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$CONNECTION_TAG.compare"))
+            }
+        }
+        message?.let { shown ->
+            val clipboard = rememberInformationClipboard(shown, sensitive = true) { reviewVisible() && !busy && message == shown }
+            SelectableInformation(clipboard) {
+                Text(shown, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$CONNECTION_TAG.message"))
+            }
+        }
     }
 }
 
