@@ -309,6 +309,8 @@ class DiscoveryFeedTest {
         val auth = DownloadSignIn("https://feed.example", DownloadSignIn.Kind.HEADER, "Authorization", "Bearer feed-secret")
         val user = (store.add("Private", "https://feed.example/rss", signIn = auth) as FeedSubscriptionStore.Saved.Persisted).subscription
         val public = (store.add("Public", "https://feed.example/public") as FeedSubscriptionStore.Saved.Persisted).subscription
+        // Discover reloads the saved roster before capturing source tickets.
+        assertEquals(listOf(user, public), store.list())
         val publicTicket = requireNotNull(store.ticket(public))
         val oldTicket = requireNotNull(store.ticket(user))
         assertFalse(context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0).all.toString().contains("feed-secret"))
