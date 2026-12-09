@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +62,7 @@ internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: Strin
 internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
     enum class Outcome {
-        WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
+        WATCHING, DELIVERED, DELIVERY_BLOCKED, SUBMISSION_UNVERIFIED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
         TARGET_LOST, CANCELLED
     }
 
@@ -94,6 +96,12 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 val battery = observed.batteryPercent
                 add(Check("Battery at $minimum% or higher", battery?.let { it >= minimum }, battery?.let { "$it%" }))
             }
+        }
+
+        fun conditionSummary(): String {
+            val conditions = checks(DeviceTransferConditions(null, null, null, null))
+            return if (conditions.isEmpty()) "Any device conditions"
+            else "${match.label} · ${conditions.joinToString(", ") { it.label }}"
         }
 
         fun evaluate(checks: List<Check>): Boolean? = when (match) {
@@ -170,15 +178,18 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
         ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
 
-    @Synchronized fun clearHistory() {
+    @Synchronized fun clearHistory(clearPersisted: () -> Boolean = { true }): Boolean {
+        if (!clearPersisted()) return false
         terminal.clear()
         publish()
+        return true
     }
 
     fun observe(
         rows: List<LocalTransferStatus>,
         readCompletion: (Key) -> LocalCompletionObservation?,
         readConditions: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
+        beforeDelivery: (List<Long>) -> Boolean = { true },
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -236,7 +247,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 watches[key] = finished
                 rememberOutcome(finished)
             }
-            val sent = ready.isNotEmpty() && deliver(ready.size)
+            val sent = ready.isNotEmpty() && beforeDelivery(ready.values.map { it.id }) && deliver(ready.size)
             for ((key, awaitingDelivery) in ready) {
                 val finished = if (sent) awaitingDelivery.copy(outcome = Outcome.DELIVERED) else awaitingDelivery
                 watches[key] = finished
@@ -278,6 +289,8 @@ internal object LocalCompletionNotices {
     private val sessionId = UUID.randomUUID().toString()
     private val historyChanges = MutableStateFlow(0L)
     val historyRevision = historyChanges.asStateFlow()
+    private val templatesChanges = MutableStateFlow(0L)
+    val templatesRevision = templatesChanges.asStateFlow()
     private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
     private var retryHistoryAt = 0L
 
@@ -307,14 +320,46 @@ internal object LocalCompletionNotices {
         }
     }
 
-    fun clearHistory(context: Context): Boolean = synchronized(historyLock) {
+    fun clearHistory(context: Context): Boolean = watches.clearHistory {
+        synchronized(historyLock) {
+            if (!activityVisible(context) || !LocalCompletionHistoryStore(context).clear()) return@synchronized false
+            recordedEntries = emptyList()
+            retryHistoryAt = 0L
+            historyChanges.value++
+            true
+        }
+    }
+
+    fun readTemplates(context: Context): List<LocalCompletionHistoryStore.Template>? = synchronized(historyLock) {
+        if (!activityVisible(context)) return@synchronized null
+        try { LocalCompletionHistoryStore(context).templates() } catch (_: Exception) { null }
+    }
+
+    fun saveTemplate(context: Context, rule: LocalCompletionWatches.Rule): Boolean = changeTemplates(context) {
+        it.saveTemplate(rule)
+    }
+
+    fun deleteTemplate(context: Context, expected: LocalCompletionHistoryStore.Template): Boolean = changeTemplates(context) {
+        it.deleteTemplate(expected)
+    }
+
+    private fun changeTemplates(context: Context, change: (LocalCompletionHistoryStore) -> Boolean): Boolean = synchronized(historyLock) {
         if (!activityVisible(context)) return@synchronized false
-        if (!LocalCompletionHistoryStore(context).clear()) return@synchronized false
-        watches.clearHistory()
-        recordedEntries = emptyList()
-        retryHistoryAt = 0L
-        historyChanges.value++
-        true
+        val saved = try { change(LocalCompletionHistoryStore(context)) } catch (_: Exception) { false }
+        if (saved) templatesChanges.value++
+        saved
+    }
+
+    private fun recordSubmission(context: Context, ids: List<Long>): Boolean = synchronized(historyLock) {
+        if (!allowed(context)) return@synchronized false
+        val now = System.currentTimeMillis()
+        val attempts = ids.map { LocalCompletionHistoryStore.Receipt("$sessionId.$it", now,
+            LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED) }
+        try {
+            LocalCompletionHistoryStore(context).append(attempts, now, retryUnconfirmedWrite = true).also { saved ->
+                if (saved) historyChanges.value++
+            }
+        } catch (_: Exception) { false }
     }
 
     fun allowed(context: Context): Boolean = try {
@@ -336,7 +381,8 @@ internal object LocalCompletionNotices {
         rows: List<LocalTransferStatus>,
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
-        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) }) deliver@{ count ->
+        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) },
+            beforeDelivery = { ids -> recordSubmission(context, ids) }) deliver@{ count ->
             if (!allowed(context)) return@deliver false
             try {
                 val open = PendingIntent.getActivity(context, 0,
@@ -491,6 +537,36 @@ internal fun LocalCompletionNoticePanel(
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { checkSelection(null) }) { Text("Notify when selected files finish") }
             } else {
+                val templateRevision by LocalCompletionNotices.templatesRevision.collectAsState()
+                var templates by remember(view) { mutableStateOf<List<LocalCompletionHistoryStore.Template>?>(null) }
+                LaunchedEffect(view, templateRevision) {
+                    templates = withContext(Dispatchers.IO) { LocalCompletionNotices.readTemplates(context) }
+                }
+                val saved = templates.orEmpty()
+                if (saved.isNotEmpty()) {
+                    Text("Use a saved rule template", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        saved.forEach { template ->
+                            OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                                if (TransferPrivacyPolicyStore.revision == privacyRevision && latestView === view) {
+                                    val rule = template.rule
+                                    name = rule.name
+                                    requireCharging = rule.requireCharging
+                                    requireUnmetered = rule.requireUnmetered
+                                    requireWifi = rule.requireWifi
+                                    batteryText = rule.minimumBatteryPercent?.toString().orEmpty()
+                                    match = rule.match
+                                    notice = "Template loaded. Review the current download before enabling the rule."
+                                }
+                            }) {
+                                Column {
+                                    Text(template.rule.name)
+                                    Text(template.rule.conditionSummary(), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(value = name, onValueChange = {
                     if (it.length <= LocalCompletionWatches.Rule.MAX_NAME_LENGTH) name = it
                 }, enabled = !pending, singleLine = true, label = { Text("Rule name") })
@@ -532,6 +608,24 @@ internal fun LocalCompletionNoticePanel(
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery)
+                val validDraft = batteryValid && LocalCompletionWatches.Rule.validName(label)
+                OutlinedButton(enabled = !pending && validDraft, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    if (pending || !validDraft || latestView !== view) return@OutlinedButton
+                    val template = ruleWithName(label)
+                    pending = true
+                    scope.launch {
+                        try {
+                            val savedTemplate = withContext(Dispatchers.IO) {
+                                TransferPrivacyPolicyStore.revision == privacyRevision &&
+                                    LocalCompletionNotices.saveTemplate(context, template)
+                            }
+                            notice = if (savedTemplate) "Rule template saved for future reviews."
+                                else "The rule template could not be saved."
+                        } finally {
+                            pending = false
+                        }
+                    }
+                }) { Text("Save rule template") }
                 OutlinedButton(enabled = !pending && batteryValid, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     checkSelection(openReview, ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME), checkOnly = true)
                 }) { Text("Check current rule conditions") }
@@ -542,7 +636,7 @@ internal fun LocalCompletionNoticePanel(
                     }
                     SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
                 }
-                OutlinedButton(enabled = !pending && batteryValid && LocalCompletionWatches.Rule.validName(label),
+                OutlinedButton(enabled = !pending && validDraft,
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         checkSelection(openReview, ruleWithName(label))
@@ -570,6 +664,7 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.WATCHING -> "Waiting for the selected files to finish."
     LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
     LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
+    LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED -> "Chunks could not confirm the outcome of this notification submission."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. The selected device condition group was unmet or unavailable."
     LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."

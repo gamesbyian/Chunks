@@ -81,6 +81,16 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Save rule template").performScrollTo().performClick()
+            awaitText("Rule template saved for future reviews.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            assertEquals(0, manager.activeNotifications.size)
+            compose.onNodeWithText("Close rule preview").performScrollTo().performClick()
+            compose.onNodeWithText("Notify when selected files finish").performScrollTo().performClick()
+            awaitText("Use a saved rule template")
+            compose.onNodeWithText("Evening completion").performScrollTo().performClick()
+            awaitText("Template loaded. Review the current download before enabling the rule.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
@@ -89,6 +99,8 @@ class LocalCompletionAutomationTest {
         } finally {
             LocalCompletionNotices.watches.cancel(key)
             LocalCompletionNotices.watches.clearHistory()
+            LocalCompletionNotices.readTemplates(context).orEmpty().filter { it.rule.name == "Evening completion" }
+                .forEach { LocalCompletionNotices.deleteTemplate(context, it) }
         }
     }
 
@@ -182,6 +194,21 @@ class LocalCompletionAutomationTest {
         watches.observe(listOf(verifiedNew), { LocalCompletionObservation(verifiedNew, selected, true) },
             readConditions = { DeviceTransferConditions(null, true, true, null) }) { sent += it; true }
         assertEquals(2, sent)
+    }
+
+    @Test fun aPostWithoutConfirmedDurableIntentIsHeldAndDoesNotReplay() {
+        val watches = LocalCompletionWatches()
+        val active = row("journal")
+        assertTrue(watches.watch(active, listOf(0)))
+        val id = watches.centre.value.single().id
+        val complete = active.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+        watches.observe(listOf(complete),
+            readCompletion = { LocalCompletionObservation(complete, listOf(0), verifiedFilesComplete = true) },
+            beforeDelivery = { assertEquals(listOf(id), it); false },
+            deliver = { error("Android must not receive a post after the journal failed") })
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED, watches.centre.value.single().outcome)
+        watches.observe(listOf(complete), readCompletion = { error("A held notice cannot replay") },
+            deliver = { error("A held notice cannot post on the next poll") })
     }
 
     private fun awaitText(text: String, substring: Boolean = false) {

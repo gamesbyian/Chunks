@@ -50,6 +50,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
     val revision by LocalCompletionNotices.historyRevision.collectAsState()
+    val templateRevision by LocalCompletionNotices.templatesRevision.collectAsState()
     val scope = rememberCoroutineScope()
     val dates = remember(context) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var history by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Receipt>?>(null) }
@@ -57,9 +58,53 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     var clearing by remember(context) { mutableStateOf(false) }
     var error by remember(context) { mutableStateOf<String?>(null) }
     var ruleReview by remember { mutableStateOf<LocalCompletionWatches.ActiveReview?>(null) }
+    var templates by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Template>?>(null) }
+    var loadingTemplates by remember(context) { mutableStateOf(true) }
+    var deletingTemplate by remember { mutableStateOf(false) }
+    var confirmDeleteTemplate by remember { mutableStateOf<LocalCompletionHistoryStore.Template?>(null) }
     LaunchedEffect(context, revision) {
         history = withContext(Dispatchers.IO) { LocalCompletionNotices.readHistory(context) }
         reading = false
+    }
+    LaunchedEffect(context, templateRevision) {
+        templates = withContext(Dispatchers.IO) { LocalCompletionNotices.readTemplates(context) }
+        loadingTemplates = false
+    }
+
+    Text("Saved rule templates", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    when {
+        loadingTemplates -> Text("Reading saved templates…")
+        templates == null -> Text("Saved templates are unavailable.")
+        templates.orEmpty().isEmpty() -> Text("Save a template from a completion preview in Transfer details.")
+        else -> {
+            Text("Apply a template in a download’s completion preview and confirm the selected files to enable it.")
+            templates.orEmpty().forEach { template ->
+                Text(template.rule.name, style = MaterialTheme.typography.titleSmall)
+                Text("Selected files finish · ${template.rule.conditionSummary()} · Post one Android notification",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled = !deletingTemplate, onClick = { confirmDeleteTemplate = template },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete template") }
+            }
+        }
+    }
+    confirmDeleteTemplate?.let { template ->
+        AlertDialog(onDismissRequest = { confirmDeleteTemplate = null },
+            title = { Text("Delete ${template.rule.name}?") },
+            text = { Text("This removes the template from future completion reviews.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDeleteTemplate = null
+                deletingTemplate = true
+                error = null
+                scope.launch {
+                    try {
+                        if (!withContext(Dispatchers.IO) { LocalCompletionNotices.deleteTemplate(context, template) })
+                            error = "The saved template could not be deleted."
+                    } finally {
+                        deletingTemplate = false
+                    }
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDeleteTemplate = null }) { Text("Cancel") } })
     }
 
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
