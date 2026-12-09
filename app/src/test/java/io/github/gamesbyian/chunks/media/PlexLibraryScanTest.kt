@@ -36,12 +36,29 @@ class PlexLibraryScanTest {
         fixture.scanning = true
         assertEquals(PlexLibraryScan.ScanStatus.SCAN_RUNNING, reopened.check(server, library, token))
         fixture.scanning = false
-        fixture.scannedAt++
+        fixture.scannedAt = requireNotNull(fixture.scannedAt) + 1
         assertEquals(PlexLibraryScan.ScanStatus.NEW_SCAN_REPORTED, reopened.check(server, library, token))
         assertEquals(1, fixture.writes.size)
         val newReview = requireNotNull(reopened.read(address, token))
         assertEquals(PlexLibraryScan.RequestStatus.ACKNOWLEDGED, reopened.request(newReview, newReview.libraries.single(), token) { true })
         assertEquals(2, fixture.writes.size)
+    }
+
+    @Test fun aServerWithOnlyRefreshingStillSupportsOneScanAndDurableStateReadback() = runBlocking {
+        val fixture = PlexFixture().apply { scannedAt = null }
+        val directory = temporary.newFolder()
+        val scanner = PlexLibraryScan(MediaManagerImport.Receipts(directory), fixture)
+        val server = requireNotNull(scanner.read(address, token))
+        val library = server.libraries.single()
+        assertEquals(PlexLibraryScan.RequestStatus.ACKNOWLEDGED, scanner.request(server, library, token) { true })
+        assertEquals(PlexLibraryScan.ScanStatus.WAITING_FOR_SCAN, scanner.check(server, library, token))
+        assertEquals(PlexLibraryScan.RequestStatus.ALREADY_RECORDED, scanner.request(server, library, token) { true })
+        fixture.scanning = true
+        assertEquals(PlexLibraryScan.ScanStatus.SCAN_RUNNING, scanner.check(server, library, token))
+        fixture.scanning = false
+        val reopened = PlexLibraryScan(MediaManagerImport.Receipts(directory), fixture)
+        assertEquals(PlexLibraryScan.ScanStatus.NEW_SCAN_REPORTED, reopened.check(server, library, token))
+        assertEquals(1, fixture.writes.size)
     }
 
     @Test fun replacedServerAndLostReplyCannotTriggerAnotherScan() = runBlocking {
@@ -79,7 +96,7 @@ class PlexLibraryScanTest {
         var serverId = "plex-test-123"
         var libraryUUID = "exact-library"
         var scanning = false
-        var scannedAt = 500L
+        var scannedAt: Long? = 500L
         var loseResponse = false
         var sectionOverride: String? = null
         val writes = mutableListOf<String>()
@@ -92,7 +109,7 @@ class PlexLibraryScanTest {
                 "/identity" -> 200 to "<MediaContainer machineIdentifier='$serverId'/>".encodeToByteArray()
                 "/library/sections" -> 200 to (sectionOverride ?: """
                     <MediaContainer size="1"><Directory key="4" uuid="$libraryUUID" title="Test library"
-                    type="movie" refreshing="${if (scanning) 1 else 0}" scannedAt="$scannedAt"/></MediaContainer>
+                    type="movie" refreshing="${if (scanning) 1 else 0}" ${scannedAt?.let { "scannedAt=\"$it\"" }.orEmpty()}/></MediaContainer>
                 """.trimIndent()).encodeToByteArray()
                 "/library/sections/4/refresh" -> {
                     writes.add(uri.path)

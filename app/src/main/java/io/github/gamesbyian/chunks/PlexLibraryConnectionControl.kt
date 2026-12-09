@@ -125,7 +125,7 @@ private fun PlexLibraryDialog(onClose: () -> Unit) {
                 } else {
                     Text("${library.title} · ${library.type} · Library ${library.key}")
                     Text(server.endpoint)
-                    val ready = library.scanning == false && library.scannedAtSeconds != null
+                    val ready = library.scanning == false
                     if (library.scanning == true) Text("Plex reports a scan already in progress.")
                     else if (!ready) Text("Plex did not report enough scanner state to review a new request.")
                     if (confirming) {
