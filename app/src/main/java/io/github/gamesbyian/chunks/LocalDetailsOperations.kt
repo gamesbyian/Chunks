@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
@@ -63,6 +64,7 @@ internal interface LocalDetailsPort {
     fun reachability(infoHash: String): io.github.gamesbyian.chunks.model.LocalReachability? = null
     /** F08.13 read-only: this transfer's .torrent definition, for an on-request review; null when not held. */
     fun metainfo(infoHash: String): ByteArray? = null
+    fun verifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = null
     fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
@@ -122,6 +124,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
+    override fun verifiedInfohashes(infoHash: String) = engine.readVerifiedInfohashes(infoHash)
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
         engine.readVerifiedPieceMap(infoHash, expectedToken, expectedPlace)
@@ -255,6 +258,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
+            if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
             if (!locked) androidx.compose.runtime.key(infoHash) { LocalCrossSeedDefinitionPicker(infoHash, engine) }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }

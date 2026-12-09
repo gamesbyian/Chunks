@@ -232,7 +232,8 @@ internal fun UnifiedTransferDetailPanel(
         }
         if (!hidden && technicalDetailsOpen.value) {
             SelectableDetailText(copyOwner, detail.key) {
-                Text("Exact infohash: " + detail.key.infoHash, style = MaterialTheme.typography.bodySmall)
+                val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
+                Text("$label: ${detail.key.infoHash}", style = MaterialTheme.typography.bodySmall)
             }
             val observation = detail.observation
             if (copyOwner != null && observation != null)

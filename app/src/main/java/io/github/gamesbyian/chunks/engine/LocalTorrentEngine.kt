@@ -3308,6 +3308,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (actual != reviewed) throw java.io.IOException("The local transfer identity differs from review")
     }
 
+    /** Current native full digests. A v2 or hybrid also needs the independently bound durable identity. */
+    @Synchronized
+    internal fun readVerifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? {
+        val key = normal(infoHash)
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return null
+        return try {
+            synchronized(handles) {
+                val handle = handles[key]?.takeIf { it.isValid } ?: return null
+                val token = nativeReviewTokens[key]?.takeIf(String::isNotBlank) ?: return null
+                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+                val observed = LocalResumeIdentity.read(info)
+                val bound = resumeEvents?.boundIdentity(key)
+                if (observed.legacyLocator() != key ||
+                    (observed.v2 != null || bound != null) && bound != observed) return null
+                if (observed.v2 != null && exactStatus(observed) == null) return null
+                LocalVerifiedInfohashes(observed, token)
+            }
+        } catch (_: Exception) { null }
+    }
+
     @Synchronized
     fun list(): List<LocalTransferStatus> =
         synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) -> snapshot(hash, handle) }
