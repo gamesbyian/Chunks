@@ -352,6 +352,11 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
                 ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),
                 ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
+                ("InstalledLocalSpeedHistoryTest", "savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation"),
+                ("InstalledLocalPayloadTrafficTest", "payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues"),
+                ("InstalledLocalSpeedCalendarTest", "nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary"),
+                ("InstalledLocalActivityWindowTest", "canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses"),
+                ("InstalledDeviceStorageReadingTest", "localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope"),
                 ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
@@ -371,24 +376,23 @@ class ShardedNativeAddTests(unittest.TestCase):
 
         def reviewed_skips(d):
             skipped = 34 + len(installed_fault_ids)
-            # Dedicated opt-ins enlarge a real inventory without replacing any
-            # executed baseline cases. Give this synthetic inventory the same room.
-            minimum = max(BASELINE_JUNIT_TESTS, BASELINE_EXECUTED_TESTS + skipped)
-            extra = max(0, minimum - len(d["test_cases"]) - self.receipt(1)[1]["junit"]["executed"])
-            d["test_cases"].extend({"id_sha256": f"{1000 + index:064x}", "outcome": "passed"}
-                                   for index in range(extra))
-            d["junit"]["tests"] = len(d["test_cases"])
-            for case in d["test_cases"][:skipped]:
+            for case in d["test_cases"][:34]:
                 case["outcome"] = "skipped"
-            for case, identity in zip(d["test_cases"][34:skipped], sorted(installed_fault_ids)):
-                case["id_sha256"] = identity
+            d["test_cases"].extend(
+                {"id_sha256": identity, "outcome": "skipped"} for identity in sorted(installed_fault_ids)
+            )
+            d["junit"]["tests"] = len(d["test_cases"])
             d["junit"]["executed"] = len(d["test_cases"]) - skipped
             d["junit"]["skipped"] = skipped
 
         self.change(0, reviewed_skips)
         self.assertEqual(34 + len(installed_fault_ids), self.check()["junit"]["skipped"])
         # No other test can borrow one of the dedicated exemptions.
-        self.change(0, lambda d: d["test_cases"][39].update(id_sha256="e" * 64))
+        def replace_dedicated_skip(d):
+            case = next(case for case in d["test_cases"] if case["id_sha256"] in installed_fault_ids)
+            case["id_sha256"] = "e" * 64
+
+        self.change(0, replace_dedicated_skip)
         with self.assertRaisesRegex(ValueError, "excessive skips"):
             self.check()
 
