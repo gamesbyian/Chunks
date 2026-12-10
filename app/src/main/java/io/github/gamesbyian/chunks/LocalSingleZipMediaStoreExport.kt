@@ -154,14 +154,15 @@ internal object LocalSingleZipMediaStoreExport {
     ): Result {
         if (source.scheme != "content" || cancelled())
             return Result(State.BLOCKED, "No export was started.")
-        val staged = LocalZipDocumentInspector.stage(context, source)
+        val staged = LocalZipDocumentInspector.stage(context, source, cancelled = cancelled)
         return staged.use { owned ->
             val file = owned.file
                 ?: return@use Result(State.BLOCKED,
-                    owned.failure ?: "The ZIP could not be opened for extraction.")
+                    if (cancelled()) "Cancelled before destination creation." else owned.failure ?: "The ZIP could not be opened for extraction.")
             // Reinspect the actual newly staged bytes, not the earlier UI review.
             val inventory = ZipArchiveInventory.inspect(file)
-            val verified = ZipPayloadVerifier.verify(file)
+            val verified = ZipPayloadVerifier.verify(file, cancelled = cancelled)
+            if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != 1 ||
@@ -173,7 +174,8 @@ internal object LocalSingleZipMediaStoreExport {
 
             val name = inventory.names.single()
             val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
-            var dispatched = false
+            // Set only by the publisher immediately before its provider create request.
+            var reached: OwnedMediaStoreDocumentPublication.Stage? = null
             try {
                 ZipFile(file).use { zip ->
                     val entries = zip.entries()
@@ -191,29 +193,29 @@ internal object LocalSingleZipMediaStoreExport {
                     // Second pass streams the same checked bytes; the publisher independently
                     // rereads the new row against the first pass's digest before publishing it.
                     val receipt = checkedStream(zip, entry, MAX_STREAMED_BYTES, cancelled).use { input ->
-                        dispatched = true
                         OwnedMediaStoreDocumentPublication.publishVerified(
-                            context, name, mime, input, entry.size, sha256, cancelled = cancelled)
+                            context, name, mime, input, entry.size, sha256, cancelled = cancelled,
+                            stage = { reached = it })
                     }
                     Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
                         receipt.publishedName, receipt.uri)
                 }
             } catch (error: Exception) {
-                if (!dispatched) return@use Result(State.BLOCKED,
+                val stage = reached ?: return@use Result(State.BLOCKED,
                     "Extraction was cancelled or the verified ZIP changed. No destination was created.")
                 // An interrupted insert/write/update may leave a pending row.
                 // Keep the exact-row forensic journal; never guess a path for
                 // deletion or claim that no destination was modified.
                 Result(State.NEEDS_ATTENTION,
                     "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.",
-                    cause = forensicCause(error))
+                    cause = forensicCause(stage, error))
             }
         }
     }
 
-    // Publisher IOExceptions carry fixed, name-free text by design; any other
-    // platform exception may embed a URI or path, so only its type is kept.
-    private fun forensicCause(error: Exception): String =
-        if (error is IOException) "IOException: ${error.message.orEmpty().take(160)}"
-        else error.javaClass.simpleName
+    // Only an enumerated phase and allowlisted exact-row tokens: provider and
+    // descriptor exception text can carry a URI or pathname, so it is never kept.
+    internal fun forensicCause(stage: OwnedMediaStoreDocumentPublication.Stage, error: Exception): String =
+        "stage=${stage.token}; category=" +
+            ((error as? OwnedMediaStoreDocumentPublication.RowMismatch)?.category ?: "unclassified")
 }
