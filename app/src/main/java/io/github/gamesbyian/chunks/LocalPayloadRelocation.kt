@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.engine.LocalRelocationCopy
 import io.github.gamesbyian.chunks.model.Units
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,7 +84,9 @@ internal fun LocalPayloadRelocation(
                 outcome = null
                 scope.launch {
                     roots = try {
-                        withContext(Dispatchers.IO) { runCatching { places(context) }.getOrDefault(emptyList()) }
+                        withContext(Dispatchers.IO) {
+                            try { places(context) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                        }
                     } finally { busy = false }
                 }
             },
