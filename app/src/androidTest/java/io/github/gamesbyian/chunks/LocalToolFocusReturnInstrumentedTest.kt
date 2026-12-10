@@ -92,6 +92,12 @@ class LocalToolFocusReturnInstrumentedTest {
                 "CHUNKS_SAFE_DIAG tool-focus tool=$tool windowFocused=${activity.hasWindowFocus()} " +
                     "touchMode=${activity.window.decorView.isInTouchMode} " +
                     "entryComposed=${entryComposed ?: "unavailable"}")
+            runCatching {
+                ForegroundFocusWitness.record(
+                    if (tool == "zip") ForegroundFocusWitness.Stage.ZIP_KEYBOARD_RETURN
+                    else ForegroundFocusWitness.Stage.SEEDING_KEYBOARD_RETURN,
+                    device, activity.packageName) { activity.hasWindowFocus() }
+            }
             throw timeout
         }
         rule.onNode(entry).assertIsFocused()

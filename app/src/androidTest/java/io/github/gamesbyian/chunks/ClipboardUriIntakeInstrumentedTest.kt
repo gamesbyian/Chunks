@@ -117,6 +117,8 @@ class ClipboardUriIntakeInstrumentedTest {
                 // #1699: say which kind of window held focus, never its title,
                 // package or any clipboard content. The 5 s boundary is unchanged.
                 val focus = focusedWindowKind(device, rule.activity.packageName)
+                ForegroundFocusWitness.record(ForegroundFocusWitness.Stage.CLIPBOARD_URI_READ, device,
+                    rule.activity.packageName) { rule.activity.hasWindowFocus() }
                 Log.e("ChunksClipboardFocus", "per-read-focus-failed fixture=$fixture focus=$focus")
                 throw AssertionError("Clipboard fixture $fixture: Activity did not regain window focus within 5 s.\n" +
                     "CHUNKS_SAFE_DIAG clipboard-read-focus fixture=$fixture focus=$focus", timeout)
