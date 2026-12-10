@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.model
 
 import android.content.Context
+import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
+import io.github.gamesbyian.chunks.routing.RoutingFallback
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -113,7 +116,7 @@ class SmartRoutingPolicyStoreTest {
     @Test fun malformedOrFuturePolicyIsQuarantinedWithoutRewritingIt() {
         val badCases = listOf(
             "{oops",
-            """{"schema":2,"revision":10,"enabled":true,"fallback":"ASK","rules":[]}""",
+            """{"schema":99,"revision":10,"enabled":true,"fallback":"ASK","rules":[]}""",
             """{"schema":1,"revision":0,"enabled":true,"fallback":"AUTO_UNKNOWN","rules":[]}""",
             """{"schema":1,"revision":0,"enabled":true,"fallback":"ASK","rules":[{"id":"a","priority":1,"kind":"TV","minimumConfidence":90,"targetEnvironmentId":"https://private.example/RPC2"}]}"""
         )
@@ -130,6 +133,42 @@ class SmartRoutingPolicyStoreTest {
         // Do not erase a value written by a future or incompatible version.
         assertSame(SmartRoutingPolicyStore.Read.Unavailable,
             SmartRoutingPolicyStore(app).read())
+    }
+
+    @Test fun legacyPolicyMigratesWithNewConditionsAndExactFallback() {
+        assertTrue(preferences.edit().putString("routing-policy-v1", """{"schema":1,"revision":1,"enabled":true,
+            "fallback":"ASK","rules":[{"id":"episode","priority":1,"kind":"TV","minimumConfidence":90,
+            "targetEnvironmentId":"$aliceId"}]}""").commit())
+        val store = SmartRoutingPolicyStore(app)
+        val prior = store.read() as SmartRoutingPolicyStore.Read.Ready
+        assertEquals(aliceId, store.preview(episode, listOf(alice, local)).proposedEnvironmentId)
+        val rule = SmartRoutingPreview.Rule("sample", 2, null, 60, aliceId, listOf(
+            RoutingCondition.Extension("iso"), RoutingCondition.Folder("Images"),
+            RoutingCondition.TrackerHost("tracker.example"), RoutingCondition.MinimumBytes(1024)))
+        val next = prior.policy.copy(rules = listOf(rule) + prior.policy.rules,
+            fallback = RoutingFallback.Target(EnvironmentId("local")))
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(prior.revision, next))
+        val reopened = SmartRoutingPolicyStore(app)
+        assertEquals(next, (reopened.read() as SmartRoutingPolicyStore.Read.Ready).policy)
+        val image = SmartRoutingPreview.Evidence("Image", listOf("Images/sample.iso"), setOf("tracker.example"), 2048)
+        assertEquals(aliceId, reopened.preview(image, listOf(alice, local)).proposedEnvironmentId)
+        assertEquals(SmartRoutingPreview.Outcome.TARGET_UNAVAILABLE,
+            reopened.preview(image, listOf(alice.copy(verifiedPlace = false), local)).outcome)
+        assertEquals("local", reopened.preview(image.copy(sizeBytes = null), listOf(alice, local)).proposedEnvironmentId)
+        val unknown = SmartRoutingPreview.decide(image.copy(trackerHosts = null), listOf(rule), listOf(alice, local))
+        assertEquals(SmartRoutingPreview.Outcome.ASK, unknown.outcome)
+        assertEquals(setOf(RoutingEvidenceField.TRACKERS), unknown.missingEvidence)
+    }
+
+    @Test fun anUnnamedValidatedMagnetCanUseTheFallbackButAnEmptyDraftCannot() {
+        val policy = SmartRoutingPolicyStore.Policy(enabled = true, fallback = RoutingFallback.Target(EnvironmentId(aliceId)))
+        val target = SmartRoutingAddSuggestion.Candidate(aliceId, "Exact client", true, true, true)
+        assertEquals(SmartRoutingAddSuggestion.Result.NoSource,
+            SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target)))
+        val result = SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target), sourcePresent = true)
+            as SmartRoutingAddSuggestion.Result.Suggested
+        assertEquals(aliceId, result.suggestion.environmentId)
+        assertEquals("saved fallback", result.suggestion.basis)
     }
 
     @Test fun invalidIdsDuplicatesAndUnboundedRulesNeverReachPreferences() {

@@ -509,6 +509,7 @@ internal fun CombinedTransfersScreen(
     recentlyAddedTransfer: UnifiedTransferKey? = null,
     /** The same app-wide Connections destination as local and signed-in-server lists. */
     onConnections: (() -> Unit)? = null,
+    onDiscover: (() -> Unit)? = null,
     /** A distinct Add callback: merely opening the local device inventory must not consume a shared source. */
     onAddToLocal: (() -> Unit)? = null,
     /** Source content remains in MainActivity process memory; only presence/status reach this list. */
@@ -1241,8 +1242,8 @@ internal fun CombinedTransfersScreen(
                         acceptsAdd = true, placeKnown = true
                     )
                 },
-                fileNames
-            )?.let { it.environmentId to (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(it.kind).lowercase() + " rule") }
+                fileNames, sizeBytes = details.observation?.sizeBytes
+            )?.let { it.environmentId to it.basis }
         val protocolMoveTargets = protocolProfiles.filter {
             it.operations != null && it.environment in protocolAllowed
         }.distinctBy { it.id }.map {
@@ -1810,15 +1811,32 @@ internal fun CombinedTransfersScreen(
                             disclosures.showingBatchTools = !disclosures.showingBatchTools
                         }
                     )
-                    OutlinedButton(onClick = {
-                        batchControls.findingFiles = !batchControls.findingFiles
-                        batchControls.fileSelection = emptySet()
-                        batchControls.selecting = false
-                        batchControls.selected = emptySet()
-                        disclosures.showingBatchTools = false
-                    }, enabled = !batchControls.batchRunning && batchControls.quickRunning == null,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("transfers-find-files")) {
-                        Text(if (batchControls.findingFiles) "Done finding files" else "Find files…")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            batchControls.findingFiles = !batchControls.findingFiles
+                            batchControls.fileSelection = emptySet()
+                            batchControls.selecting = false
+                            batchControls.selected = emptySet()
+                            disclosures.showingBatchTools = false
+                        }, enabled = !batchControls.batchRunning && batchControls.quickRunning == null,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-find-files")) {
+                            Text(if (batchControls.findingFiles) "Done finding files" else "Find files…")
+                        }
+                        if (onDiscover != null) {
+                            var moreTools by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(onClick = { moreTools = true },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-more-tools")) {
+                                    Text("More tools")
+                                }
+                                androidx.compose.material3.DropdownMenu(expanded = moreTools,
+                                    onDismissRequest = { moreTools = false }) {
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Discover torrents") },
+                                        onClick = { moreTools = false; onDiscover() },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-discover"))
+                                }
+                            }
+                        }
                     }
                 }
             }
