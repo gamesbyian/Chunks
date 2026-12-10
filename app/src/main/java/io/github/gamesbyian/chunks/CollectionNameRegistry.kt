@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import java.security.MessageDigest
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * User-created, empty-or-populated Collection *names* on this device.
@@ -18,10 +21,73 @@ internal class CollectionNameRegistry(context: Context) {
         // sharing one Preferences file. Per-instance @Synchronized would lose
         // read/modify/write updates from concurrent instances in this process.
         val editLock = Any()
+        val unconfirmedRuleKeys = mutableSetOf<String>()
     }
     private val prefs = context.applicationContext.getSharedPreferences(
         "chunks_collection_names_v1", Context.MODE_PRIVATE
     )
+
+    data class NameRule(val id: UUID, val phrase: String, val collection: String) {
+        init {
+            require(validPhrase(phrase) && CollectionNameRegistryRules.add(emptyList(), collection)?.singleOrNull() == collection)
+        }
+
+        fun matches(originalName: String): Boolean = originalName.contains(phrase, ignoreCase = true)
+
+        companion object {
+            fun validPhrase(value: String) = value == value.trim() && value.length in 2..96 &&
+                value.none(Char::isISOControl)
+        }
+    }
+
+    fun nameRules(scope: String): List<NameRule>? = synchronized(editLock) {
+        val ruleKey = key(scope) + "_original_name_rules"
+        if (ruleKey in unconfirmedRuleKeys) return@synchronized null
+        try { readRules(ruleKey) } catch (_: Exception) { null }
+    }
+
+    fun saveNameRule(scope: String, phrase: String, collection: String, authorized: () -> Boolean): Boolean =
+        synchronized(editLock) {
+            val previous = nameRules(scope) ?: return@synchronized false
+            if (!NameRule.validPhrase(phrase) || collection !in names(scope) || !authorized()) return@synchronized false
+            if (previous.any { it.phrase.equals(phrase, true) && it.collection == collection }) return@synchronized true
+            if (previous.size >= 16) return@synchronized false
+            writeRules(scope, previous + NameRule(UUID.randomUUID(), phrase, collection))
+        }
+
+    fun removeNameRule(scope: String, exact: NameRule, authorized: () -> Boolean): Boolean = synchronized(editLock) {
+        val previous = nameRules(scope) ?: return@synchronized false
+        if (exact !in previous || !authorized()) return@synchronized false
+        writeRules(scope, previous - exact)
+    }
+
+    private fun readRules(ruleKey: String): List<NameRule> {
+        val saved = prefs.getString(ruleKey, null) ?: return emptyList()
+        require(saved.length in 1..16_384)
+        val root = JSONObject(saved)
+        require(root.get("version") == 1 && root.length() == 2)
+        val entries = root.getJSONArray("rules")
+        require(entries.length() <= 16)
+        return List(entries.length()) { index ->
+            val row = entries.getJSONObject(index)
+            require(row.length() == 3)
+            NameRule(UUID.fromString(row.get("id") as String), row.get("phrase") as String, row.get("collection") as String)
+        }.also { require(it.distinctBy(NameRule::id).size == it.size) }
+    }
+
+    private fun writeRules(scope: String, values: List<NameRule>): Boolean {
+        val ruleKey = key(scope) + "_original_name_rules"
+        val updated = JSONObject().put("version", 1).put("rules", JSONArray().apply {
+            values.forEach { rule -> put(JSONObject().put("id", rule.id.toString())
+                .put("phrase", rule.phrase).put("collection", rule.collection)) }
+        }).toString()
+        unconfirmedRuleKeys.add(ruleKey)
+        return try {
+            val verified = prefs.edit().putString(ruleKey, updated).commit() && readRules(ruleKey) == values
+            if (verified) unconfirmedRuleKeys.remove(ruleKey)
+            verified
+        } catch (_: Exception) { false }
+    }
 
     fun names(scope: String): List<String> = synchronized(editLock) {
         val stored = try { prefs.getStringSet(key(scope), null)?.toSet().orEmpty() }
