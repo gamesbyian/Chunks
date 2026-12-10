@@ -604,6 +604,13 @@ class SharedDebugRouteTests(unittest.TestCase):
         self.assertEqual(set(), select_paths(self.routes, ["docs/CI-POLICY.md"]))
         self.assertEqual(set(LANES), select_paths(self.routes, ["tools/ci_shared_debug_routes.py"]))
 
+    def test_native_pin_routes_all_installed_lanes_and_minified_smoke(self):
+        path = "app/native/libtorrent4j-native.properties"
+        self.assertEqual(set(LANES), select_paths(self.routes, [path]))
+        self.assertEqual(set(), select_paths(self.routes, ["app/native/README.md"]))
+        minified = (ROOT / ".github/workflows/minified-smoke.yml").read_text()
+        self.assertTrue(dispatches_for_changed_paths(minified, (path,)))
+
     def test_api29_and_resume_reuse_only_relevant_routes(self):
         root = "app/src/main/java/io/github/gamesbyian/chunks/"
         self.assertEqual({"native", "api29"}, select_paths(self.routes, [root + "LocalDownloadPlaceFixture.kt"]))

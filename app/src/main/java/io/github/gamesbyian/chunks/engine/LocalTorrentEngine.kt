@@ -4386,12 +4386,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /**
      * The only tracker transports Chunks hands to the native engine: http(s)
      * and udp. libtorrent4j 2.1.0-39 compiles in WebTorrent (ws/wss trackers
-     * signalling WebRTC data channels over DTLS) against its embedded
-     * OpenSSL 3.5.5; DTLS fixes since then (3.5.8, 3.5.9) are not in that
-     * artifact, so a WebTorrent tracker would expose that stack to any remote
-     * peer. Keeping WebRTC off also matches what Chunks reviews and shows at
-     * Add. Remove only with a native build carrying a current OpenSSL
-     * (issue #2660) and an owner decision to support WebTorrent peers.
+     * signalling WebRTC data channels over DTLS). The shipped library is now
+     * the pinned OpenSSL 3.5.10 rebuild (#2660), but WebTorrent peers remain
+     * unreviewed attack surface and are not what Chunks reviews and shows at
+     * Add. Remove only with an owner decision to support WebTorrent peers
+     * (O108) and its own qualification.
      */
     internal fun nativeTrackerUrlAdmitted(url: String): Boolean =
         url.length <= 2048 && url.none { it.isISOControl() || it == ' ' } &&

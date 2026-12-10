@@ -72,22 +72,30 @@ valid_boot_id "$before_boot_id" || { echo "CHUNKS_REBOOT: no valid original kern
 
 # The adb process can exit 0 while a test was skipped/failed, and a result
 # stream can echo "OK (1 test)" without reporting the actual terminal status.
-# Require one completed JUnit result AND one successful terminal Android
-# instrumentation code. An echoed OK line alone never authorizes reboot
-# or a successful post-reboot recovery claim.
+# Require the exact named testcase from a complete instrumentation stream.
+# A summary and terminal code without the case never authorize reboot or
+# a successful post-reboot recovery claim.
 instrument_passed_once() {
-  local output="$1"
+  local output="$1" method="$2"
   [[ "$(grep -Fxc 'OK (1 test)' <<< "$output" || true)" == 1 ]] &&
-    [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' <<< "$output" || true)" == 1 ]] &&
-    [[ "$(grep -c '^INSTRUMENTATION_CODE:' <<< "$output" || true)" == 1 ]] &&
-    ! grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES|AssumptionViolatedException' <<< "$output"
+    ! grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES|AssumptionViolatedException' <<< "$output" &&
+    PYTHONPATH="$script_dir" python3 -c '
+import sys
+from parse_instrumentation_stream import TestResult, parse_stream
+
+try:
+    cases = parse_stream(sys.stdin.read())
+except ValueError:
+    raise SystemExit(1)
+raise SystemExit(cases != [TestResult(sys.argv[1], sys.argv[2], "passed")])
+' "$cls" "$method" <<< "$output"
 }
 run_probe() {
   local phase="$1" method="$2" output status=0
   milestone "phase $phase instrumentation started"
   output=$(adb_bounded shell am instrument -w -r -e class "$cls#$method" \
     -e chunksRebootPhase "${phase,,}" "$runner") || status=$?
-  if (( status != 0 )) || ! instrument_passed_once "$output"; then
+  if (( status != 0 )) || ! instrument_passed_once "$output" "$method"; then
     printf '%s\n' "$output" | PYTHONPATH="$script_dir" python3 -c '
 import sys
 from parse_instrumentation_stream import failure_locations, interrupted_stream_witness
@@ -98,6 +106,10 @@ print(f"CHUNKS_REBOOT_FAILURE: phase={phase} adb_exit={status} {interrupted_stre
 for location in failure_locations(raw):
     print(f"CHUNKS_REBOOT_FAILURE_LOCATION: {location}")
 ' "$phase" "$status"
+    if [[ "$phase" == B ]]; then
+      adb_bounded logcat -d -v raw -s ChunksReboot:I '*:S' 2>/dev/null | tr -d '\r' |
+        grep -Ex 'CHUNKS_REBOOT notification start=(true|false) granted=(true|false) enabled=(true|false) channel=(missing|blocked|enabled) service=(absent|background|foreground|unavailable) seeding=(true|false|unavailable) visible=(true|false)' || true
+    fi
     echo "CHUNKS_REBOOT: phase $phase did not report exactly one passing, non-skipped test"
     return 1
   fi

@@ -3,6 +3,8 @@ BitTorrent engine notices
 libtorrent4j 2.1.0-39
 https://github.com/aldenml/libtorrent4j/tree/da7d2403f06a0939bc2c51a88e67a6c4a85512ef
 See libtorrent4j-MIT.txt.
+The native library is Chunks' unmodified rebuild of that source with OpenSSL 3.5.10:
+https://github.com/gamesbyian/Chunks/releases/tag/libtorrent4j-native-2.1.0-39-openssl-3.5.10-r1
 
 libtorrent 2.1.0, exact submodule revision
 https://github.com/arvidn/libtorrent/tree/24a3adf35d3e689bde700371337aad61b160bafa
@@ -12,6 +14,26 @@ Boost 1.90.0
 https://github.com/boostorg/boost/tree/1bed2b0712b2119f20d66c5053def9173c8462a5
 See Boost-1.0.txt.
 
-OpenSSL 3.5.5
-https://github.com/openssl/openssl/tree/67b5686b4419b4cb8caa502711c41815f5279751
+OpenSSL 3.5.10
+https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
 See OpenSSL-Apache-2.0.txt.
+
+try_signal
+https://github.com/arvidn/try_signal/tree/105cce59972f925a33aa6b1c3109e4cd3caf583d
+See try_signal-BSD-3-Clause.txt.
+
+libdatachannel 0.24.1
+https://github.com/paullouisageneau/libdatachannel/tree/a4d3211da33bc1114ae50d2dd12f4186b67aaba4
+Source code is available at that address. See MPL-2.0.txt.
+
+libjuice
+https://github.com/paullouisageneau/libjuice/tree/5948a4162d37bc213d6051b67ee2876ccc5a99a6
+Source code is available at that address. See MPL-2.0.txt.
+
+usrsctp
+https://github.com/paullouisageneau/usrsctp/tree/fec583d54493f879d2ae44a743423bf8a04371ab
+See usrsctp-BSD.txt.
+
+plog
+https://github.com/SergiusTheBest/plog/tree/94899e0b926ac1b0f4750bfbd495167b4a6ae9ef
+See plog-MIT.txt.

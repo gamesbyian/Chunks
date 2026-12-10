@@ -9,6 +9,13 @@ mkdir -p "$temp/bin"
 cat > "$temp/bin/adb" <<'MOCK_ADB'
 #!/usr/bin/env bash
 set -euo pipefail
+case_receipt() {
+  local class=io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest
+  printf 'INSTRUMENTATION_STATUS: class=%s\nINSTRUMENTATION_STATUS: test=%s\n' "$class" "$1"
+  printf 'INSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS_CODE: 1\n'
+  printf 'INSTRUMENTATION_STATUS: class=%s\nINSTRUMENTATION_STATUS: test=%s\n' "$class" "$1"
+  printf 'INSTRUMENTATION_STATUS_CODE: 0\n'
+}
 case "${1:-}" in
   devices)
     printf 'List of devices attached\nMOCK_USB\tdevice\n'
@@ -20,6 +27,11 @@ case "${1:-}" in
     [[ "${MOCK_STATE_FAILED:-0}" != 1 ]] || exit 32
     ;;
   logcat)
+    if [[ " $* " == *' -v raw '* ]]; then
+      printf '%s\n' 'CHUNKS_REBOOT notification start=true granted=false enabled=false channel=enabled service=foreground seeding=true visible=false' \
+        'CHUNKS_REBOOT notification start=true granted=false enabled=false channel=enabled service=foreground seeding=true visible=false private-fixture-value'
+      exit 0
+    fi
     if [[ "${2:-}" == "-d" ]]; then
       printf 'CHUNKS_REBOOT armed\n'
       if [[ -e "${MOCK_PHASE_B_FLAG:?}" ]]; then
@@ -68,8 +80,10 @@ case "${1:-}" in
       am)
         [[ "${2:-}" == "instrument" ]] || exit 1
         phase=a
+        method=phaseA_seedUnderServiceBeforeReboot
         if [[ " $* " == *phaseB_nothingStartsAfterBootAndRestoreIsStopped* ]]; then
           phase=b
+          method=phaseB_nothingStartsAfterBootAndRestoreIsStopped
           : > "${MOCK_PHASE_B_FLAG:?}"
         fi
         if [[ "${MOCK_BAD_PHASE:-}" == "$phase" ]]; then
@@ -81,15 +95,18 @@ case "${1:-}" in
                 '  at io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest.fixture(LocalEngineRebootInstrumentedTest.kt:91)' \
                 '  at third.party.Frame.external(Frame.kt:42)' \
                 'INSTRUMENTATION_STATUS_CODE: -2' 'OK (1 test)' 'INSTRUMENTATION_CODE: -1' ;;
-            duplicate) printf 'OK (1 test)\nOK (1 test)\n' ;;
-            command_failure) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n'; exit 25 ;;
-            terminal_missing) printf 'OK (1 test)\n' ;;
-            terminal_failed) printf 'OK (1 test)\nINSTRUMENTATION_CODE: 0\n' ;;
-            terminal_duplicate) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: -1\n' ;;
-            terminal_mixed) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: 0\n' ;;
+            duplicate) case_receipt "$method"; printf 'OK (1 test)\nOK (1 test)\nINSTRUMENTATION_CODE: -1\n' ;;
+            command_failure) case_receipt "$method"; printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n'; exit 25 ;;
+            terminal_missing) case_receipt "$method"; printf 'OK (1 test)\n' ;;
+            terminal_failed) case_receipt "$method"; printf 'OK (1 test)\nINSTRUMENTATION_CODE: 0\n' ;;
+            terminal_duplicate) case_receipt "$method"; printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: -1\n' ;;
+            terminal_mixed) case_receipt "$method"; printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: 0\n' ;;
+            summary_without_case) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n' ;;
+            wrong_case) case_receipt anotherJourney; printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n' ;;
             *) echo 'Missing mock bad kind' >&2; exit 30 ;;
           esac
         else
+          case_receipt "$method"
           printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n'
         fi
         ;;
@@ -167,7 +184,7 @@ grep -q 'no valid original kernel boot ID' "$temp/invalid.log"
 # phases independently. Phase A failures must never reach the reboot call.
 for phase in a b; do
   for kind in false_ok skip fail duplicate command_failure \
-    terminal_missing terminal_failed terminal_duplicate terminal_mixed; do
+    terminal_missing terminal_failed terminal_duplicate terminal_mixed summary_without_case wrong_case; do
     rm -f "$MOCK_REBOOT_FLAG" "$MOCK_PHASE_B_FLAG"
     if MOCK_BAD_PHASE="$phase" MOCK_BAD_KIND="$kind" bash "$repo/tools/reboot_repro.sh" >"$temp/$phase-$kind.log" 2>&1; then
       echo "False reboot acceptance for phase=$phase kind=$kind" >&2; exit 1
@@ -183,6 +200,7 @@ for phase in a b; do
     fi
   done
 done
+grep -Fxq 'CHUNKS_REBOOT notification start=true granted=false enabled=false channel=enabled service=foreground seeding=true visible=false' "$temp/b-fail.log"
 for phase in a b; do
   grep -Fq "CHUNKS_REBOOT_FAILURE: phase=${phase^^} adb_exit=25" "$temp/$phase-command_failure.log"
   grep -Fq 'CHUNKS_REBOOT_FAILURE_LOCATION: io.github.gamesbyian.chunks.LocalEngineRebootInstrumentedTest.fixture(LocalEngineRebootInstrumentedTest.kt:91)' \
@@ -204,4 +222,4 @@ for bad in MOCK_NO_RESEED MOCK_DUPLICATE_RESEED; do
   }
 done
 
-echo "CHUNKS_REBOOT_WITNESS_TEST: exact ADB target, real boot, eighteen false instrumentation receipts, and two false post-boot seeding receipts rejected"
+echo "CHUNKS_REBOOT_WITNESS_TEST: exact ADB target, real boot, 22 false instrumentation receipts, and two false post-boot seeding receipts rejected"
