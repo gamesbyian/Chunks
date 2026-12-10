@@ -11,6 +11,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,11 +46,10 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val media = remember(context) { ChunksMedia.get(context) }
     val controller = LocalTransferMediaController.current ?: media.controller
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    var settings by remember { mutableStateOf(MediaPrivacySettings()) }
+    val settings by controller.presentation.collectAsState()
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
     val localCover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
-    LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
     LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -68,10 +68,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var bannersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
-            scope.launch {
-                settings = withContext(Dispatchers.IO) {
-                    media.loadSettings().copy(onlineLookupConsent = true).also { media.updateSettings(it) }
-                }
+            scope.launch(Dispatchers.IO) {
+                media.updateSettings(media.loadSettings().copy(onlineLookupConsent = true))
             }
         },
         onLookup = { controller.lookup(key) },
