@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 private data class AppNotificationStatus(
     val appEnabled: Boolean,
     val deviceDownloadsImportance: Int?,
+    val ruleImportance: Map<LocalCompletionWatches.Event, Int?>,
     val discoveryImportance: Int?,
     val discoveryEnabled: Boolean,
     val watch: DiscoveryWatchStore.Settings
@@ -47,6 +48,7 @@ private fun notificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
     return AppNotificationStatus(manager?.areNotificationsEnabled() == true,
         manager?.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance,
+        LocalCompletionWatches.Event.entries.associateWith { manager?.getNotificationChannel(it.channelId)?.importance },
         manager?.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance,
         DiscoveryRuntime.gate(context).enabled, DiscoveryWatchStore(context).settings())
 }
@@ -79,11 +81,28 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
     OutlinedButton(onClick = { openAndroid() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Open Android notification settings")
     }
-    Text("Downloads and completion notices", style = MaterialTheme.typography.titleSmall)
+    Text("Downloads on this device", style = MaterialTheme.typography.titleSmall)
     Text(channelStatus(current.appEnabled, current.deviceDownloadsImportance), style = MaterialTheme.typography.bodySmall)
     if (current.deviceDownloadsImportance != null) {
         OutlinedButton(onClick = { openAndroid(LocalEngineService.CHANNEL_ID) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Open download notification channel")
+        }
+    }
+
+    LocalCompletionWatches.Event.entries.forEach { event ->
+        Text(event.channelName, style = MaterialTheme.typography.titleSmall)
+        val statusText = if (current.appEnabled && current.deviceDownloadsImportance == NotificationManager.IMPORTANCE_NONE)
+            "Watched download notifications are held while the Downloads channel is blocked."
+        else channelStatus(current.appEnabled, current.ruleImportance[event])
+        Text(statusText, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = {
+            scope.launch {
+                val opened = withContext(Dispatchers.IO) { LocalCompletionNotices.ensureNotificationChannel(context, event) }
+                if (opened) openAndroid(event.channelId)
+                else message = "Android could not open this notification channel."
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.options.notification_channel.${event.channelId}")) {
+            Text("Manage ${event.channelName.lowercase()}")
         }
     }
 

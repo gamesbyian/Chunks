@@ -178,6 +178,16 @@ class CompletionAndroidAppInstrumentedTest {
                         repeat(2) { observe() }
                         val records = LocalCompletionHistoryStore(context).read()
                         assertEquals(1, records.count { it.outcome == LocalCompletionWatches.Outcome.COLLECTION_MEMBERSHIP_CONFIRMED })
+                        rule.waitUntil(10_000) {
+                            manager.activeNotifications.any {
+                                it.notification.channelId == LocalCompletionWatches.Event.COMPLETION.channelId
+                            }
+                        }
+                        val notification = manager.activeNotifications.single {
+                            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "Chunks download finished"
+                        }.notification
+                        assertEquals(LocalCompletionWatches.Event.COMPLETION.channelId, notification.channelId)
+                        assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
                         assertFalse(records.toString().contains(collection))
                         assertFalse(records.toString().contains(hash))
                     } finally {
@@ -244,6 +254,7 @@ class CompletionAndroidAppInstrumentedTest {
             repeat(2) { observe() }
             rule.waitUntil(10_000) { observedError() != null }
             val notification = requireNotNull(observedError()).notification
+            assertEquals(LocalCompletionWatches.Event.NATIVE_FAILURE.channelId, notification.channelId)
             assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
             assertEquals("A watched download reported an engine error.", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertFalse(notification.extras.toString().contains(requireNotNull(failure.error)))

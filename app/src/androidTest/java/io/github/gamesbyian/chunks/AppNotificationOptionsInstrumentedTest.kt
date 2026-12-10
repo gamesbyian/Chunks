@@ -66,6 +66,20 @@ class AppNotificationOptionsInstrumentedTest {
             device.pressBack()
             assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000))
             rule.onNodeWithTag(alerts).assertIsOff()
+            for (event in LocalCompletionWatches.Event.entries) {
+                observed.set(null)
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.notification_channel.${event.channelId}"))
+                rule.waitUntil(5_000) { observed.get() != null }
+                val ruleChannel = requireNotNull(observed.get())
+                assertEquals(context.packageName, ruleChannel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+                assertEquals(event.channelId, ruleChannel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+                assertEquals(event.channelId, manager.getNotificationChannel(event.channelId).id)
+                assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")), 10_000))
+                device.pressBack()
+                assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000))
+            }
+            assertTrue(store.settings().enabled)
+            assertTrue(!store.settings().notifyNewItems)
         } finally {
             if (observed.get() != null && device.currentPackageName == "com.android.settings") {
                 device.pressBack()

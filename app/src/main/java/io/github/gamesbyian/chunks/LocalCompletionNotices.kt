@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -87,8 +88,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val active get() = this == WATCHING || this == APPLYING_COLLECTION
     }
 
-    enum class Event(val label: String) {
-        COMPLETION("Selected files finish"), NATIVE_FAILURE("The download reports an engine error")
+    enum class Event(val label: String, val channelId: String, val channelName: String) {
+        COMPLETION("Selected files finish", "chunks_watched_completion", "Watched download completions"),
+        NATIVE_FAILURE("The download reports an engine error", "chunks_watched_failure", "Watched download failures")
     }
 
     data class Rule(
@@ -484,8 +486,10 @@ internal object LocalCompletionNotices {
         saved
     }
 
-    private fun recordSubmission(context: Context, ids: List<Long>, outcome: LocalCompletionWatches.Outcome): Boolean = synchronized(historyLock) {
-        if (!allowed(context)) return@synchronized false
+    private fun recordSubmission(
+        context: Context, ids: List<Long>, event: LocalCompletionWatches.Event, outcome: LocalCompletionWatches.Outcome
+    ): Boolean = synchronized(historyLock) {
+        if (!allowed(context, event)) return@synchronized false
         val now = System.currentTimeMillis()
         val attempts = ids.map { LocalCompletionHistoryStore.Receipt("$sessionId.$it", now, outcome) }
         try {
@@ -541,12 +545,21 @@ internal object LocalCompletionNotices {
         }
     }
 
-    fun allowed(context: Context): Boolean = try {
+    fun ensureNotificationChannel(context: Context, event: LocalCompletionWatches.Event): Boolean = try {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(event.channelId) == null) {
+            manager.createNotificationChannel(NotificationChannel(event.channelId, event.channelName, NotificationManager.IMPORTANCE_LOW))
+        }
+        manager.getNotificationChannel(event.channelId) != null
+    } catch (_: RuntimeException) { false }
+
+    fun allowed(context: Context, event: LocalCompletionWatches.Event? = null): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
             manager.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.let {
                 it.importance != NotificationManager.IMPORTANCE_NONE
-            } == true
+            } == true &&
+            (event == null || manager.getNotificationChannel(event.channelId)?.importance != NotificationManager.IMPORTANCE_NONE)
     } catch (_: RuntimeException) {
         false
     }
@@ -565,14 +578,16 @@ internal object LocalCompletionNotices {
         completionAuthority: () -> Boolean = { true },
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
-        fun notify(count: Int, failure: Boolean): Boolean {
-            if (!allowed(context)) return false
+        val completion = LocalCompletionWatches.Event.COMPLETION
+        val nativeFailure = LocalCompletionWatches.Event.NATIVE_FAILURE
+        fun notify(count: Int, event: LocalCompletionWatches.Event): Boolean {
+            if (!allowed(context, event) || !ensureNotificationChannel(context, event)) return false
+            val failure = event == nativeFailure
             try {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                context.getSystemService(NotificationManager::class.java).notify(if (failure) FAILURE_NOTICE_ID else NOTICE_ID,
-                    Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+                val notice = Notification.Builder(context, event.channelId)
                         .setContentTitle(if (failure) "Chunks download needs attention" else "Chunks download finished")
                         .setContentText(when {
                             failure && count == 1 -> "A watched download reported an engine error."
@@ -582,20 +597,22 @@ internal object LocalCompletionNotices {
                         })
                         .setSmallIcon(if (failure) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                         .setVisibility(Notification.VISIBILITY_SECRET)
-                        .setContentIntent(open).setAutoCancel(true).build())
+                        .setContentIntent(open).setAutoCancel(true).build()
+                if (!allowed(context, event)) return false
+                context.getSystemService(NotificationManager::class.java).notify(if (failure) FAILURE_NOTICE_ID else NOTICE_ID, notice)
                 return true
             } catch (_: RuntimeException) { return false }
         }
         watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) },
-            beforeDelivery = { ids -> recordSubmission(context, ids, LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED) },
+            beforeDelivery = { ids -> recordSubmission(context, ids, completion, LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED) },
             offerHandoffs = { requests -> prepareHandoffs(context, requests) },
             readFailure = readFailure,
             beforeFailureDelivery = { ids -> failureAuthority() &&
-                recordSubmission(context, ids, LocalCompletionWatches.Outcome.FAILURE_SUBMISSION_UNVERIFIED) },
-            deliverFailure = { count -> failureAuthority() && notify(count, failure = true) },
+                recordSubmission(context, ids, nativeFailure, LocalCompletionWatches.Outcome.FAILURE_SUBMISSION_UNVERIFIED) },
+            deliverFailure = { count -> failureAuthority() && notify(count, nativeFailure) },
             applyCollection = { key, witnessed, collection, ruleCurrent ->
                 applyCollection(context, key, witnessed, collection, { ruleCurrent() && completionAuthority() }, readCompletion)
-            }) { count -> notify(count, failure = false) }
+            }) { count -> notify(count, completion) }
         publishHistory(context)
     }
 }
@@ -670,10 +687,11 @@ internal fun LocalCompletionNoticePanel(
                 pending = true
                 notice = null
                 checkedConditions = null
+                val ruleEvent = rule?.event
                 scope.launch {
                     try {
                         val (allowed, selection, checks) = withContext(Dispatchers.IO) {
-                            val authorized = LocalCompletionNotices.allowed(context)
+                            val authorized = LocalCompletionNotices.allowed(context, ruleEvent)
                             val selection = if (authorized) readSelection() else null
                             val checks = if (checkOnly && selection != null && rule != null &&
                                 LocalCompletionWatches.key(selection.status) == key && CompletionReview.from(selection) == enable)
@@ -682,7 +700,7 @@ internal fun LocalCompletionNoticePanel(
                         }
                         notice = when {
                             !allowed || TransferPrivacyPolicyStore.revision != privacyRevision ||
-                                !LocalCompletionNotices.allowed(context) -> {
+                                !LocalCompletionNotices.allowed(context, ruleEvent) -> {
                                 review = null
                                 "Watching this download needs Android notifications and visible transfer activity."
                             }

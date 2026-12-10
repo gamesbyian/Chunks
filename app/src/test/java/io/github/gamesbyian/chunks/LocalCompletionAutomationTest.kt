@@ -123,6 +123,56 @@ class LocalCompletionAutomationTest {
         assertFalse(all.permits { bothFalse })
     }
 
+    @Test fun blockingCompletionDeliveryLeavesFailureDeliveryAndOtherDownloadsIndependent() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val completion = LocalCompletionWatches.Event.COMPLETION
+        val failure = LocalCompletionWatches.Event.NATIVE_FAILURE
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(completion.channelId, completion.channelName,
+            NotificationManager.IMPORTANCE_NONE))
+        assertTrue(LocalCompletionNotices.ensureNotificationChannel(context, failure))
+        assertTrue(LocalCompletionNotices.ensureNotificationChannel(context, completion))
+        assertFalse(LocalCompletionNotices.allowed(context, completion))
+        assertTrue(LocalCompletionNotices.allowed(context, failure))
+        val completing = row("completion-channel")
+        val failing = row("failure-channel").copy(infoHash = "b".repeat(40))
+        val done = completing.copy(state = LocalTransferState.SEEDING, doneBytes = completing.wantedBytes,
+            progressPpm = 1_000_000)
+        val failed = failing.copy(stopped = true, error = "Private native fixture error", retryableError = true)
+        val completionKey = LocalCompletionWatches.key(completing)
+        val failureKey = LocalCompletionWatches.key(failing)
+        val files = listOf(0)
+        assertTrue(LocalCompletionNotices.clearHistory(context))
+        try {
+            assertTrue(LocalCompletionNotices.watches.watch(completing, files))
+            assertTrue(LocalCompletionNotices.watches.watch(failing, files, LocalCompletionWatches.Rule.DEFAULT.copy(event = failure)))
+            repeat(2) {
+                LocalCompletionNotices.observe(context, listOf(done, failed), readFailure = { key ->
+                    assertEquals(failureKey, key)
+                    LocalCompletionObservation(failed, files, false)
+                }) { key ->
+                    assertEquals(completionKey, key)
+                    LocalCompletionObservation(done, files, true)
+                }
+            }
+            val notification = manager.activeNotifications.single().notification
+            assertEquals(failure.channelId, notification.channelId)
+            assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
+            assertEquals(NotificationManager.IMPORTANCE_LOW,
+                manager.getNotificationChannel(LocalEngineService.CHANNEL_ID).importance)
+            val outcomes = LocalCompletionHistoryStore(context).read().map { it.outcome }.toSet()
+            assertEquals(setOf(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED,
+                LocalCompletionWatches.Outcome.FAILURE_DELIVERED), outcomes)
+        } finally {
+            LocalCompletionNotices.watches.cancel(completionKey)
+            LocalCompletionNotices.watches.cancel(failureKey)
+            LocalCompletionNotices.clearHistory(context)
+            manager.cancelAll()
+        }
+    }
+
     @Test fun cancellingAfterCollectionIntentButBeforeTheExactReadbackRefusesTheMembershipAndHandoffs() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val status = row("collection intent")
