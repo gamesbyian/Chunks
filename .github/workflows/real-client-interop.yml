@@ -335,7 +335,7 @@ jobs:
       - name: Verify the copy, conditional create and independent destination readback
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m pip install 'WsgiDAV==4.3.3'
+          python -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
           export CHUNKS_WEBDAV_LOCAL_ROOT="$RUNNER_TEMP/chunks-webdav-root"
           export CHUNKS_WEBDAV_KEY
           CHUNKS_WEBDAV_KEY="$(python -c 'import secrets; print(secrets.token_hex(24))')"

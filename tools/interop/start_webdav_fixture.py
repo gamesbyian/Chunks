@@ -2,14 +2,9 @@
 
 import os
 from pathlib import Path
-from wsgiref.simple_server import WSGIRequestHandler, make_server
 
+from cheroot.wsgi import Server
 from wsgidav.wsgidav_app import WsgiDAVApp
-
-
-class QuietRequests(WSGIRequestHandler):
-    def log_message(self, *_):
-        pass
 
 
 if __name__ == "__main__":
@@ -28,4 +23,4 @@ if __name__ == "__main__":
         }}}},
         "verbose": 0,
     })
-    make_server("127.0.0.1", 20896, app, handler_class=QuietRequests).serve_forever()
+    Server(("127.0.0.1", 20896), app).start()
