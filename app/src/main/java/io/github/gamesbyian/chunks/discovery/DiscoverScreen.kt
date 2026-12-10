@@ -278,7 +278,7 @@ internal fun DiscoverScreen(
     }
 
     val subs = subscriptions.orEmpty()
-    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
+    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
     val selectedIndexers = indexers.filterNot { it.id in excludedIndexers }
 
     fun search(query: String) {
@@ -421,12 +421,28 @@ internal fun DiscoverScreen(
         item(key = "section:prowlarr") {
             ProwlarrConnectSection(enabled = enabled && !changingEnabled,
                 check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
-                import = { base, key, picked ->
+                import = { verified, picked ->
                     val s = store ?: return@ProwlarrConnectSection "The indexers could not be added."
-                    val root = ProwlarrClient.normalBase(base) ?: return@ProwlarrConnectSection ProwlarrClient.NOT_HTTPS
-                    val outcome = ProwlarrImport.add(s, root, key.trim(), picked, clock())
+                    val outcome = verified.saveSelected(s, picked, clock())
+                        ?: return@ProwlarrConnectSection "Discovery changed. Read the indexers again before adding them."
                     scope.launch { subscriptions = withContext(Dispatchers.IO) { s.list() } }
                     ProwlarrImport.describe(outcome)
+                }, savedSources = subs, checkSaved = saved@{ source ->
+                    val s = store ?: return@saved ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED)
+                    s.list()
+                    val ticket = s.ticket(source) ?: return@saved ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED)
+                    gate?.let { prowlarrFactory(it).checkSaved(ticket) } ?: ProwlarrCheck.Stopped
+                }, disconnect = revoke@{ review ->
+                    val s = store ?: return@revoke FeedSubscriptionStore.DisconnectResult.UNCONFIRMED
+                    withContext(NonCancellable) {
+                        val (result, current) = withContext(Dispatchers.IO) { s.disconnectProwlarr(review) to s.list() }
+                        if (result != FeedSubscriptionStore.DisconnectResult.CHANGED) review.sources.forEach { source ->
+                            jobs.remove(SEARCH + source.id)?.cancel()
+                            DiscoveryResults.searchStates.remove(source.id)
+                        }
+                        subscriptions = current
+                        result
+                    }
                 })
         }
         if (!enabled) return@LazyColumn
@@ -760,8 +776,12 @@ private fun FeedsSection(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val indexer = sub.kind == FeedSubscription.Kind.TORZNAB
                     val source = if (indexer) "Torznab indexer · contacts ${sub.host}" else "RSS/Atom feed · contacts ${sub.host}"
-                    val status = if (!indexer) feedStatus(state, enabled)
-                        else if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off."
+                    val status = when {
+                        !indexer -> feedStatus(state, enabled)
+                        sub.apiKey == null -> "Sign-in removed. Save a new key to use this source."
+                        enabled -> "Searched only when you tap Search."
+                        else -> "Not searched while Discovery is off."
+                    }
                     val review = reviewing?.takeIf { it.subscription == sub }
                     val sourceText: @Composable () -> Unit = {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -1,12 +1,16 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.SealingKeys
@@ -17,6 +21,7 @@ import java.net.URI
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,6 +41,7 @@ import org.robolectric.annotation.Config
 class ProwlarrConnectTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val sourceKeys = TestFeedSignInKeys()
     private val key = "0123456789abcdef0123456789abcdef"
 
     private class Keys : SealingKeys {
@@ -128,14 +134,14 @@ class ProwlarrConnectTest {
     }
 
     @Test fun onlyTickedTorrentIndexersAreAddedAndNeverTwice() {
-        val store = FeedSubscriptionStore(context, Keys())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
         val connected = ProwlarrClient(DiscoveryGate(Gate()), prowlarr()).check("https://prowlarr.example/base", key) as ProwlarrCheck.Connected
-        val first = ProwlarrImport.add(store, "https://prowlarr.example/base", key, connected.indexers, 5L)
+        val first = requireNotNull(connected.saveSelected(store, connected.indexers.map { it.id }.toSet(), 5L))
         assertEquals(listOf("Public One", "Private Four"), first.added)
         val saved = store.list()
         assertEquals(listOf("https://prowlarr.example/base/1/api", "https://prowlarr.example/base/4/api"), saved.map { it.url })
         assertTrue(saved.all { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey == key })
-        val again = ProwlarrImport.add(store, "https://prowlarr.example/base", key, connected.indexers.take(1), 6L)
+        val again = requireNotNull(connected.saveSelected(store, setOf(1), 6L))
         assertEquals(listOf("Public One"), again.alreadyThere)
         assertEquals(2, store.list().size)
         assertEquals("https://prowlarr.example/base/1/api?t=search&q=distro&apikey=$key", saved.first().searchUrl("distro"))
@@ -150,7 +156,7 @@ class ProwlarrConnectTest {
         val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
         rule.setContent {
             ProwlarrConnectSection(enabled = true, check = { b, k -> client.check(b, k) },
-                import = { _, _, picked -> imported += picked.map { it.id }; "Added ${picked.size}." })
+                import = { _, picked -> imported += picked.toList(); "Added ${picked.size}." })
         }
         rule.onNodeWithTag("$PROWLARR_TAG.base").performTextInput("https://prowlarr.example/base")
         rule.onNodeWithTag("$PROWLARR_TAG.key").performTextInput(key)
@@ -165,10 +171,230 @@ class ProwlarrConnectTest {
     }
 
     @Test fun withDiscoveryOffThePanelCannotConnect() {
-        rule.setContent { ProwlarrConnectSection(enabled = false, check = { _, _ -> error("no") }, import = { _, _, _ -> error("no") }) }
+        rule.setContent { ProwlarrConnectSection(enabled = false, check = { _, _ -> error("no") }, import = { _, _ -> error("no") }) }
         rule.onNodeWithTag("$PROWLARR_TAG.base").performTextInput("https://prowlarr.example")
         rule.onNodeWithTag("$PROWLARR_TAG.key").performTextInput(key)
         rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
         waitText("Turn on Discovery to connect.")
+    }
+
+    @Test fun changingTheAddressOrKeyRetiresTheIndexersBeforeAnyImport() {
+        val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val root = "https://prowlarr.example/base"
+        rule.setContent {
+            ProwlarrConnectSection(enabled = true, check = client::check,
+                import = { verified, selected -> ProwlarrImport.describe(requireNotNull(verified.saveSelected(store, selected, 5L))) })
+        }
+        val base = rule.onNodeWithTag("$PROWLARR_TAG.base")
+        val credential = rule.onNodeWithTag("$PROWLARR_TAG.key")
+        base.performTextInput(root)
+        credential.performTextInput(key)
+        fun review() {
+            rule.onNodeWithTag("$PROWLARR_TAG.check").performClick()
+            waitText("Public One")
+            rule.onNodeWithTag("$PROWLARR_TAG.indexer.1").performClick()
+        }
+        review()
+        base.performTextReplacement("https://other.example/alternate")
+        rule.onNodeWithTag("$PROWLARR_TAG.add").assertDoesNotExist()
+        assertTrue(store.list().isEmpty())
+        base.performTextReplacement(root)
+        review()
+        val newKey = "changed-key-after-review"
+        credential.performTextReplacement(newKey)
+        rule.onNodeWithTag("$PROWLARR_TAG.add").assertDoesNotExist()
+        assertTrue(store.list().isEmpty())
+        review()
+        rule.onNodeWithTag("$PROWLARR_TAG.add").performClick()
+        waitText("Added 1: Public One.")
+        val saved = store.list().single()
+        assertEquals("$root/1/api", saved.url)
+        assertEquals(newKey, saved.apiKey)
+    }
+
+    @Test fun switchingDiscoveryOffAndOnDoesNotReauthorizeThePreviousReview() {
+        val gate = DiscoveryGate(Gate())
+        val client = ProwlarrClient(gate, prowlarr())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val root = "https://prowlarr.example/base"
+        val earlier = client.check(root, key) as ProwlarrCheck.Connected
+        assertTrue(gate.setEnabled(false))
+        assertTrue(gate.setEnabled(true))
+        assertNull(earlier.saveSelected(store, setOf(1), 5L))
+        assertTrue(store.list().isEmpty())
+        val current = client.check(root, key) as ProwlarrCheck.Connected
+        assertEquals(listOf("Public One"), current.saveSelected(store, setOf(1), 6L)?.added)
+    }
+
+    @Test fun anExplicitSavedReviewReopensTheSealedConnectionAndRotationRevokesThatReview() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val initialStore = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val first = ProwlarrClient(gate, prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        assertEquals(listOf("Public One"), first.saveSelected(initialStore, setOf(1), 5L)?.added)
+        val prefs = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0)
+        val record = requireNotNull(prefs.getString(FeedSubscriptionStore.K_RECORD, null))
+        assertTrue(key !in record && root !in record)
+
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val saved = store.list().single()
+        assertEquals(root, saved.prowlarrBase)
+        val http = prowlarr()
+        val client = ProwlarrClient(gate, http)
+        val ticket = requireNotNull(store.ticket(saved))
+        assertTrue(http.seen.isEmpty())
+        val reviewed = client.checkSaved(ticket) as ProwlarrCheck.Connected
+        assertEquals(listOf("$root/api/v1/system/status", "$root/api/v1/indexer"), http.seen.map { it.first.toString() })
+        assertTrue(http.seen.all { (_, headers) -> headers["X-Api-Key"] == key })
+        assertEquals(listOf(saved.id), store.list().map { it.id })
+
+        val newKey = "replacement-key"
+        assertTrue(store.replaceApiKey(saved.id, newKey) is FeedSubscriptionStore.Saved.Persisted)
+        assertNull(reviewed.saveSelected(store, setOf(4), 6L))
+        http.seen.clear()
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED), client.checkSaved(ticket))
+        assertTrue(http.seen.isEmpty())
+        val rotated = requireNotNull(store.ticket(store.list().single()))
+        val current = client.checkSaved(rotated) as ProwlarrCheck.Connected
+        assertTrue(http.seen.all { (_, headers) -> headers["X-Api-Key"] == newKey })
+        assertEquals(listOf("Private Four"), current.saveSelected(store, setOf(4), 7L)?.added)
+        assertEquals(listOf("$root/1/api", "$root/4/api"), store.list().map { it.url })
+        assertTrue(store.remove(saved.id))
+        assertNull(current.saveSelected(store, setOf(1), 8L))
+    }
+
+    @Test fun existingTorznabSourcesJoinOnlyAfterReviewOfTheirExactUrlAndKey() {
+        val root = "https://prowlarr.example/base"
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        store.add("Existing One", "$root/1/api", 5L, FeedSubscription.Kind.TORZNAB, key)
+        store.add("Different Sign-in", "$root/4/api", 5L, FeedSubscription.Kind.TORZNAB, "different-key")
+        store.add("Other Origin", "https://other.example/base/1/api", 5L, FeedSubscription.Kind.TORZNAB, key)
+        val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
+        val direct = client.check(root, key) as ProwlarrCheck.Connected
+        assertTrue(store.list().all { it.prowlarrBase == null })
+        assertEquals(listOf("Public One", "Private Four"), direct.saveSelected(store, setOf(1, 4), 6L)?.alreadyThere)
+        val reopened = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource).list()
+        assertEquals(listOf(root, null, null), reopened.map { it.prowlarrBase })
+        assertEquals(listOf(key, "different-key", key), reopened.map { it.apiKey })
+    }
+
+    @Test fun theSavedSignInIsUsedOnlyAfterChoosingItAndImportStillNeedsApproval() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val first = ProwlarrClient(gate, prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        first.saveSelected(store, setOf(1), 5L)
+        val roster = store.list()
+        val http = prowlarr()
+        val client = ProwlarrClient(gate, http)
+        rule.setContent {
+            ProwlarrConnectSection(enabled = true, check = { _, _ -> error("manual check") },
+                import = { reviewed, ids -> ProwlarrImport.describe(requireNotNull(reviewed.saveSelected(store, ids, 6L))) },
+                savedSources = roster, checkSaved = { client.checkSaved(requireNotNull(store.ticket(it))) })
+        }
+        rule.onNodeWithText("Use a saved Prowlarr sign-in").performClick()
+        assertTrue(http.seen.isEmpty())
+        rule.onNodeWithTag("$PROWLARR_TAG.saved.${roster.single().id}").performClick()
+        waitText("Private Four")
+        rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
+        rule.onNodeWithTag("$PROWLARR_TAG.add").assertIsNotEnabled()
+        rule.onNodeWithTag("$PROWLARR_TAG.indexer.4").performClick()
+        assertEquals(roster, store.list())
+        rule.onNodeWithTag("$PROWLARR_TAG.add").performClick()
+        waitText("Added 1: Private Four.")
+        assertEquals(listOf("$root/1/api", "$root/4/api"), store.list().map { it.url })
+    }
+
+    @Test fun disconnectRevokesTheReviewedExactSignInAndKeepsOtherSignInsAndSourceRows() {
+        val base = "https://prowlarr.example/base"
+        val other = "https://prowlarr.example/another"
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val first = ProwlarrClient(DiscoveryGate(Gate()), prowlarr()).check(base, key) as ProwlarrCheck.Connected
+        first.saveSelected(store, setOf(1, 4), 5L)
+        store.add("Other origin path", "$other/1/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = key, prowlarrBase = other)
+        val before = store.list()
+        val initial = requireNotNull(ProwlarrDisconnectReview.from(before[0], before))
+        val retired = requireNotNull(store.ticket(before[0]))
+        val otherKey = "another-sign-in"
+        assertTrue(store.replaceApiKey(before[1].id, otherKey) is FeedSubscriptionStore.Saved.Persisted)
+        assertEquals(FeedSubscriptionStore.DisconnectResult.CHANGED, store.disconnectProwlarr(initial))
+        assertTrue(retired.current)
+        assertEquals(key, store.list().first().apiKey)
+        val current = requireNotNull(ProwlarrDisconnectReview.from(before[0], store.list()))
+        assertEquals(listOf(before[0]), current.sources)
+        assertEquals(FeedSubscriptionStore.DisconnectResult.CONFIRMED, store.disconnectProwlarr(current))
+        assertFalse(retired.current)
+        val reopened = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource).list()
+        assertEquals(before.map { it.id }, reopened.map { it.id })
+        assertEquals(listOf(null, otherKey, key), reopened.map { it.apiKey })
+        assertNull(reopened.first().searchUrl("distro"))
+    }
+
+    @Test fun disconnectFromThePanelRequiresConfirmationAndWorksWithDiscoveryOff() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val checked = ProwlarrClient(gate, prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        checked.saveSelected(store, setOf(1, 4), 5L)
+        val saved = store.list()
+        assertTrue(gate.setEnabled(false))
+        rule.setContent {
+            ProwlarrConnectSection(enabled = false, check = { _, _ -> error("Discovery off") }, import = { _, _ -> error("Discovery off") },
+                savedSources = saved, checkSaved = { error("Discovery off") }, disconnect = { store.disconnectProwlarr(it) })
+        }
+        rule.onNodeWithText("Manage saved Prowlarr sign-ins").performClick()
+        rule.onNodeWithText("Review disconnect for Public One · Prowlarr").performClick()
+        assertEquals(saved, store.list())
+        rule.onNodeWithText("Disconnect sign-in").performClick()
+        waitText("Prowlarr sign-in removed.")
+        assertEquals(saved.map { it.id }, store.list().map { it.id })
+        assertTrue(store.list().all { it.searchUrl("distro") == null })
+    }
+
+    @Test fun aFailedDisconnectRereadsTheOlderRosterWithoutRegainingEitherKey() {
+        val root = "https://prowlarr.example/base"
+        val keys = Keys()
+        val initial = FeedSubscriptionStore(context, keys, sourceKeys::forSource)
+        val http = prowlarr()
+        val client = ProwlarrClient(DiscoveryGate(Gate()), http)
+        val checked = client.check(root, key) as ProwlarrCheck.Connected
+        assertEquals(listOf("Public One", "Private Four"), checked.saveSelected(initial, setOf(1, 4), 5L)?.added)
+        assertTrue(initial.add("Separate indexer", "https://other.example/api", kind = FeedSubscription.Kind.TORZNAB,
+            apiKey = "other-key") is FeedSubscriptionStore.Saved.Persisted)
+        val disk = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0)
+        val previous = disk.getString(FeedSubscriptionStore.K_RECORD, null)
+        val rejecting = object : SharedPreferences by disk {
+            override fun edit(): SharedPreferences.Editor {
+                val edit = disk.edit()
+                return object : SharedPreferences.Editor by edit {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                        edit.putString(key, value)
+                        return this
+                    }
+                    override fun commit() = false
+                }
+            }
+        }
+        val wrapper = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int) = rejecting
+        }
+        val failing = FeedSubscriptionStore(wrapper, keys, sourceKeys::forSource)
+        val sources = failing.list()
+        val review = requireNotNull(ProwlarrDisconnectReview.from(sources.first(), sources))
+        assertEquals(FeedSubscriptionStore.DisconnectResult.UNCONFIRMED, failing.disconnectProwlarr(review))
+        assertEquals(previous, disk.getString(FeedSubscriptionStore.K_RECORD, null))
+
+        val fresh = FeedSubscriptionStore(context, keys, sourceKeys::forSource)
+        val retained = fresh.list()
+        assertEquals(sources.map { it.id }, retained.map { it.id })
+        assertEquals(listOf(null, null, "other-key"), retained.map { it.apiKey })
+        http.seen.clear()
+        retained.take(2).forEach { source ->
+            assertNull(source.searchUrl("distro"))
+            assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED), client.checkSaved(requireNotNull(fresh.ticket(source))))
+        }
+        assertTrue(http.seen.isEmpty())
     }
 }
