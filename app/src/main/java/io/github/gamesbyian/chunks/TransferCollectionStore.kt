@@ -47,11 +47,12 @@ internal class TransferCollectionStore(context: Context) {
         it.names
     }
 
-    fun add(scope: String, infoHash: String, name: String): Boolean = synchronized(editLock) {
+    fun add(scope: String, infoHash: String, name: String, authorized: () -> Boolean = { true }): Boolean = synchronized(editLock) {
         val key = key(scope, infoHash)
         if (key in unverifiedKeys) return@synchronized false
         val original = readOrNull(key) ?: return@synchronized false
         val updated = CollectionMembershipRules.add(original, name) ?: return@synchronized false
+        if (!authorized()) return@synchronized false
         if (updated == original) return@synchronized true
         commit(mapOf(key to updated))
     }
@@ -79,20 +80,23 @@ internal class TransferCollectionStore(context: Context) {
         commit(updates)
     }
 
-    fun remove(scope: String, infoHash: String, name: String): Boolean = synchronized(editLock) {
+    fun remove(scope: String, infoHash: String, name: String, authorized: () -> Boolean = { true }): Boolean = synchronized(editLock) {
         val key = key(scope, infoHash)
         if (key in unverifiedKeys) return@synchronized false
         val original = readOrNull(key) ?: return@synchronized false
         if (original.none { it.equals(name, ignoreCase = true) }) return@synchronized false
+        if (!authorized()) return@synchronized false
         commit(mapOf(key to CollectionMembershipRules.remove(original, name)))
     }
 
     /** Explicit recovery of the exact displayed set, never a stale automatic retry. */
-    fun confirmObserved(scope: String, infoHash: String, expected: List<String>): Boolean = synchronized(editLock) {
+    fun confirmObserved(scope: String, infoHash: String, expected: List<String>,
+                        authorized: () -> Boolean = { true }): Boolean = synchronized(editLock) {
         val key = key(scope, infoHash)
         if (key !in unverifiedKeys) return@synchronized false
         val current = readOrNull(key) ?: return@synchronized false
         if (CollectionMembershipRules.ordered(current) != expected) return@synchronized false
+        if (!authorized()) return@synchronized false
         commit(mapOf(key to current))
     }
 
