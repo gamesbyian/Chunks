@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -24,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -157,6 +161,32 @@ internal fun DiscoverScreen(
                 }
                 watch = observed
                 notice = if (saved) null else "The watched-source change could not be confirmed."
+            } finally { watchSourceChanging = false }
+        }
+    }
+
+    fun setSourceAlertFilter(sub: FeedSubscription, selected: String?) {
+        val subscriptions = store ?: return
+        val source = subscriptions.ticket(sub) ?: return
+        val g = gate ?: return
+        val permission = g.begin() ?: return
+        val savedOwner = filterStore ?: return
+        if (watchSourceChanging || sub.id in signInUpdating || DiscoveryResults.changingEnabled.value) return
+        watchSourceChanging = true
+        scope.launch {
+            try {
+                val (saved, observed) = withContext(Dispatchers.IO) {
+                    val ids = subscriptions.list().filter { it.kind == FeedSubscription.Kind.FEED }.mapTo(mutableSetOf()) { it.id }
+                    val settings = DiscoveryWatchStore(context)
+                    val currentFilter = selected == null || selected == DiscoveryWatchPolicy.ANY_NEW_ITEM ||
+                        savedOwner.list().any { DiscoveryWatchPolicy.filterIdentity(it) == selected }
+                    val committed = currentFilter && settings.setSourceAlertFilter(sub.id, ids, selected) {
+                        source.current && g.stillAllowed(permission)
+                    }
+                    committed to settings.settings()
+                }
+                watch = observed
+                notice = if (saved) null else "The feed’s alert filter could not be confirmed."
             } finally { watchSourceChanging = false }
         }
     }
@@ -308,7 +338,8 @@ internal fun DiscoverScreen(
         }
         if (!sourcesLoaded) { item(key = "section:loading") { Text("Loading…") }; return@LazyColumn }
         item(key = "section:feeds") {
-            FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched, gate = gate,
+            FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
+                savedFilters, ::setSourceAlertFilter, gate = gate,
                 sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
@@ -689,6 +720,8 @@ private fun FeedsSection(
     watch: DiscoveryWatchStore.Settings?,
     watchSourceChanging: Boolean,
     onWatchSource: (FeedSubscription, Boolean) -> Unit,
+    savedFilters: List<String>,
+    onAlertFilter: (FeedSubscription, String?) -> Unit,
     gate: DiscoveryGate?,
     sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
@@ -777,6 +810,8 @@ private fun FeedsSection(
                                 Text("Include ${sub.label} in background checks", Modifier.weight(1f))
                                 Switch(checked = watched, onCheckedChange = null)
                             }
+                            if (enabled && watched) SourceAlertFilter(sub.label, watch.alertFilters[sub.id], savedFilters,
+                                !watchSourceChanging && sub.id !in signInUpdating) { onAlertFilter(sub, it) }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!indexer) Button(onClick = { onRefresh(sub) },
@@ -902,6 +937,42 @@ private fun FeedsSection(
             Text(if (indexerForm) "Save indexer" else "Save feed")
         }
     }
+}
+
+@Composable
+private fun SourceAlertFilter(label: String, selected: String?, saved: List<String>, enabled: Boolean, choose: (String?) -> Unit) {
+    var open by remember(label) { mutableStateOf(false) }
+    val choices = remember(saved) {
+        saved.filter { text -> DiscoveryFilter.parse(text).let { !it.isEmpty && it.invalid.isEmpty() } }
+            .associateBy(DiscoveryWatchPolicy::filterIdentity)
+    }
+    val summary = when (selected) {
+        null -> "Alerts follow saved filters"
+        DiscoveryWatchPolicy.ANY_NEW_ITEM -> "Alerts for any new item"
+        else -> choices[selected]?.let { "Alert filter · $it" } ?: "Saved alert filter unavailable. Alerts held."
+    }
+    Text(summary, style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Filter alerts for $label…")
+    }
+    if (!open || !enabled) return
+    fun select(value: String?) {
+        open = false
+        if (value != selected) choose(value)
+    }
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Alert filter for $label") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("This feed starts a fresh alert baseline when you change its filter. Refresh and Discover still show the full feed.")
+            OutlinedButton(onClick = { select(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Follow all saved filters") }
+            OutlinedButton(onClick = { select(DiscoveryWatchPolicy.ANY_NEW_ITEM) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert on any new item") }
+            choices.forEach { (id, text) ->
+                OutlinedButton(onClick = { select(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use filter · $text") }
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+    })
 }
 
 private class SourceStatusReview(
