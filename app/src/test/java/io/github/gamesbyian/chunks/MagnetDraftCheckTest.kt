@@ -44,6 +44,14 @@ class MagnetDraftCheckTest {
         assertEquals(hex, plan.expectedInfoHash)
     }
 
+    @Test fun incomingFileSelectionRemainsExactWhenTheHashIsNormalized() {
+        val check = valid("magnet:?xt=urn:btih:$base32&so=0,2-4")
+        assertTrue(check.includesFileSelectionHint)
+        assertEquals("magnet:?xt=urn:btih:$hex&so=0,2-4", check.normalized)
+        assertFalse(valid("magnet:?xt=urn:btih:$hex&so=").includesFileSelectionHint)
+        assertFalse(valid("magnet:?xt=urn:btih:$hex&dn=so%3D0%2C2-4").includesFileSelectionHint)
+    }
+
     @Test fun uppercaseAndPercentEncodedHexBecomePlainLowercase() {
         assertEquals("magnet:?xt=urn:btih:$hex", valid("magnet:?xt=urn:btih:${hex.uppercase()}").normalized)
         assertEquals("magnet:?xt=urn:btih:$hex", valid("magnet:?xt=urn%3Abtih%3A$hex").normalized)

@@ -39,7 +39,8 @@ internal sealed class MagnetDraftCheck {
         val displayName: String?,
         val trackerCount: Int,
         val normalized: String,
-        val convertedFromBase32: Boolean
+        val convertedFromBase32: Boolean,
+        val includesFileSelectionHint: Boolean = false
     ) : MagnetDraftCheck()
 
     companion object {
@@ -73,6 +74,7 @@ internal sealed class MagnetDraftCheck {
             var hashIndex = -1
             var hashValue = ""
             var name: String? = null
+            var fileSelection = false
             parts.forEachIndexed { index, part ->
                 val pair = part.split('=', limit = 2)
                 if (pair.size != 2) return@forEachIndexed
@@ -90,6 +92,7 @@ internal sealed class MagnetDraftCheck {
                     }
                     pair[0].equals("dn", ignoreCase = true) && name == null ->
                         name = decode(pair[1].replace('+', ' '))?.let(::cleanName)
+                    pair[0] == "so" && pair[1].isNotBlank() -> fileSelection = true
                 }
             }
             if (btih > 1) return Problem(SEVERAL_HASHES)
@@ -110,7 +113,8 @@ internal sealed class MagnetDraftCheck {
                 displayName = name,
                 trackerCount = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerCount(normalized),
                 normalized = normalized,
-                convertedFromBase32 = converted
+                convertedFromBase32 = converted,
+                includesFileSelectionHint = fileSelection
             )
         }
 
@@ -189,6 +193,10 @@ internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Mo
             if (check.convertedFromBase32) Text(
                 "This link's base32 hash is the same torrent as the standard hash shown; " +
                     "Chunks adds it in the standard form.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (check.includesFileSelectionHint) Text(
+                "This magnet includes a file selection hint. Check the files once metadata arrives to see what this client will download.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
