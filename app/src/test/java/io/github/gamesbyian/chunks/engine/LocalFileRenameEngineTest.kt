@@ -258,8 +258,7 @@ class LocalFileRenameEngineTest {
         val episode = File(f.place, declared)
         val identity = requireNotNull(LocalExclusiveRename.observe(episode.toPath())).identity
         val folder = requireNotNull(LocalExclusiveRename.folder(episode.parentFile.toPath()))
-        return LocalRenameJournal.Entry(index, declared, renamed, identity, folder,
-            LocalExclusiveRename.quarantineName(hash, index))
+        return LocalRenameJournal.Entry(index, declared, renamed, identity, folder)
     }
 
     // Owner control on 960a174d: the reviewed original kept intact outside both journaled names,

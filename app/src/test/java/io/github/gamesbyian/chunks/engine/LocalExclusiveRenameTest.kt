@@ -14,8 +14,6 @@ import org.junit.rules.TemporaryFolder
 class LocalExclusiveRenameTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private val quarantine = LocalExclusiveRename.quarantineName("a".repeat(40), 3)
-
     private fun single(dir: File, name: String, fill: Int, size: Int = 10): Pair<File, LocalExclusiveRename.Identity> {
         val file = File(dir, name).apply { writeBytes(ByteArray(size) { fill.toByte() }) }
         val seen = requireNotNull(LocalExclusiveRename.observe(file.toPath()))
@@ -25,8 +23,9 @@ class LocalExclusiveRenameTest {
 
     private fun folderOf(dir: File) = requireNotNull(LocalExclusiveRename.folder(dir.toPath()))
 
-    private fun rename(dir: File, from: String, to: String, identity: LocalExclusiveRename.Identity) =
-        LocalExclusiveRename.rename(dir.toPath(), folderOf(dir), from, to, identity, quarantine)
+    private fun rename(dir: File, from: String, to: String, identity: LocalExclusiveRename.Identity,
+        beforeMove: () -> Unit = {}) =
+        LocalExclusiveRename.rename(dir.toPath(), folderOf(dir), from, to, identity, beforeMove)
 
     @Test fun renamesOneFileInPlaceAndKeepsItsIdentity() {
         val dir = temp.newFolder("Season 1")
@@ -34,7 +33,7 @@ class LocalExclusiveRenameTest {
         assertEquals(LocalExclusiveRename.Result.Renamed, rename(dir, "a.mkv", "b.mkv", identity))
         assertFalse(from.exists())
         assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, "b.mkv").toPath()))
-        assertEquals("no quarantine or other file remains", setOf("b.mkv"), dir.list()!!.toSet())
+        assertEquals("no reservation or other file remains", setOf("b.mkv"), dir.list()!!.toSet())
     }
 
     @Test fun neverReplacesAnExistingNameEvenAnEmptyOne() {
@@ -66,7 +65,7 @@ class LocalExclusiveRenameTest {
         // A folder with another identity is not the reviewed folder.
         val other = temp.newFolder("Other")
         val (_, there) = single(other, "a.mkv", 4)
-        assertTrue(LocalExclusiveRename.rename(other.toPath(), folderOf(dir), "a.mkv", "b.mkv", there, quarantine)
+        assertTrue(LocalExclusiveRename.rename(other.toPath(), folderOf(dir), "a.mkv", "b.mkv", there)
             is LocalExclusiveRename.Result.Refused)
         assertEquals(setOf("a.mkv"), other.list()!!.toSet())
         assertNull(LocalExclusiveRename.observe(dir.toPath()))
@@ -100,58 +99,62 @@ class LocalExclusiveRenameTest {
         val (original, identity) = single(dir, "kept-elsewhere.mkv", 1)
         val (unrelated, _) = single(dir, "a.mkv", 7)
         unrelated.setLastModified(original.lastModified())
-        assertFalse(LocalExclusiveRename.settle(dir.toPath(), "b.mkv", "a.mkv", identity, quarantine))
+        assertFalse(LocalExclusiveRename.settle(dir.toPath(), "b.mkv", "a.mkv", identity))
         assertArrayEquals(ByteArray(10) { 7 }, unrelated.readBytes())
         assertEquals(setOf("kept-elsewhere.mkv", "a.mkv"), dir.list()!!.toSet())
+    }
+
+    // Owner control: the move happens only onto the exact empty reservation this operation made.
+    @Test fun aNameTakenWhileReservedIsNeverReplaced() {
+        val dir = temp.newFolder("Season 1")
+        val (_, identity) = single(dir, "a.mkv", 1)
+        val result = rename(dir, "a.mkv", "b.mkv", identity) {
+            // Another writer removes the reservation and puts its own file at the name.
+            Files.delete(File(dir, "b.mkv").toPath())
+            File(dir, "b.mkv").writeBytes(ByteArray(4) { 6 })
+        }
+        assertTrue("$result", result is LocalExclusiveRename.Result.Refused)
+        assertArrayEquals(ByteArray(4) { 6 }, File(dir, "b.mkv").readBytes())
+        assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, "a.mkv").toPath()))
+        // Bytes written into the reservation itself are not replaced either.
+        val written = rename(dir, "a.mkv", "c.mkv", identity) { File(dir, "c.mkv").appendBytes(byteArrayOf(8)) }
+        assertTrue("$written", written is LocalExclusiveRename.Result.Refused)
+        assertArrayEquals(byteArrayOf(8), File(dir, "c.mkv").readBytes())
+        assertEquals(setOf("a.mkv", "b.mkv", "c.mkv"), dir.list()!!.toSet())
+    }
+
+    @Test fun aSourceChangedWhileReservedRemovesOnlyTheReservation() {
+        val dir = temp.newFolder("Season 1")
+        val (from, identity) = single(dir, "a.mkv", 1)
+        val result = rename(dir, "a.mkv", "b.mkv", identity) { from.appendBytes(byteArrayOf(2)) }
+        assertTrue("$result", result is LocalExclusiveRename.Result.Refused)
+        assertEquals("the empty reservation is gone; the file keeps its name", setOf("a.mkv"), dir.list()!!.toSet())
+        assertEquals(11L, from.length())
     }
 
     @Test fun settleCompletesOrReversesEveryInterruptedState() {
         for (desired in listOf("b.mkv", "a.mkv")) {
             val other = if (desired == "b.mkv") "a.mkv" else "b.mkv"
-            // Linked: both names hold the file.
-            temp.newFolder().let { dir ->
-                val (from, identity) = single(dir, "a.mkv", 1)
-                Files.createLink(File(dir, "b.mkv").toPath(), from.toPath())
-                assertTrue(LocalExclusiveRename.settle(dir.toPath(), desired, other, identity, quarantine))
+            // Nothing happened yet, or the rename already happened: the file is at one name.
+            for (at in listOf("a.mkv", "b.mkv")) temp.newFolder().let { dir ->
+                val (_, identity) = single(dir, at, 1)
+                assertTrue(LocalExclusiveRename.settle(dir.toPath(), desired, other, identity))
                 assertEquals(setOf(desired), dir.list()!!.toSet())
                 assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, desired).toPath()))
-            }
-            // Quarantined: the old name was already moved into the quarantine folder.
-            temp.newFolder().let { dir ->
-                val (from, identity) = single(dir, "a.mkv", 1)
-                Files.createLink(File(dir, "b.mkv").toPath(), from.toPath())
-                File(dir, quarantine).mkdir()
-                Files.move(from.toPath(), File(dir, "$quarantine/${slotName("a.mkv")}").toPath())
-                assertTrue(LocalExclusiveRename.settle(dir.toPath(), desired, other, identity, quarantine))
-                assertEquals(setOf(desired), dir.list()!!.toSet())
-                assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, desired).toPath()))
-            }
-            // Nothing happened yet.
-            temp.newFolder().let { dir ->
-                val (_, identity) = single(dir, "a.mkv", 1)
-                assertTrue(LocalExclusiveRename.settle(dir.toPath(), desired, other, identity, quarantine))
-                assertEquals(setOf(desired), dir.list()!!.toSet())
             }
         }
+        // Interrupted after reserving the new name: the file is still at its old name. An empty
+        // file at the new name is never removed, since it cannot be proven to be the reservation.
+        temp.newFolder().let { dir ->
+            val (_, identity) = single(dir, "a.mkv", 1)
+            File(dir, "b.mkv").createNewFile()
+            assertTrue(LocalExclusiveRename.settle(dir.toPath(), "a.mkv", "b.mkv", identity))
+            assertFalse("the empty name is not replaced", LocalExclusiveRename.settle(dir.toPath(), "b.mkv", "a.mkv", identity))
+            assertEquals(setOf("a.mkv", "b.mkv"), dir.list()!!.toSet())
+            assertEquals(0L, File(dir, "b.mkv").length())
+            assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, "a.mkv").toPath()))
+        }
     }
-
-    @Test fun aDifferentFileFoundInQuarantineIsGivenItsNameBack() {
-        val dir = temp.newFolder("Season 1")
-        val (from, identity) = single(dir, "a.mkv", 1)
-        Files.createLink(File(dir, "b.mkv").toPath(), from.toPath())
-        // As if another file took the old name just before that name was moved into quarantine.
-        Files.delete(from.toPath())
-        val (stranger, strangerIdentity) = single(dir, "a.mkv", 5)
-        File(dir, quarantine).mkdir()
-        Files.move(stranger.toPath(), File(dir, "$quarantine/${slotName("a.mkv")}").toPath())
-        assertFalse(LocalExclusiveRename.settle(dir.toPath(), "b.mkv", "a.mkv", identity, quarantine))
-        assertEquals(LocalExclusiveRename.Observed(strangerIdentity, 1), LocalExclusiveRename.observe(File(dir, "a.mkv").toPath()))
-        assertArrayEquals(ByteArray(10) { 5 }, File(dir, "a.mkv").readBytes())
-        assertEquals(LocalExclusiveRename.Observed(identity, 1), LocalExclusiveRename.observe(File(dir, "b.mkv").toPath()))
-    }
-
-    private fun slotName(name: String) = "link-" + java.security.MessageDigest.getInstance("SHA-256")
-        .digest(name.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
 
     @Test fun theJournalCarriesExactIdentityAndIsExclusiveDurableAndStrict() {
         val dir = File(temp.root, "file-renames")
@@ -159,7 +162,7 @@ class LocalExclusiveRenameTest {
         val key = "a".repeat(40)
         val entry = LocalRenameJournal.Entry(3, "Show/Season 1/xé y.mkv", "Show/Season 1/z.mkv",
             LocalExclusiveRename.Identity(LocalBackingIdentity(66306L, 1234567L, 10L), 1700000000123L),
-            LocalExclusiveRename.Folder(66306L, 99L), quarantine)
+            LocalExclusiveRename.Folder(66306L, 99L))
         assertFalse(journal.present(key))
         assertTrue(journal.write(key, entry))
         assertEquals(entry, journal.read(key))
@@ -169,6 +172,9 @@ class LocalExclusiveRenameTest {
         assertFalse(journal.present(key))
         File(dir, "$key.rename").writeText("chunks-file-rename-v1\n1\nYQ==\nYg==\n10\n1234\n")
         assertNull("an intent without exact identity is not guessed at", journal.read(key))
+        File(dir, "$key.rename").writeText(listOf("chunks-file-rename-v2", "3", "YQ==", "Yg==", "1", "2", "10", "5",
+            "1", "9", "Lg==", "").joinToString("\n"))
+        assertNull("the unshipped link-and-quarantine intent is not read", journal.read(key))
         assertTrue(journal.present(key))
         assertFalse(LocalRenameJournal(dir).write("../x", entry))
     }

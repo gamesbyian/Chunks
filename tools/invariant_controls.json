@@ -259,10 +259,10 @@
     },
     {
       "id": "file-rename-replaces-existing-name",
-      "invariant": "An engine-backed file rename creates its new name by exclusive link and never replaces an existing file",
+      "invariant": "An engine-backed file rename reserves its new name by exclusive creation and never replaces an existing file",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
-      "old": "            link(target, source)\n",
-      "new": "            Files.deleteIfExists(target); link(target, source)\n",
+      "old": "Files.newByteChannel(name, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)",
+      "new": "Files.newByteChannel(name, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)",
       "tests": ["*LocalExclusiveRenameTest.neverReplacesAnExistingNameEvenAnEmptyOne"]
     },
     {
@@ -2584,8 +2584,8 @@
       "id": "file-rename-recovery-trusts-length-and-time",
       "invariant": "Rename recovery acts only on the journaled file's exact identity, never on a file with the same length and modification time",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
-      "old": ".firstOrNull { observe(it)?.identity == identity }",
-      "new": ".firstOrNull { observe(it)?.identity?.let { o -> o.backing.size == identity.backing.size && o.modified == identity.modified } == true }",
+      "old": "        if (found?.identity != identity || found.links != 1) return false\n",
+      "new": "        if (found?.identity?.let { it.backing.size == identity.backing.size && it.modified == identity.modified } != true) return false\n        if (found.identity != identity) return true\n",
       "tests": [
         "*LocalExclusiveRenameTest.settleNeverMovesAnUnrelatedFileWithTheSameLengthAndTime",
         "*LocalFileRenameEngineTest.aColdIntentNeverMovesAnUnrelatedFileWithTheJournaledLengthAndTime"
@@ -2603,13 +2603,13 @@
       ]
     },
     {
-      "id": "file-rename-quarantine-removes-unconfirmed-file",
-      "invariant": "Only a quarantined link confirmed to be the renamed file is removed; any other file is given its name back",
+      "id": "file-rename-moves-onto-unconfirmed-reservation",
+      "invariant": "A rename moves the file only onto the exact empty reservation it created; a file put at the name meanwhile is never replaced",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
-      "old": "                if (moved?.identity != identity) {\n",
-      "new": "                if (false) {\n",
+      "old": "            if (!reservation.intact(target))\n",
+      "new": "            if (false)\n",
       "tests": [
-        "*LocalExclusiveRenameTest.aDifferentFileFoundInQuarantineIsGivenItsNameBack"
+        "*LocalExclusiveRenameTest.aNameTakenWhileReservedIsNeverReplaced"
       ]
     },
     {

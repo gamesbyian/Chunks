@@ -2275,8 +2275,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     ?: return LocalFileRelink.Refused("The file is unavailable or has shared backing")
                 if (!LocalExclusiveRename.absent(parent.resolve(name)))
                     return LocalFileRelink.Refused("A file with the new name already exists; nothing was renamed")
-                LocalRenameJournal.Entry(index, from, to, observed.identity, folder,
-                    LocalExclusiveRename.quarantineName(key, index)) to observed
+                LocalRenameJournal.Entry(index, from, to, observed.identity, folder) to observed
             }
             val proposed = if (move == null) requested else mapOf(move.first.index to move.first.to)
             val merged = (prior?.map.orEmpty() + proposed).filter { (index, path) -> declared.getOrNull(index)?.path != path }
@@ -2526,7 +2525,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val parent = LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
         val physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
             else LocalExclusiveRename.rename(parent, entry.folder, entry.from.substringAfterLast('/'),
-                entry.to.substringAfterLast('/'), observed.identity, entry.quarantine)
+                entry.to.substringAfterLast('/'), observed.identity)
         when (physical) {
             LocalExclusiveRename.Result.Renamed -> Unit
             is LocalExclusiveRename.Result.Refused -> {
@@ -2587,7 +2586,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Only the journaled file itself (device, inode, length, modification time) is ever
         // moved; a different file at either name is never touched.
         return if (LocalExclusiveRename.settle(parent, desired.substringAfterLast('/'), other.substringAfterLast('/'),
-                entry.identity, entry.quarantine) && journal.delete(key)) null
+                entry.identity) && journal.delete(key)) null
             else UNRESOLVED_RENAME
     }
 
