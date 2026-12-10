@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,6 +74,83 @@ class DiscoverScreenTest {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+    }
+
+    @Test fun choosingAFeedAlertFilterUsesTheSavedFilterOwnerAndSendsNothing() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val saved = DiscoverySavedFilterStore(context, Keys())
+        assertEquals(DiscoverySavedFilterStore.Saved.Persisted, saved.add("distro -beta"))
+        val feed = (sources.add("Release fixture", "https://feeds.example/rss") as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("An alert setting cannot open Add") },
+                fetcherFactory = { error("An alert setting cannot read a source") }, storeFactory = { sources },
+                filterStoreFactory = { saved },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") },
+                syncWatch = {})
+        }
+        LazyComposeActions.activateOnce(rule, hasText("Filter alerts for Release fixture…") and hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasText("Use filter · distro -beta") and hasClickAction(), scrollToTarget = false)
+        val watch = DiscoveryWatchStore(context)
+        rule.waitUntil(5_000) { watch.settings().alertFilters[feed.id] == DiscoveryWatchPolicy.filterIdentity("distro -beta") }
+        assertTrue(!watch.settings().enabled)
+        assertTrue(saved.remove("distro -beta"))
+        assertEquals(DiscoveryWatchPolicy.filterIdentity("distro -beta"), watch.settings().alertFilters[feed.id])
+    }
+
+    @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
+        val feedKeys = TestFeedSignInKeys()
+        val sources = FeedSubscriptionStore(context, Keys(), feedKeys::forSource)
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<URI, Map<String, String>>>())
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unexpected anonymous read")
+
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>): TorrentLinkHop {
+                requests += uri to headers
+                return object : TorrentLinkHop {
+                    override val status = 200
+                    override val contentLength = -1L
+                    override fun header(name: String): String? = null
+                    override fun body() = ByteArrayInputStream(feed.toByteArray())
+                    override fun close() = Unit
+                }
+            }
+        }
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("Refresh cannot open Add") },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport, { 1_000L }) },
+                storeFactory = { sources }, filterStoreFactory = { DiscoverySavedFilterStore(it, Keys()) },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") },
+                syncWatch = {})
+        }
+        val list = rule.onNodeWithTag("chunks.discover")
+        fun enter(tag: String, text: String) {
+            list.performScrollToNode(hasTestTag(tag))
+            rule.onNodeWithTag(tag).performTextInput(text)
+        }
+        fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        enter("chunks.discover.feed_url", "https://private-feed.example/rss")
+        tap("chunks.discover.require_feed_signin")
+        enter("chunks.discover.feed_signin_name", "Authorization")
+        enter("chunks.discover.feed_signin_value", "Bearer feed-fixture")
+        tap("chunks.discover.save_feed")
+        rule.waitUntil(5_000) { sources.list().singleOrNull()?.signIn != null }
+        val sourceId = requireNotNull(sources.list().singleOrNull()).id
+        assertTrue(requests.isEmpty())
+        tap("chunks.discover.refresh")
+        rule.waitUntil(5_000) { DiscoveryResults.states.values.any { it is FeedRefreshState.Updated } }
+        assertEquals(listOf(URI("https://private-feed.example/rss") to mapOf("Authorization" to "Bearer feed-fixture")), requests)
+        action("Remove sign-in…")
+        action("Remove feed sign-in")
+        rule.waitUntil(5_000) { sources.list().singleOrNull()?.let { it.requiresSignIn && it.signIn == null } == true }
+        list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
+        rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
+        rule.waitUntil(5_000) { DiscoveryResults.states[sourceId] == null }
+        assertEquals(1, requests.size)
     }
 
     @Test fun checkedSourceStatusCopiesOnlyTheVisibleAccountFactsAndRevokesOnDisable() {
@@ -142,7 +218,8 @@ class DiscoverScreenTest {
         // A feed can be saved while off; the outgoing host is disclosed before any request.
         list.performScrollToNode(hasTestTag("chunks.discover.feed_url"))
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
-        rule.onNodeWithText("Chunks will contact feeds.example only when you tap Refresh", substring = true).assertExists()
+        rule.onNodeWithText("Chunks will contact feeds.example when you refresh or turn on background feed checks",
+            substring = true).assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.save_feed"))
         rule.onNodeWithTag("chunks.discover.save_feed").assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -169,7 +246,7 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.select_text").assertHeightIsAtLeast(48.dp).performClick()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithTag("chunks.discover.review_add").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Copy full title for Distro 1.0").performClick()
+        LazyComposeActions.activateOnce(rule, hasContentDescription("Copy full title for Distro 1.0") and hasClickAction())
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         assertEquals("Distro 1.0", clipboard.primaryClip?.getItemAt(0)?.text.toString())
         assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
@@ -288,11 +365,8 @@ class DiscoverSearchTest {
                 searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.query").fetchSemanticsNodes().isNotEmpty() ||
-            run { list.performScrollToNode(hasTestTag("chunks.discover.query")); true } }
-        list.performScrollToNode(hasTestTag("chunks.discover.query"))
-        rule.onNodeWithTag("chunks.discover.query").performTextInput("distro 1.0")
-        rule.onNodeWithTag("chunks.discover.search").performClick()
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "distro 1.0")
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
         rule.waitUntil(5_000) { DiscoveryResults.searchStates.size == 2 &&
             DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one request per indexer, none to the feed", setOf("good.example", "expired.example"),
@@ -362,9 +436,8 @@ class DiscoverSearchTest {
         assertEquals(expired.id, saved.getValue("Expired").id)
         assertTrue("replacing a key sends nothing", requests.isEmpty())
 
-        list.performScrollToNode(hasTestTag("chunks.discover.query"))
-        rule.onNodeWithTag("chunks.discover.query").performTextInput("x")
-        rule.onNodeWithTag("chunks.discover.search").performClick()
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "x")
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
         rule.waitUntil(5_000) { requests.size == 2 }
         val sent = requests.associate { it.host to it.rawQuery }
         assertTrue(sent.getValue("expired.example").endsWith("apikey=FRESHKEY"))

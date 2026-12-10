@@ -3555,21 +3555,7 @@ internal fun LocalEngineScreen(
             LocalCompletionAutomationOptions(onCombined)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS) {
-            val notificationsEnabled = remember(resumeTick, optionsCategory) {
-                androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-            }
-            Text(if (notificationsEnabled) "Android allows notifications from Chunks."
-                else "Notifications are disabled in Android settings.")
-            Text("Android controls notification permissions and the Downloads on this device channel.",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = {
-                try {
-                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    optionsLaunchError = "Android notification settings could not be opened."
-                }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open Android notification settings") }
+            AppNotificationOptions(resumeTick, onDiscover)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
