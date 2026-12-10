@@ -805,10 +805,14 @@ class CombinedTransfersScreenTest {
 
         // Reconnect to the same account also retires the new session's
         // selection even though both its hash and authenticated scope match.
+        val otherLabel = serverEnvironmentLabel(otherScope)
+        // The replacement account's privacy read can re-key the batch state.
+        // Observe its exact row before starting a fresh selection.
+        revealDescription("Big Archive on $otherLabel")
         LazyComposeActions.activateOnce(rule, hasText("Select…"))
         revealText("Done selecting")
         rule.onNodeWithText("Done selecting").assertExists()
-        val otherRow = "Select Big Archive on " + serverEnvironmentLabel(otherScope)
+        val otherRow = "Select Big Archive on $otherLabel"
         try {
             revealDescription(otherRow)
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {

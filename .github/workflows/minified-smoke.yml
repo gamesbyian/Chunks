@@ -9,6 +9,7 @@ on:
     paths:
       - "app/src/main/**"
       - "app/build.gradle.kts"
+      - "app/native/libtorrent4j-native.properties"
       - "app/proguard-*.pro"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/MinifiedBuildSmokeInstrumentedTest.kt"
       - ".github/workflows/minified-smoke.yml"

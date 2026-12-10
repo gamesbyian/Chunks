@@ -11,6 +11,11 @@ NOTICES = {
     "libtorrent-BSD.txt": "77d319baf9b855d3f41e7a8a05ce90d407be1396b16a362bea2351bff7e3ce46",
     "Boost-1.0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "OpenSSL-Apache-2.0.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+    # Embedded in the pinned libtorrent4j.so (#2660): WebRTC/WebTorrent support and libtorrent's signal guard.
+    "MPL-2.0.txt": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+    "usrsctp-BSD.txt": "fa53711b25af4b9a9b8dadfea3cb38166ec4b96760c8d62b284055554537d9ef",
+    "plog-MIT.txt": "e4d01796524cbc13b1571a1f0914823c6a23b316ba039e7014f47a4eef7fd4c3",
+    "try_signal-BSD-3-Clause.txt": "18a7c1435a7a7ebc120a181c7309d0d7dfcbec76be4950ff23c9aa37f9c93725",
 }
 
 RAR_NOTICE = "assets/unrar-worker-LICENSE.txt"

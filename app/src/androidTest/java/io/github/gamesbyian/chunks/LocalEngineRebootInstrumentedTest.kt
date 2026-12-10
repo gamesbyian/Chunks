@@ -1,8 +1,12 @@
 package io.github.gamesbyian.chunks
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -54,6 +58,34 @@ class LocalEngineRebootInstrumentedTest {
             if (System.currentTimeMillis() > deadline) fail("Timed out after ${seconds}s waiting for $what")
             Thread.sleep(250)
         }
+    }
+
+    @Suppress("DEPRECATION") // Android returns only the caller's own running services at supported APIs.
+    private fun logPostBootNotificationFailure(engine: LocalTorrentEngine, hash: String, requested: Boolean) {
+        val grant = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val channel = when (notifications.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance) {
+            null -> "missing"
+            NotificationManager.IMPORTANCE_NONE -> "blocked"
+            else -> "enabled"
+        }
+        val component = ComponentName(context, LocalEngineService::class.java)
+        val service = runCatching {
+            val entry = context.getSystemService(ActivityManager::class.java)
+                .getRunningServices(Int.MAX_VALUE).firstOrNull { it.service == component }
+            when {
+                entry == null -> "absent"
+                entry.foreground -> "foreground"
+                else -> "background"
+            }
+        }.getOrDefault("unavailable")
+        val seeding = runCatching { engine.status(hash) }.getOrNull()?.let {
+            it.state == LocalTransferState.SEEDING && !it.stopped && it.progressPpm == 1_000_000
+        }?.toString() ?: "unavailable"
+        val visible = notifications.activeNotifications.any { it.id == LocalEngineService.NOTIFICATION_ID }
+        android.util.Log.i("ChunksReboot", "CHUNKS_REBOOT notification start=$requested granted=$grant " +
+            "enabled=${notifications.areNotificationsEnabled()} channel=$channel service=$service " +
+            "seeding=$seeding visible=$visible")
     }
 
     @Test fun phaseA_seedUnderServiceBeforeReboot() {
@@ -108,9 +140,17 @@ class LocalEngineRebootInstrumentedTest {
                 } == true
             }
             assertEquals("Original payload changed after user Start", digest, sha(original))
-            LocalEngineService.start(context)
-            waitFor("user-started foreground notification", 30) {
-                notifications.activeNotifications.any { it.id == LocalEngineService.NOTIFICATION_ID }
+            var requested = false
+            var notificationObserved = false
+            try {
+                LocalEngineService.start(context)
+                requested = true
+                waitFor("user-started foreground notification", 30) {
+                    notifications.activeNotifications.any { it.id == LocalEngineService.NOTIFICATION_ID }
+                }
+                notificationObserved = true
+            } finally {
+                if (!notificationObserved) runCatching { logPostBootNotificationFailure(engine, hash, requested) }
             }
 
             val receiverRoot = File(work, "post-reboot-fresh-receiver")

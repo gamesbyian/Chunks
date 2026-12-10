@@ -37,8 +37,8 @@ class DiscoveryReleaseFilterTest {
         assertEquals("the title does not state its resolution", f.explain(cam))
         assertEquals("excluded: source CAM/telesync", DiscoveryFilter.parse("-source:cam").explain(cam))
         assertEquals("missing \"open\"", f.explain("Other 2160p WEB"))
-        assertEquals("Showing titles with \"open\", resolution 1080p or higher; hiding source CAM/telesync. " +
-            "A title that does not state a required attribute is hidden.", f.describe())
+        assertEquals("Showing listings with \"open\", resolution 1080p or higher. Hiding source CAM/telesync. " +
+            "Listings with unknown required attributes are hidden.", f.describe())
 
         val codec = DiscoveryFilter.parse("codec:x265")
         assertTrue(codec.matches(uhd)); assertFalse(codec.matches(fhd)); assertFalse(codec.matches(bare))
@@ -87,5 +87,27 @@ class DiscoveryReleaseFilterTest {
         assertFalse(DiscoveryFilter.parse("-lang:french").matches(fr))
         assertEquals(listOf("lang:klingon"), DiscoveryFilter.parse("lang:klingon").invalid)
         assertTrue(ReleaseTags.of(fr).summary()!!.endsWith("French, Multiple languages"))
+    }
+
+    @Test fun providerFactsAndEpisodePairsAreEvaluatedOnTheSameListing() {
+        val item = FeedEntry("id:one", "Open Show S01E01 S02E02 1080p", null, null, null,
+            700L * 1024 * 1024, null, "TV Show", seeders = 9, categoryCodes = setOf("5000", "5030"))
+        val host = "source.example"
+        val matching = DiscoveryFilter.parse("provider:source.example category:5030 minsize:500MiB maxsize:1GiB minseeds:8 episode:s02e02")
+        assertTrue(matching.matches(item, 0, host))
+        assertEquals("not provider source.example", matching.explain(item, 0, "other.example"))
+        assertEquals("the listing does not state its size", matching.explain(item.copy(sizeBytes = null), 0, host))
+        assertEquals("not at least 8 seeders", matching.explain(item.copy(seeders = 7), 0, host))
+        assertEquals("not season 1 episode 2", DiscoveryFilter.parse("episode:s01e02").explain(item, 0, host))
+        assertTrue(DiscoveryFilter.parse("category:tv_show season:2 episode:2").matches(item, 0, host))
+    }
+
+    @Test fun expertPatternsPreserveEscapesAndHaveBoundedSyntax() {
+        assertTrue(DiscoveryFilter.parse("regex:^open\\s+film\\s+\\d+").matches(fhd))
+        assertTrue(DiscoveryFilter.parse("regex:^\\D+").matches(hd))
+        assertFalse(DiscoveryFilter.parse("regex:^(a+)+b$").matches("a".repeat(300)))
+        val refused = listOf("regex:(a)\\1", "regex:(?:a{999}){999}", "regex:" + "a".repeat(101))
+        assertEquals(refused, DiscoveryFilter.parse(refused.first()).invalid +
+            DiscoveryFilter.parse(refused[1]).invalid + DiscoveryFilter.parse(refused.last()).invalid)
     }
 }

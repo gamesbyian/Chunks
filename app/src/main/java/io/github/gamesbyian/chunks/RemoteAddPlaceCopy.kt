@@ -56,9 +56,10 @@ internal fun RemoteAddFolderText(
     observed: List<String>,
     owner: DetailCopyOwner,
     available: Boolean,
+    pinned: String? = null,
     controls: @Composable () -> Unit
 ) {
-    val paths = remember(recent, observed) { (recent.take(8) + observed.take(8)).distinct() }
+    val paths = remember(recent, observed, pinned) { (listOfNotNull(pinned) + recent.take(8) + observed.take(8)).distinct() }
     var selecting by remember(owner.generation, paths, available) { mutableStateOf(false) }
     BackHandler(selecting) { selecting = false }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
