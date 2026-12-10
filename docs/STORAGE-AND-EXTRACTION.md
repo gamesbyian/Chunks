@@ -95,6 +95,27 @@ Entry points: storage dashboard, low-space warning, transfer file details and Pl
 4. **Confirm:** a meaningful warning and separate explicit approval for any seeding-affecting deletion. Sample: **'This archive is part of a torrent. Deleting it will make affected pieces unavailable for sharing. Your extracted files will remain. To seed the full torrent again, restore or re-download its original bytes.'** Do not replace with generic 'Are you sure?'. Summarize multi-torrent impact on batch review. Offer cancel and preserve originals.
 5. **Execute and reconcile:** capability/ownership/reference recheck; durable journal/staging as supported; accurate pending, deleting, verified, partial, uncertain, and recoverable/irreversible statuses. No blind retry after an ambiguous response. Report verified released space, not merely predicted savings. Do not promise undo without an actual Trash or recovery implementation.
 
+**Remove a Chunks-made Downloads copy (O104 slice, candidate 2026-12-10).** Options → Downloads → **Review Downloads export receipts** → **Check export** → **Review removing this Downloads copy** removes exactly one independent copy that Chunks itself published to Downloads/Chunks Exports.
+
+- **What it acts on:** only a receipt whose fresh check is *verified published*. That check confirms the exact row, owner, folder and name, plus SHA-256 bytes. Nothing is found by name.
+- **Review blocks when:**
+  - the file has more than one link;
+  - the Local transfer inventory can't be read completely;
+  - any transfer saves into, above or inside the copy's folder.
+- **The review states:** the size; the allocation Android reported (an observation, not a promise of freed space); that sharing and the transfer's own files are unaffected; and that Chunks can't undo it. Removal needs a separate explicit button.
+- **Immediately before the request:** Chunks repeats the whole review. It must match the reviewed row, size, modification time and attempt.
+- **How the request is bound and recorded:** an exclusive durable attempt record (`owned-mediastore-removals`) is written before the request. The provider delete is bound to the reviewed ID, owner, name, size and modification time.
+- **How the result is reported:** only from a fresh read showing the row absent. An unanswered request stays uncertain and is never repeated automatically. An attempt that was never sent allows a later explicit attempt, up to four.
+- **Evidence:**
+  - JVM `OwnedMediaStoreCopyRemovalTest` covers the record grammar and the folder overlap.
+  - Installed `OwnedMediaStoreCopyRemovalInstrumentedTest` (API 29/35 owned-documents lane) covers four cases:
+    - only the reviewed copy is removed and reported absent, and an unrelated copy stays byte-identical;
+    - bytes changed after review are kept;
+    - an unread inventory or a save folder above the copy keeps it;
+    - an unrecordable request is never sent.
+  - Two invariant controls are killed.
+- **Not covered:** reclaim of torrent backing data, extracted output elsewhere, caches, batch cleanup, per-volume caps and measured released blocks remain open.
+
 No automatic recommendation executes a destructive mutation. Never follow symlinks, delete outside approved scoped roots, assume exclusive ownership, or delete while torrent mapping/write operations are uncertain. A shared physical file may block deletion even if one Transfer appears stopped. Native Android SAF deletion and remote assisted FS mutation have different permission/recovery gates.
 
 **Specialized extension:** nested archive budgets, encrypted inputs, independent SFV/SHA inspection, hardlink/reflink awareness, remote namespace path mapping and verified cross-seed reuse are detailed in [FILES-PROTOCOL-AND-DIAGNOSTICS](FILES-PROTOCOL-AND-DIAGNOSTICS.md). This cross-reference does not expand initial ZIP implementation, change extraction's default-off policy or relax deletion requirements.
