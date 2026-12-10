@@ -8,10 +8,12 @@ import android.content.Intent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,6 +32,7 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,6 +45,100 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = 33)
 class InstalledDiscoveryWatchInstrumentedTest {
     @get:Rule val rule = createEmptyComposeRule()
+
+    @Test fun addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val gate = DiscoveryRuntime.gate(context)
+        val sources = DiscoveryRuntime.sources(context)
+        val originallyEnabled = gate.enabled
+        val originalTransport = DebugTorrentLinkTransportOverride.fixture
+        val subscriptions = mutableListOf<String>()
+        val requests = ConcurrentLinkedQueue<String>()
+        val hash = "6bc5e89b809bbbc4a8667b88a1a535790aa06491"
+        val firstHost = "first-discovery.example"
+        val secondHost = "second-discovery.example"
+        val address = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val fixture = TorrentLinkTransport { uri, addresses, _ ->
+            val listing = when (uri.host) {
+                firstHost -> "first" to "3"
+                secondHost -> "second" to "19"
+                else -> error("Unexpected fixture origin")
+            }
+            check(addresses == listOf(address) && uri.rawQuery.contains("q=sample") &&
+                uri.rawQuery.contains("apikey=${listing.first}-fixture-key"))
+            requests.add(uri.host)
+            val bytes = """<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item>
+                <title>Sample ${listing.first} 1080p</title>
+                <link>magnet:?xt=urn:btih:$hash&amp;dn=${listing.first}</link>
+                <torznab:attr name="seeders" value="${listing.second}"/>
+                </item></channel></rss>""".toByteArray()
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = bytes.size.toLong()
+                override fun header(name: String): String? = null
+                override fun body() = bytes.inputStream()
+                override fun close() = Unit
+            }
+        }
+        fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        try {
+            assertTrue(gate.setEnabled(false))
+            DiscoveryResults.clear()
+            DiscoveryWatch.sync(context)
+            for ((host, key) in listOf(firstHost to "first", secondHost to "second")) {
+                val saved = sources.add("$key fixture", "https://$host/api",
+                    kind = FeedSubscription.Kind.TORZNAB, apiKey = "$key-fixture-key")
+                subscriptions += (saved as FeedSubscriptionStore.Saved.Persisted).subscription.id
+            }
+            DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(fixture) {
+                if (it == firstHost || it == secondHost) listOf(address) else throw UnknownHostException()
+            }
+            val intent = Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                tap(ChunksSemantics.FOOTER_ADD)
+                tap("chunks.add.discover")
+                rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
+                assertTrue(requests.isEmpty())
+                UiDevice.getInstance(instrumentation).pressBack()
+                tap("chunks.add.discover")
+                tap("chunks.discover.enabled")
+                rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
+                rule.onNodeWithTag("chunks.discover").performScrollToNode(hasTestTag("chunks.discover.query"))
+                rule.onNodeWithTag("chunks.discover.query").performTextInput("sample")
+                tap("chunks.discover.search")
+                rule.waitUntil(15_000) { requests.size == 2 && DiscoveryResults.searchStates.values.all { it is FeedRefreshState.Updated } }
+                assertEquals(setOf(firstHost, secondHost), requests.toSet())
+                tap("chunks.discover.compare")
+                LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction())
+                rule.onNodeWithText("Sample second 1080p").assertExists()
+                rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
+                tap("chunks.discover.review_add")
+            // Marking the listing seen is independent of Compose consuming the retained Add offer.
+            val sourceField = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+            rule.waitUntil(15_000) { rule.onAllNodes(sourceField).fetchSemanticsNodes().isNotEmpty() }
+            val selectedMagnet = "magnet:?xt=urn:btih:$hash&dn=second"
+            rule.onNode(sourceField and hasText(selectedMagnet)).assertExists()
+                scenario.onActivity {
+                    val add = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
+                assertEquals(selectedMagnet, add.sourceDraft.value)
+                assertNull(add.pendingSharedMagnet.value)
+                    assertNull(add.session.attemptedTicket)
+                }
+            rule.waitUntil(10_000) { DiscoverySeenStore(context).isSeen("btih:$hash") }
+                assertNull(LocalEngineHolder.current()?.status(hash))
+                assertEquals(2, requests.size)
+            }
+        } finally {
+            gate.setEnabled(false)
+            DiscoveryResults.clear()
+            subscriptions.forEach { sources.remove(it) }
+            DebugTorrentLinkTransportOverride.fixture = originalTransport
+            gate.setEnabled(originallyEnabled)
+            DiscoveryWatch.sync(context)
+        }
+    }
 
     @Test fun optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

@@ -1800,8 +1800,8 @@
       "id": "discovery-watch-failure-creates-a-baseline",
       "invariant": "A refused initial feed request schedules retry without establishing a baseline",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "FeedState(now + backoff(intervalMs, failures), failures, state?.known)",
-      "new": "FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty())",
+      "old": "FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true)",
+      "new": "FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty(), state?.fullTopics == true)",
       "tests": [
         "*DiscoveryWatchTest.refusalBeforeFirstSuccessDoesNotTurnFeedBacklogIntoNewItems"
       ]
