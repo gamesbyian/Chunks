@@ -115,6 +115,11 @@ internal class TransmissionClient(
             exactWireInteger(args.opt("alt-speed-time-day"))?.let(NativeSchedule::transmissionDays) ?: return null)
     }
 
+    /** One `session-set` of `alt-speed-enabled`: an exact set, so a repeat cannot land on the other mode. */
+    override suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
+        call("session-set", JSONObject().put("alt-speed-enabled", active), mutating = true)
+    }
+
     /** One `session-set` of exactly one schedule key. */
     override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
         val args = when (field) {

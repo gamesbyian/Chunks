@@ -112,6 +112,14 @@ internal class QBittorrentClient(
     }
 
     /**
+     * One `transfer/setSpeedLimitsMode` (an exact set). A qBittorrent without it answers 404, which is refused with
+     * nothing changed: its `toggleSpeedLimitsMode` is never used, because a doubled toggle lands on the wrong mode.
+     */
+    override suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
+        form("transfer/setSpeedLimitsMode", "mode" to if (active) "1" else "0")
+    }
+
+    /**
      * The master queue switch and three active limits from the same exact, allowlisted
      * `app/preferences` read as the configured rates (-1 = unlimited). Nothing else is retained.
      */

@@ -634,6 +634,14 @@ class SharedDebugRouteTests(unittest.TestCase):
         production = "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt"
         self.assertEqual({"owned_documents"}, select_paths(self.routes, [dedicated]))
         self.assertEqual({"native", "owned_documents"}, select_paths(self.routes, [production]))
+        # Preserve the subsequently adopted owned-copy removal paths.
+        for path in (
+            "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt",
+            "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalTest.kt",
+            "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalInstrumentedTest.kt",
+            "app/src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt",
+        ):
+            self.assertIn("owned_documents", select_paths(self.routes, [path]))
         caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         job = caller[caller.index("\n  owned-documents:"):]
         self.assertIn("needs: [select, build-once]", job)
