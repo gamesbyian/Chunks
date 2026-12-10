@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
@@ -341,6 +340,31 @@ internal class MainActivityRealMagnetJourney(
             }
             rule.waitUntil(30_000) { remoteAddShowing() }
         }
+        fun reviewRemoteFolderShortcuts() {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val shortcuts = RecentRemotePlaceStore(context)
+            val exactAccount = RemoteVerifiedUiIdentity.aliasScopeOf(RemoteCredentials(url, user, password))
+            assertTrue("Verified custom Add must have recorded the reviewed Place", parent in shortcuts.places(exactAccount))
+            val beforeReview = readOnly { remote.listTransfers("main") }.associate { it.hash to (it.directory to it.started) }
+            fun reveal() = LazyComposeActions.activateOnce(rule,
+                hasText("Choose remote folder suggestions", substring = true) and hasClickAction())
+            reveal()
+            LazyComposeActions.activateOnce(rule, hasContentDescription("Use recent remote folder: $parent") and hasClickAction())
+            reveal()
+            click("Pin selected folder")
+            rule.waitUntil(5_000) { shortcuts.pinned(exactAccount) == parent }
+            click("Review clearing recent folders")
+            click("Clear recent folders")
+            rule.waitUntil(5_000) { shortcuts.places(exactAccount).isEmpty() }
+            assertEquals(parent, RecentRemotePlaceStore(context).pinned(exactAccount))
+            LazyComposeActions.activateOnce(rule, hasContentDescription("Use pinned remote folder: $parent") and hasClickAction())
+            reveal()
+            click("Unpin folder")
+            rule.waitUntil(5_000) { shortcuts.pinned(exactAccount) == null }
+            assertEquals("Folder shortcuts can change only the Add draft",
+                beforeReview, readOnly { remote.listTransfers("main") }.associate { it.hash to (it.directory to it.started) })
+            report("chunks_real_add_app_stage", "verified-rtorrent-folder-shortcuts")
+        }
         // Returns true only when an unknown native Place is waiting for BEP9.
         // This is not permission to call the initial Add fully verified.
         fun add(hash: String, label: String? = null, onSubmit: () -> Unit = {}): Boolean {
@@ -395,8 +419,13 @@ internal class MainActivityRealMagnetJourney(
             }
             val explicitPlace = reviewFolderShortcuts && label in setOf("magnet2", "magnet4")
             if (explicitPlace || (default == null && !disposable)) type("Custom remote folder (optional)", parent)
+            if (reviewFolderShortcuts && label == null) {
+                // Exercise shortcuts in the fresh peerless draft, before its
+                // Add is sent, then restore its independent native-default choice.
+                reviewRemoteFolderShortcuts()
+                type("Custom remote folder (optional)", "")
+            }
             if (disposable && default == null && !explicitPlace) {
-                if (reviewFolderShortcuts && label == null) type("Custom remote folder (optional)", "")
                 assertEquals("Blank optional folder must remain a native-default selection", "",
                     rule.onNodeWithText("Custom remote folder (optional)").fetchSemanticsNode()
                         .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
@@ -1120,36 +1149,6 @@ internal class MainActivityRealMagnetJourney(
             report("chunks_real_add_negative_stage", "removed")
         }
         report("chunks_real_add_negative", "peerless-ui-and-cleanup-passed")
-        if (reviewFolderShortcuts) {
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val shortcuts = RecentRemotePlaceStore(context)
-            val exactAccount = RemoteVerifiedUiIdentity.aliasScopeOf(RemoteCredentials(url, user, password))
-            assertTrue("Verified custom Add must have recorded the reviewed Place", parent in shortcuts.places(exactAccount))
-            val beforeReview = readOnly { remote.listTransfers("main") }.associate { it.hash to (it.directory to it.started) }
-            openRemoteAdd()
-            listOf("Start another Add", "Acknowledge session and start another Add",
-                "Acknowledge registered job; Start unverified").firstOrNull { text ->
-                runCatching { scroll(text) }
-                rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-            }?.let(::click)
-            fun reveal() = LazyComposeActions.activateOnce(rule, hasText("Choose remote folder suggestions", substring = true))
-            reveal()
-            LazyComposeActions.activateOnce(rule, hasContentDescription("Use recent remote folder: $parent"))
-            reveal()
-            click("Pin selected folder")
-            rule.waitUntil(5_000) { shortcuts.pinned(exactAccount) == parent }
-            click("Review clearing recent folders")
-            click("Clear recent folders")
-            rule.waitUntil(5_000) { shortcuts.places(exactAccount).isEmpty() }
-            assertEquals(parent, RecentRemotePlaceStore(context).pinned(exactAccount))
-            LazyComposeActions.activateOnce(rule, hasContentDescription("Use pinned remote folder: $parent"))
-            reveal()
-            click("Unpin folder")
-            rule.waitUntil(5_000) { shortcuts.pinned(exactAccount) == null }
-            assertEquals("Folder shortcuts can change only the Add draft",
-                beforeReview, readOnly { remote.listTransfers("main") }.associate { it.hash to (it.directory to it.started) })
-            report("chunks_real_add_app_stage", "verified-rtorrent-folder-shortcuts")
-        }
         for ((hash, snapshot) in skippedSessions) {
             assertEquals("Pre-existing session name changed", snapshot.first,
                 readOnly { remote.lookupName(hash) })
