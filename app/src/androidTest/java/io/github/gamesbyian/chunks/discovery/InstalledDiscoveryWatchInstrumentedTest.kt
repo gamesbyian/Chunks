@@ -18,6 +18,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -103,11 +106,36 @@ class InstalledDiscoveryWatchInstrumentedTest {
             val intent = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                val device = UiDevice.getInstance(instrumentation)
+                val discovery = hasTestTag("chunks.discover")
+                val add = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+                fun route(name: String) {
+                    var keyboard = false
+                    if (scenario.state != Lifecycle.State.DESTROYED) scenario.onActivity { activity ->
+                        keyboard = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
+                    println("CHUNKS_DISCOVERY_BACK $name focused=${device.currentPackageName == context.packageName} " +
+                        "resumed=${scenario.state == Lifecycle.State.RESUMED} keyboard=$keyboard " +
+                        "discover=${rule.onAllNodes(discovery).fetchSemanticsNodes().size} " +
+                        "add=${rule.onAllNodes(add).fetchSemanticsNodes().size}")
+                }
                 tap(ChunksSemantics.FOOTER_ADD)
                 tap("chunks.add.discover")
                 rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
                 assertTrue(requests.isEmpty())
-                UiDevice.getInstance(instrumentation).pressBack()
+                rule.waitUntil(15_000) {
+                    scenario.state == Lifecycle.State.RESUMED && device.currentPackageName == context.packageName &&
+                        rule.onAllNodes(discovery).fetchSemanticsNodes().size == 1
+                }
+                route("before")
+                assertTrue(device.pressBack())
+                try {
+                    rule.waitUntil(15_000) {
+                        rule.onAllNodes(discovery).fetchSemanticsNodes().isEmpty() &&
+                            rule.onAllNodes(add).fetchSemanticsNodes().size == 1
+                    }
+                } finally { route("after") }
                 tap("chunks.add.discover")
                 tap("chunks.discover.enabled")
                 rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
