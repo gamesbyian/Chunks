@@ -292,7 +292,13 @@ class DiscoveryWatchTest {
         assertEquals(0, pass(4 * hour))
         assertEquals(count, requests.size)
         assertEquals(lookups, hostLookups)
-        assertTrue(store.retireSearch(queryId))
+        saved = listOf(choice)
+        assertTrue(store.retireSearch(queryId) {
+            assertEquals(emptyMap<String, String>(), store.settings().searches)
+            saved = emptyList()
+            true
+        })
+        assertFalse(store.setSearchWatch(indexer.id, queryId) { choice in saved })
         assertEquals(emptyMap<String, String>(), store.settings().searches)
     }
 

@@ -210,8 +210,8 @@ internal fun DiscoverScreen(
                         "This search could not be saved securely, so it is kept only until Chunks closes."
                     is DiscoverySavedFilterStore.Saved.Refused -> saved.message
                 } else {
-                    val retired = watchStore.retireSearch(DiscoveryWatchPolicy.filterIdentity(text))
-                    if (s.remove(text) && retired) null else "The saved search or its background check could not be removed."
+                    val retired = watchStore.retireSearch(DiscoveryWatchPolicy.filterIdentity(text)) { s.remove(text) }
+                    if (retired) null else "The saved search or its background check could not be removed."
                 }
                 if (!add) syncWatch(context)
                 message to watchStore.settings()

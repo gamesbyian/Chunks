@@ -268,11 +268,12 @@ internal class DiscoveryWatchStore(context: Context) {
         replaceSearches(updated, setOf(id))
     }
 
-    fun retireSearch(queryId: String): Boolean = synchronized(settingsLock) {
+    fun retireSearch(queryId: String, removeSavedQuery: () -> Boolean): Boolean = synchronized(settingsLock) {
         val previous = settings().searches
         val removed = previous.filterValues { it == queryId }.keys
-        if (removed.isEmpty()) return true
-        replaceSearches(previous - removed, removed)
+        val retired = removed.isEmpty() || replaceSearches(previous - removed, removed)
+        // Review uses the same lock, so it cannot reschedule the query between its two removals.
+        removeSavedQuery() && retired
     }
 
     fun retireSearchSources(ids: Set<String>): Boolean = synchronized(settingsLock) {
