@@ -122,6 +122,31 @@ class DiscoveryWatchTest {
         assertEquals(listOf(digest), states.getValue("populated").known)
     }
 
+    @Test fun legacyV1WatchMigratesWithoutReplayThenDetectsAChangedHybridTopic() {
+        val hash = "a".repeat(40)
+        val legacy = DiscoveryWatchPolicy.digest("btih:$hash")
+        val prefs = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
+        assertTrue(prefs.edit().putString(DiscoveryWatchStore.K_STATES,
+            """{"f1":{"next":0,"fails":0,"hasBaseline":true,"known":["$legacy"]}}""").commit())
+        fun poll(now: Long, v2: Char): DiscoveryWatchPolicy.Outcome {
+            val store = DiscoveryWatchStore(context)
+            val xml = """<rss><channel><item><title>Hybrid fixture</title>
+                <link>magnet:?xt=urn:btih:$hash&amp;xt=urn:btmh:1220${v2.toString().repeat(64)}</link>
+                </item></channel></rss>"""
+            val parsed = FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed
+            val outcome = DiscoveryWatchPolicy.run(listOf(feed), store.states(), emptyList(), hour, now,
+                { false }, { FeedFetch.Fetched(parsed, now) })
+            assertTrue(store.write(outcome.states, now))
+            return outcome
+        }
+        val migrated = poll(0, 'b')
+        assertEquals(0, migrated.newMatches)
+        assertTrue(DiscoveryWatchStore(context).states().getValue(feed.id).fullTopics)
+        assertEquals(0, poll(hour, 'b').newMatches)
+        assertEquals(1, poll(2 * hour, 'c').newMatches)
+        assertEquals(0, poll(3 * hour, 'c').newMatches)
+    }
+
     @Test fun discoveryOffStopsThePassAtItsNextStep() {
         val fetchedIds = mutableListOf<String>()
         val outcome = DiscoveryWatchPolicy.run(listOf(feed, other), emptyMap(), emptyList(), hour, 0, { false },
