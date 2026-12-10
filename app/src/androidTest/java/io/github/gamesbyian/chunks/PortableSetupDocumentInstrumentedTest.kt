@@ -9,6 +9,8 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -33,6 +35,7 @@ import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,6 +119,7 @@ class PortableSetupDocumentInstrumentedTest {
             filter = UnifiedTransferFilter.STOPPED, sortKey = UnifiedSortKey.PEERS)
         val desired = PortableSetupAppearance(false, EnvironmentHue.PURPLE, exportLayout)
         val prefix = "chunks.connections.portable_setup"
+        val window = AtomicReference<android.view.View>()
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
@@ -136,6 +140,8 @@ class PortableSetupDocumentInstrumentedTest {
             clipboard.clearPrimaryClip()
             rule.setContent {
                 ChunksTheme {
+                    val content = LocalView.current
+                    SideEffect { window.set(content) }
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                             .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
@@ -146,7 +152,9 @@ class PortableSetupDocumentInstrumentedTest {
             }
             click("include_appearance")
             click("export")
+            rule.waitUntil(15_000) { rule.runOnIdle { window.get()?.hasWindowFocus() == true } }
             click("copy")
+            rule.waitUntil(15_000) { rule.runOnIdle { clipboard.hasPrimaryClip() } }
             val text = rule.runOnIdle {
                 val clip = checkNotNull(clipboard.primaryClip)
                 assertTrue(clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
