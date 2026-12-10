@@ -75,6 +75,9 @@ safe_focus_diagnostics() {
     grep -Eo 'CHUNKS_SAFE_DIAG discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)$' |
     tail -n 7 || true
   printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG clipboard-checkpoint (case=archive stage=before-copy|case=mapping stage=(before-copy|readback)) activityFocused=(true|false) otherAppWindowFocused=(true|false) windowKind=(none|test-activity|clipboard-overlay|systemui|launcher|other|unavailable)$' |
+    tail -n 3 || true
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG local-backing (stage=(first|second) device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false)|comparison device_same=(true|false) inode_same=(true|false) size_same=(true|false) modified_same=(true|false) changed_same=(true|false))$' |
     tail -n 3 || true
 }
