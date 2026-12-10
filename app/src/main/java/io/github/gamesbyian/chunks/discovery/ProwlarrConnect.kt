@@ -65,14 +65,20 @@ sealed class ProwlarrCheck {
     class Connected internal constructor(
         val version: String, val indexers: List<ProwlarrIndexer>,
         private val base: String, private val apiKey: String,
-        private val gate: DiscoveryGate, private val ticket: DiscoveryGate.Ticket
+        private val gate: DiscoveryGate, private val ticket: DiscoveryGate.Ticket,
+        private val source: FeedSubscriptionStore.SourceTicket?
     ) : ProwlarrCheck() {
-        internal fun current(): Boolean = gate.stillAllowed(ticket)
+        internal fun current(): Boolean = gate.stillAllowed(ticket) && source?.current != false
 
         internal fun saveSelected(store: FeedSubscriptionStore, selected: Set<Int>, now: Long): ProwlarrImport.Outcome? {
             var saved: ProwlarrImport.Outcome? = null
             gate.publishIfAllowed(ticket) {
-                saved = ProwlarrImport.saveVerified(store, base, apiKey, indexers.filter { it.id in selected }, now)
+                val save = {
+                    saved = ProwlarrImport.saveVerified(store, base, apiKey, indexers.filter { it.id in selected }, now)
+                }
+                if (source == null) save() else store.publishIfCurrent(listOf(source)) {
+                    if (store.ticket(source.source) === source) save()
+                }
             }
             return saved
         }
@@ -147,21 +153,37 @@ class ProwlarrClient internal constructor(
     internal constructor(gate: DiscoveryGate) : this(gate, PinnedServiceHttp())
 
     /** Read Prowlarr's identity, then its indexers; nothing is written anywhere. */
-    fun check(base: String, apiKey: String): ProwlarrCheck {
+    fun check(base: String, apiKey: String): ProwlarrCheck = check(base, apiKey, source = null)
+
+    internal fun checkSaved(source: FeedSubscriptionStore.SourceTicket): ProwlarrCheck {
+        val saved = source.source
+        val base = saved.prowlarrBase?.takeIf { FeedSubscription.prowlarrBaseFor(it, saved.url, saved.kind) == it }
+        val key = saved.apiKey
+        if (!source.current || base == null || key == null) return ProwlarrCheck.Refused(SOURCE_CHANGED)
+        return check(base, key, source)
+    }
+
+    private fun check(base: String, apiKey: String, source: FeedSubscriptionStore.SourceTicket?): ProwlarrCheck {
         val root = normalBase(base, allowHttpForInterop) ?: return ProwlarrCheck.Refused(NOT_HTTPS)
         val key = apiKey.trim()
         if (!FeedSubscription.validApiKey(key)) return ProwlarrCheck.Refused(FeedSubscriptionStore.API_KEY)
         val headers = mapOf("X-Api-Key" to key, "Accept" to "application/json")
         val ticket = gate.begin() ?: return ProwlarrCheck.Stopped
-        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
+        fun blocked(): ProwlarrCheck? = when {
+            !gate.stillAllowed(ticket) -> ProwlarrCheck.Stopped
+            source?.current == false -> ProwlarrCheck.Refused(SOURCE_CHANGED)
+            else -> null
+        }
+        blocked()?.let { return it }
         val status = call(URI("$root/api/v1/system/status"), headers)
+        blocked()?.let { return it }
         if (status is ProwlarrCheck.Refused) return status
         val identity = (status as Reply).json as? JSONObject ?: return ProwlarrCheck.Refused(NOT_PROWLARR)
         if (identity.optString("appName") != "Prowlarr") return ProwlarrCheck.Refused(NOT_PROWLARR)
         // The Discovery switch is checked again when the second request is sent.
-        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
+        blocked()?.let { return it }
         val listed = call(URI("$root/api/v1/indexer"), headers)
-        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
+        blocked()?.let { return it }
         if (listed is ProwlarrCheck.Refused) return listed
         val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
         val indexers = (0 until minOf(array.length(), MAX_INDEXERS)).mapNotNull { i ->
@@ -171,7 +193,7 @@ class ProwlarrClient internal constructor(
                 o.optString("protocol").lowercase(Locale.ROOT), o.optBoolean("enable", false), o.optString("privacy"))
         }
         if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
-        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket)
+        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source)
     }
 
     private class Reply(val json: Any?)
@@ -202,6 +224,7 @@ class ProwlarrClient internal constructor(
         const val REDIRECTED = "That address redirected elsewhere. Enter Prowlarr's own address, including any base path."
         const val NOT_PROWLARR = "That address did not answer as Prowlarr."
         const val UNEXPECTED = "Prowlarr gave an unexpected answer. Nothing was added."
+        const val SOURCE_CHANGED = "The saved Prowlarr sign-in changed. Choose a current sign-in and review the indexers again."
         private val MESSAGES = setOf(NOT_HTTPS, NO_HOST, LOCAL_NETWORK, TOO_LARGE)
 
         /** `scheme://host[:port][/base]` without a trailing slash; no query, fragment or sign-in in the address. */
@@ -226,11 +249,16 @@ internal object ProwlarrImport {
 
     fun saveVerified(store: FeedSubscriptionStore, base: String, apiKey: String, chosen: List<ProwlarrIndexer>, now: Long): Outcome {
         val added = ArrayList<String>(); val there = ArrayList<String>(); val failed = ArrayList<String>(); var memory = false
-        val existing = store.list().map { it.url }.toSet()
+        val existing = store.list().associateBy { it.url }
         chosen.filter { it.unsupported == null }.forEach { ix ->
             val url = ProwlarrClient.torznabUrl(base, ix)
-            if (url in existing) { there += ix.name; return@forEach }
-            when (val saved = store.add("${ix.name} · Prowlarr", url, now, FeedSubscription.Kind.TORZNAB, apiKey)) {
+            val known = existing[url]
+            if (known != null) {
+                store.attachReviewedProwlarr(known, base, apiKey)
+                there += ix.name
+                return@forEach
+            }
+            when (val saved = store.add("${ix.name} · Prowlarr", url, now, FeedSubscription.Kind.TORZNAB, apiKey, prowlarrBase = base)) {
                 is FeedSubscriptionStore.Saved.Persisted -> added += ix.name
                 is FeedSubscriptionStore.Saved.MemoryOnly -> { added += ix.name; memory = true }
                 is FeedSubscriptionStore.Saved.Refused -> failed += ix.name
@@ -254,7 +282,9 @@ internal const val PROWLARR_TAG = "chunks.discover.prowlarr"
 internal fun ProwlarrConnectSection(
     enabled: Boolean,
     check: (String, String) -> ProwlarrCheck,
-    import: (ProwlarrCheck.Connected, Set<Int>) -> String
+    import: (ProwlarrCheck.Connected, Set<Int>) -> String,
+    savedSources: List<FeedSubscription> = emptyList(),
+    checkSaved: ((FeedSubscription) -> ProwlarrCheck)? = null
 ) {
     val scope = rememberCoroutineScope()
     val stillEnabled by rememberUpdatedState(enabled)
@@ -265,41 +295,64 @@ internal fun ProwlarrConnectSection(
     var result by remember { mutableStateOf<ProwlarrCheck?>(null) }
     var chosen by remember { mutableStateOf(setOf<Int>()) }
     var message by remember { mutableStateOf<String?>(null) }
+    var showSaved by remember { mutableStateOf(false) }
     fun discardReview() {
         result = null
         chosen = emptySet()
         message = null
     }
     LaunchedEffect(enabled) { if (!enabled) discardReview() }
+    fun beginCheck(stillCurrent: () -> Boolean, readIndexers: () -> ProwlarrCheck) {
+        if (!stillEnabled || busy) return
+        busy = true
+        discardReview()
+        scope.launch {
+            val read = withContext(Dispatchers.IO) {
+                try { readIndexers() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED) }
+            }
+            busy = false
+            if (!stillEnabled || !stillCurrent()) return@launch
+            if (read is ProwlarrCheck.Connected && !read.current()) {
+                message = ProwlarrClient.SOURCE_CHANGED
+                return@launch
+            }
+            result = read
+            message = when (read) {
+                is ProwlarrCheck.Refused -> read.message
+                ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
+                is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} has no indexers yet." else null
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().testTag(PROWLARR_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Connect Prowlarr", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("Optional, if you already run Prowlarr. Chunks reads its indexer list with your API key, sent only to that " +
             "address, and never changes anything in Prowlarr. You choose which torrent indexers to add.",
             style = MaterialTheme.typography.bodySmall)
+        val reusable = savedSources.filter { source ->
+            source.prowlarrBase != null && source.apiKey?.let { FeedSubscription.validApiKey(it) } == true
+        }
+        if (enabled && checkSaved != null && reusable.isNotEmpty()) {
+            OutlinedButton(onClick = { showSaved = !showSaved }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (showSaved) "Hide saved Prowlarr sign-ins" else "Use a saved Prowlarr sign-in")
+            }
+            if (showSaved) reusable.forEach { source ->
+                OutlinedButton(onClick = { beginCheck({ true }) { checkSaved(source) } }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.saved.${source.id}")) {
+                    Text("Review using ${source.label} on ${source.host}")
+                }
+            }
+        }
         OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
         OutlinedTextField(key, { key = it.take(200); discardReview() }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
         Button(onClick = {
-            if (!stillEnabled || busy) return@Button
             val submittedBase = base
             val submittedKey = key
-            busy = true
-            discardReview()
-            scope.launch {
-                val read = withContext(Dispatchers.IO) {
-                    try { check(submittedBase, submittedKey) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED) } }
-                busy = false
-                if (!stillEnabled || submittedBase != base || submittedKey != key ||
-                    (read is ProwlarrCheck.Connected && !read.current())) return@launch
-                result = read
-                message = when (read) {
-                    is ProwlarrCheck.Refused -> read.message
-                    ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
-                    is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} has no indexers yet." else null
-                }
-            }
+            beginCheck({ base == submittedBase && key == submittedKey }) { check(submittedBase, submittedKey) }
         }, enabled = enabled && !busy && base.isNotBlank() && key.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.check")) {
             Text(if (busy) "Checking…" else "Show Prowlarr's indexers")

@@ -19,7 +19,8 @@ import java.util.UUID
  */
 data class FeedSubscription(
     val id: String, val label: String, val url: String, val addedAtMillis: Long,
-    val kind: Kind = Kind.FEED, val apiKey: String? = null
+    val kind: Kind = Kind.FEED, val apiKey: String? = null,
+    val prowlarrBase: String? = null
 ) {
     enum class Kind { FEED, TORZNAB }
     /** Host only: what the person sees as the outgoing endpoint (F06.08). */
@@ -38,6 +39,12 @@ data class FeedSubscription(
     companion object {
         const val MAX_QUERY = 200
         fun validApiKey(key: String) = key.length in 1..200 && key.all { it in '!'..'~' }
+
+        internal fun prowlarrBaseFor(base: String, url: String, kind: Kind): String? {
+            if (kind != Kind.TORZNAB || ProwlarrClient.normalBase(base) != base || !url.startsWith("$base/")) return null
+            val id = url.removePrefix("$base/").removeSuffix("/api").toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return base.takeIf { url == "$base/$id/api" }
+        }
     }
 }
 
@@ -99,9 +106,11 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
             val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
             (0 until minOf(json.length(), MAX)).map { i ->
                 val o = json.getJSONObject(i)
-                FeedSubscription(o.getString("id"), o.getString("label"), o.getString("url"), o.optLong("added", 0),
-                    if (o.optString("kind") == "torznab") FeedSubscription.Kind.TORZNAB else FeedSubscription.Kind.FEED,
-                    o.optString("key").takeIf { it.isNotEmpty() })
+                val url = o.getString("url")
+                val kind = if (o.optString("kind") == "torznab") FeedSubscription.Kind.TORZNAB else FeedSubscription.Kind.FEED
+                FeedSubscription(o.getString("id"), o.getString("label"), url, o.optLong("added", 0), kind,
+                    o.optString("key").takeIf { it.isNotEmpty() },
+                    (o.opt("prowlarrBase") as? String)?.let { FeedSubscription.prowlarrBaseFor(it, url, kind) })
             }
         }.getOrDefault(emptyList())
     }
@@ -114,7 +123,8 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
 
     @Synchronized fun add(
         label: String, url: String, now: Long = System.currentTimeMillis(),
-        kind: FeedSubscription.Kind = FeedSubscription.Kind.FEED, apiKey: String? = null
+        kind: FeedSubscription.Kind = FeedSubscription.Kind.FEED, apiKey: String? = null,
+        prowlarrBase: String? = null
     ): Saved {
         val key = apiKey?.trim()?.takeIf { it.isNotEmpty() }
         if (kind == FeedSubscription.Kind.TORZNAB && (key == null || !FeedSubscription.validApiKey(key)))
@@ -128,12 +138,24 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         })
         val current = list()
         val exact = url.trim()
+        if (prowlarrBase != null && FeedSubscription.prowlarrBaseFor(prowlarrBase, exact, kind) == null)
+            return Saved.Refused("The indexer is outside the reviewed Prowlarr address.")
         if (current.any { it.url == exact }) return Saved.Refused(DUPLICATE)
         if (current.size >= MAX) return Saved.Refused(FULL)
         val name = label.filterNot { it.isISOControl() }.trim().take(80).ifEmpty { check.uri.host.orEmpty() }
         val created = FeedSubscription(UUID.randomUUID().toString(), name, exact, now, kind,
-            key.takeIf { kind == FeedSubscription.Kind.TORZNAB })
+            key.takeIf { kind == FeedSubscription.Kind.TORZNAB }, prowlarrBase)
         return if (persist(current + created)) Saved.Persisted(created) else Saved.MemoryOnly(created)
+    }
+
+    /** An existing Torznab source joins this service only with the same reviewed URL and key. */
+    @Synchronized internal fun attachReviewedProwlarr(expected: FeedSubscription, base: String, key: String): Boolean {
+        if (expected.apiKey != key || FeedSubscription.prowlarrBaseFor(base, expected.url, expected.kind) == null) return false
+        val before = list()
+        if (expected !in before || expected.prowlarrBase != null) return expected in before && expected.prowlarrBase == base
+        val linked = expected.copy(prowlarrBase = base)
+        revoke(expected.id)
+        return persist(before.map { if (it == expected) linked else it }) && list().any { it == linked }
     }
 
     /**
@@ -174,7 +196,10 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         all.forEach {
             json.put(JSONObject().put("id", it.id).put("label", it.label).put("url", it.url).put("added", it.addedAtMillis)
                 .put("kind", if (it.kind == FeedSubscription.Kind.TORZNAB) "torznab" else "feed")
-                .apply { it.apiKey?.let { key -> put("key", key) } })
+                .apply {
+                    it.apiKey?.let { key -> put("key", key) }
+                    it.prowlarrBase?.let { base -> put("prowlarrBase", base) }
+                })
         }
         return runCatching {
             val sealed = SealedBlob.seal(keys.encryptionKey(), json.toString().toByteArray(Charsets.UTF_8))

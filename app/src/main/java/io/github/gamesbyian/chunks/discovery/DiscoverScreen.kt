@@ -332,6 +332,11 @@ internal fun DiscoverScreen(
                         ?: return@ProwlarrConnectSection "Discovery changed. Read the indexers again before adding them."
                     scope.launch { subscriptions = withContext(Dispatchers.IO) { s.list() } }
                     ProwlarrImport.describe(outcome)
+                }, savedSources = subs, checkSaved = saved@{ source ->
+                    val s = store ?: return@saved ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED)
+                    s.list()
+                    val ticket = s.ticket(source) ?: return@saved ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED)
+                    gate?.let { prowlarrFactory(it).checkSaved(ticket) } ?: ProwlarrCheck.Stopped
                 })
         }
         if (!enabled) return@LazyColumn
