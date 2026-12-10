@@ -577,10 +577,14 @@ class ProtocolClientInstalledJourneyTest {
         val direct = QBittorrentClient(RemoteCredentials(url, user, password))
         val operations = ClientOperations(direct, 60, 500)
         val name = "Chunks mapping payload"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val media = instrumentation.context.assets.open("tracks.mkv").use { it.readBytes() }
+        check(media.size < 49_152)
         // Identical fixture bytes are staged under the disposable daemon's root by the runner.
         val members = linkedMapOf(
             "disc/first.bin" to ByteArray(49_152) { (it * 17 + 3).toByte() },
-            "second.bin" to ByteArray(49_152) { (it * 29 + 7).toByte() }
+            "second.mkv" to media.copyOf(49_152)
         )
         val metainfo = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             members.map { (path, bytes) -> TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) {
@@ -589,8 +593,6 @@ class ProtocolClientInstalledJourneyTest {
         val hash = metainfo.infoHashV1
         assertNull("Only a new disposable job may be staged", runBlocking { direct.torrent(hash) })
 
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
         val store = RemotePathRuleStore(context)
         assertEquals(RemotePathRuleStore.Read.Rules(emptyList()), store.read(clientId))
         val localRoot = Files.createTempDirectory(FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
@@ -709,8 +711,23 @@ class ProtocolClientInstalledJourneyTest {
                 first.writeBytes(original)
                 mappingStage("qbit-mapping-same-name-decoy-refused")
 
+                activate("find")
+                awaitStatus("Found 2 files here; 4 pieces match")
+                LazyComposeActions.activateOnce(rule, hasText("Media details for $name/second.mkv") and hasClickAction())
+                LazyComposeActions.activateOnce(rule, hasText("Inspect media") and hasClickAction())
+                waitFor("piece-verified container and track facts", 30_000) { visible("Matroska") && visible("Show 5 tracks") }
+                LazyComposeActions.activateOnce(rule, hasText("Show 5 tracks") and hasClickAction())
+                val observedVideo = hasText("H.264 · 320×180", substring = true)
+                scrollToNode(observedVideo)
+                rule.onNode(observedVideo).assertExists()
+                mappingStage("qbit-mapping-media-facts-verified")
+
                 context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 assertFalse(AndroidTreeReadGrants.hasRead(context, tree))
+                waitFor("grant loss retires the inspected facts and copy", 10_000) {
+                    !visible("Show 5 tracks") && !visible("Hide tracks") && !visible("Copy displayed media details")
+                }
+                mappingStage("qbit-mapping-media-grant-loss")
                 activate("find")
                 awaitStatus("can no longer read the folder you chose")
                 assertNoResults()

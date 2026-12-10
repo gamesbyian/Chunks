@@ -200,10 +200,13 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1]) / "Chunks mapping payload"
-for name, multiplier, increment in [("disc/first.bin", 17, 3), ("second.bin", 29, 7)]:
-    file = root / name
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_bytes(bytes((index * multiplier + increment) & 255 for index in range(49_152)))
+first = root / "disc/first.bin"
+first.parent.mkdir(parents=True, exist_ok=True)
+first.write_bytes(bytes((index * 17 + 3) & 255 for index in range(49_152)))
+media = Path("app/src/test/resources/media-fixtures/embedded/tracks.mkv").read_bytes()
+if len(media) >= 49_152:
+    raise SystemExit("Unexpected media fixture size")
+(root / "second.mkv").write_bytes(media.ljust(49_152, b"\0"))
 PYFIXTURE
   local before after
   before=$(cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum) || return 1
@@ -247,6 +250,8 @@ qbit-mapping-tree-chosen-uncommitted
 qbit-mapping-saved-after-pieces-read-only
 qbit-mapping-reopened-exact-results
 qbit-mapping-same-name-decoy-refused
+qbit-mapping-media-facts-verified
+qbit-mapping-media-grant-loss
 qbit-mapping-revoked-grant-refused
 qbit-mapping-daemon-and-device-bytes-unchanged
 WITNESSES
