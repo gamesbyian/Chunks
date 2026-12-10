@@ -260,7 +260,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
         val originalLastCheck = settings.lastCheckMillis
         val originalTransport = DebugTorrentLinkTransportOverride.fixture
         val hash = "79fc08a483e5a92e644b0d996270edca8819bf49"
+        val excludedHash = "71da9264eaefa600179d0bc9d54a8b75be2cc560"
         val itemTitle = "Private fixture release"
+        val filterText = "private fixture release"
+        val filters = DiscoverySavedFilterStore(context)
         val host = "rss-installed.example"
         val unselectedHost = "rss-unselected-installed.example"
         val feedUrl = "https://$host/rss?token=fixture-key"
@@ -271,9 +274,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
         val fixture = TorrentLinkTransport { uri, addresses, _ ->
             check(uri.toString() == feedUrl && addresses == listOf(ip)) { "Unexpected discovery fixture route" }
             requests.incrementAndGet()
-            val item = if (newItem.get())
-                "<item><title>$itemTitle</title><link>magnet:?xt=urn:btih:$hash</link></item>" else ""
-            val body = "<rss><channel><title>Private fixture feed</title>$item</channel></rss>".toByteArray()
+            val items = if (newItem.get()) {
+                "<item><title>$itemTitle</title><link>magnet:?xt=urn:btih:$hash</link></item>" +
+                    "<item><title>Unrelated feed entry</title><link>magnet:?xt=urn:btih:$excludedHash</link></item>"
+            } else ""
+            val body = "<rss><channel><title>Private fixture feed</title>$items</channel></rss>".toByteArray()
             object : TorrentLinkHop {
                 override val status = 200
                 override val contentLength = body.size.toLong()
@@ -299,6 +304,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
             stage("entry")
             assertTrue(gate.setEnabled(false))
             assertTrue(settings.setSettings(DiscoveryWatchStore.Settings(selectedSources = emptySet())))
+            assertEquals(DiscoverySavedFilterStore.Saved.Persisted, filters.add(filterText))
             DiscoveryWatch.sync(context)
             notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -331,7 +337,14 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch_source") and
                     hasText("Include Installed RSS fixture in background checks"))
                 rule.waitUntil(10_000) { settings.settings().selectedSources == setOf(feed.id) }
+                LazyComposeActions.activateOnce(rule, hasText("Filter alerts for Installed RSS fixture…") and hasClickAction())
+                LazyComposeActions.activateOnce(rule, hasText("Use filter · $filterText") and hasClickAction(),
+                    scrollToTarget = false)
+                rule.waitUntil(10_000) {
+                    settings.settings().alertFilters[feed.id] == DiscoveryWatchPolicy.filterIdentity(filterText)
+                }
                 assertNull(pendingJob())
+                assertEquals(0, requests.get())
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
                 rule.waitUntil(10_000) { pendingJob() != null }
                 stage("opt-in")
@@ -361,7 +374,8 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     posted.extras.getString(Notification.EXTRA_TEXT))
                 assertEquals(2, requests.get())
                 rule.waitUntil(10_000) {
-                    (DiscoveryResults.states[feed.id] as? FeedRefreshState.Updated)?.entries?.singleOrNull()?.infoHash == hash
+                    (DiscoveryResults.states[feed.id] as? FeedRefreshState.Updated)?.entries?.map { it.infoHash }?.toSet() ==
+                        setOf(hash, excludedHash)
                 }
                 rule.onNodeWithTag("chunks.discover").performScrollToNode(hasText(itemTitle))
                 rule.onNodeWithText(itemTitle).assertExists()
@@ -370,6 +384,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     assertNull(add.session.attemptedTicket)
                 }
                 assertNull(LocalEngineHolder.current()?.status(hash))
+                assertNull(LocalEngineHolder.current()?.status(excludedHash))
                 assertEquals("An unselected feed must never be resolved by the watch", 0, unselectedLookups.get())
                 assertNull(settings.states()[requireNotNull(unselectedSource).id])
                 stage("privacy")
@@ -385,6 +400,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
             notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
             source?.let { sources.remove(it.id) }
             unselectedSource?.let { sources.remove(it.id) }
+            filters.remove(filterText)
             settings.write(originalStates, originalLastCheck)
             if (originalLastCheck == null) context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
                 .edit().remove(DiscoveryWatchStore.K_LAST).commit()
