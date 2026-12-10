@@ -175,6 +175,43 @@ class TransferChangeRecordTest {
         assertTrue(context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE).all.isEmpty())
     }
 
+    @Test fun durableCommandsKeepSeparateConsentAndNeverRecreateClearedReceipts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = "commands-account-one"
+        val anotherScope = "commands-account-two"
+        val hash = key.infoHash
+        var now = 20_000_000L
+        val firstStore = TransferObservationHistoryStore(context) { now }
+        assertNull(firstStore.recordCommandRequest(scope, hash, ProtocolOperationKind.START) { true })
+        val commandsOnly = requireNotNull(firstStore.editCommands(scope, hash, null, enable = true) { true })
+        assertTrue(commandsOnly.receipts.isEmpty())
+        assertFalse(requireNotNull(firstStore.observe(scope, hash, null, emptyList())).saveObservations)
+        assertNull(firstStore.recordCommandRequest(scope, hash, ProtocolOperationKind.START) { false })
+        assertNull(firstStore.recordCommandRequest(anotherScope, hash, ProtocolOperationKind.START) { true })
+        val id = requireNotNull(firstStore.recordCommandRequest(scope, hash, ProtocolOperationKind.START) { true })
+
+        val reopened = TransferObservationHistoryStore(context) { now }
+        val unresolved = requireNotNull(reopened.observe(scope, hash, null, emptyList()))
+        assertNull(unresolved.commands?.receipts?.single()?.outcome)
+        now++
+        reopened.recordCommandOutcome(anotherScope, hash, id, TransferObservationHistoryStore.CommandOutcome.VERIFIED) { true }
+        reopened.recordCommandOutcome(scope, hash, id, TransferObservationHistoryStore.CommandOutcome.VERIFIED) { true }
+        val verified = requireNotNull(reopened.observe(scope, hash, null, emptyList()))
+        assertEquals(TransferObservationHistoryStore.CommandOutcome.VERIFIED, verified.commands?.receipts?.single()?.outcome)
+        assertEquals(now, verified.commands?.receipts?.single()?.settledAt)
+        assertNull(reopened.observe(anotherScope, hash, null, emptyList()))
+        assertTrue(reopened.edit(scope, hash, verified.generation, TransferObservationHistoryStore.Edit.ENABLE)?.saveObservations == true)
+        now++
+        val pending = requireNotNull(reopened.recordCommandRequest(scope, hash, ProtocolOperationKind.STOP) { true })
+        val current = reopened.observe(scope, hash, now, listOf(ObservedChange(now, "Started")))
+        assertEquals(listOf("Started"), current?.changes?.map { it.text })
+        reopened.editCommands(scope, hash, current?.commands, enable = false) { true }
+        reopened.recordCommandOutcome(scope, hash, pending, TransferObservationHistoryStore.CommandOutcome.UNCERTAIN) { true }
+        val after = reopened.observe(scope, hash, null, emptyList())
+        assertNull(after?.commands)
+        assertEquals(listOf("Started"), after?.changes?.map { it.text })
+    }
+
     @Test fun pruningExpiresUnopenedHistoriesAndMakesRoomWithoutDroppingARecentAccount() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences(TransferObservationHistoryStore.PREFS, Context.MODE_PRIVATE)
