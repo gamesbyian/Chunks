@@ -84,6 +84,9 @@ internal fun CombinedExpertRowFields(row: UnifiedTransferObservation, fields: Se
             TransferRowField.SIZE_BYTES -> row.sizeBytes?.let { "$it bytes" }
             TransferRowField.CONNECTED_PEERS -> row.peers?.toString()
             TransferRowField.ADDED_DATE -> row.addedAtEpochMillis?.let { DateFormat.getDateInstance().format(Date(it)) }
+            TransferRowField.COMPLETED_BYTES -> row.completedPayloadBytes?.let { "$it bytes" }
+            TransferRowField.SEED_RATIO -> row.ratioThousandths?.let { java.math.BigDecimal.valueOf(it, 3).toPlainString() }
+            TransferRowField.TRACKER_FAILURES -> row.trackers?.failing?.toString()
         }
         field.label() + " · " + (value ?: "Not reported")
     }
@@ -94,4 +97,7 @@ internal fun TransferRowField.label() = when (this) {
     TransferRowField.SIZE_BYTES -> "Exact size"
     TransferRowField.CONNECTED_PEERS -> "Connected peers"
     TransferRowField.ADDED_DATE -> "Added date"
+    TransferRowField.COMPLETED_BYTES -> "Completed bytes"
+    TransferRowField.SEED_RATIO -> "Seed ratio"
+    TransferRowField.TRACKER_FAILURES -> "Failed trackers"
 }

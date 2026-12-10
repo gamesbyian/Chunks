@@ -1060,12 +1060,41 @@ class ProtocolClientInstalledJourneyTest {
                 }
             }
 
+            val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+            val profile = RememberedRemoteProtocolProfiles(appContext).list().single { it.backend == kind }
+            val historyScope = ProtocolAliasScope.of(profile.id)
+            val history = TransferObservationHistoryStore(appContext)
+            val openHistory = hasText("Command history") and hasClickAction()
+            val closeHistory = hasText("Hide command history") and hasClickAction()
+            LazyComposeActions.activateOnce(rule, openHistory)
+            LazyComposeActions.activateOnce(rule, hasText("Save future commands") and hasClickAction())
+            waitFor("the exact transfer opted into saving commands") { visible("No saved commands yet.") }
             clickOnce(ChunksSemantics.PROTOCOL_START_STOP, "Start", 60_000)
             waitFor("Start confirmed", 60_000) { visible("Start: confirmed") }
             val started = runBlocking { independentRead(hash) }
             assertTrue("Independent readback: started", started != null &&
                 started.runState != ClientRunState.STOPPED)
             stage("start-verified-independently")
+            val saved = history.observe(historyScope, hash, null, emptyList())?.commands?.receipts.orEmpty()
+            assertEquals("One request was saved for the exact profile and transfer", 1, saved.size)
+            assertEquals(ProtocolOperationKind.START, saved.single().kind)
+            assertEquals(TransferObservationHistoryStore.CommandOutcome.VERIFIED, saved.single().outcome)
+            // The command refresh retires live Details authority. The panel can
+            // close as the stale observation is replaced by a fresh exact read.
+            waitFor("fresh Details command history control") {
+                rule.onAllNodes(openHistory or closeHistory).fetchSemanticsNodes().size == 1
+            }
+            if (rule.onAllNodes(openHistory).fetchSemanticsNodes().isNotEmpty())
+                LazyComposeActions.activateOnce(rule, openHistory)
+            waitFor("Start request and confirmed daemon result in command history") {
+                visible("Requested start") && visible("The client’s readback verified the requested result.")
+            }
+            LazyComposeActions.activateOnce(rule, closeHistory)
+            LazyComposeActions.activateOnce(rule, openHistory)
+            waitFor("command history reloaded from the scoped owner") {
+                visible("Requested start") && visible("The client’s readback verified the requested result.")
+            }
+            stage("command-history-start-request-and-readback")
 
             clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Remove…", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Remove, keep files")
@@ -1074,8 +1103,6 @@ class ProtocolClientInstalledJourneyTest {
             stage("remove-verified-independently")
 
             // Universal Add to this exact client, stopped, from a magnet.
-            val profile = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-                .list().single { it.backend == kind }
             val profileId = profile.id
             val second = fixture("add")
             val magnet = requireNotNull(second.magnet)
@@ -1170,7 +1197,6 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("Independent settled readback: remained stopped ($settled)",
                 settled?.runState == ClientRunState.STOPPED)
             stage("add-stopped-verified-independently")
-            val appContext = InstrumentationRegistry.getInstrumentation().targetContext
             val automation = io.github.gamesbyian.chunks.media.FileMediaAutomationPreferences(
                 java.io.File(appContext.filesDir, "media/automation.json"))
             fun artworkExcluded(environment: io.github.gamesbyian.chunks.model.EnvironmentId) = automation.isExcluded(
