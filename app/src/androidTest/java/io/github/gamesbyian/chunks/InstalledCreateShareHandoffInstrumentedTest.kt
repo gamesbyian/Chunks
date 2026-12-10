@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.SharedCreateDocument
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
@@ -145,16 +146,19 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 }
                 activate("Copy created info hash")
                 var copiedHash: String? = null
-                compose.waitUntil(5_000) {
-                    scenario.onActivity { activity ->
-                        val clipboard = activity.getSystemService(ClipboardManager::class.java)
-                        copiedHash = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                        if (copiedHash?.matches(Regex("[a-f0-9]{40}")) == true) {
-                            assertTrue(clipboard.primaryClipDescription?.extras
-                                ?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                ForegroundFocusWitness.atBoundary(ForegroundFocusWitness.Stage.CREATE_HASH_READBACK,
+                    UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()), context.packageName, ::focused) {
+                    compose.waitUntil(5_000) {
+                        scenario.onActivity { activity ->
+                            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                            copiedHash = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                            if (copiedHash?.matches(Regex("[a-f0-9]{40}")) == true) {
+                                assertTrue(clipboard.primaryClipDescription?.extras
+                                    ?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                            }
                         }
+                        copiedHash?.matches(Regex("[a-f0-9]{40}")) == true
                     }
-                    copiedHash?.matches(Regex("[a-f0-9]{40}")) == true
                 }
                 activate("Share or save .torrent file")
                 compose.waitUntil(15_000) {

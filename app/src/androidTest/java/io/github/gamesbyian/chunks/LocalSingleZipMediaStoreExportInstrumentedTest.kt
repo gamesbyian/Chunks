@@ -100,6 +100,134 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
         }
     }
 
+    private fun singleMemberZip(name: String, payload: ByteArray) =
+        ByteArrayOutputStream().also { buffer ->
+            ZipOutputStream(buffer).use { zip ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(payload)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+
+    /**
+     * The genuine tracks.mkv fixture grown past the old buffered limit as a valid
+     * Matroska file: its Segment size is enlarged and an EBML Void child appended.
+     */
+    private fun genuineMatroskaBeyond(limit: Int): ByteArray {
+        val base = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("tracks.mkv").use { it.readBytes() }
+        // EBML header, then Segment ID 18 53 80 67 with an explicit 8-byte size.
+        val segment = 5 + (base[4].toInt() and 0x7f)
+        assertArrayEquals(byteArrayOf(0x18, 0x53, 0x80.toByte(), 0x67, 0x01),
+            base.copyOfRange(segment, segment + 5))
+        fun size7(at: Int) = (0 until 7).fold(0L) { v, i -> (v shl 8) or (base[at + i].toLong() and 0xff) }
+        val segmentSize = size7(segment + 5)
+        assertEquals("fixture Segment must end at EOF", base.size.toLong(), segment + 12 + segmentSize)
+        val voidBody = limit - base.size + 4096
+        val grown = segmentSize + 1 + 8 + voidBody
+        val out = ByteArrayOutputStream()
+        out.write(base, 0, segment + 5)
+        for (i in 6 downTo 0) out.write(((grown shr (8 * i)) and 0xff).toInt())
+        out.write(base, segment + 12, base.size - segment - 12)
+        out.write(0xEC) // EBML Void
+        out.write(0x01)
+        for (i in 6 downTo 0) out.write(((voidBody.toLong() shr (8 * i)) and 0xff).toInt())
+        // Void content is ignored by readers; random bytes keep the ZIP's compression ratio
+        // ordinary (zeros would be refused by preflight as a decompression bomb).
+        out.write(kotlin.random.Random(812).nextBytes(voidBody))
+        return out.toByteArray()
+    }
+
+    private fun streamsToVerifiedNewDownload(name: String, payload: ByteArray) {
+        assertTrue(payload.size > LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES)
+        val zipBytes = singleMemberZip(name, payload)
+        document("streamed-single-zip.zip", "application/zip", zipBytes) { source ->
+            val reviewed = LocalZipDocumentInspector.inspect(context, source)
+            assertTrue(LocalSingleZipMediaStoreExport.eligible(reviewed))
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            assertEquals("${result.message} [${result.cause}]",
+                LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
+            val newUri = requireNotNull(result.publishedUri)
+            try {
+                assertTrue(requireNotNull(result.publishedName).startsWith(name.substringBeforeLast('.') + "-"))
+                // Independent readback through the provider, not the publisher's receipt.
+                assertArrayEquals(payload, read(newUri))
+                assertArrayEquals(zipBytes, read(source))
+            } finally {
+                // Only delete the test's exact newly published row.
+                assertEquals(1, resolver.delete(newUri, null, null))
+            }
+        }
+    }
+
+    // Size control: same streaming path, no media classification by the provider.
+    @Test fun aBinaryMemberBeyondTheOldBufferedLimitStreamsToAVerifiedNewDownload() =
+        streamsToVerifiedNewDownload("payload.bin", kotlin.random.Random(811).nextBytes(9 * 1024 * 1024 + 123))
+
+    // Media control: a real Matroska file of the same size class.
+    @Test fun aGenuineMatroskaMemberBeyondTheOldBufferedLimitStreamsToAVerifiedNewDownload() =
+        streamsToVerifiedNewDownload("tracks.mkv", genuineMatroskaBeyond(9 * 1024 * 1024))
+
+    @Test fun cancellationBeforeTheProviderCreateRequestIsBlockedWithNoRow() {
+        val payload = kotlin.random.Random(813).nextBytes(2 * 1024 * 1024)
+        val zipBytes = singleMemberZip("payload.bin", payload)
+        document("cancel-single-zip.zip", "application/zip", zipBytes) { source ->
+            val pendingBefore = LocalSingleZipMediaStoreExport.unfinishedPublications(context)
+            val rowsBefore = ownedExportRows()
+            val checks = java.util.concurrent.atomic.AtomicInteger()
+            // Cancel inside staging/verification, after the initial admission check.
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source,
+                cancelled = { checks.incrementAndGet() > 2 })
+            assertEquals(result.message, LocalSingleZipMediaStoreExport.State.BLOCKED, result.state)
+            assertNull(result.publishedUri)
+            assertEquals(rowsBefore, ownedExportRows())
+            assertEquals(pendingBefore, LocalSingleZipMediaStoreExport.unfinishedPublications(context))
+            assertArrayEquals(zipBytes, read(source))
+        }
+    }
+
+    private fun ownedExportRows(): Set<Long> {
+        val root = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val ids = mutableSetOf<Long>()
+        resolver.query(root, arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf(Environment.DIRECTORY_DOWNLOADS + "/Chunks Exports/%"), null)?.use { cursor ->
+            while (cursor.moveToNext()) ids += cursor.getLong(0)
+        }
+        return ids
+    }
+
+    // Random bytes labelled .mkv: Android 10's media indexing records SIZE 0 for a published
+    // video row it cannot parse, permanently (b79cb1f8, 92a04fca, bebe14e8, 82c3a842). Chunks
+    // must then report the publication as uncertain, never complete, even though the exact
+    // bytes are in place. Later versions index the true size and the export completes.
+    @Test fun aMemberBeyondTheOldBufferedLimitStreamsToAVerifiedNewDownload() {
+        val payload = kotlin.random.Random(809).nextBytes(9 * 1024 * 1024 + 123)
+        assertTrue(payload.size > LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES)
+        if (android.os.Build.VERSION.SDK_INT != android.os.Build.VERSION_CODES.Q)
+            return streamsToVerifiedNewDownload("episode.mkv", payload)
+        val zipBytes = singleMemberZip("episode.mkv", payload)
+        document("streamed-single-zip.zip", "application/zip", zipBytes) { source ->
+            val rowsBefore = ownedExportRows()
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            assertEquals(LocalSingleZipMediaStoreExport.State.NEEDS_ATTENTION, result.state)
+            assertEquals("stage=final-identity; category=provider-size:observed-zero", result.cause)
+            assertNull(result.publishedUri)
+            val created = ownedExportRows() - rowsBefore
+            assertEquals("exactly one row was created", 1, created.size)
+            val row = android.content.ContentUris.withAppendedId(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), created.single())
+            try {
+                // The bytes themselves are exact; only the provider's indexed size disagrees.
+                assertArrayEquals(payload, read(row))
+                assertArrayEquals(zipBytes, read(source))
+            } finally {
+                // Only delete the exact row this test created.
+                assertEquals(1, resolver.delete(row, null, null))
+            }
+        }
+    }
+
     @Test fun traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary() {
         val canary = "protected user data".toByteArray()
         document("preserved.bin", "application/octet-stream", canary) { previous ->

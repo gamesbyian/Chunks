@@ -94,7 +94,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 override fun close() = Unit
             }
         }
-        fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        fun tap(tag: String) = io.github.gamesbyian.chunks.ForegroundFocusWitness.atBoundary(
+            io.github.gamesbyian.chunks.ForegroundFocusWitness.Stage.DISCOVERY_ACTION,
+            UiDevice.getInstance(instrumentation), context.packageName, { null }) {
+            LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        }
         try {
             assertTrue(gate.setEnabled(false))
             DiscoveryResults.clear()

@@ -75,7 +75,7 @@ internal fun LocalZipExtractionPanel(
             Text("Extract", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() })
             if (!eligible && !multiEligible) {
-                Text("Flat ZIP files can be saved here as one file up to 8 MiB, or 2–8 verified files up to 16 MiB in total. To check a nested ZIP for a supported file, use Inspect nested ZIPs in the review.")
+                Text("Flat ZIP files can be saved here as one file up to 64 MiB, or 2–8 verified files up to 16 MiB in total. To check a nested ZIP for a supported file, use Inspect nested ZIPs in the review.")
             } else if (multiEligible) {
                 Text("Save this ZIP's verified flat files as distinct NEW documents in Downloads/Chunks Exports. Every member gets a unique name. A batch is not atomic: if a later file fails, earlier verified files stay published and an uncertain item must be reviewed. The original ZIP is preserved. Replace and other destinations remain disabled.")
                 Button(

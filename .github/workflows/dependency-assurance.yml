@@ -1,0 +1,80 @@
+name: Chunks dependency SBOM and advisories
+
+# Dependency assurance (#2660, O123; SECURITY.md): a CycloneDX SBOM of the exact R8 release
+# (resolved runtime classpath, packaged native libraries checked against the engine pins, and
+# the engine's statically embedded components), then an OSV query of every Maven component.
+# An advisory without a reviewed entry in tools/dependency_advisory_triage.json fails, and so
+# does an unavailable or incomplete scan: unknown is never reported as clean. Embedded native
+# components are listed for manual upstream review. Read-only; publishes nothing but an artifact.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "app/native/**"
+      - "tools/dependency_sbom.py"
+      - "tools/dependency_advisory_triage.json"
+      - "tests/test_dependency_sbom.py"
+      - ".github/workflows/dependency-assurance.yml"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-dependency-assurance-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  sbom-and-advisories:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline tool tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_dependency_sbom
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Install pinned Android compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Resolve the release runtime classpath and build the R8 release
+        run: |
+          set -euo pipefail
+          bash tools/retry_gradle_maven_central_429.sh --daemon -q :app:dependencies --configuration releaseRuntimeClasspath \
+            > "$RUNNER_TEMP/release-runtime-dependencies.txt"
+          bash tools/retry_gradle_maven_central_429.sh --daemon -Pchunks.releaseShrink=true :app:assembleRelease
+      - name: Write the SBOM
+        env:
+          CHUNKS_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          python3 tools/dependency_sbom.py sbom --dependencies "$RUNNER_TEMP/release-runtime-dependencies.txt" \
+            --apk app/build/outputs/apk/release/app-release-unsigned.apk --source-sha "$CHUNKS_SOURCE_SHA" \
+            --out "$RUNNER_TEMP/sbom/chunks-release-sbom.cdx.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/release-runtime-dependencies.txt" "$RUNNER_TEMP/sbom/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunks-release-sbom
+          path: ${{ runner.temp }}/sbom/
+          retention-days: 90
+      - name: Query OSV for every Maven component
+        run: |
+          set -o pipefail
+          python3 tools/dependency_sbom.py advisories "$RUNNER_TEMP/sbom/chunks-release-sbom.cdx.json" | tee -a "$GITHUB_STEP_SUMMARY"

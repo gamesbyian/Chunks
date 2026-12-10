@@ -95,10 +95,13 @@ class LocalNestedZipWitnessTest {
             rule.onNodeWithText(member).assertExists()
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             var recovered = false
-            rule.waitUntil(15_000) {
-                val focused = rule.activity.hasWindowFocus()
-                if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
-                focused
+            ForegroundFocusWitness.atBoundary(ForegroundFocusWitness.Stage.NESTED_ZIP_REVIEW_COPY, device, rule.activity.packageName,
+                { rule.activity.hasWindowFocus() }) {
+                rule.waitUntil(15_000) {
+                    val focused = rule.activity.hasWindowFocus()
+                    if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+                    focused
+                }
             }
             LazyComposeActions.activateOnce(rule, hasText("Copy path in parent ZIP…") and hasClickAction())
             LazyComposeActions.activateOnce(rule, hasTestTag("chunks.nested-zip.copy-member.0"))
@@ -224,10 +227,13 @@ class LocalNestedZipWitnessTest {
                 val instrument = InstrumentationRegistry.getInstrumentation()
                 val device = UiDevice.getInstance(instrument)
                 var recovered = false
-                rule.waitUntil(15_000) {
-                    val focused = rule.activity.hasWindowFocus()
-                    if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
-                    focused
+                ForegroundFocusWitness.atBoundary(ForegroundFocusWitness.Stage.NESTED_ZIP_PUBLISH_COPY, device,
+                    rule.activity.packageName, { rule.activity.hasWindowFocus() }) {
+                    rule.waitUntil(15_000) {
+                        val focused = rule.activity.hasWindowFocus()
+                        if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
+                        focused
+                    }
                 }
                 rule.onNodeWithText("Copy nested ZIP save receipt").performScrollTo().performClick()
                 val clipboard = context.getSystemService(ClipboardManager::class.java)

@@ -39,6 +39,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun NativeNetworkSettings(
     label: String, kind: String, editor: ClientNetworkEditor, restartNote: String? = null,
+    /** The caller's exact-client authority (selected profile, account), re-checked up to the wire. */
+    ownerCurrent: () -> Boolean = { true },
     load: suspend () -> NativeNetwork?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -48,11 +50,17 @@ internal fun NativeNetworkSettings(
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val guard = rememberGuardedSettingApply(editor, ownerCurrent)
+    // The authority this reading was taken under; Apply needs both to be current.
+    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
     LaunchedEffect(editor, refresh) {
         loading = true
         network = null
+        reviewedAuthority = null
         try {
+            val witness = guard.capture()
             network = withTimeoutOrNull(45_000) { load() }
+            reviewedAuthority = witness
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -88,20 +96,14 @@ internal fun NativeNetworkSettings(
                 }
             } else {
                 NetworkEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
-                    applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-                        }
-                        result = networkOutcomeText(networkFieldName(field), outcome)
-                        editing = null
-                        applying = false
-                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
-                    }
+                    guard.start(scope, reviewedAuthority, stillReviewed = { editing == field && network === current },
+                        begin = { applying = true }, edit = { editor.apply(current, field, target) },
+                        settle = { outcome ->
+                            result = networkOutcomeText(networkFieldName(field), outcome)
+                            editing = null
+                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                        },
+                        release = { applying = false })
                 }
             }
         }
@@ -163,7 +165,7 @@ private fun NetworkEditReview(
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
-                label = { Text("New ${networkFieldName(field)} (peers)") }, singleLine = true,
+                label = { Text("New ${networkFieldName(field)} (${networkCountUnit(field)})") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
@@ -177,7 +179,7 @@ private fun NetworkEditReview(
         val value = when (chosen) {
             is NetworkTarget.Switch -> if (chosen.on) "on" else "off"
             NetworkTarget.Unlimited -> "unlimited"
-            is NetworkTarget.Count -> "${chosen.count} peers"
+            is NetworkTarget.Count -> "${chosen.count} ${networkCountUnit(field)}"
         }
         val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
@@ -228,7 +230,11 @@ private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "Automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
     NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
 }
+
+private fun networkCountUnit(field: NetworkField) = if (ClientNetworkEditor.isUploadSlots(field)) "upload slots" else "peers"
 
 private fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
@@ -237,6 +243,8 @@ private fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.PORT_FORWARDING -> "automatic port forwarding"
     NetworkField.PEERS_GLOBAL -> "overall peer limit"
     NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
 }
 
 private fun networkOutcomeText(name: String, outcome: SettingEditOutcome<NativeNetwork>): String = when (outcome) {

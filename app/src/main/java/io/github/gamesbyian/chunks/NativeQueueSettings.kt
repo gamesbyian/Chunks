@@ -148,8 +148,10 @@ private fun QueueEditReview(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { target = QueueTarget.Slots(requireNotNull(count)) }, enabled = valid,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
-            OutlinedButton(onClick = { target = QueueTarget.Unlimited },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
+            if (ClientQueueEditor.representable(reviewed, field, QueueTarget.Unlimited) == null) {
+                OutlinedButton(onClick = { target = QueueTarget.Unlimited },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
+            }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     } else {
@@ -204,6 +206,7 @@ internal fun queueLines(queue: NativeQueue): List<String> = buildList {
     add(line("Active downloads", queue.downloads))
     add(line("Active seeds", queue.seeds))
     queue.total?.let { add(line("All active transfers", it)) }
+    queue.checking?.let { add(line("Checking at once", it)) }
 }
 
 private fun queueFieldName(field: QueueField): String = when (field) {
@@ -211,6 +214,7 @@ private fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.SEEDS -> "active seed limit"
     QueueField.TOTAL -> "overall active limit"
     QueueField.QUEUEING -> "queueing"
+    QueueField.CHECKING -> "checking limit"
 }
 
 private fun queueOutcomeText(name: String, outcome: SettingEditOutcome<NativeQueue>): String = when (outcome) {

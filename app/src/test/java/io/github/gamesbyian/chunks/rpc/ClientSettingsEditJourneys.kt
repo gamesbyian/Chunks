@@ -84,3 +84,38 @@ internal suspend fun networkEditJourney(client: TorrentClient, stage: (String) -
     assertEquals(reviewed, requireNotNull(client.nativeNetwork()))
     stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
 }
+
+/**
+ * Disposable loopback daemons only (O070): change each disk/cache field the daemon reports as
+ * editable by one write, verify it with every other field as reviewed, then restore it exactly.
+ * Fields the engine ignores must be refused with nothing written.
+ */
+internal suspend fun diskCacheEditJourney(client: TorrentClient, stage: (String) -> Unit) {
+    val original = requireNotNull(client.nativeDiskCache()) { "daemon reported no disk/cache settings" }
+    val editor = ClientDiskCacheEditor(client)
+    suspend fun set(current: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget): NativeDiskCache =
+        when (val outcome = editor.apply(current, field, target)) {
+            is SettingEditOutcome.Verified -> outcome.observed
+            else -> error("$field $target: $outcome")
+        }
+    var current = original
+    val edited = mutableListOf<DiskCacheField>()
+    for (field in DiskCacheField.entries) {
+        val value = current.values[field] ?: continue
+        if (!ClientDiskCacheEditor.editable(current, field)) {
+            val refused = editor.apply(current, field, DiskCacheTarget.Value(ClientDiskCacheEditor.bounds(field).first))
+            assertTrue("$field ignored by the engine must be refused: $refused", refused is SettingEditOutcome.Refused)
+            continue
+        }
+        val step = if (field.size) 1024L else 1L
+        val bounds = ClientDiskCacheEditor.bounds(field)
+        // Probe below the current value first, staying near values the daemon already holds.
+        val probe = if (value == NativeDiskCache.AUTO) 64 * 1024L
+            else ((value / step - 3) * step).takeIf { it in bounds && it != value } ?: ((value / step + 3) * step)
+        current = set(current, field, DiskCacheTarget.Value(probe))
+        current = set(current, field, if (value == NativeDiskCache.AUTO) DiskCacheTarget.Auto else DiskCacheTarget.Value(value))
+        edited += field
+    }
+    assertEquals(original, requireNotNull(client.nativeDiskCache()))
+    stage("disk_cache_edit=verified_${edited.joinToString("+") { it.name.lowercase() }.ifEmpty { "none_editable" }}_exact_restore")
+}
