@@ -457,6 +457,7 @@ class RealClientInteropTest {
         if (disposableLoopback && client is TransmissionClient) transmissionQueueActivityJourney(client)
         if (disposableLoopback) seedingLimitEditJourney(client)
         if (disposableLoopback) networkEditJourney(client, ::stage)
+        if (disposableLoopback) connectionPresetJourney(client, ::stage)
         if (disposableLoopback) diskCacheEditJourney(client, ::stage)
         if (disposableLoopback) downloadsEditJourney(client)
         if (disposableLoopback) scheduleEditJourney(client)
