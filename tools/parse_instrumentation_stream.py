@@ -268,6 +268,7 @@ _MEDIA_REVIEW_FINGERPRINT = re.compile(
 def _safe_timeout_signature(
     text: str, tests: set[tuple[str, str]], signature: re.Pattern[str], timeout_ms: int,
     diagnostic_line: Callable[[re.Match[str]], str] | None = None,
+    *, multiline_signature: bool = False,
 ) -> re.Match[str] | None:
     """Match only a named test's exact assertion and allowlisted Java continuation."""
     fields: dict[str, str] = {}
@@ -314,9 +315,17 @@ def _safe_timeout_signature(
             stack_continuation = False
             stack_untrusted_suffix = False
             diagnostic_seen = False
-        elif stack_continuation and not (
-                java_frame.fullmatch(line) or timeout_cause.fullmatch(line) or
-                omitted_frames.fullmatch(line)):
+        elif stack_continuation:
+            if multiline_signature and not diagnostic_seen:
+                diagnostic_seen = True
+                combined = (stack or "") + "\n" + line
+                if signature.fullmatch(combined) is not None:
+                    stack = combined
+                    continue
+                stack_untrusted_suffix = True
+            if (java_frame.fullmatch(line) or timeout_cause.fullmatch(line) or
+                    omitted_frames.fullmatch(line)):
+                continue
             # A test may repeat exactly the already matched, fixed fields for
             # Gradle JUnit diagnostics. No generic marker or arbitrary value is
             # accepted, and inconsistent or repeated lines invalidate the match.
@@ -379,6 +388,12 @@ _CLIPBOARD_FOCUS_FINGERPRINT = re.compile(
     r"targetAnr=(true|false|unavailable); "
     r"launcherAnrDismissed=(true|false)\. No clipboard read or transfer write was attempted\."
 )
+_CLIPBOARD_READ_FOCUS_FINGERPRINT = re.compile(
+    r"java\.lang\.AssertionError: Clipboard fixture (?P<fixture>[1-9]): "
+    r"Activity did not regain window focus within 5 s\.\n"
+    r"CHUNKS_SAFE_DIAG clipboard-read-focus fixture=(?P=fixture) "
+    r"focus=(?P<focus>none|test-activity|clipboard-overlay|systemui|launcher|other|unavailable)"
+)
 
 
 def safe_clipboard_focus_failure(text: str) -> str | None:
@@ -394,12 +409,23 @@ def safe_clipboard_focus_failure(text: str) -> str | None:
     return fields(match) if match is not None else None
 
 
+def safe_clipboard_read_focus_failure(text: str) -> str | None:
+    """Retain the bounded fixture ordinal and window kind, never the window name."""
+    match = _safe_timeout_signature(
+        text, _CLIPBOARD_FOCUS_TESTS, _CLIPBOARD_READ_FOCUS_FINGERPRINT, 5_000,
+        multiline_signature=True)
+    if match is None:
+        return None
+    return f"fixture={match['fixture']} focus={match['focus']}"
+
+
 def focus_diagnostics(text: str) -> dict[tuple[str, str], str]:
-    """Only exact, already-verified Boolean diagnostics may survive into JUnit."""
+    """Only exact, allowlisted focus diagnostics may survive into JUnit."""
     found = {}
     for identities, label, fingerprint in (
             (_IME_FOCUS_TESTS, "ime-focus", safe_ime_focus_failure(text)),
-            (_CLIPBOARD_FOCUS_TESTS, "clipboard-focus", safe_clipboard_focus_failure(text))):
+            (_CLIPBOARD_FOCUS_TESTS, "clipboard-focus", safe_clipboard_focus_failure(text)),
+            (_CLIPBOARD_FOCUS_TESTS, "clipboard-read-focus", safe_clipboard_read_focus_failure(text))):
         if fingerprint is not None:
             for identity in identities:
                 found[identity] = "CHUNKS_SAFE_DIAG " + label + " " + fingerprint
@@ -535,6 +561,9 @@ def main() -> None:
         safe_clipboard = safe_clipboard_focus_failure(raw)
         if safe_clipboard is not None:
             print("CHUNKS_PREBUILT_SAFE_CLIPBOARD_FOCUS: " + safe_clipboard)
+        safe_clipboard_read = safe_clipboard_read_focus_failure(raw)
+        if safe_clipboard_read is not None:
+            print("CHUNKS_PREBUILT_SAFE_CLIPBOARD_READ_FOCUS: " + safe_clipboard_read)
     if args.require_case and (len(cases) != 1 or cases[0].outcome != "passed" or
                               f"{cases[0].classname}#{cases[0].method}" != args.require_case):
         raise SystemExit("Required exact Android instrumentation case did not pass alone")
