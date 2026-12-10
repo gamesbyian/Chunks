@@ -29,10 +29,11 @@ LOCK = {"release_tag": "libtorrent4j-native-test-r1",
 SHA = "a" * 40
 
 
-def apk(path: Path, x86=X86):
+def apk(path: Path, x86=X86, entries=None):
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("lib/arm64-v8a/libtorrent4j.so", ARM)
-        archive.writestr("lib/x86_64/libtorrent4j.so", x86)
+        for name, data in (entries if entries is not None else
+                           [("lib/arm64-v8a/libtorrent4j.so", ARM), ("lib/x86_64/libtorrent4j.so", x86)]):
+            archive.writestr(name, data)
         archive.writestr("classes.dex", b"dex")
     return path
 
@@ -94,6 +95,33 @@ class DependencySbomTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool.advisories(document, {}, lambda body: json.dumps({"results": [
                 {"next_page_token": "x"}] * 5}).encode())
+
+    def test_both_pinned_engines_are_required_exactly_once(self):
+        # An APK with another native library and no engine must not yield an SBOM.
+        for entries in ([("lib/arm64-v8a/libother.so", b"other")],
+                        [("lib/arm64-v8a/libtorrent4j.so", ARM)],
+                        [("lib/x86_64/libtorrent4j.so", X86), ("lib/arm64-v8a/libother.so", b"other")]):
+            with self.subTest(entries=[n for n, _ in entries]), self.assertRaisesRegex(ValueError, "exactly"):
+                tool.sbom(TREE, apk(self.dir / "e.apk", entries=entries), SHA, LOCK)
+
+    def test_an_empty_maven_scan_is_refused_without_querying_osv(self):
+        document = tool.sbom(TREE, apk(self.dir / "f.apk"), SHA, LOCK)
+        document["components"] = [c for c in document["components"] if not c.get("purl")]
+        queried = []
+        with self.assertRaisesRegex(ValueError, "no Maven components"):
+            tool.advisories(document, {}, lambda body: queried.append(body) or b'{"results": []}')
+        self.assertEqual(queried, [])
+
+    def test_only_osvs_empty_object_is_a_clean_answer(self):
+        document = tool.sbom(TREE, apk(self.dir / "g.apk"), SHA, LOCK)
+        def replying(row):
+            return lambda body: json.dumps({"results": [row] * len(json.loads(body)["queries"])}).encode()
+        report, unreviewed = tool.advisories(document, {}, replying({}))
+        self.assertEqual(unreviewed, [])
+        for row in ({"error": "scan incomplete"}, {"vulns": [{"id": "X"}], "error": "partial"},
+                    {"vulns": "none"}, {"vulns": [{}]}, {"vulns": [{"id": ""}]}, [], None, "ok"):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                tool.advisories(document, {}, replying(row))
 
     def test_triage_entries_need_package_disposition_and_reason(self):
         path = self.dir / "triage.json"

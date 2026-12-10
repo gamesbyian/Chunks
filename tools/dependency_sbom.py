@@ -95,6 +95,10 @@ def native_libraries(apk: Path, lock: dict[str, str]) -> list[dict]:
                 if digest != pinned:
                     raise ValueError(f"{name} sha256 {digest} is not the pinned {pinned or 'value (unknown ABI)'}")
             components.append((name, abi, digest))
+    engines = [name for name, _, _ in components if name.endswith("/libtorrent4j.so")]
+    expected = sorted(f"lib/{abi}/libtorrent4j.so" for abi in NATIVE_PINS)
+    if sorted(engines) != expected:
+        raise ValueError(f"APK must contain exactly {expected} once each; found {sorted(engines)}")
     out = []
     for name, abi, digest in components:
         entry = {"type": "file", "bom-ref": f"apk:{name}", "name": name,
@@ -161,14 +165,21 @@ def osv_query(purls: list[str], post=None) -> list[list[str]]:
         if not isinstance(rows, list) or len(rows) != len(chunk):
             raise ValueError("OSV reply does not answer every query")
         for row in rows:
-            if row.get("next_page_token"):
-                raise ValueError("OSV reply is paginated; results incomplete")
-            results.append(sorted(v["id"] for v in row.get("vulns", [])))
+            # OSV's clean answer for one package is exactly {}; anything else must be a complete vulns list.
+            if not isinstance(row, dict) or set(row) - {"vulns"}:
+                raise ValueError(f"OSV reply row is malformed or incomplete: {sorted(row) if isinstance(row, dict) else row!r}")
+            vulns = row.get("vulns", [])
+            if not isinstance(vulns, list) or not all(
+                    isinstance(v, dict) and isinstance(v.get("id"), str) and v["id"] for v in vulns):
+                raise ValueError("OSV reply row has a malformed vulns list")
+            results.append(sorted(v["id"] for v in vulns))
     return results
 
 
 def advisories(document: dict, triage: dict[str, dict], post=None) -> tuple[list[str], list[str]]:
     purls = sorted(c["purl"] for c in document["components"] if c.get("purl"))
+    if not purls or not all(p.startswith("pkg:maven/") for p in purls):
+        raise ValueError("SBOM has no Maven components to scan; an empty scan is not clean")
     found = osv_query(purls, post)
     report, unreviewed = [], []
     for purl, ids in zip(purls, found):
