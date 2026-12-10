@@ -106,8 +106,11 @@ internal object LocalRarDownloadsExtraction {
             OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED) Outcome.PreviouslyPublished(key)
         else Outcome.NeedsAttention(key)
 
-    /** Native review tokens guard the current handle. The durable key survives handle recreation. */
-    private fun operationId(
+    /**
+     * Native review tokens guard the current handle. The durable key survives handle recreation.
+     * Archive cleanup derives the same key from freshly hashed volumes to find this publication.
+     */
+    internal fun operationId(
         context: Context, review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate,
         hashes: List<String>
     ): String {

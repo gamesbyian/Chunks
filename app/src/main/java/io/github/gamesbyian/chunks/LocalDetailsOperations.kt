@@ -104,6 +104,12 @@ internal interface LocalDetailsPort {
     fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome =
         LocalRarDownloadsExtraction.Outcome.Refused
+    /** O054: read-only check for a verified extraction of exactly this archive group. */
+    fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    /** O054: the separately confirmed deletion of that exact archive group. */
+    fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
+        cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal? = null
     fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean): LocalPayloadAccess.Prepared? = null
     /** F09.02: a preview of one wanted, unfinished file of a running transfer; null when not possible. */
@@ -174,6 +180,11 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
                 stage.withReadOnlyVolumes { volumes -> volumes.sumOf { it.size } }
             }
         }
+    override fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.check(context, engine, review, candidate, cancelled)
+    override fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
+        cancelled: () -> Boolean) = LocalArchiveSourceCleanup.remove(context, engine, eligible, cancelled)
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,
         file: LocalTransferFile, cancelled: () -> Boolean) =
         LocalPayloadAccess.prepare(context, engine, review, file, cancelled)

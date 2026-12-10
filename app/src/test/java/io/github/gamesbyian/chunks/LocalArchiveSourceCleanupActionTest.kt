@@ -1,0 +1,117 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import io.github.gamesbyian.chunks.engine.LocalBackingIdentity
+import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalArchiveSourceCleanupActionTest {
+    @get:Rule val rule = createComposeRule()
+    private val calls = CopyOnWriteArrayList<String>()
+    private val hash = "c".repeat(40)
+    private val files = listOf(
+        LocalTransferFile(0, "Release/release.part1.rar", 4L * 1024 * 1024, 4L * 1024 * 1024, true),
+        LocalTransferFile(1, "Release/release.part2.rar", 2L * 1024 * 1024, 2L * 1024 * 1024, true))
+    private val candidate = RarVolumeCandidates.Candidate("Release", "release", RarVolumeCandidates.Form.MODERN,
+        files.mapIndexed { i, f -> RarVolumeCandidates.Volume(f, i + 1, 1) }, false, 0, null)
+    private val review = LocalArchiveInventory.Review(hash, "token", "/storage/emulated/0/Download/Chunks Downloads",
+        1_000_000, true, listOf(candidate))
+    private val eligible = LocalArchiveSourceCleanup.Check.Eligible(review, candidate, files.map {
+        LocalArchiveSourceCleanup.Volume(it.index, it.path, "0".repeat(64),
+            LocalExclusiveRename.Identity(LocalBackingIdentity(1, it.index + 10L, it.sizeBytes), 5))
+    }, "f".repeat(32), "Show.S01E01.mkv", 5L * 1024 * 1024)
+
+    @Before fun freshLocalReadback() {
+        val fence = LocalMutationFence.revision
+        fence.acceptObservation(fence.snapshot(), emptyList<Any>())
+    }
+    @After fun releaseFence() {
+        LocalMutationFence.revision.settledMutation()
+        freshLocalReadback()
+    }
+
+    private fun show(check: LocalArchiveSourceCleanup.Check, removal: LocalArchiveSourceCleanup.Removal =
+        LocalArchiveSourceCleanup.Removal.Removed(2, 6L * 1024 * 1024)) {
+        val port = object : LocalDetailsPort {
+            override fun status(infoHash: String): LocalTransferStatus? = null
+            override fun files(infoHash: String): List<LocalTransferFile>? = null
+            override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) = unused()
+            override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = unused()
+            override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = unused()
+            override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) = unused()
+            override fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String) = unused()
+            override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) = unused()
+            override fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
+                candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean) = check.also { calls += "check" }
+            override fun removeArchiveVolumes(context: android.content.Context,
+                eligible: LocalArchiveSourceCleanup.Check.Eligible, cancelled: () -> Boolean) =
+                removal.also { calls += "remove:${eligible.volumes.size}" }
+        }
+        rule.setContent { LocalArchiveSourceCleanupAction(review, candidate) { port } }
+    }
+
+    private fun unused(): Nothing = throw AssertionError("This action must not reach any other operation")
+
+    private fun waitFor(tag: String) = rule.waitUntil(5_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun checkingOnlyReadsAndDeletionNeedsItsOwnConfirmation() {
+        show(eligible)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
+        rule.onNodeWithText("Show.S01E01.mkv (5.0 MiB) in Downloads/Chunks Exports was extracted from exactly these 2 volumes",
+            substring = true).assertExists()
+        rule.onNodeWithText("can no longer seed them", substring = true).assertExists()
+        assertEquals(listOf("check"), calls.toList())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).performClick()
+        assertEquals("opening the confirmation deletes nothing", listOf("check"), calls.toList())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+            .assertTextContains("Deleted 2 archive volumes (6.0 MiB). The transfer skips them and stays stopped", substring = true)
+        assertEquals(listOf("check", "remove:2"), calls.toList())
+    }
+
+    @Test fun anUnverifiedExtractionOffersNoDeletion() {
+        show(LocalArchiveSourceCleanup.Check.NotEligible(
+            "No verified extraction of exactly these volumes was found in Downloads/Chunks Exports"))
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+            .assertTextContains("No verified extraction of exactly these volumes was found", substring = true)
+        assertTrue(rule.onAllNodesWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).fetchSemanticsNodes().isEmpty())
+        assertEquals(listOf("check"), calls.toList())
+    }
+
+    @Test fun anotherLocalChangeInProgressDeletesNothing() {
+        show(eligible)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
+        assertTrue(LocalMutationFence.revision.beginMutation())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+            .assertTextContains("Nothing was deleted.", substring = true)
+        assertEquals(listOf("check"), calls.toList())
+    }
+}
