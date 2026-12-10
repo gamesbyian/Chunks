@@ -1834,9 +1834,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     /**
      * Promote a pending layout only once its confirmation is durable. The prior layout's claim
-     * and the Start fence are kept until the promoted record has been saved for this exact
-     * handle and independently read back from the store. A save that does not confirm leaves
-     * the registration indeterminate, with both claims, until the durable record is reopened.
+     * and the Start fence are kept until (1) the promoted record, still carrying its prior, has
+     * been saved for this exact handle and read back, (2) the exact reviewed files are found
+     * again, and (3) the confirmed record has itself been saved and read back. A save that does
+     * not confirm leaves the registration indeterminate, with both claims, until reopened.
      */
     private fun promoteCheckedMap(key: String, handle: TorrentHandle): Boolean {
         val candidate = synchronized(this) {
@@ -1863,28 +1864,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 record.promoted().also { promotingMaps[key] = it }
             }
         }
-        val saved = config.stateDirectory != null && try {
-            promotionSaveFault?.invoke(key)
-            saveResumeDataFor(key, 10_000L, expectedHandle = handle)
-        } catch (_: Exception) { false }
-        // Independent readback of the durable record, not the bytes this process handed over.
-        val durable = saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }
-            .getOrNull() == candidate
-        return synchronized(this) {
+        if (!durablyRecorded(key, handle, candidate)) return settleIndeterminate(key, candidate)
+        // The durable record keeps its prior and both claims. It is confirmed only if the exact
+        // reviewed files still hold the names now that the promotion is durable.
+        val confirmed = synchronized(this) {
             synchronized(handles) {
                 if (promotingMaps[key] != candidate) return false
-                if (!durable || handles[key] != handle) {
-                    // Some snapshot may already hold the promoted record, or none may: both claims
-                    // stay and nothing starts until a restart reopens whichever the store holds.
-                    promotingMaps.remove(key)
-                    indeterminateLayouts += key
-                    checkedStartProblems[key] = INDETERMINATE_LAYOUT
-                    return false
-                }
+                if (handles[key] != handle) return settleIndeterminate(key, candidate)
                 val root = try { File(handle.savePath()) } catch (_: Exception) { null }
-                val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { null }
-                // The durable record keeps its prior and both claims. It is confirmed only if the
-                // exact reviewed files still hold the names now that the promotion is durable.
                 if (root == null || !backingMatches(root, candidate)) {
                     promotingMaps.remove(key)
                     effectiveMaps[key] = candidate
@@ -1892,22 +1879,59 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     checkedStartProblems[key] = UNRESOLVED_BACKING
                     return false
                 }
-                // Only now is the prior layout's claim released.
-                if (declared == null ||
-                    !checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, candidate.map))) {
+                candidate.confirmed().also { promotingMaps[key] = it }
+            }
+        }
+        // The confirmed form must itself be durable before the prior layout's claim is released:
+        // a reopen must never find the promoted form, which claims both layouts, after another
+        // transfer was allowed to take the prior name.
+        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, confirmed)
+        return synchronized(this) {
+            synchronized(handles) {
+                if (promotingMaps[key] != confirmed) return false
+                if (handles[key] != handle) return settleIndeterminate(key, confirmed)
+                val root = try { File(handle.savePath()) } catch (_: Exception) { null }
+                val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { null }
+                if (root == null || !backingMatches(root, confirmed)) {
+                    // Replaced after the confirmed record was saved: it does not start, live or cold.
                     promotingMaps.remove(key)
-                    indeterminateLayouts += key
-                    checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                    effectiveMaps[key] = confirmed
+                    unresolvedBacking += key
+                    checkedStartProblems[key] = UNRESOLVED_BACKING
                     return false
                 }
+                // Only now is the prior layout's claim released.
+                if (declared == null ||
+                    !checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, confirmed.map)))
+                    return settleIndeterminate(key, confirmed)
                 promotingMaps.remove(key)
-                effectiveMaps[key] = candidate.confirmed()
+                effectiveMaps[key] = confirmed
                 if (checkedStartProblems[key] == UNCHECKED_REATTACHMENT) checkedStartProblems.remove(key)
-                // Persist the confirmed form; until it lands, a reopen confirms the binding again.
-                requestCompletionResumeSave(key, handle)
                 true
             }
         }
+    }
+
+    /** Save a snapshot of [handle] carrying [record] and read the durable record back. Unlocked. */
+    private fun durablyRecorded(key: String, handle: TorrentHandle, record: LocalRetainedFileMap.Record): Boolean {
+        val saved = config.stateDirectory != null && try {
+            promotionSaveFault?.invoke(key)
+            saveResumeDataFor(key, 10_000L, expectedHandle = handle)
+        } catch (_: Exception) { false }
+        // Independent readback of the durable record, not the bytes this process handed over.
+        return saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }
+            .getOrNull() == record
+    }
+
+    /**
+     * Some snapshot may hold [staged], or none may: both claims stay and nothing starts until a
+     * restart reopens whichever record the store holds.
+     */
+    private fun settleIndeterminate(key: String, staged: LocalRetainedFileMap.Record): Boolean = synchronized(this) {
+        if (promotingMaps[key] == staged) promotingMaps.remove(key)
+        indeterminateLayouts += key
+        checkedStartProblems[key] = INDETERMINATE_LAYOUT
+        false
     }
 
     /** Place-relative backing path of a native file: the retained reviewed map entry, else declared. */
