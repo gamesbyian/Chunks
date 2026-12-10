@@ -68,6 +68,9 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
             schedule != null -> "Speed schedule confirmed by this client."
             else -> "Could not confirm this client's speed schedule."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (schedule != null) Text("While on, the client itself switches to its alternative limits when the window " +
+            "starts and back when it ends. Turning the schedule off does not switch back: use Switch to normal limits " +
+            "now under Speed & bandwidth.", style = MaterialTheme.typography.bodySmall)
         val current = schedule
         current?.let {
             CopyableClientSettingValues(editor, scheduleLines(it), "Copy schedule settings") {

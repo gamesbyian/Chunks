@@ -55,6 +55,10 @@ Prior-art basis (research, not an external implementation dependency): [Android 
 
 Options → Privacy & network → Local peer listening port and Options search refer to the same Local client preference. A reviewed port is saved immediately for the next native session. Port 0 lets Android select a port as before. A chosen fixed value disables native adjacent-port and automatic-port fallback. Check current listening port reads the existing engine without starting one.
 
+## Local VPN required
+
+Options → Privacy & network → VPN required and Options search (`VPN_REQUIRED`) refer to one device-local preference, `LocalVpnRequiredStore`, owned by `LocalVpnRequiredSettings` and applied through `LocalEngineHolder`. Default off. The saved choice is part of the engine's start settings. When it is on, or cannot be read, the engine starts bound to the addresses of the VPN that Android reports as Chunks' active network. When there is no such VPN, the engine starts held. Turning it on is saved before the engine changes, so a failed engine change leaves the setting on and transfers held. Turning it off changes the engine first and saves only after readback. It cannot be combined with the peer proxy: each refuses while the other is saved. Network changes are followed by `LocalVpnRouteMonitor` only while the setting is on. The panel reports the saved choice and the engine's readback separately. It does not claim to cover the VPN's own route, or traffic outside the Local engine's peer, tracker and web seed connections.
+
 ## Required evidence before claiming complete
 
 - Registry uniqueness, stable IDs, control type/scope, missing references, canonical homes, duplicate placements and intentional cross-page reuse.
