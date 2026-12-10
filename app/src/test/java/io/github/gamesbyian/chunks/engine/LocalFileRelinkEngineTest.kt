@@ -385,6 +385,85 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
     }
 
+    private fun competingFor(name: String): ByteArray {
+        val other = File(temp.newFolder(), "Show").apply { mkdirs() }
+        File(other, "Season 1").mkdirs()
+        File(other, "Season 1/$name").writeBytes(ByteArray(10) { 1 })
+        return TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+    }
+
+    private val priorName = "Show.S01E01.1080p.WEB.x264-GRP.mkv"
+    private val renamedName = renamed.substringAfterLast('/')
+
+    private fun assertBothNamesHeld(device: LocalTorrentEngine, f: Fixture, hash: String, removable: Boolean = false) {
+        for (name in listOf(priorName, renamedName)) {
+            val blocked = device.addStoppedChecked(competingFor(name), f.place)
+            assertTrue("$name: $blocked", blocked is LocalAddResult.Refused && blocked.reason.contains("reserve"))
+        }
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        // A reopened pending layout may still be removed keeping its files; an unconfirmed one may not.
+        if (!removable) assertFalse(device.removeKeepingData(hash))
+    }
+
+    @Test fun aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        device.promotionSaveFault = { entered.countDown(); release.await() }
+        val outcome = java.util.concurrent.atomic.AtomicReference<LocalFileRelink?>()
+        val worker = Thread {
+            outcome.set(device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+                checked(f, index)))
+        }.apply { start() }
+        assertTrue(entered.await(60, java.util.concurrent.TimeUnit.SECONDS))
+        // Held between the confirming check and its durable save: still pending, both names held,
+        // no Start, no Remove, no other reattachment change.
+        assertEquals(false, device.pendingReattachment(hash)?.unresolved)
+        assertBothNamesHeld(device, f, hash)
+        assertTrue(device.restorePriorLayout(hash, device.status(hash)!!.nativeReviewToken) is LocalFileRelink.Refused)
+        device.promotionSaveFault = null
+        release.countDown()
+        worker.join(60_000)
+        val result = outcome.get()
+        assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+        assertEquals(null, device.pendingReattachment(hash))
+        // Only the durable promotion releases the prior name.
+        assertTrue(device.addStoppedChecked(competingFor(priorName), f.place) !is LocalAddResult.Refused)
+        val blocked = device.addStoppedChecked(competingFor(renamedName), f.place)
+        assertTrue("$blocked", blocked is LocalAddResult.Refused)
+    }
+
+    @Test fun aFinalSaveThatFailsLeavesTheLayoutUnverifiedWithBothClaimsUntilReopened() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        device.promotionSaveFault = { throw java.io.IOException("final save refused") }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        println("CHUNKS_PROMOTION_SAVE_FAILED: $result")
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        assertTrue(device.status(hash)!!.error!!.contains("Saving the reattachment did not confirm"))
+        assertBothNamesHeld(device, f, hash)
+        assertEquals(LocalCommandOutcome.REFUSED, device.recheckStopped(hash, 5_000).outcome)
+        // A restart reopens what the store holds: the pending record, checked again from scratch.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(false, again.pendingReattachment(hash)?.unresolved)
+        assertBothNamesHeld(again, f, hash, removable = true)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.recheckStopped(hash, 60_000).outcome)
+        assertEquals(null, again.pendingReattachment(hash))
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+    }
+
     @Test fun aReplacementBetweenAdmissionAndCheckIsNeverPromoted() {
         val f = fixture()
         val state = temp.newFolder("state")

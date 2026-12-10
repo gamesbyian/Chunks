@@ -375,6 +375,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val unresolvedBacking = ConcurrentHashMap.newKeySet<String>()
     /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
     private val indeterminateLayouts = ConcurrentHashMap.newKeySet<String>()
+    // A confirmed check whose promoted record is being saved and read back; until then the
+    // registration keeps both claims and its Start fence, and nothing else may change it.
+    private val promotingMaps = ConcurrentHashMap<String, LocalRetainedFileMap.Record>()
+    /** Test seam: runs just before the durable save of a promoted layout. */
+    @Volatile internal var promotionSaveFault: ((String) -> Unit)? = null
     /** Test seam: invoked after a relink's snapshot commit returns, to model commit-then-throw. */
     @Volatile internal var relinkCommitFault: ((String) -> Unit)? = null
     /**
@@ -512,7 +517,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     // A reviewed per-file layout travels with every snapshot of its registration;
                     // a snapshot that cannot carry it is not a save (restore would refuse it).
                     val bytes = persistableResume(alert.params())?.let { native ->
-                        val record = effectiveMaps[key] ?: return@let native
+                        val record = promotingMaps[key] ?: effectiveMaps[key] ?: return@let native
                         LocalRetainedFileMap.embed(native, record) ?: throw IllegalStateException("layout record")
                     }
                     if (bytes == null) {
@@ -1817,34 +1822,70 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * every mapped file is wholly hash-verified at piece granularity. Persisted by the next
      * save; until then a restart keeps the record unverified and Start refused.
      */
-    private fun promoteCheckedMap(key: String, handle: TorrentHandle): Boolean = synchronized(this) {
-        synchronized(handles) {
-            val record = effectiveMaps[key] ?: return@synchronized false
-            if (record.verified) return@synchronized true
-            if (handles[key] != handle) return@synchronized false
-            val complete = try {
-                val files = handle.torrentFile()?.files() ?: return@synchronized false
-                val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
-                verified.size == files.numFiles() &&
-                    record.map.keys.all { verified[it] == files.fileSize(it) }
-            } catch (_: Exception) { false }
-            if (!complete || unresolvedBacking.contains(key)) return@synchronized false
-            // The check read whatever held the names; it confirms the review only if those are
-            // still the reviewed files. Otherwise nothing is promoted and the layout is unresolved.
-            val root = try { File(handle.savePath()) } catch (_: Exception) { return@synchronized false }
-            if (!backingMatches(root, record)) {
-                unresolvedBacking += key
-                checkedStartProblems[key] = UNRESOLVED_BACKING
-                return@synchronized false
+    /**
+     * Promote a pending layout only once its confirmation is durable. The prior layout's claim
+     * and the Start fence are kept until the promoted record has been saved for this exact
+     * handle and independently read back from the store. A save that does not confirm leaves
+     * the registration indeterminate, with both claims, until the durable record is reopened.
+     */
+    private fun promoteCheckedMap(key: String, handle: TorrentHandle): Boolean {
+        val candidate = synchronized(this) {
+            synchronized(handles) {
+                val record = effectiveMaps[key] ?: return false
+                if (record.verified) return true
+                if (handles[key] != handle || promotingMaps.containsKey(key)) return false
+                val complete = try {
+                    val files = handle.torrentFile()?.files() ?: return false
+                    val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
+                    verified.size == files.numFiles() &&
+                        record.map.keys.all { verified[it] == files.fileSize(it) }
+                } catch (_: Exception) { false }
+                if (!complete || unresolvedBacking.contains(key) || indeterminateLayouts.contains(key)) return false
+                // The check read whatever held the names; it confirms the review only if those are
+                // still the reviewed files. Otherwise nothing is promoted and the layout is unresolved.
+                val root = try { File(handle.savePath()) } catch (_: Exception) { return false }
+                if (!backingMatches(root, record)) {
+                    unresolvedBacking += key
+                    checkedStartProblems[key] = UNRESOLVED_BACKING
+                    return false
+                }
+                // Every snapshot of this handle now carries the promoted record; memory stays pending.
+                record.promoted().also { promotingMaps[key] = it }
             }
-            // Only now is the prior layout's claim released.
-            val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { return@synchronized false }
-            if (!checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, record.map)))
-                return@synchronized false
-            effectiveMaps[key] = record.promoted()
-            if (checkedStartProblems[key] == UNCHECKED_REATTACHMENT) checkedStartProblems.remove(key)
-            requestCompletionResumeSave(key, handle)
-            true
+        }
+        val saved = config.stateDirectory != null && try {
+            promotionSaveFault?.invoke(key)
+            saveResumeDataFor(key, 10_000L, expectedHandle = handle)
+        } catch (_: Exception) { false }
+        // Independent readback of the durable record, not the bytes this process handed over.
+        val durable = saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }
+            .getOrNull() == candidate
+        return synchronized(this) {
+            synchronized(handles) {
+                if (promotingMaps[key] != candidate) return false
+                if (!durable || handles[key] != handle) {
+                    // Some snapshot may already hold the promoted record, or none may: both claims
+                    // stay and nothing starts until a restart reopens whichever the store holds.
+                    promotingMaps.remove(key)
+                    indeterminateLayouts += key
+                    checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                    return false
+                }
+                val root = try { File(handle.savePath()) } catch (_: Exception) { null }
+                val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { null }
+                // Only now is the prior layout's claim released.
+                if (root == null || declared == null ||
+                    !checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, candidate.map))) {
+                    promotingMaps.remove(key)
+                    indeterminateLayouts += key
+                    checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                    return false
+                }
+                promotingMaps.remove(key)
+                effectiveMaps[key] = candidate
+                if (checkedStartProblems[key] == UNCHECKED_REATTACHMENT) checkedStartProblems.remove(key)
+                true
+            }
         }
     }
 
@@ -2119,7 +2160,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 state.state() == TorrentStatus.State.CHECKING_FILES ||
                 state.state() == TorrentStatus.State.CHECKING_RESUME_DATA ||
                 awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key) ||
-                pendingNativeDeletions.containsKey(key) || indeterminateLayouts.contains(key) ||
+                pendingNativeDeletions.containsKey(key) || indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
                 checkedPayloadReservations.isRebinding(key) || stoppedVerificationRequests.contains(key))
                 return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
             // A never-started checked Add still owns its first check of the declared names.
@@ -2281,7 +2322,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: return LocalFileRelink.Refused("The transfer is no longer listed")
             val current = snapshot(key, handle) ?: return LocalFileRelink.Refused("The transfer changed since review")
             if (current.nativeReviewToken != reviewToken) return LocalFileRelink.Refused("The transfer changed since review")
-            if (!current.stopped || indeterminateLayouts.contains(key) || checkedPayloadReservations.isRebinding(key) ||
+            if (!current.stopped || indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || checkedPayloadReservations.isRebinding(key) ||
                 stoppedVerificationRequests.contains(key))
                 return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
             val record = effectiveMaps[key]?.takeIf { !it.verified }
@@ -2355,7 +2396,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
-                    indeterminateLayouts.contains(key) ||
+                    indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
                     startWhenMetadataArrives.contains(key))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
@@ -3570,7 +3611,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val store = resumeEvents
         if (config.stateDirectory != null && store == null)
             return LocalDeleteDataDispatch.REFUSED
-        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED
+        if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -4154,6 +4195,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredNativeHandles.clear()
         nativeReviewTokens.clear()
         indeterminateLayouts.clear()
+        promotingMaps.clear()
         unresolvedBacking.clear()
         effectiveMaps.clear()
         // The native session has stopped before its in-process path claims

@@ -285,8 +285,8 @@
       "id": "pending-layout-promotes-replaced-backing",
       "invariant": "A complete stopped check promotes a pending layout only while its files are still the reviewed ones",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key",
-      "new": "            if (false) {\n                unresolvedBacking += key",
+      "old": "                if (!backingMatches(root, record)) {\n                    unresolvedBacking += key",
+      "new": "                if (false) {\n                    unresolvedBacking += key",
       "tests": ["*LocalFileRelinkEngineTest.aReplacementBetweenAdmissionAndCheckIsNeverPromoted"]
     },
     {
@@ -2486,6 +2486,22 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "promotion-releases-claim-before-durable-record",
+      "invariant": "A confirmed check releases the prior claim and reports verified only after the promoted record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (!durable || handles[key] != handle) {",
+      "new": "                if (handles[key] != handle) {",
+      "tests": ["*LocalFileRelinkEngineTest.aFinalSaveThatFailsLeavesTheLayoutUnverifiedWithBothClaimsUntilReopened"]
+    },
+    {
+      "id": "promoting-registration-can-be-removed",
+      "invariant": "A registration whose promoted record is not yet durable cannot be removed or retired",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED",
+      "new": "        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED",
+      "tests": ["*LocalFileRelinkEngineTest.aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable"]
     }
   ]
 }
