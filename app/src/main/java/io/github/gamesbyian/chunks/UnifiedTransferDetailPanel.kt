@@ -119,7 +119,8 @@ internal fun UnifiedTransferDetailPanel(
             else if (privateOwnerScope != null) {
                 DetailsCollections(privateOwnerScope, transfer.key.infoHash, transfer.displayName,
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
-                        transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner)
+                        transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
+                    originalName = transfer.originalName, requireEditOwner = true)
             }
             if (copyOwner != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
             SelectableDetailText(copyOwner, transfer) {
