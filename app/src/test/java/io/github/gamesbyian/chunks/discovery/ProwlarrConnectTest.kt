@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.SealingKeys
+import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.io.IOException
 import java.net.InetAddress
@@ -119,6 +120,32 @@ class ProwlarrConnectTest {
         }
         assertEquals(ProwlarrCheck.Stopped, ProwlarrClient(gate, midway).check("https://prowlarr.example", key))
         assertEquals(1, midway.seen.size)
+    }
+
+    @Test fun revokingASavedProwlarrSourceDuringResolutionStopsBeforeTheTransport() {
+        val root = "https://prowlarr.example/base"
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        val saved = (store.add("Fixture", "$root/1/api", kind = FeedSubscription.Kind.TORZNAB,
+            apiKey = key, prowlarrBase = root) as FeedSubscriptionStore.Saved.Persisted).subscription
+        val review = requireNotNull(ProwlarrDisconnectReview.from(saved, store.list()))
+        val ticket = requireNotNull(store.ticket(saved))
+        var resolves = 0
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) =
+                error("A revoked source cannot use an anonymous transport")
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                   headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop =
+                error("A revoked source cannot submit its authenticated request")
+        }
+        val http = PinnedServiceHttp(resolve = {
+            resolves++
+            assertEquals(FeedSubscriptionStore.DisconnectResult.CONFIRMED, store.disconnectProwlarr(review))
+            listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        }, transport = transport)
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED),
+            ProwlarrClient(DiscoveryGate(Gate()), http).checkSaved(ticket))
+        assertEquals(1, resolves)
+        assertFalse(ticket.current)
     }
 
     @Test fun theProductionTransportRefusesPlainHttpAndPrivateAddressesBeforeAnyRequest() {

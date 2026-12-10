@@ -52,7 +52,8 @@ class DiscoveryFeedFetcher internal constructor(
         feedUrl: String, ticket: DiscoveryGate.Ticket, source: FeedSubscription? = null,
         active: () -> Boolean = { true }
     ): FeedFetch {
-        if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+        fun current() = active() && gate.stillAllowed(ticket)
+        if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
             is TorrentLinkCheck.Fetchable -> check.uri
             is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))
@@ -63,14 +64,15 @@ class DiscoveryFeedFetcher internal constructor(
             (signIn != null && signIn.origin != DownloadSignIn.origin(start)))
             return FeedFetch.Refused(SIGN_IN_REQUIRED)
         val headers = signIn?.let { mapOf(it.header()) }.orEmpty()
+        fun expired() = signIn?.expiresAt?.let { clock() >= it } == true
         var uri: URI = start
         // F06.08: an address with a query may carry a passkey or an indexer key, and a server's redirect often
         // keeps the query. Such a source is followed only within its own origin, never to another site.
         val keyed = start.rawQuery != null || signIn != null
         val origin = origin(start)
         repeat(maxRedirects + 1) {
-            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
-            if (signIn?.expiresAt?.let { clock() >= it } == true) return FeedFetch.Refused(SIGN_IN_EXPIRED)
+            if (!current()) return FeedFetch.Stopped
+            if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             if (!uri.scheme.equals("https", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)
             val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
@@ -84,10 +86,10 @@ class DiscoveryFeedFetcher internal constructor(
             } catch (_: SecurityException) { return FeedFetch.Refused(OFFLINE) }
             if (addresses.isEmpty()) return FeedFetch.Refused(NO_HOST)
             if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return FeedFetch.Refused(LOCAL_NETWORK)
-            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
-            if (signIn?.expiresAt?.let { clock() >= it } == true) return FeedFetch.Refused(SIGN_IN_EXPIRED)
+            if (!current()) return FeedFetch.Stopped
+            if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             try {
-                transport.getSigned(uri, addresses, timeoutMs, headers).use { response ->
+                transport.getSigned(uri, addresses, timeoutMs, headers) { current() && !expired() }.use { response ->
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location") ?: return FeedFetch.Refused(UNEXPECTED)
@@ -102,7 +104,7 @@ class DiscoveryFeedFetcher internal constructor(
                         429, in 500..599 -> return FeedFetch.Refused(BUSY)
                         200 -> {
                             val bytes = read(response) ?: return FeedFetch.Refused(FeedParser.TOO_LARGE)
-                            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+                            if (!current()) return FeedFetch.Stopped
                             return when (val parsed = FeedParser.parse(bytes)) {
                                 is FeedParse.Parsed -> FeedFetch.Fetched(parsed, clock())
                                 is FeedParse.Refused -> FeedFetch.Refused(parsed.message)
@@ -112,6 +114,8 @@ class DiscoveryFeedFetcher internal constructor(
                     }
                 }
             } catch (refused: TorrentLinkTransportRefusal) {
+                if (!current()) return FeedFetch.Stopped
+                if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
                 return FeedFetch.Refused(when (refused.reason) {
                     TorrentLinkResult.LOCAL_NETWORK -> LOCAL_NETWORK
                     TorrentLinkResult.PROXY -> PROXY

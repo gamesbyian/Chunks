@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.SOURCE_AUTHORITY_CHANGED
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
@@ -96,6 +97,11 @@ fun interface ServiceHttp {
     /** Status and body, or throws [IOException] with a person-readable message. */
     fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray>
 
+    fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> {
+        if (!current()) throw ServiceRequestNotSent(SOURCE_AUTHORITY_CHANGED)
+        return get(uri, headers)
+    }
+
     /**
      * One signed JSON POST, never retried. [ServiceRequestNotSent] proves nothing left the
      * device; any other [IOException] means the request may have been received.
@@ -115,21 +121,27 @@ internal class PinnedServiceHttp(
 ) : ServiceHttp {
     override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)
 
+    override fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
+        exchange(uri, headers, null, current)
+
     override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
         exchange(uri, headers, body)
 
-    private fun exchange(uri: URI, headers: Map<String, String>, body: ByteArray?): Pair<Int, ByteArray> {
+    private fun exchange(uri: URI, headers: Map<String, String>, body: ByteArray?,
+                         current: () -> Boolean = { true }): Pair<Int, ByteArray> {
         // Every refusal before the transport connects proves the request was not sent.
         fun notSent(reason: String): Nothing =
             if (body == null) throw IOException(reason) else throw ServiceRequestNotSent(reason)
+        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
         val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
             ?: notSent(ProwlarrClient.NOT_HTTPS)
         val host = check.uri.host ?: notSent(ProwlarrClient.NOT_HTTPS)
         val addresses = try { resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
+        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
         if (addresses.isEmpty()) notSent(ProwlarrClient.NO_HOST)
         if (!addresses.all(TorrentLinkAddressPolicy::allowed)) notSent(ProwlarrClient.LOCAL_NETWORK)
         try {
-            (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers)
+            (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
                 else transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
                 if (hop.contentLength > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
                 val out = java.io.ByteArrayOutputStream()
@@ -179,14 +191,14 @@ class ProwlarrClient internal constructor(
             else -> null
         }
         blocked()?.let { return it }
-        val status = call(URI("$root/api/v1/system/status"), headers)
+        val status = call(URI("$root/api/v1/system/status"), headers) { blocked() == null }
         blocked()?.let { return it }
         if (status is ProwlarrCheck.Refused) return status
         val identity = (status as Reply).json as? JSONObject ?: return ProwlarrCheck.Refused(NOT_PROWLARR)
         if (identity.optString("appName") != "Prowlarr") return ProwlarrCheck.Refused(NOT_PROWLARR)
         // The Discovery switch is checked again when the second request is sent.
         blocked()?.let { return it }
-        val listed = call(URI("$root/api/v1/indexer"), headers)
+        val listed = call(URI("$root/api/v1/indexer"), headers) { blocked() == null }
         blocked()?.let { return it }
         if (listed is ProwlarrCheck.Refused) return listed
         val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
@@ -202,8 +214,8 @@ class ProwlarrClient internal constructor(
 
     private class Reply(val json: Any?)
 
-    private fun call(uri: URI, headers: Map<String, String>): Any {
-        val (code, body) = try { http.get(uri, headers) } catch (e: IOException) {
+    private fun call(uri: URI, headers: Map<String, String>, current: () -> Boolean): Any {
+        val (code, body) = try { http.get(uri, headers, current) } catch (e: IOException) {
             return ProwlarrCheck.Refused(e.message?.takeIf { it in MESSAGES } ?: OFFLINE)
         }
         return when (code) {

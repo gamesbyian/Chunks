@@ -13,6 +13,22 @@
       ]
     },
     {
+      "id": "prowlarr-dispatches-after-dns-revocation",
+      "invariant": "A revoked Prowlarr sign-in cannot dispatch after previously permitted DNS returns",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
+      "old": "        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)\n        if (addresses.isEmpty())",
+      "new": "        if (addresses.isEmpty())",
+      "tests": ["*ProwlarrConnectTest"]
+    },
+    {
+      "id": "authenticated-source-ignores-dispatch-revocation",
+      "invariant": "The pinned signed request retains the exact source guard through request construction and TCP",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/PinnedTorrentLinkTransport.kt",
+      "old": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null, current)",
+      "new": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null)",
+      "tests": ["*PinnedTorrentLinkTransportTest"]
+    },
+    {
       "id": "prowlarr-confirms-disconnect-with-retained-key",
       "invariant": "Every exact Prowlarr source key must be erased before confirming disconnect",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
@@ -1665,7 +1681,7 @@
       "id": "discovery-late-reply-shown",
       "invariant": "A feed reply that arrives after Discovery is turned off is discarded",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
-      "old": "                            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped\n",
+      "old": "                            if (!current()) return FeedFetch.Stopped\n",
       "new": "",
       "tests": [
         "*DiscoveryFeedTest"
