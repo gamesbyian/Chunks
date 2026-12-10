@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,7 +85,9 @@ internal fun DiscoverScreen(
     val changingEnabled = DiscoveryResults.changingEnabled.value
     var selectionTicket by remember { mutableStateOf<DiscoveryGate.Ticket?>(null) }
     val activeSelection = selectionTicket?.takeIf { !changingEnabled && gate?.stillAllowed(it) == true }
-    BackHandler(activeSelection != null) { selectionTicket = null }
+    BackHandler { if (activeSelection != null) selectionTicket = null else onBack() }
+    var excludedIndexers by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var showFilterHelp by rememberSaveable { mutableStateOf(false) }
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
@@ -220,30 +223,34 @@ internal fun DiscoverScreen(
         DiscoveryResults.clearSearch()
     }
 
+    val subs = subscriptions.orEmpty()
+    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
+    val selectedIndexers = indexers.filterNot { it.id in excludedIndexers }
+
     fun search(query: String) {
         if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
-        val indexers = subscriptions.orEmpty().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        if (selectedIndexers.isEmpty()) return
         clearSearch()
         DiscoveryResults.searchQuery.value = query.trim()
-        indexers.forEach { sub ->
+        selectedIndexers.forEach { sub ->
             val url = sub.searchUrl(query) ?: return@forEach
             request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates)
         }
     }
 
-    val subs = subscriptions.orEmpty()
-    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
     val activeQuery = DiscoveryResults.searchQuery.value
-    val allRows = remember(subs, activeQuery, sort, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
-        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates, sort)
-        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states, sort)
+    val allRows = remember(subs, activeQuery, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates)
+        else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states)
     }
     val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
     // "Now" for age: terms, re-read whenever the results or the filter change.
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
-    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore) {
-        allRows.filter { filter.matches(it.entry, now) && !(hideSeen && seenStore?.isSeen(it.reviewKey) == true) }
+    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore, sort) {
+        DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
+            hideSeen && seenStore?.isSeen(listing.reviewKey) == true
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -342,13 +349,25 @@ internal fun DiscoverScreen(
         if (indexers.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                if (indexers.size > 1 || selectedIndexers.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    indexers.forEach { sub ->
+                        val selected = sub.id !in excludedIndexers
+                        FilterChip(selected = selected, onClick = {
+                            excludedIndexers = ArrayList(if (selected) excludedIndexers + sub.id
+                                else excludedIndexers - sub.id)
+                            clearSearch()
+                        }, enabled = !changingEnabled, label = { Text("${sub.label} · ${sub.host}") },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search_source"))
+                    }
+                }
                 OutlinedTextField(value = queryText, onValueChange = { queryText = it.take(FeedSubscription.MAX_QUERY) },
-                    label = { Text("Search ${indexers.size} indexer" + if (indexers.size == 1) "" else "s") }, singleLine = true,
+                    label = { Text("Search indexers") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.query"))
-                Text("Your search words are sent to " + indexers.joinToString(", ") { it.host } + ".",
+                Text(if (selectedIndexers.isEmpty()) "Choose at least one indexer to search."
+                    else "Your search words are sent to " + selectedIndexers.map { it.host }.distinct().joinToString(", ") + ".",
                     style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank(),
+                    Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank() && selectedIndexers.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
                     if (activeQuery != null) OutlinedButton(onClick = ::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                     val typed = DiscoverySavedFilterStore.normalize(queryText)
@@ -363,12 +382,13 @@ internal fun DiscoverScreen(
                         savedSearches.forEach { saved ->
                             androidx.compose.material3.FilterChip(selected = activeQuery == saved,
                                 onClick = { queryText = saved; search(saved) },
+                                enabled = selectedIndexers.isNotEmpty(),
                                 label = { Text("Search: $saved") },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_search"))
                         }
                     }
                 }
-                if (activeQuery != null) indexers.forEach { sub ->
+                if (activeQuery != null) selectedIndexers.forEach { sub ->
                     val state = DiscoveryResults.searchStates[sub.id].fromCurrentSource(sub)
                     Text(sub.label + ": " + searchStatus(state), style = MaterialTheme.typography.bodySmall,
                         color = if (state is FeedRefreshState.Failed) MaterialTheme.colorScheme.error
@@ -395,13 +415,25 @@ internal fun DiscoverScreen(
                     }
                 }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
-                    label = { Text("Filter titles (-word excludes; min:1080p, codec:x265…)") }, singleLine = true,
+                    label = { Text("Filter results") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
+                OutlinedButton(onClick = { showFilterHelp = !showFilterHelp },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        stateDescription = if (showFilterHelp) "Expanded" else "Collapsed"
+                    }) { Text("Filter examples") }
+                if (showFilterHelp) {
+                    Text("Use a title word to include it, or -word to exclude it. All included terms must match.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, age:7d. Use an underscore for a space in a category.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Title attributes: episode:s01e02, season:1, min:720p, max:2160p, res:1080p, codec:x265, source:web, lang:french, hdr:yes.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Expert: regex:^distro\\s, with up to 100 characters and no counted repetition. Use - before a term to exclude matches.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 filter.describe()?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("chunks.discover.filter_explained")) }
-                if (filter.invalid.isNotEmpty()) Text("Not understood, so ignored: " + filter.invalid.joinToString(", ") +
-                    ". Release terms are min:, max: or res: with a resolution such as 1080p, codec: (x264, x265, av1, xvid), " +
-                    "source: (web, bluray, hdtv, dvd, cam), hdr:yes or hdr:no, lang: (such as english, french or multi), and age: such as 24h, 7d or 2w.",
+                if (filter.invalid.isNotEmpty()) Text("Not understood, so ignored: " + filter.invalid.joinToString(", "),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.filter_invalid"))
                 SavedFiltersRow(savedFilters, filterText, allRows, now, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
@@ -416,12 +448,17 @@ internal fun DiscoverScreen(
                 Text(when {
                     allRows.isEmpty() && activeQuery != null -> "No results for this search yet."
                     allRows.isEmpty() -> "No results yet. Refresh a feed to see its items."
+                    hidden == 0 && activeQuery != null -> "${allRows.size} results from your indexers"
                     hidden == 0 -> "${allRows.size} items from your feeds"
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
                 }, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
-                val filteredOut = remember(allRows, filter) {
-                    if (filter.isEmpty) emptyList() else allRows.mapNotNull { r -> filter.explain(r.entry, now)?.let { r to it } }
+                val filteredOut = remember(allRows, filter, now) {
+                    if (filter.isEmpty) emptyList() else allRows.flatMap { row ->
+                        row.listings.mapNotNull { listing ->
+                            filter.explain(listing.entry, now, listing.host)?.let { listing to it }
+                        }
+                    }
                 }
                 if (filteredOut.isNotEmpty()) {
                     OutlinedButton(onClick = { showHidden = !showHidden },
@@ -429,8 +466,8 @@ internal fun DiscoverScreen(
                             .semantics { stateDescription = if (showHidden) "Expanded" else "Collapsed" }) {
                         Text(if (showHidden) "Hide the reasons" else "Why ${filteredOut.size} " + (if (filteredOut.size == 1) "is" else "are") + " hidden by the filter")
                     }
-                    if (showHidden) filteredOut.take(MAX_EXPLAINED).forEach { (r, reason) ->
-                        Text("${r.entry.title} — hidden: $reason", style = MaterialTheme.typography.bodySmall,
+                    if (showHidden) filteredOut.take(MAX_EXPLAINED).forEach { (listing, reason) ->
+                        Text("${listing.entry.title} · ${listing.label} — hidden: $reason", style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("chunks.discover.hidden_reason"))
                     }
                     if (showHidden && filteredOut.size > MAX_EXPLAINED) Text("and ${filteredOut.size - MAX_EXPLAINED} more",
@@ -441,18 +478,32 @@ internal fun DiscoverScreen(
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
             }
         }
-        items(shownRows, key = { it.reviewKey }) { row ->
-            val owner = row.authority
-            ResultCard(row, seen = seenStore?.isSeen(row.reviewKey) == true && seenRevision >= 0,
-                selection = activeSelection, copyAllowed = { ticket ->
-                    selectionTicket === ticket && gate?.stillAllowed(ticket) == true &&
-                        !DiscoveryResults.changingEnabled.value && owner?.current == true
-                }, onReview = review@{ source ->
+        items(shownRows, key = { it.key }) { row ->
+            val viewTicket = gate?.begin()
+            fun current(listing: DiscoverListing): Boolean {
+                if (viewTicket == null || gate?.stillAllowed(viewTicket) != true ||
+                    DiscoveryResults.changingEnabled.value) return false
+                val owner = listing.authority ?: return false
+                val states = if (activeQuery == null) DiscoveryResults.states else DiscoveryResults.searchStates
+                val state = states[owner.source.id].fromCurrentSource(owner.source)
+                return when (state) {
+                    is FeedRefreshState.Updated -> state === listing.snapshot
+                    is FeedRefreshState.Failed -> state.previous === listing.snapshot
+                    else -> false
+                }
+            }
+            ResultCard(row, isSeen = { seenStore?.isSeen(it.reviewKey) == true && seenRevision >= 0 },
+                selection = activeSelection, copyAllowed = { ticket, listing ->
+                    selectionTicket === ticket && gate?.stillAllowed(ticket) == true && current(listing)
+                }, onReview = review@{ listing, source ->
                 if (selectionTicket?.let { gate?.stillAllowed(it) } == true ||
-                    gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@review
-                owner?.publish {
-                    if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return@publish
-                    seenStore?.let { s -> scope.launch { withContext(Dispatchers.IO) { s.markSeen(listOf(row.reviewKey)) }; seenRevision++ } }
+                    !current(listing)) return@review
+                listing.authority?.publish {
+                    if (!current(listing)) return@publish
+                    if (seenStore != null) scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        withContext(NonCancellable + Dispatchers.IO) { seenStore.markSeen(listOf(listing.reviewKey)) }
+                        seenRevision++
+                    }
                     onReviewAdd(source)
                 }
             })
@@ -548,7 +599,9 @@ private fun SavedFiltersRow(
     if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         saved.forEach { text ->
             val filter = DiscoveryFilter.parse(text)
-            val fresh = rows.count { filter.matches(it.entry, now) && !isSeen(it.reviewKey) }
+            val fresh = rows.count { row -> row.listings.any { listing ->
+                filter.matches(listing.entry, now, listing.host) && !isSeen(listing.reviewKey)
+            } }
             androidx.compose.material3.FilterChip(selected = current == text,
                 onClick = { onApply(if (current == text) "" else text) },
                 label = { Text(if (rows.isEmpty()) text else "$text · $fresh new") },
@@ -746,20 +799,43 @@ private fun feedStatus(state: FeedRefreshState?, enabled: Boolean): String = whe
 @Composable
 private fun ResultCard(
     row: DiscoverRow,
-    seen: Boolean,
+    isSeen: (DiscoverListing) -> Boolean,
     selection: DiscoveryGate.Ticket?,
-    copyAllowed: (DiscoveryGate.Ticket) -> Boolean,
-    onReview: (ExternalAddSource) -> Unit
+    copyAllowed: (DiscoveryGate.Ticket, DiscoverListing) -> Boolean,
+    onReview: (DiscoverListing, ExternalAddSource) -> Unit
 ) {
-    val e = row.entry
+    var comparisonIndex by remember(row.listings) { mutableStateOf<Int?>(null) }
+    val listing = comparisonIndex?.let { row.listings[it] } ?: row.preferred
+    val e = listing.entry
     val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
     Card(Modifier.fillMaxWidth().testTag("chunks.discover.result")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (row.listings.size > 1) {
+                val currentIndex = comparisonIndex
+                if (currentIndex == null) {
+                    OutlinedButton(onClick = { comparisonIndex = 0 }, modifier = Modifier.heightIn(min = 48.dp)
+                        .testTag("chunks.discover.compare")) { Text("Compare ${row.listings.size} listings") }
+                    Text("Matching magnet identity · " + row.feedLabels.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Listing ${currentIndex + 1} of ${row.listings.size} · matching magnet identity",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { comparisonIndex = currentIndex - 1 }, enabled = currentIndex > 0,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous listing") }
+                        OutlinedButton(onClick = { comparisonIndex = currentIndex + 1 },
+                            enabled = currentIndex < row.listings.lastIndex,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next listing") }
+                        OutlinedButton(onClick = { comparisonIndex = null },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Close comparison") }
+                    }
+                }
+            }
             if (selection != null) {
-                val clipboard = rememberInformationClipboard(row to selection, sensitive = true) { copyAllowed(selection) }
+                val clipboard = rememberInformationClipboard(listing to selection, sensitive = true) { copyAllowed(selection, listing) }
                 SelectableInformation(clipboard) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ResultInformation(row, seen)
+                        ResultInformation(listing, isSeen(listing))
                     }
                 }
                 OutlinedButton(onClick = { clipboard.copy(e.title) },
@@ -768,9 +844,9 @@ private fun ResultCard(
                     Text("Copy full title")
                 }
             } else {
-                ResultInformation(row, seen)
-                if (source != null) {
-                    Button(onClick = { onReview(source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ResultInformation(listing, isSeen(listing))
+                if (source != null && (row.listings.size == 1 || comparisonIndex != null)) {
+                    Button(onClick = { onReview(listing, source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("chunks.discover.review_add")) { Text("Review in Add") }
                 }
             }
@@ -779,15 +855,21 @@ private fun ResultCard(
 }
 
 @Composable
-private fun ResultInformation(row: DiscoverRow, seen: Boolean) {
-    val e = row.entry
+private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
+    val e = listing.entry
     Text(e.title, fontWeight = FontWeight.Bold)
+    val checked = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(listing.snapshot.atMillis))
+    Text("From ${listing.label} · ${listing.host}", style = MaterialTheme.typography.bodySmall)
+    Text(if (listing.earlier) "Earlier results · checked $checked" else "Checked $checked",
+        style = MaterialTheme.typography.bodySmall)
     val facts = listOfNotNull(
-        "From " + row.feedLabels.joinToString(", "),
-        e.sizeBytes?.let(::sizeText),
-        e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) },
-        e.category,
-        e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" },
+        e.sizeBytes?.let(::sizeText) ?: "Size unknown",
+        e.publishedAtMillis?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
+            ?: "Publish date unknown",
+        e.category ?: "Category unknown",
+        e.categoryCodes.takeIf { it.isNotEmpty() }?.joinToString(", ") { "#$it" },
+        e.seeders?.let { "$it seeders" + (e.peers?.let { p -> " · $p peers" } ?: "") + " (reported by indexer)" }
+            ?: e.peers?.let { "$it peers (reported by indexer) · Seeders unknown" },
         if (seen) "Reviewed before" else "New")
     Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
     ReleaseTags.of(e.title).summary()?.let {

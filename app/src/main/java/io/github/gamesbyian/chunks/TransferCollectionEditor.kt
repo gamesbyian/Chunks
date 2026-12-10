@@ -65,12 +65,16 @@ internal fun TransferCollectionEditor(
     availableCollections: List<String> = emptyList(),
     /** Card title; screens that already name the transfer (canonical Details) pass "Collections". */
     title: String = displayName,
+    suggestedName: String? = null,
+    onSuggestionOpened: () -> Unit = {},
+    canEdit: () -> Boolean = { true },
     onMembershipChanged: () -> Unit
 ) {
     // Both editor state and its coroutine lifetime belong to this exact transfer.
     // Changing profiles with the same hash must not display the previous result.
     key(scope, infoHash) {
-        ScopedCollectionEditor(infoHash, scope, store, availableCollections, title, onMembershipChanged)
+        ScopedCollectionEditor(infoHash, scope, store, availableCollections, title, suggestedName, onSuggestionOpened,
+            canEdit, onMembershipChanged)
     }
 }
 
@@ -81,6 +85,9 @@ private fun ScopedCollectionEditor(
     store: TransferCollectionStore,
     availableCollections: List<String>,
     title: String,
+    suggestedName: String?,
+    onSuggestionOpened: () -> Unit,
+    canEdit: () -> Boolean,
     onMembershipChanged: () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -93,6 +100,14 @@ private fun ScopedCollectionEditor(
     var reload by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val coroutines = rememberCoroutineScope()
+
+    LaunchedEffect(suggestedName) {
+        if (suggestedName != null && !saving && canEdit()) {
+            draft = suggestedName
+            expanded = true
+            onSuggestionOpened()
+        }
+    }
 
     LaunchedEffect(reload, store) {
         readFailed = false
@@ -117,13 +132,13 @@ private fun ScopedCollectionEditor(
         success: String,
         clearDraft: Boolean = false
     ) {
-        if (saving || memberships == null) return
+        if (saving || memberships == null || !canEdit()) return
         saving = true
         message = "Saving collection membership…"
         coroutines.launch {
             try {
                 val (committed, observed) = withContext(Dispatchers.IO) {
-                    val saved = action()
+                    val saved = canEdit() && action()
                     saved to store.observeForEdit(scope, infoHash)
                 }
                 memberships = observed.names
@@ -152,8 +167,8 @@ private fun ScopedCollectionEditor(
         val cleaned = CollectionMembershipRules.cleanName(name) ?: return
         performEdit(
             action = {
-                if (adding) store.add(scope, infoHash, cleaned)
-                else store.remove(scope, infoHash, cleaned)
+                if (adding) store.add(scope, infoHash, cleaned, canEdit)
+                else store.remove(scope, infoHash, cleaned, canEdit)
             },
             matches = { names -> names.any { it.equals(cleaned, ignoreCase = true) } == adding },
             success = if (adding) "Membership saved on this device. Sharing is unchanged."
@@ -170,6 +185,7 @@ private fun ScopedCollectionEditor(
             Text(title, fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.bodyLarge)
             val current = memberships
+            val editable = canEdit()
             Text(
                 when {
                     readFailed -> "Collection memberships unavailable"
@@ -189,13 +205,13 @@ private fun ScopedCollectionEditor(
                     Text("Reload memberships")
                 }
             }
-            if (writeUnverified && current != null && !readFailed) {
+            if (editable && writeUnverified && current != null && !readFailed) {
                 Text("Review the observed memberships before confirming a save.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(
                     onClick = {
                         performEdit(
-                            action = { store.confirmObserved(scope, infoHash, current) },
+                            action = { store.confirmObserved(scope, infoHash, current, canEdit) },
                             matches = { it == current },
                             success = "Collection memberships confirmed saved."
                         )
@@ -206,14 +222,13 @@ private fun ScopedCollectionEditor(
                 OutlinedButton(onClick = { reload++ }, enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload memberships") }
             }
-            OutlinedButton(
-                onClick = { expanded = !expanded },
-                enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(if (expanded) "Close collection editor" else "Edit collections")
-            }
-            if (expanded) {
+            if (editable) {
+                OutlinedButton(onClick = { expanded = !expanded }, enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (expanded) "Close collection editor" else "Edit collections")
+                }
+            } else Text("Refresh or reconnect to edit collections.", style = MaterialTheme.typography.bodySmall)
+            if (expanded && editable) {
                 Text(
                     "A transfer can belong to several collections. These names stay on this device; no folders or torrent data change.",
                     style = MaterialTheme.typography.bodySmall

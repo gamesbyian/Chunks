@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ internal fun UniversalAddSourceSection(
     onFetchLink: (TorrentLinkCheck.Fetchable) -> Unit,
     onNothingToPaste: () -> Unit,
     captureQrSource: () -> (() -> Boolean),
+    onDiscover: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** A document is being read: Open .torrent stays visible but disabled. */
     readingTorrent: Boolean = false,
@@ -97,6 +99,11 @@ internal fun UniversalAddSourceSection(
                 captureSource = captureQrSource,
                 onUseLink = onTextChange
             )
+            if (onDiscover != null) OutlinedButton(onClick = onDiscover,
+                enabled = enabled && !readingTorrent && !linkFetching,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.discover")) {
+                Text("Discover torrents")
+            }
         }
         belowField()
         if (textIsSelectedSource) {

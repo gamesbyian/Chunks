@@ -234,9 +234,9 @@ class DiscoveryFeedTest {
         assertTrue(entry.key.contains("private-fixture"))
         assertEquals("private-item-name", entry.title)
         val updated = FeedRefreshState.Updated(parsed.feedTitle, parsed.entries, 0, false)
-        val labels = listOf("private-source-label")
-        listOf(parsed, entry, updated,
-            DiscoverRow(entry, labels, authority = null, reviewKey = entry.reviewKey("private-source"))).forEach { value ->
+        val listing = DiscoverListing(entry, "private-source-label", "fixture.example", updated, false, null,
+            entry.reviewKey("private-source"))
+        listOf(parsed, entry, updated, listing, DiscoverRow("fixture", listOf(listing))).forEach { value ->
             assertFalse(value.toString().contains("private-"))
         }
     }
@@ -476,10 +476,61 @@ class DiscoveryFeedTest {
         assertEquals("hash A appears once", 4, rows.size)
         val a = rows.single { it.entry.key == "btih:$hashA" }
         assertEquals(listOf("Public", "Mirror"), a.feedLabels)
+        assertEquals(listOf(false, true), a.listings.map { it.earlier })
+        assertEquals(listOf("Distro 1.0 x64 1080p", "Distro 1.0 x64 1080p (mirror)"), a.listings.map { it.entry.title })
         assertNotNull(a.entry.magnet)
         val f = DiscoveryFilter.parse("distro -beta")
         assertEquals(listOf("btih:$hashA"), rows.filter { f.matches(it.entry.title) }.map { it.entry.key })
         assertTrue(DiscoveryFilter.parse("  ").isEmpty)
+    }
+
+    @Test fun claimedHashesAndDifferentHybridTopicsDoNotGroupUnrelatedListings() {
+        val v2 = "b".repeat(64)
+        val subscriptions = listOf(
+            FeedSubscription("one", "One", "https://one.example/rss", 0),
+            FeedSubscription("two", "Two", "https://two.example/rss", 0))
+        val states = subscriptions.associate { sub ->
+            val hybrid = if (sub.id == "two") "&amp;xt=urn:btmh:1220$v2" else ""
+            val xml = """<rss><channel>
+                <item><title>Same Title</title><infoHash>$hashA</infoHash>
+                <enclosure url="https://${sub.host}/one.torrent" type="application/x-bittorrent"/></item>
+                <item><title>Same Title</title><link>magnet:?xt=urn:btih:$hashA$hybrid</link></item>
+                </channel></rss>"""
+            val parsed = FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed
+            sub.id to FeedRefreshState.Updated(null, parsed.entries, 1, false)
+        }
+        val rows = DiscoveryResults.rows(subscriptions, states)
+        assertEquals(4, rows.size)
+        assertEquals(4, rows.map { it.reviewKey }.distinct().size)
+        assertTrue(rows.all { it.listings.size == 1 })
+    }
+
+    @Test fun oneItemWithConflictingHybridTopicsOffersNeitherCandidate() {
+        val xml = """<rss><channel><item><title>Conflicting hybrid listing</title>
+            <link>magnet:?xt=urn:btih:$hashA&amp;xt=urn:btmh:1220${"b".repeat(64)}</link>
+            <guid>magnet:?xt=urn:btih:$hashA&amp;xt=urn:btmh:1220${"c".repeat(64)}</guid>
+            <enclosure url="https://source.example/item.torrent" type="application/x-bittorrent"/>
+            </item></channel></rss>"""
+        val item = (FeedParser.parse(xml.toByteArray()) as FeedParse.Parsed).entries.single()
+        assertTrue(item.conflictingIdentity)
+        assertFalse(item.addable)
+        assertNull(item.magnetIdentity)
+    }
+
+    @Test fun seederSortUsesTheListingThatSurvivesTheProviderFilter() {
+        val first = FeedSubscription("one", "One", "https://one.example/rss", 0)
+        val second = FeedSubscription("two", "Two", "https://two.example/rss", 0)
+        fun entry(hash: String, seeders: Int) = FeedEntry("btih:$hash", "Sample", "magnet:?xt=urn:btih:$hash",
+            null, hash, null, null, null, seeders = seeders)
+        val rows = DiscoveryResults.rows(listOf(first, second), mapOf(
+            first.id to FeedRefreshState.Updated(null, listOf(entry(hashA, 2)), 1, false),
+            second.id to FeedRefreshState.Updated(null, listOf(entry(hashA, 90), entry(hashB, 50)), 2, false)),
+            DiscoverSort.SEEDERS)
+        assertEquals(listOf(hashB, hashA), rows.map { it.entry.infoHash })
+        val retained = DiscoveryResults.filterRows(rows, DiscoveryFilter.parse("provider:two.example"), 3, DiscoverSort.SEEDERS) { false }
+        assertEquals(listOf(hashA, hashB), retained.map { it.entry.infoHash })
+        assertEquals(listOf(90, 50), retained.map { it.entry.seeders })
+        assertTrue(retained.all { it.listings.single().host == "two.example" })
     }
 
     @Test fun providerIdsKeepSeparateRowsAndReviewHistory() {

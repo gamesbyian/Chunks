@@ -124,3 +124,8 @@ Actual observed value, pending, verified, refused, stale/offline or uncertain st
 - Preserve all existing Add, privacy, folder and mutation gates. Both Local extraction switches ON never dispatch against remote same-hash transfers or imported remote rules.
 
 Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
+
+
+## Full-queue Start and native capability parity (owner 2026-12-09)
+
+[Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.

@@ -1354,6 +1354,23 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("Exact custom folder independently verified",
                 io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(customJob?.downloadDirectory, customFolder))
             stage("choices-skip-and-high-verified-independently")
+            LazyComposeActions.activateOnce(rule, hasText("Use the default folder") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, hasText("Choose a recent or pinned folder") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, hasContentDescription("Use recent remote folder: $customFolder"))
+            LazyComposeActions.activateOnce(rule, hasText("Pin selected folder") and hasClickAction())
+            val pinnedFolder = hasContentDescription("Use pinned remote folder: $customFolder")
+            waitFor("verified custom folder is pinned") { rule.onAllNodes(pinnedFolder).fetchSemanticsNodes().isNotEmpty() }
+            LazyComposeActions.activateOnce(rule, hasText("Review clearing recent folders") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, hasText("Clear recent folders") and hasClickAction())
+            waitFor("the pin remains after clearing recents") {
+                rule.onAllNodes(pinnedFolder).fetchSemanticsNodes().isNotEmpty() &&
+                    rule.onAllNodes(hasText("Recent save folders")).fetchSemanticsNodes().isEmpty()
+            }
+            LazyComposeActions.activateOnce(rule, pinnedFolder)
+            val afterFolderShortcut = runBlocking { independentRead(choicesHash) }
+            assertEquals(ClientRunState.STOPPED, afterFolderShortcut?.runState)
+            assertEquals(customJob?.downloadDirectory, afterFolderShortcut?.downloadDirectory)
+            stage("choices-exact-folder-shortcuts-no-daemon-mutation")
             assertEquals("display name stored for this exact profile", choicesAlias,
                 TransferAliasStore(InstrumentationRegistry.getInstrumentation().targetContext)
                     .get(ProtocolAliasScope.of(profileId), choicesHash))
