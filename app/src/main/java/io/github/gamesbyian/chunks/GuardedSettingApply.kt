@@ -20,13 +20,28 @@ import kotlinx.coroutines.withContext
  * One confirmed client-setting change at a time, under exact-client authority. [ClientSettingEdit]
  * permits one write per invocation, so a second activation of the same confirmation before
  * recomposition must be rejected here, synchronously, before any coroutine starts. The authority
- * captured at confirmation (the caller's selected client, saved-credential generation, privacy
- * policy and lifecycle, and the section's presence) is re-checked by [RemoteWriteOwnerFence] up to
- * the wire write; a change refuses the write before dispatch.
+ * is a [Witness] captured before the reviewed reading was taken (saved-credential generation,
+ * privacy policy and lifecycle) plus the caller's selected client and the section's presence. It
+ * is checked before launch and re-checked by [RemoteWriteOwnerFence] up to the wire write, so a
+ * change at any point after the reviewed read, including before a saved confirmation callback
+ * is invoked without recomposition, refuses the write before dispatch.
  */
 internal class GuardedSettingApply internal constructor(private val ownerCurrent: () -> Boolean) {
     private val inFlight = AtomicBoolean(false)
     internal val shown = AtomicBoolean(true)
+
+    /** The authority under which one reviewed reading was taken. */
+    internal inner class Witness internal constructor() {
+        private val credentialEpoch = RemoteCredentialLock.capture()
+        private val policyEpoch = TransferPrivacyPolicyStore.revision
+        private val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
+        fun current(): Boolean = shown.get() && ownerCurrent() && RemoteCredentialLock.current(credentialEpoch) &&
+            policyEpoch == TransferPrivacyPolicyStore.revision &&
+            lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+    }
+
+    /** Capture before reading the values a person will review; pair the witness with that reading. */
+    fun capture(): Witness = Witness()
 
     /**
      * Starts [edit] only if no change is in flight and [stillReviewed] holds; returns whether it
@@ -34,7 +49,7 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
      * [release] always runs last.
      */
     fun <S : Any> start(
-        scope: CoroutineScope, stillReviewed: () -> Boolean, begin: () -> Unit,
+        scope: CoroutineScope, witness: Witness?, stillReviewed: () -> Boolean, begin: () -> Unit,
         edit: suspend () -> SettingEditOutcome<S>,
         settle: (SettingEditOutcome<S>) -> Unit, release: () -> Unit
     ): Boolean {
@@ -43,15 +58,17 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
             inFlight.set(false)
             return false
         }
-        val credentialEpoch = RemoteCredentialLock.capture()
-        val policyEpoch = TransferPrivacyPolicyStore.revision
-        val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
-        val authority = {
-            shown.get() && ownerCurrent() && RemoteCredentialLock.current(credentialEpoch) &&
-                policyEpoch == TransferPrivacyPolicyStore.revision &&
-                lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
-        }
         begin()
+        if (witness == null || !witness.current()) {
+            try {
+                settle(SettingEditOutcome.Refused(CHANGED))
+            } finally {
+                inFlight.set(false)
+                release()
+            }
+            return true
+        }
+        val authority = { witness.current() }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val outcome = try {
@@ -59,7 +76,7 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
                 } catch (cancel: CancellationException) {
                     // The fence refuses before dispatch; only cancellation of the section propagates.
                     if (!currentCoroutineContext().isActive) throw cancel
-                    SettingEditOutcome.Refused("The selected connection changed; nothing was written")
+                    SettingEditOutcome.Refused(CHANGED)
                 } catch (_: Exception) {
                     SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
                 }
@@ -70,6 +87,10 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
             }
         }
         return true
+    }
+
+    private companion object {
+        const val CHANGED = "The selected connection changed; nothing was written"
     }
 }
 

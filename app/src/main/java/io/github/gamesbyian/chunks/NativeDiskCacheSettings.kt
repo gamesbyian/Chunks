@@ -52,11 +52,16 @@ internal fun NativeDiskCacheSettings(
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
+    // The authority this reading was taken under; Apply needs both to be current.
+    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
     LaunchedEffect(editor, refresh) {
         loading = true
         disk = null
+        reviewedAuthority = null
         try {
+            val witness = guard.capture()
             disk = withTimeoutOrNull(45_000) { load() }
+            reviewedAuthority = witness
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -98,7 +103,7 @@ internal fun NativeDiskCacheSettings(
                 }
             } else {
                 DiskCacheEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
-                    guard.start(scope, stillReviewed = { editing == field && disk === current },
+                    guard.start(scope, reviewedAuthority, stillReviewed = { editing == field && disk === current },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             result = diskOutcomeText(diskFieldName(field), outcome)

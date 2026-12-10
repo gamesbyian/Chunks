@@ -137,4 +137,17 @@ class NativeDiskCacheEditTest {
         assertTrue(daemon.writes.isEmpty())
         waitForText("Disk cache · 4 MiB")
     }
+
+    @Test fun aCredentialChangeBeforeTheRenderedConfirmationIsInvokedRefusesTheWrite() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4 * 1024L), sizeStepKiB = 1024))
+        reviewThirtyTwoMiB(daemon)
+        // No recomposition between the change and the activation: the old confirmation's callback runs.
+        rule.mainClock.autoAdvance = false
+        val apply = rule.onNodeWithText("Apply change")
+        RemoteCredentialLock.invalidate()
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.autoAdvance = true
+        waitForText("No change sent: The selected connection changed; nothing was written.")
+        assertTrue(daemon.writes.isEmpty())
+    }
 }

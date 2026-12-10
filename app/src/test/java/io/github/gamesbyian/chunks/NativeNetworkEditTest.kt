@@ -131,6 +131,21 @@ class NativeNetworkEditTest {
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Upload slots, all transfers · 20")).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun aCredentialChangeBeforeTheRenderedUploadSlotConfirmationIsInvokedRefusesTheWrite() {
+        val daemon = slots()
+        reviewTwelveSlots(daemon)
+        rule.mainClock.autoAdvance = false
+        val apply = rule.onNodeWithText("Apply change")
+        RemoteCredentialLock.invalidate()
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("The selected connection changed; nothing was written", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(daemon.writes.isEmpty())
+    }
+
     @Test fun enablingDhtIsReviewedWithItsDiscoveryEffectAndSentOnce() {
         val daemon = Daemon(NativeNetwork(51413, NativeNetwork.Encryption.PREFERRED, false, true, false, false,
             NativeNetwork.Limit(true, 200), NativeNetwork.Limit(true, 50), unlimitedPeersExpressible = false,

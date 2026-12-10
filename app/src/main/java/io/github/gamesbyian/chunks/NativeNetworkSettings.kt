@@ -51,11 +51,16 @@ internal fun NativeNetworkSettings(
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
+    // The authority this reading was taken under; Apply needs both to be current.
+    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
     LaunchedEffect(editor, refresh) {
         loading = true
         network = null
+        reviewedAuthority = null
         try {
+            val witness = guard.capture()
             network = withTimeoutOrNull(45_000) { load() }
+            reviewedAuthority = witness
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -91,7 +96,7 @@ internal fun NativeNetworkSettings(
                 }
             } else {
                 NetworkEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
-                    guard.start(scope, stillReviewed = { editing == field && network === current },
+                    guard.start(scope, reviewedAuthority, stillReviewed = { editing == field && network === current },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             result = networkOutcomeText(networkFieldName(field), outcome)
