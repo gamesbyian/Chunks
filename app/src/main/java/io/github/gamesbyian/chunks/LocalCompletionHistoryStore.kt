@@ -33,6 +33,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
             val settlesPending = when (previous?.outcome) {
                 LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
                     LocalCompletionWatches.Outcome.DELIVERED, LocalCompletionWatches.Outcome.DELIVERY_BLOCKED)
+                LocalCompletionWatches.Outcome.FAILURE_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.FAILURE_DELIVERED, LocalCompletionWatches.Outcome.FAILURE_DELIVERY_BLOCKED)
                 LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
                     LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT)
                 LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
@@ -71,11 +73,13 @@ internal class LocalCompletionHistoryStore(context: Context) {
             val webhook = if (row.has("webhook")) requireNotNull(row.opt("webhook") as? Boolean) else null
             val android = if (row.has("androidApp")) requireNotNull(row.opt("androidApp") as? Boolean) else null
             val plex = if (row.has("plexScan")) requireNotNull(row.opt("plexScan") as? Boolean) else null
-            require(row.length() == 6 + listOfNotNull(battery, webhook, android, plex).size)
+            val event = if (row.has("event")) LocalCompletionWatches.Event.valueOf(requireNotNull(row.opt("event") as? String)) else null
+            require(row.length() == 6 + listOfNotNull(battery, webhook, android, plex, event).size)
             Template(id, LocalCompletionWatches.Rule(requireNotNull(row.opt("name") as? String),
                 requireNotNull(row.opt("charging") as? Boolean), requireNotNull(row.opt("unmetered") as? Boolean),
                 requireNotNull(row.opt("wifi") as? Boolean), LocalCompletionWatches.Rule.Match.valueOf(row.getString("match")),
-                battery, offerWebhook = webhook == true, offerAndroidApp = android == true, offerPlexScan = plex == true))
+                battery, offerWebhook = webhook == true, offerAndroidApp = android == true, offerPlexScan = plex == true,
+                event = event ?: LocalCompletionWatches.Event.COMPLETION))
         }
     }
 
@@ -103,6 +107,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
                         if (rule.offerWebhook) put("webhook", true)
                         if (rule.offerAndroidApp) put("androidApp", true)
                         if (rule.offerPlexScan) put("plexScan", true)
+                        if (rule.event != LocalCompletionWatches.Event.COMPLETION) put("event", rule.event.name)
                     })
             }
         }).toString()

@@ -105,4 +105,56 @@ class LocalCompletionWatchesTest {
             requested.map { it.second })
         assertEquals(1, requested.map { it.first }.distinct().size)
     }
+
+    @Test fun anOptedInFreshNativeFailurePostsOneJournaledNotificationAndNoHandoffs() {
+        val watches = LocalCompletionWatches()
+        val failureRule = LocalCompletionWatches.Rule("Download engine error", event = LocalCompletionWatches.Event.NATIVE_FAILURE)
+        val candidate = downloading.copy(stopped = true, error = "Disk full", retryableError = true)
+        assertTrue(watches.watch(downloading, selected, failureRule))
+        val calls = mutableListOf<String>()
+        repeat(2) {
+            watches.observe(listOf(candidate), readCompletion = { error("An engine error cannot trigger completion") },
+                offerHandoffs = { error("An engine error cannot offer an external action") },
+                readFailure = { key ->
+                    assertEquals(LocalCompletionWatches.key(candidate), key)
+                    calls += "fresh read"
+                    LocalCompletionObservation(candidate, selected, false)
+                }, beforeFailureDelivery = { ids ->
+                    assertEquals(1, ids.size)
+                    calls += "record"
+                    true
+                }, deliverFailure = { count ->
+                    assertEquals(1, count)
+                    calls += "notify"
+                    true
+                }) { error("Completion notification must not be submitted") }
+        }
+        assertEquals(listOf("fresh read", "record", "notify"), calls)
+        assertEquals(LocalCompletionWatches.Outcome.FAILURE_DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(candidate)])
+        assertThrows(IllegalArgumentException::class.java) { failureRule.copy(offerWebhook = true) }
+    }
+
+    @Test fun replacementSelectionRefusedErrorAndUnknownFailureSubmissionCannotNotify() {
+        val watches = LocalCompletionWatches()
+        val rule = LocalCompletionWatches.Rule("Download engine error", event = LocalCompletionWatches.Event.NATIVE_FAILURE)
+        val key = LocalCompletionWatches.key(downloading)
+        val failure = downloading.copy(error = "Disk full", stopped = true, retryableError = true)
+        fun observe(row: LocalTransferStatus, confirmed: (LocalCompletionWatches.Key) -> LocalCompletionObservation?) {
+            watches.observe(listOf(row), readCompletion = { error("No completed files") }, readFailure = confirmed,
+                beforeFailureDelivery = { false }, deliverFailure = { error("Nothing may be submitted") }) { error("No completion") }
+        }
+        assertTrue(watches.watch(downloading, selected, rule))
+        observe(failure.copy(retryableError = false)) { error("Policy refusals are outside the engine error trigger") }
+        assertEquals(LocalCompletionWatches.Outcome.STOPPED, watches.outcomes.value[key])
+        assertTrue(watches.watch(downloading, selected, rule))
+        observe(failure) { LocalCompletionObservation(failure, listOf(1), false) }
+        assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.outcomes.value[key])
+        assertTrue(watches.watch(downloading, selected, rule))
+        observe(failure) { LocalCompletionObservation(failure.copy(nativeReviewToken = "replacement"), selected, false) }
+        assertEquals(LocalCompletionWatches.Outcome.FAILURE_UNVERIFIED, watches.outcomes.value[key])
+        assertTrue(watches.watch(downloading, selected, rule))
+        observe(failure) { LocalCompletionObservation(failure, selected, false) }
+        assertEquals(LocalCompletionWatches.Outcome.FAILURE_DELIVERY_BLOCKED, watches.outcomes.value[key])
+        observe(failure) { error("An unconfirmed notification cannot replay") }
+    }
 }

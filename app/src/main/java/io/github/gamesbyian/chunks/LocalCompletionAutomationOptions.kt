@@ -40,7 +40,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         Text("Completion rules and their activity are hidden by the device transfer privacy setting.")
         return
     }
-    Text("Choose a running device download in Transfers to preview and enable a completion rule.")
+    Text("Choose a running device download in Transfers to preview a completion or engine error rule.")
     openTransfers?.let {
         OutlinedButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Choose a download for a new rule")
@@ -75,13 +75,13 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     when {
         loadingTemplates -> Text("Reading saved templates…")
         templates == null -> Text("Saved templates are unavailable.")
-        templates.orEmpty().isEmpty() -> Text("Save a template from a completion preview in Transfer details.")
+        templates.orEmpty().isEmpty() -> Text("Save a template from the rule preview in Transfer details.")
         else -> {
-            Text("Apply a template in a download’s completion preview and confirm the selected files to enable it.")
+            Text("Apply a template in a download’s rule preview and confirm the selected files to enable it.")
             templates.orEmpty().forEach { template ->
                 Text(template.rule.name, style = MaterialTheme.typography.titleSmall)
                 Text(buildList {
-                    add("Selected files finish")
+                    add(template.rule.event.label)
                     add(template.rule.conditionSummary())
                     add("Post one Android notification")
                     if (template.rule.offerWebhook) add("Prepare a webhook for review")
@@ -115,9 +115,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
 
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (active.isEmpty()) Text("No active completion rules.")
+    if (active.isEmpty()) Text("No active download rules.")
     active.forEach { rule ->
-        Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
+        Text("${rule.activeName ?: "Download rule"} (rule ${rule.id}). ${rule.event.label}.")
         OutlinedButton(onClick = {
             if (LocalCompletionNotices.activityVisible(context)) {
                 ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
@@ -193,7 +193,8 @@ private fun ActiveCompletionRuleDetails(
         buildList {
             add(rule.name)
             add("Scope · This device, current download session")
-            add("When · The selected files are verified complete")
+            add(if (rule.event == LocalCompletionWatches.Event.COMPLETION) "When · The selected files are verified complete"
+                else "When · A fresh engine read confirms a download error")
             add("Selection · ${reviewed.selectedFiles} files · ${reviewed.selectedBytes} bytes")
             if (conditions.isEmpty()) add("Only if · No extra conditions")
             else {
@@ -209,7 +210,7 @@ private fun ActiveCompletionRuleDetails(
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Active completion rule") },
+        title = { Text("Active download rule") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectableInformation(clipboard) { Text(report) } } },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Copy active rule")
