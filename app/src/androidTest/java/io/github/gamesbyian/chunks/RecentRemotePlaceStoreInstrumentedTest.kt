@@ -61,4 +61,33 @@ class RecentRemotePlaceStoreInstrumentedTest {
             store.setSavedDefault(scope, null)
         }
     }
+
+    @Test fun pinsRequireCurrentAccountAndVerifiedRecentAndSurviveClearingRecents() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = RecentRemotePlaceStore(context)
+        val scope = "https://test.invalid/RPC2\u0000folder-pin-test"
+        val other = "https://test.invalid/RPC2\u0000folder-pin-bystander"
+        val first = "/downloads/first"
+        val second = "/downloads/second"
+        try {
+            assertFalse(store.replacePin(scope, null, first) { true })
+            assertTrue(store.recordVerifiedCustom(scope, first))
+            assertTrue(store.recordVerifiedCustom(scope, second))
+            assertFalse(store.replacePin(other, null, first) { true })
+            assertFalse(store.replacePin(scope, null, first) { false })
+            assertTrue(store.replacePin(scope, null, first) { true })
+            assertFalse(store.replacePin(scope, null, second) { true })
+            assertTrue(store.replacePin(scope, first, second) { true })
+            assertTrue(store.clearRecent(scope))
+            val reopened = RecentRemotePlaceStore(context)
+            assertTrue(reopened.places(scope).isEmpty())
+            assertEquals(second, reopened.pinned(scope))
+            assertNull(reopened.pinned(other))
+            assertTrue(reopened.replacePin(scope, second, null) { true })
+            assertNull(store.pinned(scope))
+        } finally {
+            store.pinned(scope)?.let { store.replacePin(scope, it, null) { true } }
+            store.clearRecent(scope)
+        }
+    }
 }
