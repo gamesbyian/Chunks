@@ -304,6 +304,11 @@ internal fun MetainfoReviewSection(
                 TransferMagnetShareSection(reviewed.infoHashV1, reviewed.name, reviewed.isPrivate,
                     enabled = enabled && !sharing, tag = shareTag, magnetAction = magnetAction,
                     onDone = { shareLines = listOf(it) })
+            if (offerIdentityShare && copyOwner != null && currentReview(exactReview)) {
+                androidx.compose.runtime.key(requested, copyOwner.generation) {
+                    SelectiveMagnetReview(exactReview, copyOwner, read) { currentReview(exactReview) && !sharing }
+                }
+            }
         }
         if (shareLines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {

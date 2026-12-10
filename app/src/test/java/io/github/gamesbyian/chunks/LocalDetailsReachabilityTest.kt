@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.MetainfoReview
@@ -22,6 +23,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
@@ -327,5 +329,35 @@ class LocalDetailsReachabilityTest {
         assertEquals(exact, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(bytes).infoHashV1)
         assertTrue(bytes.decodeToString().contains("OTHER-FIXTURE"))
         assertTrue(!bytes.decodeToString().contains("/private/not-for-share"))
+    }
+
+    @Test fun selectedFileMagnetRequiresAnExplicitSubsetAndCopiesOnlyExactVerifiedIndices() {
+        val payload = ByteArray(500)
+        val definition = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Release", listOf("a.bin", "b.bin").map { name ->
+            TorrentMetainfoBuilder.Entry(listOf(name), payload.size.toLong()) { payload.inputStream() }
+        }, trackerTiers = listOf(listOf("https://tracker.example/announce?token=fixture"))))
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("sentinel", "unchanged"))
+        val reads = AtomicInteger()
+        val owner = DetailCopyOwner("authorized exact link fixture") { true }
+        rule.setContent { ChunksTheme {
+            MetainfoReviewSection(definition.infoHashV1, read = { reads.incrementAndGet(); definition.torrent },
+                enabled = true, reviewTag = "select-review", shareTag = "select-share", explainFailure = null, copyOwner = owner)
+        } }
+        rule.onNodeWithTag("select-review").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Review a selected-files magnet").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Review a selected-files magnet").performClick()
+        rule.onNodeWithText("Copy selected-files magnet").assertIsNotEnabled()
+        assertEquals(1, reads.get())
+        assertEquals("unchanged", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        rule.onNodeWithText("Release/b.bin").performClick()
+        rule.onNodeWithText("Copy selected-files magnet").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copied the selected-files magnet.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, reads.get())
+        assertEquals("magnet:?xt=urn:btih:${definition.infoHashV1.lowercase(java.util.Locale.ROOT)}&so=1",
+            clipboard.primaryClip?.getItemAt(0)?.text.toString())
+        assertEquals(true, clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE"))
     }
 }
