@@ -20,7 +20,7 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
     override fun toString() = "WebDAV place (private)"
 
     val scope: String = sha256((collection.host.lowercase(Locale.ROOT) + "\u0000" +
-        (if (collection.port == -1) 443 else collection.port) + "\u0000" + collection.path + "\u0000" + principal).toByteArray())
+        (if (collection.port == -1) 443 else collection.port) + "\u0000" + collection.rawPath + "\u0000" + principal).toByteArray())
 
     fun objectUri(name: String): URI {
         require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")) && name != "." && name != "..")
@@ -76,19 +76,26 @@ internal class WebDavDelivery(
         require(review.owner === this && bytes.size in 1..MAX_DAV_UPLOAD_BYTES)
         val place = review.place
         val uri = place.objectUri(objectName)
-        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes).use {
+        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes, current).use {
             if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null
         }
     }
 
-    fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String,
+    // A restored intent can be inspected after a lost PUT response. It still needs a strong
+    // validator and a complete content match at the exact preallocated object name.
+    fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                current: () -> Boolean): Boolean {
-        require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && strongEtag(etag) != null)
+        require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
-        val headers = mapOf("Authorization" to place.authorization, "If-Match" to etag, "Accept-Encoding" to "identity")
+        val headers = buildMap {
+            put("Authorization", place.authorization)
+            put("Accept-Encoding", "identity")
+            if (etag != null) put("If-Match", etag)
+        }
         transport.getSigned(uri, addresses(uri, current), TIMEOUT, headers).use { response ->
-            if (response.status != 200 || response.header("ETag") != etag ||
+            val observed = strongEtag(response.header("ETag"))
+            if (response.status != 200 || observed == null || (etag != null && observed != etag) ||
                 (response.contentLength >= 0 && response.contentLength != size)) return false
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(64 * 1024)

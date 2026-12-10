@@ -38,22 +38,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalWebDavDeliveryEntry(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?, enabled: Boolean) {
+internal fun LocalWebDavDeliveryEntry(
+    transfer: LocalTransferStatus,
+    engine: () -> LocalTorrentEngine?,
+    enabled: Boolean,
+    createDelivery: () -> WebDavDelivery = { WebDavDelivery() }
+) {
     val revision = TransferPrivacyPolicyStore.revision
     var open by remember(transfer.infoHash, transfer.nativeReviewToken, revision) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Deliver to WebDAV…")
     }
-    if (open) LocalWebDavDeliveryDialog(transfer, engine, revision) { open = false }
+    if (open) {
+        val delivery = remember { createDelivery() }
+        LocalWebDavDeliveryDialog(transfer, engine, revision, delivery) { open = false }
+    }
 }
 
 @Composable
 private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
-                                     privacyRevision: Int, close: () -> Unit) {
+                                     privacyRevision: Int, delivery: WebDavDelivery, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    val delivery = remember { WebDavDelivery() }
     var address by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -83,8 +90,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }
                 status = when (val result = outcome) {
                     is LocalWebDavDelivery.Outcome.Verified -> "Verified at the destination · ${result.name}"
-                    is LocalWebDavDelivery.Outcome.Held -> if (result.canCheck) "Delivery needs readback · ${result.name}"
-                        else "Delivery could not be confirmed. Check ${result.name} in the reviewed WebDAV folder."
+                    is LocalWebDavDelivery.Outcome.Held -> "Delivery needs readback · ${result.name}"
                     is LocalWebDavDelivery.Outcome.Refused -> result.message
                     null -> null
                 }

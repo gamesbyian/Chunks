@@ -62,8 +62,10 @@ class WebDavDeliveryInteropTest {
                 send(uri, "PROPFIND", mapOf("Authorization" to authorization, "Depth" to "0", "Content-Type" to "application/xml"),
                     """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>""".encodeToByteArray())
             override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                         authorization: String, bytes: ByteArray) =
-                send(uri, "PUT", mapOf("Authorization" to authorization, "If-None-Match" to "*"), bytes)
+                                         authorization: String, bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                check(current())
+                return send(uri, "PUT", mapOf("Authorization" to authorization, "If-None-Match" to "*"), bytes)
+            }
         }
         val pin = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         val delivery = WebDavDelivery({ listOf(pin) }, transport)

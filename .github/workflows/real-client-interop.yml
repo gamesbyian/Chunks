@@ -345,7 +345,10 @@ jobs:
           curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
             --output /dev/null http://127.0.0.1:20896/collection/
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest
+            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
+            --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
           python - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET

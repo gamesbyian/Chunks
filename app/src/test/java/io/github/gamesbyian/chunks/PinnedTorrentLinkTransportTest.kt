@@ -92,6 +92,26 @@ class PinnedTorrentLinkTransportTest {
         assertEquals(0, connects)
     }
 
+    @Test fun webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut() {
+        var current = true
+        var connects = 0
+        val destination = URI("https://dav.example/collection/copy.bin")
+        val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
+            beforeConnect = { connects++ }, observe = { request ->
+                assertEquals("PUT", request.method)
+                assertEquals(destination.toASCIIString(), request.url.toString())
+                assertEquals("*", request.header("If-None-Match"))
+                assertEquals("Basic fixture", request.header("Authorization"))
+                assertTrue(requireNotNull(request.body).isOneShot())
+                current = false
+            })
+        assertThrows(IOException::class.java) {
+            transport.createDavObject(destination, listOf(publicIp), 500, "Basic fixture", byteArrayOf(1)) { current }.close()
+        }
+        assertFalse(current)
+        assertEquals(0, connects)
+    }
+
     @Test fun signedPathNormalizationIsRefusedBeforeTcp() {
         val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
             beforeConnect = { fail("No socket before exact path admission") })

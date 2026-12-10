@@ -13,9 +13,12 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
@@ -50,7 +53,7 @@ internal object LocalWebDavDelivery {
 
     sealed interface Outcome {
         class Verified(val name: String) : Outcome
-        class Held(val name: String, val canCheck: Boolean) : Outcome
+        class Held(val name: String) : Outcome
         class Refused(val message: String) : Outcome
     }
 
@@ -60,7 +63,7 @@ internal object LocalWebDavDelivery {
         val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
             return Outcome.Refused("Saved delivery receipts could not be read.")
         }
-        if (prior != null) return Outcome.Held(prior.name, prior.etag != null)
+        if (prior != null) return Outcome.Held(prior.name)
         val captured = try { read(source, current) } catch (_: Exception) { null }
             ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
         fun ownSource() = current() && matches(source)
@@ -73,22 +76,21 @@ internal object LocalWebDavDelivery {
         val handle = try { journal.tryBegin(id, record) } catch (_: Exception) { null }
             ?: return Outcome.Refused("A new delivery receipt could not be established. Review any earlier delivery first.")
         handle.use {
-            var tag: String? = null
             return try {
                 if (!ownSource()) {
                     it.append(LocalWebDavReceiptJournal.NOT_SENT)
                     return Outcome.Refused("Delivery permission changed before submission.")
                 }
-                tag = delivery.create(place, name, captured.captured, ::ownSource)
-                if (tag == null) Outcome.Held(name, false)
+                val tag = delivery.create(place, name, captured.captured, ::ownSource)
+                if (tag == null) Outcome.Held(name)
                 else {
                     it.append(JSONObject().put("etag", tag).toString())
                     if (delivery.verify(place, name, source.size, captured.sha256, tag, current)) {
                         it.append(LocalWebDavReceiptJournal.CONFIRMED)
                         Outcome.Verified(name)
-                    } else Outcome.Held(name, true)
+                    } else Outcome.Held(name)
                 }
-            } catch (_: Exception) { Outcome.Held(name, tag != null) }
+            } catch (_: Exception) { Outcome.Held(name) }
         }
     }
 
@@ -98,9 +100,8 @@ internal object LocalWebDavDelivery {
             val journal = LocalWebDavReceiptJournal(context)
             val prior = journal.findPending(source.scope, place.place.scope)
                 ?: return Outcome.Refused("There is no pending receipt for this transfer and destination.")
-            val tag = prior.etag ?: return Outcome.Held(prior.name, false)
-            if (!delivery.verify(place, prior.name, prior.size, prior.digest, tag, current)) return Outcome.Held(prior.name, true)
-            if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name, true)
+            if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current)) return Outcome.Held(prior.name)
+            if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
             Outcome.Verified(prior.name)
         } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
     }
@@ -137,16 +138,21 @@ internal object LocalWebDavDelivery {
 }
 
 /** Existing exclusive/fsynced app-private log. Recovery reads prior bytes and writes a separate observation. */
-internal class LocalWebDavReceiptJournal(context: Context) {
-    private val directory = context.applicationContext.filesDir.toPath().resolve("webdav-delivery-receipts")
+internal class LocalWebDavReceiptJournal(private val directory: Path) {
+    constructor(context: Context) : this(
+        context.applicationContext.filesDir.toPath().resolve("webdav-delivery-receipts")
+    )
 
     data class Intent(val source: String, val place: String, val name: String, val size: Long, val digest: String)
-    data class Pending(val id: String, val name: String, val size: Long, val digest: String, val etag: String?)
+    data class Pending(val id: String, val source: String, val place: String, val name: String, val size: Long,
+        val digest: String, val etag: String?)
 
     fun tryBegin(id: String, intent: Intent): ExclusiveFsyncJournal? = synchronized(monitor) {
         if (findPending(intent.source, intent.place) != null) return null
-        Files.createDirectories(directory)
-        val handle = ExclusiveFsyncJournal.create(directory, id)
+        val scope = scopeDirectory(intent.source, intent.place)
+        ensureDirectory(directory)
+        ensureDirectory(scope)
+        val handle = ExclusiveFsyncJournal.create(scope, id)
         try {
             handle.append(JSONObject().put("v", 1).put("source", intent.source).put("place", intent.place)
                 .put("name", intent.name).put("size", intent.size).put("sha256", intent.digest).toString())
@@ -158,27 +164,42 @@ internal class LocalWebDavReceiptJournal(context: Context) {
     }
 
     fun findPending(source: String, place: String): Pending? = synchronized(monitor) {
-        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return null
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return null
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
-        val entries = Files.newDirectoryStream(directory, "*.log").use { files ->
+        val scope = scopeDirectory(source, place)
+        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException("Scoped receipt directory unavailable")
+        val entries = Files.newDirectoryStream(scope, "*.log").use { files ->
             files.asSequence().take(MAX_RECEIPTS + 1).map(::read).toList()
         }
         if (entries.size > MAX_RECEIPTS) throw IOException("Too many delivery records to reconcile")
         val completed = entries.mapNotNull { it.verifiedId }.toSet()
-        entries.filter { it.source == source && it.place == place }.mapNotNull { it.pending }
-            .filterNot { it.id in completed }.singleOrNullChecked()
+        val pending = entries.mapNotNull { it.pending }
+        if (pending.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
+        pending.filterNot { it.id in completed }.singleOrNullChecked()
     }
 
     fun confirm(prior: Pending): Boolean = synchronized(monitor) {
+        if (findPending(prior.source, prior.place) != prior) return false
         val id = UUID.randomUUID().toString().replace("-", "")
-        ExclusiveFsyncJournal.create(directory, id).use {
+        ExclusiveFsyncJournal.create(scopeDirectory(prior.source, prior.place), id).use {
             it.append(JSONObject().put("v", 1).put("verified", prior.id).toString())
         }
         true
     }
 
-    private data class Entry(val source: String? = null, val place: String? = null, val pending: Pending? = null,
-        val verifiedId: String? = null)
+    private fun scopeDirectory(source: String, place: String): Path {
+        require(DIGEST.matches(source) && DIGEST.matches(place))
+        return directory.resolve(sha256("$source\u0000$place".toByteArray()))
+    }
+
+    private fun ensureDirectory(path: Path) {
+        try { Files.createDirectory(path) } catch (_: FileAlreadyExistsException) { }
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
+        FileChannel.open(path.parent, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { it.force(true) }
+    }
+
+    private data class Entry(val pending: Pending? = null, val verifiedId: String? = null)
 
     private fun read(file: Path): Entry {
         val id = file.fileName.toString().removeSuffix(".log").takeIf(ID::matches)
@@ -209,7 +230,7 @@ internal class LocalWebDavReceiptJournal(context: Context) {
             require(lines.last() == CONFIRMED)
             return Entry(verifiedId = id)
         }
-        return Entry(source, place, Pending(id, name, size, digest, tag))
+        return Entry(Pending(id, source, place, name, size, digest, tag))
     }
 
     private fun <T> List<T>.singleOrNullChecked(): T? {

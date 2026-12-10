@@ -1,14 +1,11 @@
 package io.github.gamesbyian.chunks.storage
 
-import androidx.test.core.app.ApplicationProvider
-import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.net.InetAddress
 import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,6 +43,7 @@ class WebDavDeliveryTest {
         var current = true
         var responseBytes = bytes
         var responseTag = etag
+        var matchHeader: String? = etag
         val transport = object : TorrentLinkTransport {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing exact authorization")
             override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String): TorrentLinkHop {
@@ -57,7 +55,8 @@ class WebDavDeliveryTest {
             }
 
             override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                                         bytes: ByteArray): TorrentLinkHop {
+                                         bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                assertTrue(current())
                 assertEquals(place.objectUri("fixture-copy.bin"), uri)
                 assertEquals(place.authorization, authorization)
                 assertTrue(bytes.contentEquals(this@WebDavDeliveryTest.bytes))
@@ -68,7 +67,7 @@ class WebDavDeliveryTest {
             override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                    headers: Map<String, String>): TorrentLinkHop {
                 assertEquals(place.objectUri("fixture-copy.bin"), uri)
-                assertEquals(etag, headers["If-Match"])
+                assertEquals(matchHeader, headers["If-Match"])
                 assertEquals(place.authorization, headers["Authorization"])
                 seen += "readback"
                 return hop(200, responseBytes, responseTag)
@@ -87,29 +86,14 @@ class WebDavDeliveryTest {
         responseBytes = bytes
         responseTag = "\"changed-generation\""
         assertFalse(verify())
+        matchHeader = null
+        fun checkAfterLostResponse() = delivery.verify(review, "fixture-copy.bin", bytes.size.toLong(), sha256(bytes), null) { current }
+        assertTrue(checkAfterLostResponse())
+        responseTag = "W/$etag"
+        assertFalse(checkAfterLostResponse())
         current = false
-        assertTrue(runCatching { verify() }.isFailure)
-        assertEquals(listOf("inspect", "create", "readback", "readback", "readback"), seen)
-    }
-
-    @Test fun unresolvedReceiptSurvivesReopenAndRequiresAnIndependentObservation() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val source = sha256("source".encodeToByteArray())
-        val intent = LocalWebDavReceiptJournal.Intent(source, place.scope, "fixture-copy.bin", bytes.size.toLong(), sha256(bytes))
-        val first = "a".repeat(32)
-        val next = "b".repeat(32)
-        val journal = LocalWebDavReceiptJournal(context)
-        requireNotNull(journal.tryBegin(first, intent)).use { it.append("""{"etag":"\"object-generation-a\""}""") }
-        val reopened = LocalWebDavReceiptJournal(context)
-        val pending = requireNotNull(reopened.findPending(source, place.scope))
-        assertEquals(etag, pending.etag)
-        assertEquals(first, pending.id)
-        assertNull(reopened.tryBegin(next, intent))
-        assertTrue(reopened.confirm(pending))
-        assertNull(LocalWebDavReceiptJournal(context).findPending(source, place.scope))
-        val later = LocalWebDavReceiptJournal(context).tryBegin(next, intent)
-        assertNotNull(later)
-        later?.close()
+        assertTrue(runCatching { checkAfterLostResponse() }.isFailure)
+        assertEquals(listOf("inspect", "create", "readback", "readback", "readback", "readback", "readback"), seen)
     }
 
     private fun hop(code: Int, value: ByteArray, etag: String? = null) = object : TorrentLinkHop {

@@ -52,7 +52,8 @@ internal fun interface TorrentLinkTransport {
                              authorization: String): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
     fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                        bytes: ByteArray): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+                        bytes: ByteArray, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
@@ -116,22 +117,24 @@ internal class PinnedTorrentLinkTransport(
         }
 
     override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
-                                 bytes: ByteArray): TorrentLinkHop {
+                                 bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
         if (bytes.size !in 1..MAX_DAV_UPLOAD_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         val body = object : RequestBody() {
             private val copy = bytes.copyOf()
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = copy.size.toLong()
             override fun isOneShot() = true
-            override fun writeTo(sink: BufferedSink) { sink.write(copy) }
+            override fun writeTo(sink: BufferedSink) {
+                if (!current()) throw IOException("Delivery review expired")
+                sink.write(copy)
+            }
         }
-        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*")) {
-            put(body)
-        }
+        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),
+            current) { put(body) }
     }
 
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
-                         method: Request.Builder.() -> Unit): TorrentLinkHop {
+                         current: (() -> Boolean)? = null, method: Request.Builder.() -> Unit): TorrentLinkHop {
         val pins = addresses.toSet()
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
@@ -167,6 +170,12 @@ internal class PinnedTorrentLinkTransport(
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs.toLong() * 2, TimeUnit.MILLISECONDS)
+            .apply {
+                if (current != null) addNetworkInterceptor { chain ->
+                    if (!current()) throw IOException("Delivery review expired")
+                    chain.proceed(chain.request())
+                }
+            }
             .build()
         val request = Request.Builder().url(url)
             .header("Accept", "application/x-bittorrent, application/octet-stream;q=0.9, */*;q=0.1")
@@ -174,6 +183,7 @@ internal class PinnedTorrentLinkTransport(
             .apply { headers.forEach { (name, value) -> header(name, value) } }
             .apply(method).build()
         observe(request)
+        if (current != null && !current()) throw IOException("Delivery review expired")
         val response = try { client.newCall(request).execute() } catch (error: Exception) {
             pool.evictAll()
             throw error
