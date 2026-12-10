@@ -109,8 +109,11 @@ internal suspend fun diskCacheEditJourney(client: TorrentClient, stage: (String)
         }
         val step = if (field.size) 1024L else 1L
         val bounds = ClientDiskCacheEditor.bounds(field)
+        // Probe below the current value first: a daemon may cap a value below Chunks' bounds
+        // (rTorrent 0.16 keeps network.max_open_files at 4096 when asked for 4099), and an
+        // unapplied write correctly stays Pending rather than Verified.
         val probe = if (value == NativeDiskCache.AUTO) 64 * 1024L
-            else ((value / step + 3) * step).takeIf { it in bounds } ?: ((value / step - 3) * step).coerceAtLeast(bounds.first)
+            else ((value / step - 3) * step).takeIf { it in bounds && it != value } ?: ((value / step + 3) * step)
         current = set(current, field, DiskCacheTarget.Value(probe))
         current = set(current, field, if (value == NativeDiskCache.AUTO) DiskCacheTarget.Auto else DiskCacheTarget.Value(value))
         edited += field
