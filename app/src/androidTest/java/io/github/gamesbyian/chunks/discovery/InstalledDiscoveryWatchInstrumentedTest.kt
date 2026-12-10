@@ -27,6 +27,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride
 import io.github.gamesbyian.chunks.DownloadSignIn
@@ -34,6 +35,7 @@ import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.LocalAddAttemptOwner
 import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.net.InetAddress
@@ -43,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -327,6 +330,47 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 fetcher.refresh(retained.url, requireNotNull(gate.begin()), retained))
         } finally {
             working.remove(saved.id)
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test fun savedHoldDoesNotConfirmRevocationWhenTheAndroidCredentialRemains() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("chunks_installed_discovery_erasure_fixture", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().clear().commit())
+        val fixture = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int) = prefs
+        }
+        val rosterKeys = AndroidKeystoreSealingKeys(FeedSubscriptionStore.ALIAS)
+        fun sourceKey(id: String) = AndroidKeystoreSealingKeys("chunks_installed_erasure_fixture_$id")
+        val success = FeedSubscriptionStore(fixture, rosterKeys, ::sourceKey)
+        val signIn = DownloadSignIn("https://discovery-revoke.example", DownloadSignIn.Kind.HEADER,
+            "Authorization", "Bearer installed-erasure-fixture")
+        val saved = (success.add("Fixture", "https://discovery-revoke.example/rss", signIn = signIn)
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        try {
+            val denied = FeedSubscriptionStore(fixture, rosterKeys) { id ->
+                object : SealingKeys by sourceKey(id) {
+                    override fun erase() = Unit
+                }
+            }
+            assertNotNull(sourceKey(saved.id).decryptionKey())
+            assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.SIGN_IN_CHANGE_UNCONFIRMED),
+                denied.changeFeedSignIn(denied.list().single(), null))
+            val fresh = FeedSubscriptionStore(fixture, rosterKeys, ::sourceKey).list().single()
+            assertEquals(saved.copy(signIn = null), fresh)
+            assertNotNull(sourceKey(saved.id).decryptionKey())
+            val gate = DiscoveryGate(object : DiscoveryGate.Store {
+                override fun read() = DiscoveryGate.Settings(enabled = true)
+                override fun write(settings: DiscoveryGate.Settings) = true
+            })
+            val fetcher = DiscoveryFeedFetcher(gate, { error("A held feed cannot resolve a host") },
+                TorrentLinkTransport { _, _, _ -> error("A held feed cannot contact a host") }, { 1_000L })
+            assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.SIGN_IN_REQUIRED),
+                fetcher.refresh(fresh.url, requireNotNull(gate.begin()), fresh))
+        } finally {
+            sourceKey(saved.id).erase()
             prefs.edit().clear().commit()
         }
     }

@@ -221,8 +221,7 @@ internal class FeedSubscriptionStore(
         if (!priorErased) {
             // A roster commit can still hold the source if Keystore did not confirm erasure.
             val held = updated.copy(signIn = null)
-            val saved = persist(current.map { if (it.id == target.id) held else it }, keepPriorOnFailure = true)
-            if (signIn == null && saved && list().any { it == held }) return Saved.Persisted(held)
+            persist(current.map { if (it.id == target.id) held else it }, keepPriorOnFailure = true)
             return Saved.Refused(SIGN_IN_CHANGE_UNCONFIRMED)
         }
         val persisted = persist(current.map { if (it.id == target.id) updated else it }, keepPriorOnFailure = true)
@@ -254,10 +253,10 @@ internal class FeedSubscriptionStore(
         if (affected != review.sources) return DisconnectResult.CHANGED
         val ids = affected.map { it.id }.toSet()
         affected.forEach { revoke(it.id) }
-        affected.forEach { eraseSourceCredential(it.id) }
+        val erased = affected.map { eraseSourceCredential(it.id) }.all { it }
         val next = current.map { if (it.id in ids) it.copy(apiKey = null) else it }
         val saved = persist(next, keepPriorOnFailure = true)
-        return if (saved && list() == next) DisconnectResult.CONFIRMED
+        return if (erased && saved && list() == next) DisconnectResult.CONFIRMED
             else DisconnectResult.UNCONFIRMED
     }
 
@@ -289,7 +288,11 @@ internal class FeedSubscriptionStore(
         val next = current.filterNot { it.id == id }
         revoke(id)
         val separatelySealed = target.requiresSignIn || target.prowlarrBase != null
-        if (separatelySealed) eraseSourceCredential(id)
+        if (separatelySealed && !eraseSourceCredential(id)) {
+            val held = target.copy(signIn = null, apiKey = null)
+            persist(current.map { if (it.id == id) held else it }, keepPriorOnFailure = true)
+            return false
+        }
         val saved = persist(next, keepPriorOnFailure = separatelySealed)
         val missing = list().none { it.id == id }
         return missing && saved

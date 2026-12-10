@@ -22,6 +22,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -350,6 +351,25 @@ class ProwlarrConnectTest {
         waitText("Prowlarr sign-in removed.")
         assertEquals(saved.map { it.id }, store.list().map { it.id })
         assertTrue(store.list().all { it.searchUrl("distro") == null })
+    }
+
+    @Test fun disconnectDoesNotConfirmWhenOneKeystoreErasureFailsEvenAfterSavingTheHeldGroup() {
+        val root = "https://prowlarr.example/base"
+        val keys = Keys()
+        val store = FeedSubscriptionStore(context, keys, sourceKeys::forSource)
+        val checked = ProwlarrClient(DiscoveryGate(Gate()), prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        assertEquals(listOf("Public One", "Private Four"), checked.saveSelected(store, setOf(1, 4), 5L)?.added)
+        val current = store.list()
+        val affected = requireNotNull(ProwlarrDisconnectReview.from(current.first(), current))
+        val tickets = current.map { requireNotNull(store.ticket(it)) }
+        sourceKeys.blockErase(current.first().id)
+        assertEquals(FeedSubscriptionStore.DisconnectResult.UNCONFIRMED, store.disconnectProwlarr(affected))
+        assertTrue(tickets.none { it.current })
+        val reopened = FeedSubscriptionStore(context, keys, sourceKeys::forSource).list()
+        assertEquals(current.map { it.copy(apiKey = null) }, reopened)
+        assertTrue(reopened.all { it.searchUrl("distro") == null })
+        assertNotNull(sourceKeys.forSource(current.first().id).decryptionKey())
+        assertNull(sourceKeys.forSource(current.last().id).decryptionKey())
     }
 
     @Test fun aFailedDisconnectRereadsTheOlderRosterWithoutRegainingEitherKey() {

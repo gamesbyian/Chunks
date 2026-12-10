@@ -20,6 +20,10 @@ import org.robolectric.annotation.Config
 
 internal class TestFeedSignInKeys {
     private val records = mutableMapOf<String, SecretKey>()
+    private val blocked = mutableSetOf<String>()
+
+    fun blockErase(id: String) { synchronized(records) { blocked.add(id) } }
+    fun allowErase(id: String) { synchronized(records) { blocked.remove(id) } }
 
     fun forSource(id: String): SealingKeys = object : SealingKeys {
         override fun encryptionKey(): SecretKey = synchronized(records) {
@@ -30,7 +34,7 @@ internal class TestFeedSignInKeys {
 
         override fun decryptionKey(): SecretKey? = synchronized(records) { records[id] }
 
-        override fun erase() { synchronized(records) { records.remove(id) } }
+        override fun erase() { synchronized(records) { if (id !in blocked) records.remove(id) } }
     }
 }
 
@@ -346,6 +350,29 @@ class DiscoveryFeedTest {
         assertNull(revoked.signIn)
         assertFalse(rotatedTicket.current)
         assertTrue(publicTicket.current)
+    }
+
+    @Test fun savingAHeldRosterCannotConfirmRevocationWhenTheSealedCredentialStillExists() {
+        val keys = TestKeys()
+        val feedKeys = TestFeedSignInKeys()
+        val store = FeedSubscriptionStore(context, keys, feedKeys::forSource)
+        val auth = DownloadSignIn("https://feeds.example", DownloadSignIn.Kind.HEADER, "Authorization", "Bearer old-fixture")
+        val saved = (store.add("Signed fixture", "https://feeds.example/private", signIn = auth)
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        val oldTicket = requireNotNull(store.ticket(saved))
+        feedKeys.blockErase(saved.id)
+        assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.SIGN_IN_CHANGE_UNCONFIRMED),
+            store.changeFeedSignIn(saved, null))
+        assertFalse(oldTicket.current)
+        val reopened = FeedSubscriptionStore(context, keys, feedKeys::forSource)
+        assertEquals(saved.copy(signIn = null), reopened.list().single())
+        assertNotNull(feedKeys.forSource(saved.id).decryptionKey())
+        assertFalse(reopened.remove(saved.id))
+        assertEquals(saved.copy(signIn = null), reopened.list().single())
+        feedKeys.allowErase(saved.id)
+        assertTrue(reopened.remove(saved.id))
+        assertNull(feedKeys.forSource(saved.id).decryptionKey())
+        assertTrue(FeedSubscriptionStore(context, keys, feedKeys::forSource).list().isEmpty())
     }
 
     @Test fun coldAfterFailedStoreCommitKeepsSourcesAndCannotUseRevokedHeader() {
