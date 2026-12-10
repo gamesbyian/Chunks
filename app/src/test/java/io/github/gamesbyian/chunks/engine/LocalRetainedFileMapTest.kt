@@ -31,24 +31,34 @@ class LocalRetainedFileMapTest {
         // Inserted in sorted key position: after "abcd", before "info".
         assertTrue(String(embedded, Charsets.ISO_8859_1).startsWith("d4:abcdi1e22:chunks-effective-filesd3:ids"))
         assertArrayEquals(native, LocalRetainedFileMap.strip(embedded))
-        // Promotion drops the retained prior snapshot and keeps the identities.
+        // Promotion keeps the prior and identities until the binding is confirmed again.
         val replaced = requireNotNull(LocalRetainedFileMap.embed(embedded, record.promoted()))
         val promoted = requireNotNull(LocalRetainedFileMap.read(replaced))
         assertEquals(record.promoted(), promoted)
         assertTrue(promoted.verified)
-        assertNull(promoted.prior)
+        assertArrayEquals(prior, promoted.prior)
         assertEquals(mapOf(2 to id2, 0 to id0), promoted.identities)
         assertArrayEquals(native, LocalRetainedFileMap.strip(replaced))
+        // Confirmation drops the prior and still keeps the identities.
+        val confirmed = requireNotNull(LocalRetainedFileMap.read(
+            requireNotNull(LocalRetainedFileMap.embed(replaced, record.confirmed()))))
+        assertEquals(record.confirmed(), confirmed)
+        assertTrue(confirmed.verified)
+        assertNull(confirmed.prior)
+        assertEquals(mapOf(2 to id2, 0 to id0), confirmed.identities)
+        assertTrue(confirmed != promoted)
     }
 
-    @Test fun aPendingRecordNeedsEveryIdentityAndExactlyItsPrior() {
+    @Test fun aPendingRecordNeedsEveryIdentityAndItsPrior() {
         assertThrows(IllegalArgumentException::class.java) { pending(mapOf(0 to "a", 1 to "b"), mapOf(0 to id0)) }
         assertThrows(IllegalArgumentException::class.java) {
             LocalRetainedFileMap.Record(mapOf(0 to "a"), verified = false, identities = mapOf(0 to id0), prior = null)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            LocalRetainedFileMap.Record(mapOf(0 to "a"), verified = true, identities = mapOf(0 to id0), prior = prior)
+            LocalRetainedFileMap.Record(mapOf(0 to "a"), verified = true, identities = mapOf(0 to id0), prior = ByteArray(0))
         }
+        // A verified record may still be bound to its prior (promoted, not yet confirmed).
+        assertNotNull(LocalRetainedFileMap.Record(mapOf(0 to "a"), verified = true, identities = mapOf(0 to id0), prior = prior))
     }
 
     @Test fun absentMalformedOrUnsupportedRecordsReadAsNothing() {
@@ -61,6 +71,10 @@ class LocalRetainedFileMapTest {
         val ids = "3:idslli0ei1ei2ei3eee"
         val valid = field("d${ids}3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi0ee")
         assertNotNull(LocalRetainedFileMap.read(valid))
+        // Promoted but not yet confirmed: verified, still carrying the prior.
+        val promoted = requireNotNull(LocalRetainedFileMap.read(field("d${ids}3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi1ee")))
+        assertTrue(promoted.verified)
+        assertArrayEquals("de".toByteArray(), promoted.prior)
         // The unshipped version 1 (no identities, no prior) is not admitted.
         val versionOne = field("d3:maplli0e1:aee1:vi1e8:verifiedi0ee")
         assertTrue(LocalRetainedFileMap.present(versionOne))
@@ -71,7 +85,6 @@ class LocalRetainedFileMapTest {
             "d${ids}3:maple5:prior2:de1:vi2e8:verifiedi0ee",                         // empty map
             "d3:idsle3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi0ee",                // missing identity
             "d${ids}3:maplli0e1:aee1:vi2e8:verifiedi0ee",                            // pending without prior
-            "d${ids}3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi1ee",                 // verified with prior
             "d${ids}3:maplli0e1:aee5:prior0:1:vi2e8:verifiedi0ee",                   // empty prior
             "d3:idslli0ei1ei2ei-3eee3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi0ee", // negative length
             "d3:maplli0e1:aee${ids}5:prior2:de1:vi2e8:verifiedi0ee"                  // unsorted

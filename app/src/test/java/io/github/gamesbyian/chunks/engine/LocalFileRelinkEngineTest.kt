@@ -464,6 +464,70 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
     }
 
+    /** Equal bytes, length and modification time, but a different file. */
+    private fun swapForEqualBytes(f: Fixture) {
+        val target = File(f.place, renamed)
+        val modified = target.lastModified()
+        val staged = File(target.parentFile, ".swap").apply { writeBytes(target.readBytes()); setLastModified(modified) }
+        Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        assertEquals(modified, target.lastModified())
+    }
+
+    @Test fun aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val reviewed = checked(f, index)
+        var swapped = false
+        device.promotionSaveFault = { swapForEqualBytes(f); swapped = true }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), reviewed)
+        device.promotionSaveFault = null
+        assertTrue(swapped)
+        assertTrue(reviewed != checked(f, index))
+        println("CHUNKS_PROMOTION_SWAP: $result")
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        assertEquals(true, device.pendingReattachment(hash)?.unresolved)
+        assertBothNamesHeld(device, f, hash, removable = true)
+        // The durable promoted record keeps its prior: a cold reopen is still unresolved.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(true, again.pendingReattachment(hash)?.unresolved)
+        assertTrue(again.status(hash)!!.error!!.contains("no longer the file that was checked"))
+        assertBothNamesHeld(again, f, hash, removable = true)
+        assertEquals(LocalCommandOutcome.REFUSED, again.recheckStopped(hash, 5_000).outcome)
+        // Explicit recovery restores the reviewed prior layout.
+        val restored = again.restorePriorLayout(hash, again.status(hash)!!.nativeReviewToken)
+        assertTrue("$restored", restored is LocalFileRelink.Relinked)
+        assertEquals(declared, again.files(hash)!!.single { it.index == index }.path)
+        assertEquals(null, again.pendingReattachment(hash))
+    }
+
+    @Test fun aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+        assertTrue(device.saveResumeDataFor(hash, 10_000))
+        swapForEqualBytes(f)
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        assertTrue(device.status(hash)!!.error!!.contains("no longer the file that was checked"))
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(true, again.pendingReattachment(hash)?.unresolved)
+        assertEquals(LocalCommandOutcome.REFUSED, again.resume(hash).outcome)
+    }
+
     @Test fun aReplacementBetweenAdmissionAndCheckIsNeverPromoted() {
         val f = fixture()
         val state = temp.newFolder("state")
@@ -479,7 +543,12 @@ class LocalFileRelinkEngineTest {
         // Equal bytes, different file: the check passes on content, the identity does not.
         val staged = File(f.place, "Show/Season 1/.staged").apply { writeBytes(f.episode) }
         Files.move(staged.toPath(), File(f.place, renamed).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        // A replaced file is never durably marked verified: no promotion save is even attempted.
+        var promotionSaved = false
+        device.promotionSaveFault = { promotionSaved = true }
         device.recheckStopped(hash, 60_000)
+        device.promotionSaveFault = null
+        assertFalse(promotionSaved)
         assertEquals(true, device.pendingReattachment(hash)?.unresolved)
         assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
         device.close(); engines.remove(device)
