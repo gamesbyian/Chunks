@@ -104,7 +104,8 @@ internal fun TransferChangeRecordSection(
         }
     }
     val snapshot = remember(detail.key, ownerScope, revision) { TransferChangeRecords.of(detail.key, ownerScope).snapshot() }
-    val saved = history
+    val entry = history
+    val saved = entry?.takeIf { it.saveObservations }
     val lines = when {
         saved == null -> changeRecordLines(snapshot)
         saved.changes.isEmpty() -> listOf("No saved observations yet.")
@@ -113,7 +114,7 @@ internal fun TransferChangeRecordSection(
     val recordCopy = copyOwner?.takeIf { detail.readState == TransferDetailReadState.CURRENT &&
         !writing && prompt == null }?.let { owner ->
         DetailCopyOwner(owner.generation to saved?.generation) {
-            !writing && prompt == null && history == saved && owner.current() &&
+            !writing && prompt == null && history == entry && owner.current() &&
                 if (saved != null) {
                     ownerScope != null && runCatching { store.confirmsReview(ownerScope, infoHash, saved) }.getOrDefault(false)
                 } else {
@@ -140,14 +141,14 @@ internal fun TransferChangeRecordSection(
                 val changes = saved?.changes ?: snapshot.changes
                 val report = reviewedChangeReport(changes, saved != null, if (saved == null) snapshot.dropped else 0)
                 if (report != null) ReviewedTransferChangeReport(report, recordCopy,
-                    historyGeneration = saved?.generation) { !writing && prompt == null && history == saved }
+                    historyGeneration = saved?.generation) { !writing && prompt == null && history == entry }
             }
             if ((saved?.changes ?: snapshot.changes).isNotEmpty()) {
                 CopyDetailValue(recordCopy, "Copy displayed changes", lines.joinToString("\n"))
             }
             if (loaded && ownerScope != null) {
                 if (saved == null) {
-                    OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, null) },
+                    OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, entry?.generation) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Save future observations")
                     }

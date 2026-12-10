@@ -275,6 +275,9 @@ internal fun ProtocolClientOperationsPanel(
                 policyEpoch == TransferPrivacyPolicyStore.revision &&
                 lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
         }
+        val history = sourceAliasScope?.takeUnless { moveOnly }?.let {
+            ProtocolCommandHistory(context, it, key.hash, kind, ownerCurrent)
+        }
         busy = true
         showResult("$action…")
         // Start the structured body before returning from the click, so even
@@ -285,10 +288,12 @@ internal fun ProtocolClientOperationsPanel(
                     withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
                         if (!ownerCurrent() || !receiptOwner.possibleWrite(ticket))
                             throw ClientRefusedException("The selected connection changed; nothing was written")
+                        history?.requested()
                     }) { block() }
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
+                if (history != null) withContext(Dispatchers.IO) { history.completed(outcome) }
                 showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
@@ -787,6 +792,9 @@ internal fun ProtocolClientOperationsPanel(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Check this transfer without changing it")
             }
+        }
+        if (!moveOnly && sourceAliasScope != null && copyOwner != null && receiptKey != null) {
+            ProtocolCommandHistorySection(sourceAliasScope, receiptKey.hash, copyOwner)
         }
     }
 }
