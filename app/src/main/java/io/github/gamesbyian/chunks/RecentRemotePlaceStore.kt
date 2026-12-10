@@ -70,6 +70,17 @@ internal class RecentRemotePlaceStore(
         }
     }
 
+    /** The Forget flow has confirmed removal of this exact account's saved login. */
+    fun clearForgottenAccountShortcuts(scope: String): Boolean = synchronized(lock) {
+        val recent = key(scope)
+        val pin = recent + "_pin"
+        val saved = try { prefs.edit().remove(recent).remove(pin).commit() }
+            catch (_: SecurityException) { false }
+        if (!saved) return false
+        failedPinCommits.remove(pin)
+        !prefs.contains(recent) && !prefs.contains(pin)
+    }
+
     /**
      * Called only after exact-hash/destination readback of a custom Add.
      * Return false on persistence failure; no optimistic phantom recent.

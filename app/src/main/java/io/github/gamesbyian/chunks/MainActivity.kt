@@ -2277,16 +2277,22 @@ internal fun ChunksApp(
                     if (transientReadOnlyProfile?.id == profile.id) transientReadOnlyProfile = null
                     if (verifiedReadOnlyProfileId == profile.id) verifiedReadOnlyProfileId = null
                     credentialChanges.submit(scope) { revision ->
-                        val deleted = withContext(Dispatchers.IO) {
-                            runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false)
+                        val (deleted, shortcutsCleared) = withContext(Dispatchers.IO) {
+                            val removed = runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false)
+                            val placeScope = CombinedReadOnlyProtocolAdmission.privacyScope(
+                                profile.backend, profile.id, profile.lastVerifiedAtMillis)
+                            removed to (removed && (placeScope == null || recentPlaceStore.clearForgottenAccountShortcuts(placeScope)))
                         }
                         val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
                         if (credentialChanges.isLatest(revision)) {
                             savedProtocolProfiles = remaining
                             savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
                                 remaining.isNotEmpty()
-                            credentialNotice = if (deleted) "Saved connection forgotten on this device."
-                                else "Could not confirm credential removal. Review saved connections."
+                            credentialNotice = when {
+                                !deleted -> "Could not confirm credential removal. Review saved connections."
+                                !shortcutsCleared -> "Saved connection forgotten. Chunks could not confirm clearing its folder shortcuts."
+                                else -> "Saved connection forgotten on this device."
+                            }
                         }
                     }
                 },
@@ -2323,10 +2329,12 @@ internal fun ChunksApp(
                         // is requested, not after its IO coroutine starts.
                         RemoteCredentialLock.invalidate()
                         credentialChanges.submit(scope) { revision ->
-                            val removed = withContext(Dispatchers.IO) {
-                                try {
+                            val (removed, shortcutsCleared) = withContext(Dispatchers.IO) {
+                                val forgotten = try {
                                     RemoteProfileForget.forget(profileRoster, vault, profile)
                                 } catch (_: Exception) { false }
+                                forgotten to (forgotten && recentPlaceStore.clearForgottenAccountShortcuts(
+                                    RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)))
                             }
                             if (credentialChanges.isLatest(revision)) {
                                 val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
@@ -2336,8 +2344,11 @@ internal fun ChunksApp(
                                 savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
                                 if (removed && endpoint == profile.credentials.endpoint &&
                                     username == profile.credentials.username) password = ""
-                                credentialNotice = if (removed) "Saved profile forgotten on this device."
-                                    else "Could not confirm full credential removal. Review saved profiles."
+                                credentialNotice = when {
+                                    !removed -> "Could not confirm full credential removal. Review saved profiles."
+                                    !shortcutsCleared -> "Saved profile forgotten. Chunks could not confirm clearing its folder shortcuts."
+                                    else -> "Saved profile forgotten on this device."
+                                }
                             }
                         }
                     }

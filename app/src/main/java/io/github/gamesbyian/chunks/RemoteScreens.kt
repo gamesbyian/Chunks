@@ -537,7 +537,7 @@ internal fun ConnectionScreen(
                         Text("View available inventory (read only)")
                     }
                     if (pendingForget == profile.id) {
-                        Text("Forget saved credentials for this account? Torrents are unchanged.",
+                        Text("Forget this account’s saved credentials and folder shortcuts? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
@@ -657,7 +657,7 @@ internal fun ConnectionScreen(
                         Text("This client is not the connected client now. Its settings appear here once it is connected.",
                             style = MaterialTheme.typography.bodySmall)
                     if (pendingForget == profile.id) {
-                        Text("Forget this connection's saved login? Torrents are unchanged.",
+                        Text("Forget this connection’s saved login and folder shortcuts? Torrents are unchanged.",
                             style = MaterialTheme.typography.bodySmall)
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
                             OutlinedButton(onClick = {

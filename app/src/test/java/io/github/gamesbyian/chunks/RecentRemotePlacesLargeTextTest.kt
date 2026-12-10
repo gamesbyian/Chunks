@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -117,5 +118,25 @@ class RecentRemotePlacesLargeTextTest {
             assertEquals(1, cleared)
             assertTrue(selected.isEmpty())
         }
+    }
+
+    @Test fun forgettingAnAccountClearsItsPinnedAndRecentFoldersWithoutChangingOtherAccountsOrDefaults() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = RecentRemotePlaceStore(context)
+        val first = "fixture-account-one"
+        val second = "fixture-account-two"
+        assertTrue(store.recordVerifiedCustom(first, "/srv/one"))
+        assertTrue(store.recordVerifiedCustom(second, "/srv/two"))
+        assertTrue(store.replacePin(first, null, "/srv/one") { true })
+        assertTrue(store.replacePin(second, null, "/srv/two") { true })
+        assertTrue(store.setSavedDefault(first, "/srv/default"))
+
+        assertTrue(store.clearForgottenAccountShortcuts(first))
+        val reopened = RecentRemotePlaceStore(context)
+        assertTrue(reopened.places(first).isEmpty())
+        assertNull(reopened.pinned(first))
+        assertEquals("/srv/default", reopened.savedDefault(first))
+        assertEquals(listOf("/srv/two"), reopened.places(second))
+        assertEquals("/srv/two", reopened.pinned(second))
     }
 }
