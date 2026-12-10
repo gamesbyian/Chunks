@@ -2558,6 +2558,27 @@
       "old": "        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, confirmed)\n",
       "new": "",
       "tests": ["*LocalFileRelinkEngineTest.thePriorNameIsReleasedOnlyAfterTheConfirmedRecordIsDurable"]
+    },
+    {
+      "id": "cold-confirmation-releases-prior-before-durable",
+      "invariant": "A cold reopen releases a reattachment's prior name only after its confirmed record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (declared == null || !confirmedOnRestore(store, key, restored, bytes, confirmed)) {\n",
+      "new": "                if (declared == null) {\n",
+      "tests": [
+        "*LocalFileRelinkEngineTest.aColdConfirmationIsDurableBeforeAnotherAddMayTakeThePriorName",
+        "*LocalFileRelinkEngineTest.aColdConfirmationThatCannotBeSavedKeepsBothNamesAndStartRefused"
+      ]
+    },
+    {
+      "id": "cold-confirmation-skips-binding-after-save",
+      "invariant": "A cold confirmation re-observes the exact backing files after its record is durable and before narrowing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                } else if (!backingMatches(root, confirmed)) {\n",
+      "new": "                } else if (false) {\n",
+      "tests": [
+        "*LocalFileRelinkEngineTest.aReplacementDuringTheColdConfirmationSaveStaysUnresolvedAndKeepsBothNames"
+      ]
     }
   ]
 }

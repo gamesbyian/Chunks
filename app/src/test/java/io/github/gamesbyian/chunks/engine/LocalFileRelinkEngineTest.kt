@@ -571,6 +571,99 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
     }
 
+    /** Leaves a durable promoted record whose confirmed form was never saved by the live engine. */
+    private fun promotedButNotConfirmed(device: LocalTorrentEngine, f: Fixture): String {
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val saves = java.util.concurrent.atomic.AtomicInteger()
+        device.promotionSaveFault = {
+            if (saves.incrementAndGet() == 2) throw java.io.IOException("confirmed save refused")
+        }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        device.promotionSaveFault = null
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        return hash
+    }
+
+    /** A competing torrent for [name] whose info hash sorts before [than]. */
+    private fun lowerHashCompetitor(name: String, than: String): ByteArray {
+        for (fill in 1..200) {
+            val other = File(temp.newFolder(), "Show").apply { mkdirs() }
+            File(other, "Season 1").mkdirs()
+            File(other, "Season 1/$name").writeBytes(ByteArray(10) { fill.toByte() })
+            val bytes = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            if (org.libtorrent4j.TorrentInfo.bdecode(bytes).infoHash().toHex() < than) return bytes
+        }
+        throw AssertionError("no lower-hash competitor")
+    }
+
+    // Owner cold->cold regression: the first reopen's confirmation must be durable before it
+    // releases the prior name, so a copy of its store taken before any clean close is coherent.
+    @Test fun aColdConfirmationIsDurableBeforeAnotherAddMayTakeThePriorName() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = promotedButNotConfirmed(device, f)
+        device.close(); engines.remove(device)
+        val first = engine(state)
+        wait(20_000) { first.status(hash) != null }
+        assertEquals(null, first.pendingReattachment(hash))
+        val competitor = first.addStoppedChecked(lowerHashCompetitor(priorName, hash), f.place)
+        assertTrue("$competitor", competitor is LocalAddResult.AddedStopped)
+        val other = (competitor as LocalAddResult.AddedStopped).status.infoHash
+        // The actual app-private state, copied before a clean close could checkpoint anything.
+        val copied = temp.newFolder("copied-state")
+        state.copyRecursively(copied, overwrite = true)
+        val second = engine(copied)
+        wait(20_000) { second.status(hash) != null && second.status(other) != null }
+        assertEquals(null, second.status(hash)!!.error)
+        assertEquals(null, second.pendingReattachment(hash))
+        assertEquals(LocalCommandOutcome.VERIFIED, second.resume(hash).outcome)
+    }
+
+    @Test fun aColdConfirmationThatCannotBeSavedKeepsBothNamesAndStartRefused() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = promotedButNotConfirmed(device, f)
+        device.close(); engines.remove(device)
+        val refusing = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, enableDht = false, enableLsd = false, enablePortMapping = false,
+            stateDirectory = state)).also { engines += it }
+        refusing.promotionSaveFault = { throw java.io.IOException("cold confirmation refused") }
+        refusing.start()
+        wait(20_000) { refusing.status(hash) != null }
+        refusing.promotionSaveFault = null
+        assertBothNamesHeld(refusing, f, hash, removable = true)
+        // The durable record is still the promoted one, so a later reopen confirms it normally.
+        refusing.close(); engines.remove(refusing)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertTrue(again.addStoppedChecked(competingFor(priorName), f.place) !is LocalAddResult.Refused)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+    }
+
+    @Test fun aReplacementDuringTheColdConfirmationSaveStaysUnresolvedAndKeepsBothNames() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = promotedButNotConfirmed(device, f)
+        device.close(); engines.remove(device)
+        val reopening = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, enableDht = false, enableLsd = false, enablePortMapping = false,
+            stateDirectory = state)).also { engines += it }
+        // Same bytes and mtime, different inode, swapped just before the confirmed record is written.
+        reopening.promotionSaveFault = { swapForEqualBytes(f) }
+        reopening.start()
+        wait(20_000) { reopening.status(hash) != null }
+        reopening.promotionSaveFault = null
+        assertTrue(reopening.status(hash)!!.error!!.contains("no longer the file that was checked"))
+        assertBothNamesHeld(reopening, f, hash, removable = true)
+    }
+
     @Test fun aReplacementBetweenAdmissionAndCheckIsNeverPromoted() {
         val f = fixture()
         val state = temp.newFolder("state")
