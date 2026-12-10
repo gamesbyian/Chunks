@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
 import java.io.File
@@ -103,7 +104,8 @@ class LocalWatchedFolderTest {
         store.checkInBackground { error("A disabled watch must not check the folder") }
 
         assertTrue(store.setBackground(folder, true))
-        assertTrue(LocalWatchedFolderBackground.sync(context, store))
+        assertFalse("Opening the panel must not create a missing job", LocalWatchedFolderBackground.sync(context, store))
+        assertTrue(LocalWatchedFolderBackground.sync(context, store, scheduleIfMissing = true))
         val job = requireNotNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
         assertTrue(job.isPeriodic)
         assertTrue(job.isPersisted)
@@ -128,6 +130,72 @@ class LocalWatchedFolderTest {
         assertTrue(LocalWatchedFolderBackground.sync(context, reopened))
         assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
         assertTrue(AndroidTreeReadGrants.hasRead(context, folder))
+    }
+
+    @Test fun failedBackgroundEnableCannotReadOrBecomeEnabledThroughAnotherSavedEdit() {
+        val root = temp.newFolder()
+        var reads = 0
+        val folder = TestTreeProvider.install(root, afterRootRead = { reads++ })
+        val backing = context.getSharedPreferences(LocalWatchedFolder.PREFS, Context.MODE_PRIVATE)
+        val prefs = FaultingPreferences(backing)
+        val store = LocalWatchedFolder(context, prefs)
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        assertTrue(store.choose(folder))
+
+        prefs.rejectCommit = true
+        assertFalse(store.setBackground(folder, true))
+        assertTrue("The failed commit exposed its tentative setting in the preference cache", backing.getBoolean("check_in_background", false))
+        assertFalse(store.backgroundStatus(folder).enabled)
+        assertTrue(LocalWatchedFolderBackground.sync(context, store, scheduleIfMissing = true))
+        assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        store.checkInBackground { error("A failed opt-in is not authority to inspect the folder") }
+        assertEquals(0, reads)
+
+        prefs.rejectCommit = false
+        assertTrue(store.choose(folder))
+        assertFalse(backing.getBoolean("check_in_background", false))
+        assertFalse(LocalWatchedFolder(context).backgroundStatus(folder).enabled)
+        assertTrue(store.setBackground(folder, true))
+        assertTrue(LocalWatchedFolderBackground.sync(context, store, scheduleIfMissing = true))
+        store.checkInBackground { true }
+        assertEquals(1, reads)
+    }
+
+    @Test fun aFailedOptOutCancelsTheJobAndAColdEnabledSettingDoesNotRecreateIt() {
+        val folder = TestTreeProvider.install(temp.newFolder())
+        val backing = context.getSharedPreferences(LocalWatchedFolder.PREFS, Context.MODE_PRIVATE)
+        val prefs = FaultingPreferences(backing)
+        val store = LocalWatchedFolder(context, prefs)
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        assertTrue(LocalWatchedFolderBackground.sync(context, store, scheduleIfMissing = true))
+        assertTrue(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID) != null)
+
+        prefs.rejectCommit = true
+        assertFalse(store.setBackground(folder, false))
+        assertFalse(store.backgroundStatus(folder).enabled)
+        assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        // A cold process can still see the last confirmed enable if the disable never reached disk.
+        assertTrue(backing.edit().putBoolean("check_in_background", true).commit())
+        val reopened = LocalWatchedFolder(context)
+        assertTrue(reopened.backgroundStatus(folder).enabled)
+        assertFalse(LocalWatchedFolderBackground.sync(context, reopened))
+        assertNull(scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+    }
+
+    private class FaultingPreferences(private val backing: SharedPreferences) : SharedPreferences by backing {
+        var rejectCommit = false
+
+        override fun edit(): SharedPreferences.Editor {
+            val editor = backing.edit()
+            return object : SharedPreferences.Editor by editor {
+                override fun putString(key: String, value: String?) = also { editor.putString(key, value) }
+                override fun putBoolean(key: String, value: Boolean) = also { editor.putBoolean(key, value) }
+                override fun remove(key: String) = also { editor.remove(key) }
+                override fun commit() = editor.commit() && !rejectCommit
+            }
+        }
     }
 
     @Test fun incompleteAndRevokedChecksCannotEstablishOrReplaceTheBaseline() {

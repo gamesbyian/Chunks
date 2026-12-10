@@ -2442,6 +2442,26 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "watched-folder-accepts-unconfirmed-background-toggle",
+      "invariant": "A failed background opt-in cannot authorize a watched folder read or create an Android job",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchedFolder.kt",
+      "old": "preferences !in unconfirmedBackground && preferences.getBoolean(BACKGROUND, false)",
+      "new": "preferences.getBoolean(BACKGROUND, false)",
+      "tests": [
+        "*LocalWatchedFolderTest.failedBackgroundEnableCannotReadOrBecomeEnabledThroughAnotherSavedEdit"
+      ]
+    },
+    {
+      "id": "watched-folder-reschedules-without-explicit-request",
+      "invariant": "Opening the watched folder cannot revive an unscheduled job after a failed stop",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchedFolderJobService.kt",
+      "old": "if (!scheduleIfMissing) return@withBackgroundSelection false",
+      "new": "if (false) return@withBackgroundSelection false",
+      "tests": [
+        "*LocalWatchedFolderTest.aFailedOptOutCancelsTheJobAndAColdEnabledSettingDoesNotRecreateIt"
+      ]
     }
   ]
 }

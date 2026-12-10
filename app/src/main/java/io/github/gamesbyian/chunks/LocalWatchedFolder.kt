@@ -6,11 +6,14 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.WeakHashMap
 
 /** A read-only, device-local folder chosen independently of Discovery. */
-internal class LocalWatchedFolder(context: Context) {
+internal class LocalWatchedFolder(
+    context: Context,
+    private val preferences: SharedPreferences = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+) {
     private val app = context.applicationContext
-    private val preferences = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     data class Entry(val uri: Uri, val name: String, val sizeBytes: Long?) {
         override fun toString() = "LocalWatchedFolder.Entry(private)"
@@ -38,9 +41,12 @@ internal class LocalWatchedFolder(context: Context) {
                 val previous = synchronized(selectionLock) {
                     val old = selected()
                     val edit = preferences.edit().putString("folder", uri.toString())
-                    if (old != uri) edit.clearBackground()
-                    if (!edit.commit()) return@whileUsing false
                     selectionGeneration++
+                    if (old != uri || preferences in unconfirmedBackground) {
+                        LocalWatchedFolderBackground.cancel(app)
+                        edit.clearBackground()
+                    }
+                    if (!commitBackgroundEdit(edit)) return@whileUsing false
                     old
                 }
                 if (previous != null && previous != uri) AndroidTreeReadGrants.releaseUnused(app, previous)
@@ -54,8 +60,9 @@ internal class LocalWatchedFolder(context: Context) {
     fun forget(): Boolean {
         val previous = synchronized(selectionLock) {
             val old = selected()
-            if (!preferences.edit().remove("folder").clearBackground().commit()) return false
             selectionGeneration++
+            LocalWatchedFolderBackground.cancel(app)
+            if (!commitBackgroundEdit(preferences.edit().remove("folder").clearBackground())) return false
             old
         }
         if (previous != null) AndroidTreeReadGrants.releaseUnused(app, previous)
@@ -96,11 +103,15 @@ internal class LocalWatchedFolder(context: Context) {
     }
 
     fun backgroundStatus(folder: Uri): BackgroundStatus = synchronized(selectionLock) {
-        if (selected() != folder || !preferences.getBoolean(BACKGROUND, false)) {
+        if (selected() != folder || !backgroundEnabled()) {
             return@synchronized BackgroundStatus(false, 0, null)
         }
         val checked = if (preferences.contains(CHECKED)) preferences.getBoolean(CHECKED, false) else null
         BackgroundStatus(true, preferences.getStringSet(WAITING, null).orEmpty().size, checked)
+    }
+
+    fun <T> withBackgroundSelection(block: (Uri?) -> T): T = synchronized(selectionLock) {
+        block(selected()?.takeIf { backgroundEnabled() })
     }
 
     fun observeBackground(folder: Uri, onChanged: (BackgroundStatus) -> Unit): () -> Unit {
@@ -117,18 +128,19 @@ internal class LocalWatchedFolder(context: Context) {
             return@synchronized false
         }
         selectionGeneration++
-        preferences.edit().clearBackground().putBoolean(BACKGROUND, enabled).commit()
+        if (!enabled) LocalWatchedFolderBackground.cancel(app)
+        commitBackgroundEdit(preferences.edit().clearBackground().putBoolean(BACKGROUND, enabled))
     }
 
     /** A background check lists candidate documents. Reading metainfo still requires manual review. */
     fun checkInBackground(mayRead: () -> Boolean) {
         val (folder, generation) = synchronized(selectionLock) {
             val tree = selected() ?: return
-            if (!preferences.getBoolean(BACKGROUND, false) || !mayRead()) return
+            if (!backgroundEnabled() || !mayRead()) return
             tree to selectionGeneration
         }
         fun active() = mayRead() && synchronized(selectionLock) {
-            generation == selectionGeneration && selected() == folder && preferences.getBoolean(BACKGROUND, false)
+            generation == selectionGeneration && selected() == folder && backgroundEnabled()
         }
         val scan = scan(folder, ::active)
         val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
@@ -148,7 +160,7 @@ internal class LocalWatchedFolder(context: Context) {
 
     fun acknowledgeDisplayed(folder: Uri, listing: Scan.Listed) {
         synchronized(selectionLock) {
-            if (selectedGeneration(folder) != listing.generation || !preferences.getBoolean(BACKGROUND, false)) return
+            if (selectedGeneration(folder) != listing.generation || !backgroundEnabled()) return
             val waiting = preferences.getStringSet(WAITING, null).orEmpty()
             if (waiting.isEmpty()) return
             preferences.edit().putStringSet(WAITING, waiting - listing.files.map(::digest).toSet()).commit()
@@ -198,6 +210,16 @@ internal class LocalWatchedFolder(context: Context) {
     private fun SharedPreferences.Editor.clearBackground() =
         remove(BACKGROUND).remove(BASELINE).remove(WAITING).remove(CHECKED)
 
+    /** Both helpers are called with the selection lock. A failed commit may have changed the process cache. */
+    private fun backgroundEnabled(): Boolean = preferences !in unconfirmedBackground && preferences.getBoolean(BACKGROUND, false)
+
+    private fun commitBackgroundEdit(edit: SharedPreferences.Editor): Boolean {
+        unconfirmedBackground[preferences] = Unit
+        val saved = try { edit.commit() } catch (_: RuntimeException) { false }
+        if (saved) unconfirmedBackground.remove(preferences)
+        return saved
+    }
+
     companion object {
         const val PREFS = "chunks_local_watched_folder_v1"
         const val MAX_MATCHES = 24
@@ -208,6 +230,7 @@ internal class LocalWatchedFolder(context: Context) {
         private const val WAITING = "background_waiting"
         private const val CHECKED = "background_check_complete"
         private val selectionLock = Any()
+        private val unconfirmedBackground = WeakHashMap<SharedPreferences, Unit>()
         private var selectionGeneration = 0L
     }
 }

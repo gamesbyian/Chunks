@@ -18,19 +18,26 @@ internal object LocalWatchedFolderBackground {
     fun allowed(context: Context): Boolean =
         TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
 
-    fun sync(context: Context, folder: LocalWatchedFolder): Boolean {
+    fun cancel(context: Context) {
+        try { context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID) }
+        catch (_: RuntimeException) { /* Saved and in-process consent still gate the job. */ }
+    }
+
+    fun sync(context: Context, folder: LocalWatchedFolder, scheduleIfMissing: Boolean = false): Boolean {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
-        val selected = folder.selected()
-        if (selected == null || !folder.backgroundStatus(selected).enabled) {
-            scheduler.cancel(JOB_ID)
-            return true
+        return folder.withBackgroundSelection { selected ->
+            if (selected == null || !AndroidTreeReadGrants.hasRead(context, selected)) {
+                scheduler.cancel(JOB_ID)
+                return@withBackgroundSelection selected == null
+            }
+            if (scheduler.getPendingJob(JOB_ID) != null) return@withBackgroundSelection true
+            if (!scheduleIfMissing) return@withBackgroundSelection false
+            val job = JobInfo.Builder(JOB_ID, ComponentName(context, LocalWatchedFolderJobService::class.java))
+                .setPeriodic(INTERVAL_MILLIS)
+                .setPersisted(true)
+                .build()
+            scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
         }
-        if (scheduler.getPendingJob(JOB_ID) != null) return true
-        val job = JobInfo.Builder(JOB_ID, ComponentName(context, LocalWatchedFolderJobService::class.java))
-            .setPeriodic(INTERVAL_MILLIS)
-            .setPersisted(true)
-            .build()
-        return scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
     }
 }
 

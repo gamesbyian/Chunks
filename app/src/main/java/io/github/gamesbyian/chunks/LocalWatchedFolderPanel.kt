@@ -54,13 +54,14 @@ internal fun LocalWatchedFolderPanel(
     var scannedDisclosure by remember { mutableStateOf<FolderDisclosure?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var scheduled by remember { mutableStateOf(false) }
 
     LaunchedEffect(folderStore) {
-        val (selected, scheduled) = withContext(Dispatchers.IO) {
+        val (selected, jobReady) = withContext(Dispatchers.IO) {
             folderStore.selected() to LocalWatchedFolderBackground.sync(context, folderStore)
         }
         folder = selected
-        if (!scheduled) message = "Android could not schedule the folder check."
+        scheduled = jobReady
         loaded = true
     }
     val pickLocalTree = remember {
@@ -74,9 +75,11 @@ internal fun LocalWatchedFolderPanel(
             busy = true
             scope.launch {
                 val confirmed = withContext(Dispatchers.IO) {
-                    folderStore.choose(candidate).also { if (it) LocalWatchedFolderBackground.sync(context, folderStore) }
+                    val saved = folderStore.choose(candidate)
+                    saved to LocalWatchedFolderBackground.sync(context, folderStore)
                 }
-                if (confirmed) {
+                scheduled = confirmed.second
+                if (confirmed.first) {
                     folder = candidate
                     scan = null
                     message = null
@@ -125,6 +128,7 @@ internal fun LocalWatchedFolderPanel(
                     when {
                         !maySchedule -> "Background checks pause while this device’s transfer privacy lock is enabled."
                         !status.enabled -> "Optional background checks can find new files to review here."
+                        !scheduled -> "The background folder check is not scheduled."
                         status.checked == null -> "Waiting for Android to run the first background check."
                         !status.checked -> "The last background check could not read the complete folder."
                         status.waiting == 0 -> "No new files from the last background check."
@@ -137,13 +141,18 @@ internal fun LocalWatchedFolderPanel(
                 OutlinedButton(onClick = {
                     busy = true
                     scope.launch {
-                        val (changed, scheduled) = withContext(Dispatchers.IO) {
-                            val saved = folderStore.setBackground(selected, !status.enabled)
-                            saved to (saved && LocalWatchedFolderBackground.sync(context, folderStore))
+                        val enabled = !status.enabled
+                        val (changed, jobReady, mode) = withContext(Dispatchers.IO) {
+                            val saved = if (enabled && !LocalWatchedFolderBackground.allowed(context)) false
+                                else folderStore.setBackground(selected, enabled)
+                            val job = LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = saved && enabled)
+                            Triple(saved, job, folderStore.backgroundStatus(selected))
                         }
+                        scheduled = jobReady
+                        background = mode
                         message = when {
                             !changed -> "The background check setting could not be saved."
-                            !scheduled -> "Android could not schedule the folder check."
+                            !jobReady -> "Android could not schedule the folder check."
                             else -> null
                         }
                         busy = false
@@ -151,6 +160,19 @@ internal fun LocalWatchedFolderPanel(
                 }, enabled = !busy && (status.enabled || maySchedule),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (status.enabled) "Stop background folder checks" else "Check folder in background")
+                }
+                if (status.enabled && maySchedule && !scheduled) OutlinedButton(onClick = {
+                    busy = true
+                    scope.launch {
+                        scheduled = withContext(Dispatchers.IO) {
+                            LocalWatchedFolderBackground.allowed(context) &&
+                                LocalWatchedFolderBackground.sync(context, folderStore, scheduleIfMissing = true)
+                        }
+                        message = if (scheduled) null else "Android could not schedule the folder check."
+                        busy = false
+                    }
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Schedule background folder checks again")
                 }
                 if (status.enabled && maySchedule) Text(
                     "Android decides when to check. Open this panel to review any new files and choose what to add.",
@@ -207,7 +229,7 @@ internal fun LocalWatchedFolderPanel(
                 busy = true
                 scope.launch {
                     if (withContext(Dispatchers.IO) {
-                        folderStore.forget().also { if (it) LocalWatchedFolderBackground.sync(context, folderStore) }
+                        folderStore.forget().also { LocalWatchedFolderBackground.sync(context, folderStore) }
                     }) {
                         folder = null
                         scan = null
