@@ -2,6 +2,10 @@ package io.github.gamesbyian.chunks.discovery
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -76,6 +80,14 @@ class InstalledProwlarrConnectionInstrumentedTest {
                         storeFactory = { sources }, syncWatch = {}, prowlarrFactory = { ProwlarrClient(it, service) })
                 }
             }
+            // The asynchronous roster load replaces the lazy list's available sections.
+            // Do not scroll the initial Loading list before the verified enabled roster is rendered.
+            rule.waitUntil(25_000) {
+                rule.onAllNodesWithTag("chunks.discover.enabled").fetchSemanticsNodes()
+                    .singleOrNull()?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ToggleableState) ==
+                    androidx.compose.ui.state.ToggleableState.On
+            }
+            rule.onNodeWithTag("chunks.discover.enabled").assertIsOn().assertIsEnabled()
             enter("$PROWLARR_TAG.base", root)
             enter("$PROWLARR_TAG.key", key)
             assertTrue(requests.isEmpty())
