@@ -36,7 +36,7 @@
       "id": "discovery-watch-reacquires-authority-per-feed",
       "invariant": "A background pass revoked before network dispatch cannot reacquire permission for a feed",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "fetch = { sub -> f.refresh(sub.url, ticket, ::active) },",
+      "old": "fetch = { sub -> f.refresh(sub.url, ticket, sub, ::active) },",
       "new": "fetch = { sub -> f.refresh(sub.url) },",
       "tests": [
         "*DiscoveryWatchTest.aPassRevokedWhileLoadingSubscriptionsMakesNoRequest"
@@ -1746,8 +1746,8 @@
       "id": "discovery-watch-scheduled-while-off",
       "invariant": "Background feed checks are never scheduled while Discovery is off",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "        if (!gate.enabled || !settings.enabled) {\n            scheduler.cancel(JOB_ID)",
-      "new": "        if (!settings.enabled) {\n            scheduler.cancel(JOB_ID)",
+      "old": "        if (!gate.enabled || !settings.enabled || settings.selectedSources?.isEmpty() == true) {\n            scheduler.cancel(JOB_ID)",
+      "new": "        if (!settings.enabled || settings.selectedSources?.isEmpty() == true) {\n            scheduler.cancel(JOB_ID)",
       "tests": [
         "*DiscoveryWatchTest"
       ]
