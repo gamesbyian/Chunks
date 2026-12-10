@@ -63,16 +63,20 @@ class TransferTaskCheckpointTest {
 
     @Test fun selectedTransfersSaveAndResumeOnlyWhileBothExactOwnersAreVisible() {
         val available = mutableStateOf(setOf(EnvironmentSnapshots.LOCAL, remote))
+        val connected = mutableStateOf(true)
         val creating = mutableStateOf(true)
         val selected = listOf(localJob, remoteJob).associateBy(UnifiedTransferObservation::key)
         val opened = mutableListOf<UnifiedTransferKey>()
+        var recoveries = 0
         rule.setContent {
             ChunksTheme {
                 Column {
                     TransferTaskCheckpointControls(creationSelection = selected.keys.takeIf { creating.value },
                         current = { true }, mayShow = { it in available.value },
-                        resolve = { key -> selected[key]?.takeIf { key.environment in available.value } },
-                        label = { it.value.take(8) }, onOpen = opened::add)
+                        resolve = { key -> selected[key]?.takeIf {
+                            key.environment in available.value && (key.environment != remote || connected.value)
+                        } },
+                        label = { it.value.take(8) }, onOpen = opened::add, onConnections = { recoveries++ })
                 }
             }
         }
@@ -91,10 +95,19 @@ class TransferTaskCheckpointTest {
         rule.onNodeWithText("Next step: Read both files").assertExists()
         rule.onNodeWithText("Open Remote copy on bbbbbbbb").performClick()
         assertEquals(listOf(remoteJob.key), opened)
+        rule.runOnIdle { connected.value = false }
+        rule.onNodeWithText("Next step: Read both files").assertExists()
+        rule.onNodeWithText("Open Remote copy on bbbbbbbb").assertDoesNotExist()
+        rule.onNodeWithText("Check task clients in Connections").performClick()
+        assertEquals(1, recoveries)
         rule.runOnIdle { available.value = setOf(EnvironmentSnapshots.LOCAL) }
         rule.onNodeWithText("Next step: Read both files").assertDoesNotExist()
         rule.onNodeWithText("Open Remote copy on bbbbbbbb").assertDoesNotExist()
         rule.onNodeWithText("Some task checkpoints need an available, unlocked client.").assertExists()
+        rule.onNodeWithText("Open Connections to recover a task").performClick()
+        assertEquals(2, recoveries)
+        assertEquals(listOf(remoteJob.key), opened)
+        assertEquals("Read both files", TransferOutcomeStore(context).readTasks()?.single()?.nextStep)
     }
 
     private fun row(environment: EnvironmentId, title: String, progress: Int, addedAt: Long) = UnifiedTransferObservation(

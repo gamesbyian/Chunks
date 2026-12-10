@@ -1917,7 +1917,8 @@ internal fun CombinedTransfersScreen(
                     current = { disclosures.showingViewOptions && !textSelection.value && taskViewCurrent() },
                     mayShow = { it in aliasScopes }, resolve = ::resolveTaskMember,
                     label = { labels[it] ?: "Client" },
-                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) })
+                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) },
+                    onConnections = onConnections)
             }
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
