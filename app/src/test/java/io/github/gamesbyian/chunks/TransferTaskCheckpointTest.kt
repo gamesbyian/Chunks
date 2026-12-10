@@ -2,11 +2,16 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -16,6 +21,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +65,79 @@ class TransferTaskCheckpointTest {
         assertFalse(reopened.saveTasks(emptyList(), emptyList()) { true })
         assertTrue(reopened.saveTasks(listOf(task), emptyList()) { true })
         assertEquals(existing, reopened.read("device-exact", localJob.key.infoHash).outcome)
+    }
+
+    @Test fun dataEvidenceRequiresTheExactSettledRegistrationAndRejectsUnknownStates() {
+        val member = TransferTaskCheckpoint.Member.capture(localJob)
+        val complete = localJob.copy(progressPpm = 1_000_000)
+        for (unverified in listOf(complete.copy(metadataPending = null), complete.copy(checkingExistingData = null),
+            complete.copy(checkingExistingData = true), complete.copy(addedAtEpochMillis = 16L),
+            remoteJob.copy(progressPpm = 1_000_000))) {
+            assertEquals(member, member.recordData(unverified, 30L))
+        }
+        val recorded = member.recordData(complete, 30L)
+        assertEquals(OutcomeReceipt(30L, OutcomeEvidenceSource.LOCAL_ENGINE), recorded.dataReceipt)
+        assertEquals(recorded, recorded.recordData(localJob, 40L))
+    }
+
+    @Test fun goalAndDataChecksAreSeparateAndPersistAcrossAReopenedCheckpoint() {
+        val store = TransferOutcomeStore(context)
+        val localComplete = localJob.copy(progressPpm = 1_000_000)
+        val remoteComplete = remoteJob.copy(progressPpm = 1_000_000)
+        val rows = mutableStateOf(mapOf(localJob.key to localComplete, remoteJob.key to remoteComplete))
+        val task = TransferTaskCheckpoint(UUID.randomUUID(), "Try both copies", "Open each file manually", 1, 2,
+            listOf(TransferTaskCheckpoint.Member.capture(localJob), TransferTaskCheckpoint.Member.capture(remoteJob)))
+        assertTrue(TransferTaskCheckpoint.encode(listOf(task)).contains("\"version\":1"))
+        assertTrue(store.saveTasks(emptyList(), listOf(task)) { true })
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TransferTaskCheckpointControls(current = { true }, mayShow = { true },
+                        resolve = { rows.value[it] }, label = { it.value.take(8) })
+                }
+            }
+        }
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun awaitTask(qualifies: (TransferTaskCheckpoint) -> Boolean) {
+            rule.waitUntil(10_000) { TransferOutcomeStore(context).readTasks()?.singleOrNull()?.let(qualifies) == true }
+            rule.waitForIdle()
+        }
+        click("Task checkpoints")
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Continue Try both copies").fetchSemanticsNodes().isNotEmpty() }
+        click("Continue Try both copies")
+        click("Review marking your goal done")
+        click("Mark goal done")
+        awaitTask { it.goalMarkedAtMillis != null }
+        rule.onNodeWithText("Your goal is marked done. Some data checks are still needed.").assertExists()
+        assertFalse(requireNotNull(TransferOutcomeStore(context).readTasks()).single().allDataVerified)
+
+        click("Review current data checks")
+        rule.runOnIdle { rows.value = rows.value + (remoteJob.key to remoteComplete.copy(addedAtEpochMillis = 18L)) }
+        rule.onNodeWithText("Save reviewed data checks").assertIsNotEnabled()
+        assertTrue(requireNotNull(TransferOutcomeStore(context).readTasks()).single().members.all { it.dataReceipt == null })
+        rule.runOnIdle { rows.value = rows.value + (remoteJob.key to remoteComplete) }
+        click("Save reviewed data checks")
+        awaitTask { it.allDataVerified }
+        rule.onNodeWithText("Task complete with your confirmation.").assertExists()
+        val verified = requireNotNull(TransferOutcomeStore(context).readTasks()).single()
+        assertEquals(listOf(OutcomeEvidenceSource.LOCAL_ENGINE, OutcomeEvidenceSource.CLIENT_READ),
+            verified.members.map { it.dataReceipt?.source })
+        assertTrue(TransferTaskCheckpoint.encode(listOf(verified)).contains("\"version\":2"))
+        click("Review copy of task evidence")
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Data checks saved: 2 of 2.", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val report = taskEvidenceReport(verified)
+        assertFalse(listOf(task.title, task.nextStep, remote.value, remoteJob.key.infoHash).any { it in report })
+
+        click("Review removing goal confirmation")
+        click("Remove goal confirmation")
+        awaitTask { it.goalMarkedAtMillis == null }
+        val reopened = requireNotNull(TransferOutcomeStore(context).readTasks()).single()
+        assertEquals(verified.members, reopened.members)
+        assertNull(reopened.goalMarkedAtMillis)
+        rule.onNodeWithText("All linked data checks recorded. Your goal needs confirmation.").assertExists()
+        rule.onNodeWithText("Copy task evidence").assertDoesNotExist()
     }
 
     @Test fun selectedTransfersSaveAndResumeOnlyWhileBothExactOwnersAreVisible() {

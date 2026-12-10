@@ -36,6 +36,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private sealed interface TaskCheckpointReview {
+    data class Evidence(val members: List<TransferTaskCheckpoint.Member>) : TaskCheckpointReview
+    data class Goal(val markDone: Boolean) : TaskCheckpointReview
+}
+
 /** The canonical Transfers view owns both selection and exact visibility. No action here calls a client. */
 @Composable
 internal fun TransferTaskCheckpointControls(
@@ -150,6 +155,16 @@ internal fun TransferTaskCheckpointControls(
                 if (continues) {
                     Text("Last saved ${DateFormat.getDateTimeInstance().format(Date(task.savedAtMillis))}")
                     Text("Next step: ${task.nextStep}")
+                    val dateFormat = remember { DateFormat.getDateTimeInstance() }
+                    var review by remember(task) { mutableStateOf<TaskCheckpointReview?>(null) }
+                    val markedAt = task.goalMarkedAtMillis
+                    Text(when {
+                        task.allDataVerified && markedAt != null -> "Task complete with your confirmation."
+                        task.allDataVerified -> "All linked data checks recorded. Your goal needs confirmation."
+                        markedAt != null -> "Your goal is marked done. Some data checks are still needed."
+                        else -> "Task in progress."
+                    }, style = MaterialTheme.typography.titleSmall)
+                    if (markedAt != null) Text("Goal marked done by you on ${dateFormat.format(Date(markedAt))}.")
                     val members = task.members.associateWith { it.reconcile(resolve(it.key)) }
                     for ((member, observation) in members) {
                         val client = label(member.key.environment)
@@ -160,10 +175,66 @@ internal fun TransferTaskCheckpointControls(
                             TransferTaskCheckpoint.Current.RegistrationChanged -> "A different registration is on this client"
                             is TransferTaskCheckpoint.Current.Observed -> "Saved ${taskProgress(member.progressAtSave)} · Now ${taskProgress(observation.progress)}"
                         }}")
+                        member.dataReceipt?.let { evidence ->
+                            Text("Data check saved on ${dateFormat.format(Date(evidence.observedAtMillis))} · ${evidence.source.label}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         if (observation is TransferTaskCheckpoint.Current.Observed) OutlinedButton(onClick = {
                             if (authorized(task) && member.reconcile(latestResolve(member.key)) is TransferTaskCheckpoint.Current.Observed)
                                 onOpen(member.key)
                         }, enabled = !busy, modifier = target) { Text("Open ${observation.row.displayName} on $client") }
+                    }
+                    when (val step = review) {
+                        is TaskCheckpointReview.Evidence -> {
+                            val ready = step.members.all { it.mayVerifyData(resolve(it.key)) }
+                            Text(if (ready) "Save data checks for the ${step.members.size} exact transfers reviewed here?"
+                                else "A reviewed transfer changed. Read the current task before saving these checks.")
+                            if (ready) step.members.forEach { member ->
+                                val observed = members[member] as? TransferTaskCheckpoint.Current.Observed
+                                if (observed != null) Text("${observed.row.displayName} · ${label(member.key.environment)}",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            LocalTransferConfirmationActions("Save reviewed data checks", "Cancel", enabled = !busy && ready,
+                                onConfirm = {
+                                    val time = maxOf(task.savedAtMillis, System.currentTimeMillis())
+                                    val next = task.copy(savedAtMillis = time, members = task.members.map { member ->
+                                        if (member in step.members) member.recordData(latestResolve(member.key), time) else member
+                                    })
+                                    val updated = next.members.count { it.dataReceipt != null } - task.members.count { it.dataReceipt != null }
+                                    if (updated == step.members.size) {
+                                        save(tasks, tasks.map { if (it.id == task.id) next else it }, "Reviewed data checks saved.",
+                                            qualified = { authorized(task) && step.members.all { it.mayVerifyData(latestResolve(it.key)) } }) {
+                                            review = null
+                                        }
+                                    }
+                                }, onCancel = { review = null })
+                        }
+                        is TaskCheckpointReview.Goal -> {
+                            Text(if (step.markDone) "Confirm that you reached your goal for ${task.title}."
+                                else "Remove your goal confirmation for ${task.title}?")
+                            LocalTransferConfirmationActions(if (step.markDone) "Mark goal done" else "Remove goal confirmation",
+                                "Cancel", enabled = !busy, onConfirm = {
+                                    val time = maxOf(task.savedAtMillis, System.currentTimeMillis())
+                                    val next = task.copy(savedAtMillis = time, goalMarkedAtMillis = time.takeIf { step.markDone })
+                                    val result = if (step.markDone) "Goal marked done by you." else "Goal confirmation removed."
+                                    save(tasks, tasks.map { if (it.id == task.id) next else it }, result,
+                                        qualified = { authorized(task) }) { review = null }
+                                }, onCancel = { review = null })
+                        }
+                        null -> {
+                            val eligible = task.members.filter { it.dataReceipt == null && it.mayVerifyData(resolve(it.key)) }
+                            if (eligible.isNotEmpty()) OutlinedButton(onClick = { review = TaskCheckpointReview.Evidence(eligible) },
+                                enabled = !busy, modifier = target) { Text("Review current data checks") }
+                            OutlinedButton(onClick = { review = TaskCheckpointReview.Goal(markedAt == null) },
+                                enabled = !busy, modifier = target) {
+                                Text(if (markedAt == null) "Review marking your goal done" else "Review removing goal confirmation")
+                            }
+                        }
+                    }
+                    if (markedAt != null || task.members.any { it.dataReceipt != null }) {
+                        TaskCheckpointEvidenceCopy(task, store, DetailCopyOwner(task.id) {
+                            activeId == task.id && !busy && authorized(task)
+                        })
                     }
                     if (onConnections != null && members.any { (member, live) -> needsConnection(member, live) }) OutlinedButton(onClick = {
                         if (!busy && authorized(task) && task.members.any { member ->
@@ -177,7 +248,8 @@ internal fun TransferTaskCheckpointControls(
                                     member.copy(progressAtSave = observation.progress) else member
                             }
                             val next = task.copy(title = title, nextStep = step, members = refreshed,
-                                savedAtMillis = maxOf(task.savedAtMillis + 1, System.currentTimeMillis()))
+                                goalMarkedAtMillis = task.goalMarkedAtMillis.takeIf { title == task.title },
+                                savedAtMillis = maxOf(task.savedAtMillis, System.currentTimeMillis()))
                             save(tasks, tasks.map { if (it.id == task.id) next else it }, "Task checkpoint updated.",
                                 qualified = { authorized(task) && task.members.all { member ->
                                     // Keep the reviewed progress and recheck the same registration before writing.

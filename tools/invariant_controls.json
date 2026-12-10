@@ -2422,6 +2422,16 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "task-data-check-accepts-unknown-engine-state",
+      "invariant": "A Task data receipt requires a settled 100-percent read with affirmative metadata and verification state on the exact registration",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/TransferTaskCheckpoint.kt",
+      "old": "return current.progress == 1_000_000 && current.row.metadataPending == false &&\n                current.row.checkingExistingData == false",
+      "new": "return current.progress == 1_000_000",
+      "tests": [
+        "*TransferTaskCheckpointTest.dataEvidenceRequiresTheExactSettledRegistrationAndRejectsUnknownStates"
+      ]
     }
   ]
 }

@@ -18,6 +18,8 @@
 
 **First MF04 slice:** Details can save a private next step and present it with the saved time and last settled verified progress. **Continue task** compares it with the current exact transfer observation and explains reconnect, recheck or error states. A checkpoint carries human-readable intent and updates only its private record. Multi-transfer Tasks, further milestones, a Tasks entry, broader reviewed exports and installed, physical and TalkBack evidence remain open.
 
+**Combined task checkpoint candidate.** For a saved task, review and record the data checks from each linked job’s current exact registration. A staged receipt identifies the Local engine or authenticated client read. You can independently mark your goal done or remove that confirmation. Completion requires saved checks for all members and your separate confirmation. Reopening shows the current registrations alongside the saved evidence. A reviewed Android copy includes the evidence sources, saved times and confirmation status. The task name, next step, client identities and transfer identifiers stay private. This increment needs exact hosted and installed qualification.
+
 ## Purpose and boundaries
 
 A **Task** is a person-recognizable, optional goal associated with one or more operations. A **Transfer** is an engine/profile-scoped BitTorrent job. An **Operation** is a bounded command or file operation with its own verifiable effect. A **Task receipt** summarizes progress toward explicitly chosen end conditions. The same transfer can belong to several tasks; a task can span multiple transfers or external steps. Task membership, display title and checkpoints are device-local by default, not data transmitted to trackers or remote daemons.

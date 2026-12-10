@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +46,20 @@ internal fun TransferNextStepCopy(
     }
 }
 
+@Composable
+internal fun TaskCheckpointEvidenceCopy(task: TransferTaskCheckpoint, store: TransferOutcomeStore, owner: DetailCopyOwner) {
+    OutcomeClipboardReview(task, owner, TASK_LABELS, TransferOutcomeStore.taskReceiptRevision) {
+        store.reviewTask(task)?.let { ReviewedOutcomeText(taskEvidenceReport(task), it) }
+    }
+}
+
+internal fun taskEvidenceReport(task: TransferTaskCheckpoint): String = buildList {
+    val verified = task.members.mapNotNull { it.dataReceipt }
+    add("Data checks saved: ${verified.size} of ${task.members.size}.")
+    verified.forEach { add("${it.source.label} · ${outcomeTime(it.observedAtMillis)}") }
+    add(task.goalMarkedAtMillis?.let { "Goal marked done by you on ${outcomeTime(it)}." } ?: "Goal awaiting your confirmation.")
+}.joinToString("\n")
+
 private data class ReviewedOutcomeText(val text: String, val revision: Long)
 private data class OutcomeCopyLabels(val title: String, val review: String, val copy: String, val close: String, val subject: String)
 
@@ -52,10 +67,13 @@ private val RECEIPT_LABELS = OutcomeCopyLabels(
     "Verified data receipt", "Review copy of data receipt", "Copy verified data receipt", "Close receipt review", "saved receipt")
 private val NEXT_STEP_LABELS = OutcomeCopyLabels(
     "Private next step", "Review copy of next step", "Copy next step", "Close next step review", "saved next step")
+private val TASK_LABELS = OutcomeCopyLabels(
+    "Task evidence", "Review copy of task evidence", "Copy task evidence", "Close evidence review", "saved task evidence")
 
 @Composable
 private fun OutcomeClipboardReview(
-    expected: Any, owner: DetailCopyOwner, labels: OutcomeCopyLabels, load: () -> ReviewedOutcomeText?
+    expected: Any, owner: DetailCopyOwner, labels: OutcomeCopyLabels,
+    revisions: StateFlow<Long> = TransferOutcomeStore.receiptRevision, load: () -> ReviewedOutcomeText?
 ) {
     val coroutine = rememberCoroutineScope()
     val activeOwner by rememberUpdatedState(owner)
@@ -63,7 +81,7 @@ private fun OutcomeClipboardReview(
     var reading by remember(owner.generation, expected) { mutableStateOf(false) }
     var review by remember(owner.generation, expected) { mutableStateOf<ReviewedOutcomeText?>(null) }
     var notice by remember(owner.generation, expected) { mutableStateOf<String?>(null) }
-    val revision by TransferOutcomeStore.receiptRevision.collectAsState()
+    val revision by revisions.collectAsState()
     val viewed = review
     LaunchedEffect(revision, viewed) {
         if (viewed != null && viewed.revision != revision) {
@@ -76,7 +94,7 @@ private fun OutcomeClipboardReview(
         val clipboard = rememberInformationClipboard(owner.generation to viewed.revision, sensitive = true) {
             activeOwner.generation == owner.generation && activeOwner.current() &&
                 activeExpected == expected && review === viewed &&
-                TransferOutcomeStore.receiptRevision.value == viewed.revision
+                revisions.value == viewed.revision
         }
         BackHandler { review = null }
         Text(labels.title, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -95,7 +113,7 @@ private fun OutcomeClipboardReview(
             try {
                 val prepared = withContext(Dispatchers.IO) { load() }
                 if (prepared != null && activeOwner.generation == owner.generation && activeOwner.current() &&
-                    activeExpected == expected && TransferOutcomeStore.receiptRevision.value == prepared.revision) {
+                    activeExpected == expected && revisions.value == prepared.revision) {
                     review = prepared
                 } else notice = "The ${labels.subject} could not be confirmed."
             } catch (cancel: CancellationException) {

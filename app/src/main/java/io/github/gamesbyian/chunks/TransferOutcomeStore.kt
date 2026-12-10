@@ -18,6 +18,8 @@ internal class TransferOutcomeStore(context: Context) {
         private val lock = Any()
         private val receiptsChanged = MutableStateFlow(0L)
         val receiptRevision = receiptsChanged.asStateFlow()
+        private val taskReceiptsChanged = MutableStateFlow(0L)
+        val taskReceiptRevision = taskReceiptsChanged.asStateFlow()
         private val unverifiedKeys = mutableSetOf<String>()
         private const val TASK_KEY = "multi_transfer_tasks_v1"
         private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
@@ -114,6 +116,7 @@ internal class TransferOutcomeStore(context: Context) {
         try {
             val encoded = TransferTaskCheckpoint.encode(next)
             unverifiedKeys.add(TASK_KEY)
+            taskReceiptsChanged.value++
             val saved = prefs.edit().putString(TASK_KEY, encoded).commit() && readTasksLocked() == next
             if (saved) unverifiedKeys.remove(TASK_KEY)
             saved
@@ -124,6 +127,10 @@ internal class TransferOutcomeStore(context: Context) {
 
     private fun readTasksLocked(): List<TransferTaskCheckpoint> = prefs.getString(TASK_KEY, null)
         ?.let { TransferTaskCheckpoint.decode(it) }.orEmpty()
+
+    fun reviewTask(expected: TransferTaskCheckpoint): Long? = synchronized(lock) {
+        if (readTasks()?.contains(expected) == true) taskReceiptsChanged.value else null
+    }
 
     fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(lock) {
         val key = key(scope, hash)
