@@ -2526,6 +2526,22 @@
       "old": "internal object OfflineHelp {\n",
       "new": "internal fun censusLeak(): java.io.InputStream = java.net.URL(\"https://example.invalid\").openStream()\n\ninternal object OfflineHelp {\n",
       "tests": ["*NetworkTrafficCensusTest"]
+    },
+    {
+      "id": "speed-mode-sent-as-toggle",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",
+      "invariant": "qBittorrent's speed mode is set exactly, never with its toggle",
+      "old": "        form(\"transfer/setSpeedLimitsMode\", \"mode\" to if (active) \"1\" else \"0\")\n",
+      "new": "        form(\"transfer/toggleSpeedLimitsMode\")\n",
+      "tests": ["*SpeedModeWireTest"]
+    },
+    {
+      "id": "speed-mode-limits-unchecked",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientSpeedModeEdit.kt",
+      "invariant": "A speed-mode switch is verified only when every limit still reads as reviewed",
+      "old": "            reviewed.copy(alternate = reviewed.alternate?.copy(enabled = false)) ==\n                observed.copy(alternate = observed.alternate?.copy(enabled = false))\n",
+      "new": "            true\n",
+      "tests": ["*ClientSpeedModeEditorTest"]
     }
   ]
 }

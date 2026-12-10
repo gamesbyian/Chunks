@@ -41,6 +41,9 @@ import io.github.gamesbyian.chunks.rpc.ClientDiskCacheEditor
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
 import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
+import androidx.compose.ui.platform.testTag
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import io.github.gamesbyian.chunks.rpc.ClientSpeedModeEditor
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
@@ -123,7 +126,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor) {
+        val modeEditor = remember(client) { ClientSpeedModeEditor(client) }
+        NativeBandwidthSettings(profile.label, kind, EnvironmentId(profile.id), editor, modeEditor = modeEditor) {
             if (client is TransmissionClient) {
                 client.authenticatedNativeBandwidth()?.let(BandwidthReading::Configured)
             } else {
@@ -180,12 +184,14 @@ private fun BandwidthSettingsToggle(opened: Boolean, onToggle: () -> Unit) {
 internal fun NativeBandwidthSettings(
     label: String, kind: String, identity: EnvironmentId?, editor: ClientBandwidthEditor?,
     restartNote: String? = null,
+    modeEditor: ClientSpeedModeEditor? = null,
     load: suspend () -> BandwidthReading?
 ) {
     var refresh by remember(identity, editor) { mutableIntStateOf(0) }
     var loading by remember(identity, editor) { mutableStateOf(true) }
     var reading by remember(identity, editor) { mutableStateOf<BandwidthReading?>(null) }
     var editing by remember(identity, editor) { mutableStateOf<BandwidthField?>(null) }
+    var modeTarget by remember(identity, editor) { mutableStateOf<Boolean?>(null) }
     var applying by remember(identity, editor) { mutableStateOf(false) }
     var result by remember(identity, editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -230,12 +236,44 @@ internal fun NativeBandwidthSettings(
         if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
-        if (editor != null && configured != null && !loading && !applying) {
+        val alternate = configured?.alternate
+        val switchTo = modeTarget
+        if (modeEditor != null && configured != null && alternate != null && switchTo != null && !loading && !applying) {
+            // O037/O043: switching the mode now is reviewed like any client-wide change.
+            Text("Switch $label to its ${if (switchTo) "alternative" else "normal"} limits now? This changes the client " +
+                "itself and applies to every transfer on it. While its speed schedule is on, the client switches again " +
+                "at the window's next start or end; turning the schedule off does not switch back by itself.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    applying = true
+                    scope.launch {
+                        val outcome = try {
+                            modeEditor.apply(configured, switchTo)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                        }
+                        result = speedModeOutcomeText(switchTo, outcome)
+                        modeTarget = null
+                        applying = false
+                        refresh++
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode.apply")) { Text("Apply change") }
+                OutlinedButton(onClick = { modeTarget = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        } else if (editor != null && configured != null && !loading && !applying) {
             if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     editableFields(configured).forEach { candidate ->
                         OutlinedButton(onClick = { result = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${fieldName(candidate)}") }
+                    }
+                    if (modeEditor != null && alternate != null) {
+                        OutlinedButton(onClick = { result = null; modeTarget = !alternate.enabled },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode")) {
+                            Text(if (alternate.enabled) "Switch to normal limits now" else "Switch to alternative limits now")
+                        }
                     }
                 }
             } else {
@@ -320,6 +358,19 @@ private fun fieldName(field: BandwidthField): String = when (field) {
     BandwidthField.UPLOAD -> "upload limit"
     BandwidthField.ALTERNATE_DOWNLOAD -> "alternative download limit"
     BandwidthField.ALTERNATE_UPLOAD -> "alternative upload limit"
+}
+
+private fun speedModeOutcomeText(alternative: Boolean, outcome: SettingEditOutcome<NativeBandwidth>): String {
+    val mode = if (alternative) "alternative" else "normal"
+    return when (outcome) {
+        is SettingEditOutcome.Verified -> "Switched: the client now reports its $mode limits active."
+        is SettingEditOutcome.Unchanged -> "No change sent: the client already reports its $mode limits active."
+        is SettingEditOutcome.ChangedSinceReview ->
+            "No change sent: the client's limits or mode changed since you reviewed them. Check the current values."
+        is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+        is SettingEditOutcome.Pending -> "Sent, but the client does not yet report its $mode limits active. Refresh to check."
+        is SettingEditOutcome.Uncertain -> "Not confirmed: ${outcome.reason.removeSuffix(".")}. Nothing will be re-sent."
+    }
 }
 
 private fun editOutcomeText(name: String, outcome: BandwidthEditOutcome): String = when (outcome) {
