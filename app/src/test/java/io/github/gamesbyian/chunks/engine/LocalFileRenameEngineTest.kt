@@ -127,6 +127,35 @@ class LocalFileRenameEngineTest {
         println("CHUNKS_FILE_RENAME: hash=$hash index=$index verified_ppm=${result.status!!.progressPpm} same_inode=true restart=seeding peer=complete")
     }
 
+    @Test fun aSingleFileTorrentsFileIsRenamedInItsSaveFolderAfterACollisionRefusal() {
+        val place = temp.newFolder("Single")
+        val bytes = ByteArray(150_001).also { Random(78).nextBytes(it) }
+        val declaredFile = File(place, "Show.S01E03.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
+        val occupant = File(place, "occupied.mkv").apply { writeBytes(ByteArray(5) { 4 }) }
+        val torrent = TorrentBuilder().path(declaredFile).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = (device.addStoppedChecked(torrent, place) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        val inode = identity(declaredFile)
+        val first = device.status(hash)!!
+        val refused = device.renameFile(hash, first.nativeReviewToken, first.savePath, 0, occupant.name)
+        assertTrue(refused.toString(), refused is LocalFileRelink.Refused &&
+            refused.reason.startsWith("A file with the new name already exists"))
+        assertArrayEquals(ByteArray(5) { 4 }, occupant.readBytes())
+        val second = device.status(hash)!!
+        val target = File(place, "Show - S01E03 - Third.720p.x264-GRP.mkv")
+        val result = device.renameFile(hash, second.nativeReviewToken, second.savePath, 0, target.name)
+        assertTrue(result.toString(), result is LocalFileRelink.Relinked && result.verified)
+        assertFalse(declaredFile.exists())
+        assertEquals("the same file, renamed in place", inode, identity(target))
+        assertArrayEquals(bytes, target.readBytes())
+        assertEquals(listOf(target.name), device.files(hash)?.map { it.path })
+    }
+
     @Test fun collisionsUnsafeNamesAndStaleReviewsChangeNothing() {
         val f = fixture()
         val state = temp.newFolder("state")

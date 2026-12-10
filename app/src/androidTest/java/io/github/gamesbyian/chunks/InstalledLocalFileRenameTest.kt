@@ -23,6 +23,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +41,54 @@ class InstalledLocalFileRenameTest {
 
     private fun identity(file: File): Any? =
         Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).fileKey()
+
+    /**
+     * The hosted runtime receipt keeps only exception classes and code locations, never
+     * messages. Each fixed outcome therefore fails on its own line, so the failure location
+     * alone says which outcome arrived.
+     */
+    private fun expectOutcome(expected: String, actual: String) {
+        if (actual.startsWith(expected)) return
+        when {
+            "could not be saved first" in actual -> fail(actual)
+            "The transfer changed since review" in actual -> fail(actual)
+            "The file changed since review" in actual -> fail(actual)
+            "folder changed since review" in actual -> fail(actual)
+            "Stop the transfer" in actual -> fail(actual)
+            "let it check its files once" in actual -> fail(actual)
+            "Only a complete, verified file" in actual -> fail(actual)
+            "folder cannot be confirmed" in actual -> fail(actual)
+            "unavailable or has shared backing" in actual -> fail(actual)
+            "already exists" in actual -> fail(actual)
+            "cannot rename a file without risk" in actual -> fail(actual)
+            "could not be recorded first" in actual -> fail(actual)
+            "left review files in this folder" in actual -> fail(actual)
+            "Finish checking or restore" in actual -> fail(actual)
+            "Another change" in actual -> fail(actual)
+            "The new name could not be confirmed" in actual -> fail(actual)
+            "The renamed file could not be confirmed" in actual -> fail(actual)
+            "restart the app's engine" in actual -> fail(actual)
+            "was not admitted" in actual -> fail(actual)
+            "could not be read back" in actual -> fail(actual)
+            "saved transfer state cannot carry" in actual -> fail(actual)
+            "saved transfer state is too large" in actual -> fail(actual)
+            "saved transfer state is unavailable" in actual -> fail(actual)
+            "Saved engine state is unavailable" in actual -> fail(actual)
+            "piece check could not be queued" in actual -> fail(actual)
+            "backing paths cannot be confirmed" in actual -> fail(actual)
+            "still reserves this destination" in actual -> fail(actual)
+            "selected file changed since it was checked" in actual -> fail(actual)
+            "That file cannot be renamed" in actual -> fail(actual)
+            "Torrent metadata" in actual || "Torrent file layout" in actual -> fail(actual)
+            "original file names is not available" in actual -> fail(actual)
+            "The transfer is no longer listed" in actual -> fail(actual)
+            actual.startsWith("The rename could not be confirmed") -> fail(actual)
+            actual.startsWith("Renamed, but the check did not verify") -> fail(actual)
+            actual.startsWith("Renamed. The check is still running") -> fail(actual)
+            actual.startsWith("Not renamed:") -> fail(actual)
+            else -> fail(actual)
+        }
+    }
 
     @Test fun confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -88,12 +137,12 @@ class InstalledLocalFileRenameTest {
             }
             // An occupied name is refused and nothing is replaced.
             val refused = attempt(occupant.name)
-            assertTrue("collision outcome: $refused", refused.startsWith("Not renamed:"))
+            expectOutcome("Not renamed: A file with the new name already exists", refused)
             assertArrayEquals(ByteArray(5) { 4 }, occupant.readBytes())
             assertArrayEquals(bytes, declared.readBytes())
 
             val done = attempt(renamed.name)
-            assertTrue("rename outcome: $done", done.startsWith("Renamed. Every piece"))
+            expectOutcome("Renamed. Every piece", done)
             assertFalse(declared.exists())
             assertEquals("the same file, renamed in place", inode, identity(renamed))
             assertArrayEquals(bytes, renamed.readBytes())
