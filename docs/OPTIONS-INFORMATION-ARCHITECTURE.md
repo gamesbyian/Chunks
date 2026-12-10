@@ -132,3 +132,8 @@ Navigation reuses the existing owners; the index never writes preferences. Keep 
 | About Chunks | Actual build version/help, Create torrent, authenticated inventory backup, local inventory/health/magnet exports |
 
 Search opens or scrolls to these same controls. Back/All options restores the originating query and index scroll; footer Options returns to that index. Retain non-saveable snapshot review state while hiding other categories, excluding hidden controls from accessibility and keyboard focus. Android notification status must refresh on resume after the OS settings detour.
+
+
+## Native controls placement (owner 2026-12-09)
+
+[Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) requires native queue/slot and mode controls, discovery/transport/peer/privacy settings, tracker/web-seed management, engine statistics and resource presets through the existing categories, contextual Details and typed settings registry. Do not add a separate root; expose expert controls progressively and searchable by their native terms. Full-queue Start is a contextual review, not a settings navigation detour. Preserve exact-client scope, readback and one owner per setting.
