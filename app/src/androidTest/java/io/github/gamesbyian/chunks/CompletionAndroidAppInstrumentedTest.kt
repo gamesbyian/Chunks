@@ -1,21 +1,29 @@
 package io.github.gamesbyian.chunks
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,6 +88,70 @@ class CompletionAndroidAppInstrumentedTest {
             assertFalse(LocalCompletionNotices.recordHandoff(context, offered, LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED))
         } finally {
             LocalCompletionNotices.observe(context, emptyList()) { null }
+            LocalCompletionNotices.clearHistory(context)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun reviewedEngineErrorPostsAnAnonymousAndroidNoticeAndReloadsTheReceipt() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val context = instrument.targetContext.applicationContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        instrument.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        assertTrue(LocalCompletionNotices.clearHistory(context))
+        val running = LocalTransferStatus(
+            infoHash = "c".repeat(40), name = "private error fixture", state = LocalTransferState.DOWNLOADING,
+            stopped = false, progressPpm = 100_000, wantedBytes = 100, doneBytes = 10,
+            payloadDownloadedBytes = 10, payloadUploadedBytes = 0, peers = 1, savePath = "/fixture/error-path",
+            error = null, nativeReviewToken = "android-error-rule-test"
+        )
+        val failure = running.copy(stopped = true, error = "private underlying failure", retryableError = true)
+        val files = listOf(0)
+        val reads = AtomicInteger()
+        fun observedError() = manager.activeNotifications.singleOrNull {
+            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "Chunks download needs attention"
+        }
+        fun observe() = LocalCompletionNotices.observe(context, listOf(failure), readFailure = { key ->
+            assertEquals(LocalCompletionWatches.key(running), key)
+            reads.incrementAndGet()
+            LocalCompletionObservation(failure, files, verifiedFilesComplete = false)
+        }) { error("An engine error must never trigger completion") }
+        try {
+            observedError()?.let { manager.cancel(it.id) }
+            rule.setContent {
+                ChunksTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalCompletionNoticePanel(running, current = true) { LocalCompletionObservation(running, files, false) }
+                    }
+                }
+            }
+            fun activate(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+            activate("Review a download notification rule")
+            activate(LocalCompletionWatches.Event.NATIVE_FAILURE.label)
+            observe()
+            assertEquals(0, reads.get())
+            assertEquals(null, observedError())
+            activate("Enable download error rule")
+            rule.waitUntil(10_000) {
+                LocalCompletionNotices.watches.outcomes.value[LocalCompletionWatches.key(running)] ==
+                    LocalCompletionWatches.Outcome.WATCHING
+            }
+            repeat(2) { observe() }
+            rule.waitUntil(10_000) { observedError() != null }
+            val notification = requireNotNull(observedError()).notification
+            assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
+            assertEquals("A watched download reported an engine error.", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertFalse(notification.extras.toString().contains(requireNotNull(failure.error)))
+            assertEquals(1, reads.get())
+            assertTrue(LocalCompletionNotices.pendingHandoffs.value.isEmpty())
+            assertEquals(LocalCompletionWatches.Outcome.FAILURE_DELIVERED,
+                LocalCompletionHistoryStore(context).read().single().outcome)
+        } finally {
+            observedError()?.let { manager.cancel(it.id) }
+            LocalCompletionNotices.watches.cancel(LocalCompletionWatches.key(running))
             LocalCompletionNotices.clearHistory(context)
         }
     }
