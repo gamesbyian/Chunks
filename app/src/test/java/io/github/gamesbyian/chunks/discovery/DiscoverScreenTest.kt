@@ -191,7 +191,7 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.filter_explained").assertExists()
         list.performScrollToNode(hasTestTag("chunks.discover.why_hidden"))
         rule.onNodeWithTag("chunks.discover.why_hidden").assertHeightIsAtLeast(48.dp).performClick()
-        rule.onNodeWithText("Distro 0.9 beta — hidden: contains \"beta\"").assertExists()
+        rule.onNodeWithText("hidden: contains \"beta\"", substring = true).assertExists()
         rule.onNodeWithTag("chunks.discover.why_hidden").performClick()
 
         // A saved filter is sealed, counts unreviewed matches and only narrows the list.
@@ -318,6 +318,13 @@ class DiscoverSearchTest {
         rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
+
+        LazyComposeActions.activateOnce(rule, hasText("Expired · expired.example") and hasClickAction())
+        assertEquals("changing providers does not dispatch a search", 4, requests.size)
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.saved_search"))
+        rule.waitUntil(5_000) { requests.size == 5 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
+        assertEquals("good.example", requests.last().host)
+        assertEquals(1, DiscoveryResults.searchStates.size)
     }
 
     @Test fun anExpiredIndexerKeyIsReplacedInPlaceAndUsedForTheNextSearch() {

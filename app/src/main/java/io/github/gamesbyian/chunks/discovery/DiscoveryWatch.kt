@@ -34,7 +34,7 @@ internal object DiscoveryWatchPolicy {
     const val MAX_KNOWN = 1000
 
     /** A null digest list means no successful check. An empty list is a valid baseline. */
-    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?)
+    data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?, val fullTopics: Boolean = false)
 
     data class Outcome(val states: Map<String, FeedState>, val newMatches: Int, val checked: Int, val stopped: Boolean)
 
@@ -72,26 +72,30 @@ internal object DiscoveryWatchPolicy {
                 FeedFetch.Stopped -> return Outcome(states, fresh.size, checked, stopped = true)
                 is FeedFetch.Refused -> {
                     val failures = (state?.failures ?: 0) + 1
-                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known)
+                    states[sub.id] = FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true)
                 }
                 is FeedFetch.Fetched -> {
                     checked++
                     onFetched(sub, result)
                     val entries = result.parse.entries
-                    val current = entries.map { digest(it.key) }
+                    val current = entries.map { digest(it.magnetIdentity ?: it.key) }
                     state?.known?.let { baseline ->
                         val known = baseline.toHashSet()
                         for ((index, entry) in entries.withIndex()) {
                             val key = entry.reviewKey(sub.id)
-                            if (current[index] !in known && key !in fresh && !isSeen(key) &&
-                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now) })) {
+                            // An old v1 digest cannot distinguish the hybrid discussed at that time.
+                            // Suppress a replay on the first successful migrated check only.
+                            val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
+                                digest(entry.key) in known
+                            if (current[index] !in known && !knownFromLegacyWatch && key !in fresh && !isSeen(key) &&
+                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now, sub.host) })) {
                                 fresh += key
                             }
                         }
                     }
                     // Newest observation first; older digests are dropped beyond the bound.
                     val known = (current + state?.known.orEmpty()).distinct().take(MAX_KNOWN)
-                    states[sub.id] = FeedState(now + intervalMs, 0, known)
+                    states[sub.id] = FeedState(now + intervalMs, 0, known, fullTopics = true)
                 }
             }
         }
@@ -135,7 +139,7 @@ internal class DiscoveryWatchStore(context: Context) {
             }
             // Legacy empty histories after a failure could also mean the feed never succeeded.
             val baseline = if (o.optBoolean("hasBaseline", failures == 0 || !known.isNullOrEmpty())) known else null
-            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline)
+            DiscoveryWatchPolicy.FeedState(o.getLong("next"), failures, baseline, o.optBoolean("fullTopics"))
         }
     } catch (_: Exception) { emptyMap() }
 
@@ -143,7 +147,7 @@ internal class DiscoveryWatchStore(context: Context) {
         val json = JSONObject()
         states.forEach { (id, s) ->
             json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
-                .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())))
+                .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics))
         }
         return prefs.edit().putString(K_STATES, json.toString())
             .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
