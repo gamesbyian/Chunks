@@ -1,0 +1,250 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.LibraryCopyFile
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.exactWireInteger
+import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.File
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.UUID
+import org.json.JSONObject
+
+/** One reviewed independent WebDAV copy from a current Local transfer. */
+internal object LocalWebDavDelivery {
+    private val fileName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,140}")
+
+    class Source internal constructor(
+        internal val engine: LocalTorrentEngine, internal val transfer: LocalTransferStatus,
+        internal val root: File, internal val file: LibraryCopyFile, internal val proof: ByteArray
+    ) {
+        val name get() = file.outputPath
+        val size get() = file.sizeBytes
+        internal val scope = sha256((transfer.infoHash + "\u0000" + name).toByteArray())
+    }
+
+    fun reviewSource(engine: LocalTorrentEngine, previous: LocalTransferStatus): Source? = runCatching {
+        val current = engine.status(previous.infoHash)?.takeIf {
+            ready(it, previous.infoHash, previous.nativeReviewToken)
+        } ?: return null
+        val source = LocalLibraryCopySource.of(engine, current) ?: return null
+        val file = source.files.singleOrNull()?.takeIf { fileName.matches(it.outputPath) &&
+            it.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong() } ?: return null
+        val definition = engine.exportTorrentFile(current.infoHash) ?: return null
+        val proof = TorrentMetainfoReader.infoOnlyCopy(definition).bytes
+        val definitionPreview = TorrentMetainfoReader.preview(proof)
+        if (definitionPreview.infoHashV1 != current.infoHash || definitionPreview.files.isNotEmpty() ||
+            definitionPreview.name != file.outputPath || definitionPreview.sizeBytes != file.sizeBytes) return null
+        Source(engine, current, source.sourceRoot, file, proof)
+    }.getOrNull()
+
+    sealed interface Outcome {
+        class Verified(val name: String) : Outcome
+        class Held(val name: String) : Outcome
+        class Refused(val message: String) : Outcome
+    }
+
+    fun send(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
+             current: () -> Boolean): Outcome {
+        val journal = LocalWebDavReceiptJournal(context)
+        val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
+            return Outcome.Refused("Saved delivery receipts could not be read.")
+        }
+        if (prior != null) return Outcome.Held(prior.name)
+        val captured = try { read(source, current) } catch (_: Exception) { null }
+            ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
+        fun ownSource() = current() && matches(source)
+        if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val name = source.name.substringBeforeLast('.', source.name).take(112) + "-" + id +
+            source.name.substringAfterLast('.', "").takeIf { '.' in source.name && it.isNotEmpty() }
+                .orEmpty().let { if (it.isEmpty()) "" else "." + it.take(24) }
+        val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, captured.sha256)
+        val handle = try { journal.tryBegin(id, record) } catch (_: Exception) { null }
+            ?: return Outcome.Refused("A new delivery receipt could not be established. Review any earlier delivery first.")
+        handle.use {
+            return try {
+                if (!ownSource()) {
+                    it.append(LocalWebDavReceiptJournal.NOT_SENT)
+                    return Outcome.Refused("Delivery permission changed before submission.")
+                }
+                val tag = delivery.create(place, name, captured.captured, ::ownSource)
+                if (tag == null) Outcome.Held(name)
+                else {
+                    it.append(JSONObject().put("etag", tag).toString())
+                    if (delivery.verify(place, name, source.size, captured.sha256, tag, current)) {
+                        it.append(LocalWebDavReceiptJournal.CONFIRMED)
+                        Outcome.Verified(name)
+                    } else Outcome.Held(name)
+                }
+            } catch (_: Exception) { Outcome.Held(name) }
+        }
+    }
+
+    fun checkPrior(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
+                   current: () -> Boolean): Outcome {
+        return try {
+            val journal = LocalWebDavReceiptJournal(context)
+            val prior = journal.findPending(source.scope, place.place.scope)
+                ?: return Outcome.Refused("There is no pending receipt for this transfer and destination.")
+            if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current)) return Outcome.Held(prior.name)
+            if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
+            Outcome.Verified(prior.name)
+        } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
+    }
+
+    private fun ready(status: LocalTransferStatus, hash: String, generation: String): Boolean =
+        generation.isNotBlank() && status.infoHash == hash && status.nativeReviewToken == generation &&
+            status.metadataKnown && status.error == null && status.progressPpm == 1_000_000 &&
+            status.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
+
+    private fun matches(source: Source): Boolean {
+        val latest = source.engine.status(source.transfer.infoHash) ?: return false
+        if (!ready(latest, source.transfer.infoHash, source.transfer.nativeReviewToken)) return false
+        val observed = LocalLibraryCopySource.of(source.engine, latest) ?: return false
+        return observed.sourceRoot == source.root && observed.files.singleOrNull() == source.file
+    }
+
+    private fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {
+        if (!current() || !matches(source) || !source.engine.flushCompletedForLibraryRead(source.transfer.infoHash, 30_000L) ||
+            !matches(source)) return null
+        val captured = LocalPinnedPayloadRead.read(source.root, source.file.source, source.size, source.size.toInt(),
+            cancelled = { !current() })
+        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(source.proof)
+        val preview = TorrentMetainfoReader.preview(source.proof)
+        val sha = MessageDigest.getInstance("SHA-1")
+        for (index in 0 until pieceHashes.size / 20) {
+            if (!current()) return null
+            val from = index.toLong() * preview.pieceLength
+            val count = minOf(preview.pieceLength, source.size - from).toInt()
+            sha.update(captured.captured, from.toInt(), count)
+            if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return null
+        }
+        return captured.takeIf { current() && matches(source) }
+    }
+}
+
+/** Existing exclusive/fsynced app-private log. Recovery reads prior bytes and writes a separate observation. */
+internal class LocalWebDavReceiptJournal(private val directory: Path) {
+    constructor(context: Context) : this(
+        context.applicationContext.filesDir.toPath().resolve("webdav-delivery-receipts")
+    )
+
+    data class Intent(val source: String, val place: String, val name: String, val size: Long, val digest: String)
+    data class Pending(val id: String, val source: String, val place: String, val name: String, val size: Long,
+        val digest: String, val etag: String?)
+
+    fun tryBegin(id: String, intent: Intent): ExclusiveFsyncJournal? = synchronized(monitor) {
+        if (findPending(intent.source, intent.place) != null) return null
+        val scope = scopeDirectory(intent.source, intent.place)
+        ensureDirectory(directory)
+        ensureDirectory(scope)
+        val handle = ExclusiveFsyncJournal.create(scope, id)
+        try {
+            handle.append(JSONObject().put("v", 1).put("source", intent.source).put("place", intent.place)
+                .put("name", intent.name).put("size", intent.size).put("sha256", intent.digest).toString())
+            handle
+        } catch (failure: Exception) {
+            handle.close()
+            throw failure
+        }
+    }
+
+    fun findPending(source: String, place: String): Pending? = synchronized(monitor) {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
+        val scope = scopeDirectory(source, place)
+        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException("Scoped receipt directory unavailable")
+        val entries = Files.newDirectoryStream(scope, "*.log").use { files ->
+            files.asSequence().take(MAX_RECEIPTS + 1).map(::read).toList()
+        }
+        if (entries.size > MAX_RECEIPTS) throw IOException("Too many delivery records to reconcile")
+        val completed = entries.mapNotNull { it.verifiedId }.toSet()
+        val pending = entries.mapNotNull { it.pending }
+        if (pending.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
+        pending.filterNot { it.id in completed }.singleOrNullChecked()
+    }
+
+    fun confirm(prior: Pending): Boolean = synchronized(monitor) {
+        if (findPending(prior.source, prior.place) != prior) return false
+        val id = UUID.randomUUID().toString().replace("-", "")
+        ExclusiveFsyncJournal.create(scopeDirectory(prior.source, prior.place), id).use {
+            it.append(JSONObject().put("v", 1).put("verified", prior.id).toString())
+        }
+        true
+    }
+
+    private fun scopeDirectory(source: String, place: String): Path {
+        require(DIGEST.matches(source) && DIGEST.matches(place))
+        return directory.resolve(sha256("$source\u0000$place".toByteArray()))
+    }
+
+    private fun ensureDirectory(path: Path) {
+        try { Files.createDirectory(path) } catch (_: FileAlreadyExistsException) { }
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
+        FileChannel.open(path.parent, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { it.force(true) }
+    }
+
+    private data class Entry(val pending: Pending? = null, val verifiedId: String? = null)
+
+    private fun read(file: Path): Entry {
+        val id = file.fileName.toString().removeSuffix(".log").takeIf(ID::matches)
+            ?: throw IOException("Unknown delivery receipt name")
+        val lines = ExclusiveFsyncJournal.readCompleteLines(file) ?: throw IOException("Delivery receipt unreadable")
+        val wire = lines.firstOrNull()?.let(ExactRpcJson::objectBody) ?: throw IOException("Delivery receipt incomplete")
+        require(exactWireInteger(wire.opt("v")) == 1L)
+        if (wire.has("verified")) {
+            require(lines.size == 1 && wire.length() == 2)
+            val prior = wire.opt("verified") as? String ?: throw IOException("Unknown delivery observation")
+            require(ID.matches(prior))
+            return Entry(verifiedId = prior)
+        }
+        require(wire.length() == 6 && lines.size in 1..3)
+        val source = wire.getString("source").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery source")
+        val place = wire.getString("place").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery destination")
+        val name = wire.getString("name").takeIf(OBJECT::matches) ?: throw IOException("Invalid delivery object name")
+        val size = exactWireInteger(wire.opt("size"))?.takeIf { it in 1..MAX_DAV_UPLOAD_BYTES.toLong() }
+            ?: throw IOException("Invalid delivery object size")
+        val digest = wire.getString("sha256").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery digest")
+        if (lines.size == 2 && lines.last() == NOT_SENT) return Entry(verifiedId = id)
+        val tag = lines.getOrNull(1)?.let {
+            val ack = ExactRpcJson.objectBody(it)
+            require(ack.length() == 1)
+            WebDavDelivery.strongEtag(ack.opt("etag") as? String) ?: throw IOException("Invalid delivery validator")
+        }
+        if (lines.size == 3) {
+            require(lines.last() == CONFIRMED)
+            return Entry(verifiedId = id)
+        }
+        return Entry(Pending(id, source, place, name, size, digest, tag))
+    }
+
+    private fun <T> List<T>.singleOrNullChecked(): T? {
+        if (size > 1) throw IOException("Conflicting delivery receipts need review")
+        return singleOrNull()
+    }
+
+    companion object {
+        const val CONFIRMED = "{\"verified\":true}"
+        const val NOT_SENT = "{\"submitted\":false}"
+        private const val MAX_RECEIPTS = 512
+        private val monitor = Any()
+        private val ID = Regex("[0-9a-f]{32}")
+        private val DIGEST = Regex("[0-9a-f]{64}")
+        private val OBJECT = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")
+    }
+}

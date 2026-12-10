@@ -53,7 +53,7 @@ on:
       scope:
         description: Disposable interop families (full for an assembled checkpoint)
         type: choice
-        options: [full, clients, prowlarr]
+        options: [full, clients, prowlarr, webdav]
         default: full
         required: true
 
@@ -67,7 +67,7 @@ concurrency:
 
 jobs:
   select-interop:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && inputs.scope != 'webdav'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -313,3 +313,54 @@ jobs:
             ${{ runner.temp }}/interop/*.log
           retention-days: 14
           if-no-files-found: warn
+
+  interop-webdav:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'webdav'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Install the Android SDK and test runtime
+        run: |
+          printf "y\n" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Verify the copy, conditional create and independent destination readback
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install 'WsgiDAV==4.3.3' 'cheroot==10.0.1'
+          export CHUNKS_WEBDAV_LOCAL_ROOT="$RUNNER_TEMP/chunks-webdav-root"
+          export CHUNKS_WEBDAV_KEY
+          CHUNKS_WEBDAV_KEY="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          python tools/interop/start_webdav_fixture.py > "$RUNNER_TEMP/chunks-webdav.log" 2>&1 &
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true' EXIT
+          curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
+            --output /dev/null http://127.0.0.1:20896/collection/
+          gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
+            --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
+            --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest.xml')).getroot()
+          cases = list(root.iter('testcase'))
+          assert len(cases) == 1
+          assert cases[0].get('name') == 'authenticatedCollectionCreatesOneIndependentCopyAndRefusesASecondWrite'
+          assert all(cases[0].find(tag) is None for tag in ('skipped', 'failure', 'error'))
+          print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran')
+          PY

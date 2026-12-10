@@ -24,8 +24,8 @@
       "id": "authenticated-source-ignores-dispatch-revocation",
       "invariant": "The pinned signed request retains the exact source guard through request construction and TCP",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/PinnedTorrentLinkTransport.kt",
-      "old": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null, current)",
-      "new": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null)",
+      "old": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, current) { get() }",
+      "new": "current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers) { get() }",
       "tests": ["*PinnedTorrentLinkTransportTest"]
     },
     {
