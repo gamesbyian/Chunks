@@ -28,6 +28,7 @@ class ClientQueueEditorTest {
                 QueueField.DOWNLOADS -> value.copy(downloads = limit)
                 QueueField.SEEDS -> value.copy(seeds = limit)
                 QueueField.TOTAL -> value.copy(total = limit)
+                QueueField.CHECKING -> value.copy(checking = limit)
                 QueueField.QUEUEING -> error("handled above")
             }.let { sideEffect?.invoke(it) ?: it }
         }
@@ -52,6 +53,31 @@ class ClientQueueEditorTest {
         assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS,
             QueueTarget.Slots(ClientQueueEditor.MAX_SLOTS + 1)))
         assertNull(ClientQueueEditor.representable(qbittorrent, QueueField.SEEDS, QueueTarget.Unlimited))
+    }
+
+    @Test fun theCheckingLimitTakesOnlyCountsItsClientAcceptsAndOnlyWhereItExists() = runBlocking {
+        val checking = qbittorrent.copy(checking = NativeQueue.Limit(true, 1))
+        assertNotNull(ClientQueueEditor.representable(qbittorrent, QueueField.CHECKING, QueueTarget.Slots(2)))
+        assertNotNull(ClientQueueEditor.representable(transmission, QueueField.CHECKING, QueueTarget.Slots(2)))
+        assertNull(ClientQueueEditor.representable(checking, QueueField.CHECKING, QueueTarget.Slots(2)))
+        assertNotNull(ClientQueueEditor.representable(checking, QueueField.CHECKING, QueueTarget.Slots(0)))
+        assertNotNull(ClientQueueEditor.representable(checking, QueueField.CHECKING, QueueTarget.Unlimited))
+        assertNotNull(ClientQueueEditor.representable(checking, QueueField.CHECKING,
+            QueueTarget.Slots(ClientQueueEditor.MAX_SLOTS + 1)))
+        assertFalse(ClientQueueEditor.present(qbittorrent, QueueField.CHECKING))
+        assertTrue(ClientQueueEditor.present(checking, QueueField.CHECKING))
+        // Another limit's edit must not move the checking limit, nor make it appear or vanish.
+        assertFalse(ClientQueueEditor.unchangedExcept(checking,
+            checking.copy(checking = NativeQueue.Limit(true, 4)), QueueField.TOTAL))
+        assertFalse(ClientQueueEditor.unchangedExcept(checking, qbittorrent, QueueField.TOTAL))
+        val daemon = Daemon(checking)
+        val outcome = ClientQueueEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
+            .apply(checking, QueueField.CHECKING, QueueTarget.Slots(3))
+        assertEquals(SettingEditOutcome.Verified(checking.copy(checking = NativeQueue.Limit(true, 3))), outcome)
+        assertEquals(listOf(QueueField.CHECKING to QueueTarget.Slots(3)), daemon.writes)
+        val refused = ClientQueueEditor(Daemon(checking), readbackAttempts = 2, readbackDelayMillis = 0)
+            .apply(checking, QueueField.CHECKING, QueueTarget.Unlimited)
+        assertTrue(refused is SettingEditOutcome.Refused)
     }
 
     @Test fun theMasterSwitchTakesOnlyOnOrOffAndOnlyWhereTheClientHasOne() {
