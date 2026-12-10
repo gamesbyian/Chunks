@@ -1,0 +1,111 @@
+package io.github.gamesbyian.chunks.discovery
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.ChunksTheme
+import io.github.gamesbyian.chunks.LazyComposeActions
+import java.net.URI
+import java.util.concurrent.ConcurrentLinkedQueue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Installed Discovery UI and device Keystore with deterministic service responses. */
+@RunWith(AndroidJUnit4::class)
+class InstalledProwlarrConnectionInstrumentedTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun connectsOnceReopensTheSavedSignInAndDisconnectsWhileDiscoveryIsOff() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("chunks_installed_prowlarr_witness", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().clear().commit())
+        val isolated = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int) = prefs
+        }
+        val sources = FeedSubscriptionStore(isolated)
+        val gate = DiscoveryRuntime.gate(context)
+        val oldDiscovery = gate.enabled
+        val root = "https://prowlarr-installed.example/config"
+        val key = "disposable-installed-prowlarr-key"
+        val requests = ConcurrentLinkedQueue<String>()
+        val service = ServiceHttp { address, headers ->
+            assertEquals(URI(root).host, address.host)
+            assertEquals("https", address.scheme)
+            assertEquals(key, headers["X-Api-Key"])
+            val response = when (address.path) {
+                "/config/api/v1/system/status" -> """{"appName":"Prowlarr","version":"3.1.0.5799"}"""
+                "/config/api/v1/indexer" -> """[
+                    {"id":1,"name":"Installed Public","protocol":"torrent","enable":true,"privacy":"public"},
+                    {"id":4,"name":"Installed Private","protocol":"torrent","enable":true,"privacy":"private"}
+                ]"""
+                else -> error("Unexpected fixture request")
+            }
+            requests += address.path
+            200 to response.toByteArray()
+        }
+        fun button(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
+        fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        fun enter(tag: String, text: String) {
+            rule.onNodeWithTag("chunks.discover").performScrollToNode(hasTestTag(tag))
+            rule.onNodeWithTag(tag).performTextInput(text)
+        }
+        try {
+            assertTrue(gate.setEnabled(true))
+            rule.setContent {
+                ChunksTheme {
+                    DiscoverScreen(onBack = {}, onReviewAdd = { error("A Prowlarr connection must not open Add") },
+                        storeFactory = { sources }, syncWatch = {}, prowlarrFactory = { ProwlarrClient(it, service) })
+                }
+            }
+            enter("$PROWLARR_TAG.base", root)
+            enter("$PROWLARR_TAG.key", key)
+            assertTrue(requests.isEmpty())
+            button("$PROWLARR_TAG.check")
+            button("$PROWLARR_TAG.indexer.1")
+            button("$PROWLARR_TAG.indexer.4")
+            assertTrue(sources.list().isEmpty())
+            button("$PROWLARR_TAG.add")
+            rule.waitUntil(25_000) { FeedSubscriptionStore(isolated).list().size == 2 }
+            val saved = FeedSubscriptionStore(isolated).list()
+            assertTrue(saved.all { it.prowlarrBase == root && it.apiKey == key })
+            assertEquals(2, requests.size)
+            action("Use a saved Prowlarr sign-in")
+            assertEquals(2, requests.size)
+            button("$PROWLARR_TAG.saved.${saved.first().id}")
+            rule.waitUntil(25_000) { requests.size == 4 }
+            assertEquals(saved.map { it.id }, sources.list().map { it.id })
+
+            button("chunks.discover.enabled")
+            rule.waitUntil(25_000) { !gate.enabled && !DiscoveryResults.changingEnabled.value }
+            val manage = hasText("Manage saved Prowlarr sign-ins") and hasClickAction()
+            val heading = manage or (hasText("Hide saved Prowlarr sign-ins") and hasClickAction())
+            rule.onNodeWithTag("chunks.discover").performScrollToNode(heading)
+            if (rule.onAllNodes(manage).fetchSemanticsNodes().isNotEmpty()) action("Manage saved Prowlarr sign-ins")
+            action("Review disconnect for Installed Public · Prowlarr")
+            assertTrue(FeedSubscriptionStore(isolated).list().all { it.apiKey == key })
+            action("Disconnect sign-in")
+            rule.waitUntil(25_000) { FeedSubscriptionStore(isolated).list().all { it.apiKey == null } }
+            val retained = FeedSubscriptionStore(isolated).list()
+            assertEquals(saved.map { it.id }, retained.map { it.id })
+            assertTrue(retained.all { it.searchUrl("distro") == null })
+            assertEquals(listOf("/config/api/v1/system/status", "/config/api/v1/indexer").let { it + it }, requests.toList())
+        } finally {
+            sources.list().forEach { sources.remove(it.id) }
+            prefs.edit().clear().commit()
+            DiscoveryResults.clear()
+            gate.setEnabled(oldDiscovery)
+        }
+    }
+}
