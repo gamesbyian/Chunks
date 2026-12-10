@@ -128,6 +128,7 @@ if [[ "$scope" == storage ]]; then
         'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
         'InstalledLocalFileReattachTest#confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen'
+        'InstalledLocalFileRenameTest#confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen'
         'InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview'
         'InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation'
     )

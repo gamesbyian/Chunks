@@ -258,6 +258,30 @@
       "tests": ["*LocalFileRelinkEngineTest.unsafeOrStaleRelinksChangeNothing"]
     },
     {
+      "id": "file-rename-replaces-existing-name",
+      "invariant": "An engine-backed file rename reserves its new name by exclusive creation and never replaces an existing file",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "Files.newByteChannel(name, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)",
+      "new": "Files.newByteChannel(name, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)",
+      "tests": ["*LocalExclusiveRenameTest.neverReplacesAnExistingNameEvenAnEmptyOne"]
+    },
+    {
+      "id": "file-rename-reconciles-against-journal-not-snapshot",
+      "invariant": "An interrupted rename is reconciled to the name in the durable snapshot, not to the journaled intent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "val desired = record?.map?.get(entry.index) ?: declared",
+      "new": "val desired = entry.to",
+      "tests": ["*LocalFileRenameEngineTest.anInterruptedRenameIsReconciledFromTheDurableSnapshot"]
+    },
+    {
+      "id": "file-rename-start-ignores-unresolved-intent",
+      "invariant": "Start stays refused while a rename intent is unresolved",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            if (renameJournal?.present(key) == true) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
+      "new": "            if (false) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
+      "tests": ["*LocalFileRenameEngineTest.aColdIntentNeverMovesAnUnrelatedFileWithTheJournaledLengthAndTime"]
+    },
+    {
       "id": "reattachment-binds-replaced-path",
       "invariant": "Reattachment commits only the exact file identity observed at the last descriptor check, never a path replaced since",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
@@ -2554,6 +2578,38 @@
       "new": "                } else if (false) {\n",
       "tests": [
         "*LocalFileRelinkEngineTest.aReplacementDuringTheColdConfirmationSaveStaysUnresolvedAndKeepsBothNames"
+      ]
+    },
+    {
+      "id": "file-rename-recovery-trusts-length-and-time",
+      "invariant": "Rename recovery acts only on the journaled file's exact identity, never on a file with the same length and modification time",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "        if (found?.identity != identity || found.links != 1) return false\n",
+      "new": "        if (found?.identity?.let { it.backing.size == identity.backing.size && it.modified == identity.modified } != true) return false\n        if (found.identity != identity) return true\n",
+      "tests": [
+        "*LocalExclusiveRenameTest.settleNeverMovesAnUnrelatedFileWithTheSameLengthAndTime",
+        "*LocalFileRenameEngineTest.aColdIntentNeverMovesAnUnrelatedFileWithTheJournaledLengthAndTime"
+      ]
+    },
+    {
+      "id": "file-rename-follows-symlinked-ancestor",
+      "invariant": "A rename or its recovery reaches the file's folder through real directories only",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "            if (folder(current) == null) return null\n",
+      "new": "            if (!Files.isDirectory(current)) return null\n",
+      "tests": [
+        "*LocalExclusiveRenameTest.aSymbolicLinkAnywhereBelowTheRootIsNotTheExactFolder",
+        "*LocalFileRenameEngineTest.aColdIntentBehindASymbolicLinkAncestorChangesNothing"
+      ]
+    },
+    {
+      "id": "file-rename-moves-onto-unconfirmed-reservation",
+      "invariant": "A rename moves the file only onto the exact empty reservation it created; a file put at the name meanwhile is never replaced",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "            if (!reservation.intact(target))\n",
+      "new": "            if (false)\n",
+      "tests": [
+        "*LocalExclusiveRenameTest.aNameTakenWhileReservedIsNeverReplaced"
       ]
     },
     {
