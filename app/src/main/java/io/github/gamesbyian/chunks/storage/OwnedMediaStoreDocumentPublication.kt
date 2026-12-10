@@ -158,6 +158,35 @@ internal object OwnedMediaStoreDocumentPublication {
     }
 
     /**
+     * The exact published row. Provider SIZE is indexed metadata that a platform may update
+     * after publication; when it is the only disagreement, the same exact row is re-read (never
+     * written again) for a bounded time. A disagreement that remains is reported with a
+     * ":after-wait" category; every other field must match on the first read.
+     */
+    private fun requirePublishedRow(
+        resolver: ContentResolver, uri: Uri, id: Long, name: String, owner: String, path: String,
+        mime: String, expectedSize: Long, cancelled: () -> Boolean
+    ) {
+        val deadline = System.nanoTime() + SIZE_INDEX_WAIT_MS * 1_000_000
+        var first = true
+        while (true) {
+            try {
+                requireRow(resolver, uri, id, name, owner, path, mime, 0, expectedSize)
+                return
+            } catch (mismatch: RowMismatch) {
+                if (mismatch.fields != listOf("provider-size")) throw mismatch
+                if (cancelled() || System.nanoTime() >= deadline)
+                    throw if (first) mismatch else RowMismatch(mismatch.fields, mismatch.sizeCategory + ":after-wait")
+            }
+            first = false
+            Thread.sleep(SIZE_INDEX_POLL_MS)
+        }
+    }
+
+    private const val SIZE_INDEX_WAIT_MS = 10_000L
+    private const val SIZE_INDEX_POLL_MS = 250L
+
+    /**
      * Fixed publication phases, reported to an owner before each one starts.
      * [CREATE_REQUESTED] is the last notice before any provider write request.
      */
@@ -172,7 +201,7 @@ internal object OwnedMediaStoreDocumentPublication {
     }
 
     /** An exact-row refusal naming only allowlisted field tokens, never row values. */
-    class RowMismatch(fields: List<String>, sizeCategory: String?) : IOException(
+    class RowMismatch(val fields: List<String>, val sizeCategory: String?) : IOException(
         "MediaStore rejected " + fields.joinToString(",") +
             "; no unknown document was modified or deleted") {
         val category: String = fields.joinToString(",") + (sizeCategory?.let { ":$it" } ?: "")
@@ -325,8 +354,8 @@ internal object OwnedMediaStoreDocumentPublication {
             if (resolver.update(returned, published, null, null) != 1)
                 throw IOException("MediaStore publication was not acknowledged exactly once")
             stage(Stage.FINAL_IDENTITY)
-            requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 0,
-                expectedSize)
+            requirePublishedRow(resolver, returned, id, unique, context.packageName, relative, mime,
+                expectedSize, cancelled)
             stage(Stage.FINAL_READBACK)
             readIndependent(resolver, returned, expectedSize, expectedSha256)
             journal.publicationVerified()

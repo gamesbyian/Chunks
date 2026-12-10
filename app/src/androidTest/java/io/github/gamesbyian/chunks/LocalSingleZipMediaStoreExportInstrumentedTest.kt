@@ -132,7 +132,9 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
         out.write(0xEC) // EBML Void
         out.write(0x01)
         for (i in 6 downTo 0) out.write(((voidBody.toLong() shr (8 * i)) and 0xff).toInt())
-        out.write(ByteArray(voidBody))
+        // Void content is ignored by readers; random bytes keep the ZIP's compression ratio
+        // ordinary (zeros would be refused by preflight as a decompression bomb).
+        out.write(kotlin.random.Random(812).nextBytes(voidBody))
         return out.toByteArray()
     }
 
