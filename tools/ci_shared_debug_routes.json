@@ -2,7 +2,8 @@
   "schema": "chunks-shared-debug-route-v1",
   "common": [
     "tools/ci_shared_debug_routes.json",
-    "tools/ci_shared_debug_routes.py"
+    "tools/ci_shared_debug_routes.py",
+    "app/native/libtorrent4j-native.properties"
   ],
   "lanes": {
     "native": [

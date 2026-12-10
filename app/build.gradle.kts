@@ -1,9 +1,18 @@
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
 import java.security.MessageDigest
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 plugins {
@@ -133,6 +142,84 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+/**
+ * Dependency assurance #2660 (O123): download the native libtorrent4j libraries named in
+ * app/native/libtorrent4j-native.properties from this repository's pinned release and
+ * refuse any byte whose SHA-256 differs from the pin. `-Pchunks.pinnedNativeDir=<dir>`
+ * reads the same three assets from a local directory instead; they are verified identically.
+ */
+abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
+    @get:InputFile abstract val lock: RegularFileProperty
+    @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val localAssets: DirectoryProperty
+    @get:OutputDirectory abstract val jniLibs: DirectoryProperty
+    @get:OutputDirectory abstract val desktop: DirectoryProperty
+
+    @TaskAction fun fetch() {
+        val pins = lock.get().asFile.readLines().filter { '=' in it && !it.startsWith("#") }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }
+        val tag = requireNotNull(pins["release_tag"]?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) }) { "release_tag" }
+        val assets = listOf(
+            Triple("libtorrent4j-android-arm64.so", "android_arm64_v8a_sha256", jniLibs.get().dir("arm64-v8a")),
+            Triple("libtorrent4j-android-x86_64.so", "android_x86_64_sha256", jniLibs.get().dir("x86_64")),
+            Triple("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", desktop.get().dir("lib/x86_64")))
+        for ((asset, key, target) in assets) {
+            val pinned = requireNotNull(pins[key]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }) { "missing pin $key" }
+            val bytes = localAssets.orNull?.file(asset)?.asFile?.readBytes() ?: download(
+                "https://github.com/gamesbyian/Chunks/releases/download/$tag/$asset")
+            val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            if (actual != pinned) throw GradleException("$asset sha256 $actual does not match pinned $pinned; refusing it")
+            val out = target.file("libtorrent4j.so").asFile
+            out.parentFile.mkdirs()
+            val partial = File(out.parentFile, "libtorrent4j.so.partial")
+            partial.writeBytes(bytes)
+            if (!partial.renameTo(out)) { out.delete(); check(partial.renameTo(out)) { "cannot place $out" } }
+        }
+    }
+
+    private fun download(url: String): ByteArray {
+        val limit = 64 * 1024 * 1024
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 60_000
+        connection.instanceFollowRedirects = true
+        try {
+            if (connection.responseCode != 200) throw GradleException("$url returned HTTP ${connection.responseCode}")
+            connection.inputStream.use { input ->
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(chunk)
+                    if (n < 0) break
+                    buffer.write(chunk, 0, n)
+                    if (buffer.size() > limit) throw GradleException("$url exceeds $limit bytes")
+                }
+                return buffer.toByteArray()
+            }
+        } finally { connection.disconnect() }
+    }
+}
+
+val fetchPinnedLibtorrent4jNative = tasks.register<FetchPinnedLibtorrent4jNative>("fetchPinnedLibtorrent4jNative") {
+    lock.set(layout.projectDirectory.file("native/libtorrent4j-native.properties"))
+    val projectRoot = rootProject.layout.projectDirectory
+    localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir").map(projectRoot::dir))
+    jniLibs.set(layout.buildDirectory.dir("pinned-native/jniLibs"))
+    desktop.set(layout.buildDirectory.dir("pinned-native/desktop"))
+}
+// The JVM tests select this jar by the "libtorrent4j-linux" name (DesktopLibtorrent).
+val pinnedLibtorrent4jLinuxJar = tasks.register<Jar>("pinnedLibtorrent4jLinuxJar") {
+    from(fetchPinnedLibtorrent4jNative.flatMap { it.desktop })
+    archiveFileName.set("libtorrent4j-linux-pinned.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("pinned-native/jar"))
+}
+androidComponents {
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(fetchPinnedLibtorrent4jNative,
+            FetchPinnedLibtorrent4jNative::jniLibs)
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
@@ -152,11 +239,12 @@ dependencies {
     implementation("org.apache.commons:commons-lang3:3.18.0")
     implementation("org.tukaani:xz:1.10")
     // Local engine: Arvid Norberg libtorrent via libtorrent4j (not rTorrent's libTorrent).
+    // Java API from Maven; the native libraries are the pinned Chunks rebuild (OpenSSL 3.5.10),
+    // fetched and digest-verified by fetchPinnedLibtorrent4jNative, never the upstream
+    // libtorrent4j-android-*/-linux jars (#2660). The upstream jars carry only libtorrent4j.so.
     val libtorrent4j = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent4j")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:$libtorrent4j")
-    testImplementation("org.libtorrent4j:libtorrent4j-linux:$libtorrent4j")
+    testImplementation(files(pinnedLibtorrent4jLinuxJar))
     testImplementation("junit:junit:4.13.2")
     // Real org.json for plain-JVM (non-Robolectric) tests that drive the real
     // libtorrent engine together with the JSON remote-client adapters.

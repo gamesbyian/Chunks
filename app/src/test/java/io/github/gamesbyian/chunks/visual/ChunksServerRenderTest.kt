@@ -235,6 +235,10 @@ open class ChunksServerRenderTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/$prefix-options.png")
 
         rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.DOWNLOADS.tag).performScrollTo().performClick()
+        // Archive settings load off the Compose dispatcher and expand the panel above these tools.
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Review archive timing settings").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithText("Connected remote client tools").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Remote folders & destinations").performScrollTo().performClick()
         rule.waitForIdle()
