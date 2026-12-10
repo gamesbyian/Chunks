@@ -139,6 +139,21 @@ class LocalCompletionHistoryStoreTest {
         assertTrue(LocalCompletionHistoryStore(context).templates().isEmpty())
     }
 
+    @Test fun portableTemplateCommitRequiresTheReviewedRosterAndCurrentPrivacyPermission() {
+        val store = LocalCompletionHistoryStore(context)
+        val incoming = PortableSetupRuleTemplate.from(LocalCompletionWatches.Rule.DEFAULT)
+        val before = store.templates()
+        assertFalse(LocalCompletionNotices.importTemplates(context, before, listOf(incoming)) { false })
+        val other = LocalCompletionWatches.Rule("Added after review", requireWifi = true)
+        assertTrue(LocalCompletionNotices.saveTemplate(context, other))
+        assertFalse(LocalCompletionNotices.importTemplates(context, before, listOf(incoming)) { true })
+        assertEquals(listOf(other), store.templates().map { it.rule })
+        val current = store.templates()
+        assertTrue(LocalCompletionNotices.importTemplates(context, current, listOf(incoming)) { true })
+        assertEquals(listOf(other, incoming.disabledTemplate()), LocalCompletionHistoryStore(context).templates().map { it.rule })
+        assertTrue(LocalCompletionNotices.watches.centre.value.isEmpty())
+    }
+
     private fun receipt(id: Long, time: Long, outcome: LocalCompletionWatches.Outcome) =
         LocalCompletionHistoryStore.Receipt("00000000-0000-0000-0000-000000000000.$id", time, outcome)
 }

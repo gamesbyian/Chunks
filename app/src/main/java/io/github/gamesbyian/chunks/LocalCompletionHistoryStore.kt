@@ -96,6 +96,13 @@ internal class LocalCompletionHistoryStore(context: Context) {
         return saveTemplates(before - expected)
     }
 
+    /** Compare the exact template roster and save the additions together, without changing existing templates. */
+    fun importTemplates(expected: List<Template>, additions: List<LocalCompletionWatches.Rule>): Boolean {
+        val before = templates()
+        if (before != expected || additions.isEmpty() || before.size + additions.size > MAX_TEMPLATES) return false
+        return saveTemplates(before + additions.map { Template(UUID.randomUUID().toString(), it) })
+    }
+
     private fun saveTemplates(next: List<Template>): Boolean {
         val wire = JSONObject().put("schema", 1).put("templates", JSONArray().apply {
             next.forEach { template ->
@@ -156,7 +163,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
         private const val MAX_WIRE_CHARS = 8192
         private const val KEY = "history"
         private const val TEMPLATES = "templates"
-        private const val MAX_TEMPLATES = 24
+        const val MAX_TEMPLATES = 24
         private val ID = Regex("[0-9a-f-]{36}\\.[1-9][0-9]{0,18}")
         private val TEMPLATE_ID = Regex("[0-9a-f-]{36}")
     }

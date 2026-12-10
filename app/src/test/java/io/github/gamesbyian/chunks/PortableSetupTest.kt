@@ -139,6 +139,47 @@ class PortableSetupTest {
         assertEquals(desired.transferLayout, port.snapshot().transferLayout)
     }
 
+    @Test fun selectedNotificationTemplatesRoundTripAsInactiveWithoutLabelsOrHandoffs() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val existing = LocalCompletionWatches.Rule("Private label", requireWifi = true,
+            offerAndroidApp = true, offerWebhook = true, offerPlexScan = true)
+        val arrival = LocalCompletionWatches.Rule("Private error label", requireCharging = true,
+            minimumBatteryPercent = 30, event = LocalCompletionWatches.Event.NATIVE_FAILURE)
+        assertTrue(LocalCompletionNotices.saveTemplate(context, existing))
+        val safeRules = listOf(PortableSetupRuleTemplate.from(existing), PortableSetupRuleTemplate.from(arrival))
+        val document = PortableSetup.export(emptyList(), rules = safeRules)
+        assertEquals(Parsed.Ok(emptyList(), 0, rules = safeRules), PortableSetup.parse(document))
+        listOf("Private", "offerAndroidApp", "webhook", "plexScan", "profileId", "enabled").forEach {
+            assertFalse(document.contains(it))
+        }
+        for ((field, value) in listOf("enabled" to true, "scope" to "private", "webhook" to "https://example.com")) {
+            val forged = org.json.JSONObject(document).apply {
+                getJSONArray("notificationTemplates").getJSONObject(0).put(field, value)
+            }.toString()
+            assertTrue(PortableSetup.parse(forged) is Parsed.Refused)
+        }
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(
+                    androidx.compose.foundation.rememberScrollState())) {
+                    PortableSetupPanel(emptyList(), true) { error("Notification templates cannot open a connection") }
+                }
+            }
+        }
+        val prefix = "chunks.connections.portable_setup"
+        rule.onNodeWithTag("$prefix.import").performScrollTo().performClick()
+        rule.onNodeWithTag("$prefix.text").performScrollTo().performTextInput(document)
+        rule.onNodeWithTag("$prefix.review").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$prefix.apply_rules").fetchSemanticsNodes().size == 1 }
+        assertEquals(listOf(existing), LocalCompletionHistoryStore(context).templates().map { it.rule })
+        assertTrue(LocalCompletionNotices.watches.centre.value.isEmpty())
+        rule.onNodeWithTag("$prefix.apply_rules").performScrollTo().performClick()
+        rule.waitUntil(5_000) { LocalCompletionHistoryStore(context).templates().size == 3 }
+        assertEquals(listOf(existing) + safeRules.map { it.disabledTemplate() },
+            LocalCompletionHistoryStore(context).templates().map { it.rule })
+        assertTrue(LocalCompletionNotices.watches.centre.value.isEmpty())
+    }
+
     @Test fun importRefusesForeignOrNewerDocumentsAndSkipsUnsafeEntries() {
         assertTrue(PortableSetup.parse("hello") is Parsed.Refused)
         assertTrue(PortableSetup.parse("""{"format":"other","version":1,"profiles":[]}""") is Parsed.Refused)

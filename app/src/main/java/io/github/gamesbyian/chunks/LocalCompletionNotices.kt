@@ -440,6 +440,11 @@ internal object LocalCompletionNotices {
         it.deleteTemplate(expected)
     }
 
+    fun importTemplates(context: Context, expected: List<LocalCompletionHistoryStore.Template>,
+        additions: List<PortableSetupRuleTemplate>, stillVisible: () -> Boolean): Boolean = changeTemplates(context) {
+        stillVisible() && it.importTemplates(expected, additions.map(PortableSetupRuleTemplate::disabledTemplate))
+    }
+
     private fun changeTemplates(context: Context, change: (LocalCompletionHistoryStore) -> Boolean): Boolean = synchronized(historyLock) {
         if (!activityVisible(context)) return@synchronized false
         val saved = try { change(LocalCompletionHistoryStore(context)) } catch (_: Exception) { false }

@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import java.net.URI
@@ -60,6 +62,7 @@ internal object PortableSetup {
     const val FORMAT = "chunks-setup"
     const val VERSION = 1
     private const val APPEARANCE_VERSION = 2
+    private const val RULE_TEMPLATE_VERSION = 3
     const val MAX_PROFILES = 24
     const val MAX_TEXT = 32_000
     private const val MAX_DOCUMENT_BYTES = MAX_TEXT * 4
@@ -84,7 +87,8 @@ internal object PortableSetup {
     }
 
     sealed interface Parsed {
-        data class Ok(val entries: List<Entry>, val skipped: Int, val appearance: PortableSetupAppearance? = null) : Parsed
+        data class Ok(val entries: List<Entry>, val skipped: Int, val appearance: PortableSetupAppearance? = null,
+            val rules: List<PortableSetupRuleTemplate> = emptyList()) : Parsed
         data class Refused(val reason: String) : Parsed
     }
 
@@ -112,13 +116,21 @@ internal object PortableSetup {
         return ExportPlan(included, entries.size - included.size)
     }
 
-    fun export(entries: List<Entry>, appearance: PortableSetupAppearance? = null): String {
+    fun export(entries: List<Entry>, appearance: PortableSetupAppearance? = null,
+        rules: List<PortableSetupRuleTemplate> = emptyList()): String {
         val profiles = JSONArray()
         exportPlan(entries).entries.forEach {
             profiles.put(JSONObject().put("client", clientKey(it.client)).put("label", it.label).put("address", it.address))
         }
-        return JSONObject().put("format", FORMAT).put("version", if (appearance == null) VERSION else APPEARANCE_VERSION)
-            .put("profiles", profiles).apply { appearance?.let { put("appearance", it.encode()) } }.toString(2)
+        val version = when {
+            rules.isNotEmpty() -> RULE_TEMPLATE_VERSION
+            appearance != null -> APPEARANCE_VERSION
+            else -> VERSION
+        }
+        return JSONObject().put("format", FORMAT).put("version", version).put("profiles", profiles).apply {
+            appearance?.let { put("appearance", it.encode()) }
+            if (rules.isNotEmpty()) put("notificationTemplates", JSONArray(rules.distinct().map { it.encode() }))
+        }.toString(2)
     }
 
     fun parse(text: String): Parsed {
@@ -128,13 +140,21 @@ internal object PortableSetup {
         }
         if (document.optString("format") != FORMAT) return Parsed.Refused("This is not a Chunks setup")
         val version = exactWireInteger(document.opt("version"))
-        if (version != VERSION.toLong() && version != APPEARANCE_VERSION.toLong())
+        val withRules = version == RULE_TEMPLATE_VERSION.toLong()
+        if (!withRules && version != VERSION.toLong() && version != APPEARANCE_VERSION.toLong())
             return Parsed.Refused("This setup was made by a different Chunks version")
-        val appearance = if (version == APPEARANCE_VERSION.toLong()) {
-            if (document.length() != 4) return Parsed.Refused("This setup contains unsupported sections")
+        val withAppearance = version == APPEARANCE_VERSION.toLong() || (withRules && document.has("appearance"))
+        val supportedFields = 3 + (if (withAppearance) 1 else 0) + (if (withRules) 1 else 0)
+        if (version != VERSION.toLong() && document.length() != supportedFields)
+            return Parsed.Refused("This setup contains unsupported sections")
+        val appearance = if (withAppearance) {
             document.optJSONObject("appearance")?.let { PortableSetupAppearance.decode(it) }
                 ?: return Parsed.Refused("The setup has incomplete or unsupported appearance settings")
         } else null
+        val rules = if (withRules) {
+            document.optJSONArray("notificationTemplates")?.let { PortableSetupRuleTemplate.decode(it) }
+                ?: return Parsed.Refused("The setup has incomplete or unsupported notification templates")
+        } else emptyList()
         val profiles = document.optJSONArray("profiles") ?: return Parsed.Refused("This setup lists no clients")
         if (profiles.length() > MAX_PROFILES) return Parsed.Refused("This setup lists too many clients")
         val entries = ArrayList<Entry>()
@@ -151,7 +171,7 @@ internal object PortableSetup {
             val entry = Entry(client, label, address)
             if (entry !in entries) entries += entry else skipped++
         }
-        return Parsed.Ok(entries, skipped, appearance)
+        return Parsed.Ok(entries, skipped, appearance, rules)
     }
 
     /** Explicit temporary document grant only. No filename/MIME trust, no
@@ -275,6 +295,26 @@ internal fun PortableSetupPanel(
         }
     }
     val exportPlan = remember(saved) { PortableSetup.exportPlan(saved) }
+    val rulePrivacyRevision = TransferPrivacyPolicyStore.revision
+    val rulesVisible = remember(context, rulePrivacyRevision) { LocalCompletionNotices.activityVisible(context) }
+    val rulesRevision by LocalCompletionNotices.templatesRevision.collectAsState()
+    var includeRules by remember { mutableStateOf(false) }
+    var exportRules by remember { mutableStateOf<Pair<Long, List<PortableSetupRuleTemplate>>?>(null) }
+    var ruleExportUnavailable by remember { mutableStateOf(false) }
+    LaunchedEffect(rulesVisible, rulesRevision, includeRules) {
+        exportRules = null
+        ruleExportUnavailable = false
+        if (!rulesVisible) includeRules = false
+        if (rulesVisible && includeRules) {
+            val expected = rulesRevision
+            val reviewed = withContext(Dispatchers.IO) {
+                LocalCompletionNotices.readTemplates(context)?.map { PortableSetupRuleTemplate.from(it.rule) }?.distinct()
+            }
+            exportRules = reviewed?.let { expected to it }
+            ruleExportUnavailable = reviewed == null
+        }
+    }
+    val exportingRules = rulesVisible && includeRules
     Column(Modifier.fillMaxWidth().testTag(TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Move your setup to another phone", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
@@ -283,10 +323,16 @@ internal fun PortableSetupPanel(
             includeAppearance = !includeAppearance
         }, label = { Text("Include appearance and transfer layout") },
             modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.include_appearance"))
+        if (!importing && rulesVisible) FilterChip(selected = includeRules, onClick = {
+            exportRules = null
+            includeRules = !includeRules
+        }, label = { Text("Include download notification templates") },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.include_rules"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 exporting = !exporting; importing = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading && !applyingAppearance && (exportPlan.entries.isNotEmpty() || includeAppearance),
+            }, enabled = !reading && !applyingAppearance &&
+                (exportPlan.entries.isNotEmpty() || includeAppearance || exportingRules),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
             OutlinedButton(onClick = {
                 importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
@@ -294,11 +340,20 @@ internal fun PortableSetupPanel(
         }
         if (exporting) {
             val captured = exportAppearance.takeIf { includeAppearance }
-            val ready = !includeAppearance || captured != null
-            val text = remember(exportPlan, captured) { PortableSetup.export(exportPlan.entries, captured) }
-            val clipboard = rememberInformationClipboard(exportPlan to captured, sensitive = true) {
-                exporting && (!includeAppearance || captured != null) && exportAppearance == captured
+            val ruleChoice = includeRules
+            val ruleReview = exportRules?.takeIf { exportingRules && it.first == rulesRevision }
+            val selectedRules = ruleReview?.second
+            val ready = (!includeAppearance || captured != null) && (!exportingRules || selectedRules != null) &&
+                (exportPlan.entries.isNotEmpty() || captured != null || !selectedRules.isNullOrEmpty())
+            val text = remember(exportPlan, captured, selectedRules) {
+                PortableSetup.export(exportPlan.entries, captured, selectedRules.orEmpty())
             }
+            fun exportCurrent() = exporting && ready && exportAppearance == captured &&
+                (!includeAppearance || captured != null) && includeRules == ruleChoice &&
+                (!ruleChoice || (ruleReview != null && rulesVisible && LocalCompletionNotices.activityVisible(context) &&
+                    TransferPrivacyPolicyStore.revision == rulePrivacyRevision &&
+                    LocalCompletionNotices.templatesRevision.value == ruleReview.first && exportRules == ruleReview))
+            val clipboard = rememberInformationClipboard(text, sensitive = true, authorized = ::exportCurrent)
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
@@ -309,6 +364,14 @@ internal fun PortableSetupPanel(
                             style = MaterialTheme.typography.bodySmall)
                     }
                     captured?.let { SetupAppearanceReview(it) }
+                    if (exportingRules && selectedRules.isNullOrEmpty()) {
+                        Text(when {
+                            ruleExportUnavailable -> "Saved notification templates are unavailable."
+                            selectedRules == null -> "Reading available notification templates…"
+                            else -> "There are no notification templates to export."
+                        })
+                    }
+                    if (!selectedRules.isNullOrEmpty()) PortableRuleTemplateSummary(selectedRules)
                 }
             }
             if (exportPlan.omitted > 0) Text(
@@ -316,7 +379,7 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    if (!exporting || exportAppearance != captured || (includeAppearance && captured == null)) return@OutlinedButton
+                    if (!exportCurrent()) return@OutlinedButton
                     try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
@@ -361,7 +424,7 @@ internal fun PortableSetupPanel(
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (result.entries.isEmpty() && result.skipped > 0)
                         Text("${result.skipped} unreadable or repeated client entries were skipped.", style = MaterialTheme.typography.bodySmall)
-                    else if (result.entries.isEmpty() && result.appearance == null)
+                    else if (result.entries.isEmpty() && result.appearance == null && result.rules.isEmpty())
                         Text("This setup has no client entries.", style = MaterialTheme.typography.bodySmall)
                     result.entries.forEach { entry ->
                         val conflict = PortableSetup.conflict(entry, saved)
@@ -383,6 +446,11 @@ internal fun PortableSetupPanel(
                             enabled = available && !applyingAppearance && conflict != PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.use")) {
                             Text("Set up ${entry.label}…")
+                        }
+                    }
+                    if (result.rules.isNotEmpty()) {
+                        androidx.compose.runtime.key(result) {
+                            PortableRuleTemplateImport(result.rules, rulesVisible, rulePrivacyRevision)
                         }
                     }
                     val desired = result.appearance
