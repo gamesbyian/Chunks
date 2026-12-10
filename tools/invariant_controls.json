@@ -245,8 +245,8 @@
       "id": "unverified-reattachment-starts",
       "invariant": "A reattached file layout cannot Start until a complete stopped check verifies every mapped file",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "if (effectiveMaps[key]?.verified == false) {",
-      "new": "if (false) {",
+      "old": "                if (record.prior != null) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
+      "new": "                if (false) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
       "tests": ["*LocalFileRelinkEngineTest.wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart"]
     },
     {
@@ -301,8 +301,8 @@
       "id": "pending-layout-admits-replaced-backing",
       "invariant": "Live and cold admission of a pending layout require the reviewed device, inode and length, not just a same-byte file at the name",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "if (record != null && !record.verified && !backingMatches(File(restored.savePath()), record)) {",
-      "new": "if (record != null && !record.verified && false) {",
+      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "new": "            if (record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
       "tests": ["*LocalFileRelinkEngineTest.aSameBytesReplacementAfterTheCommitStaysUnresolvedThroughColdReopenUntilRestored"]
     },
     {
@@ -2526,6 +2526,30 @@
       "old": "        if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED",
       "new": "        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED",
       "tests": ["*LocalFileRelinkEngineTest.aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable"]
+    },
+    {
+      "id": "promotion-confirms-replaced-backing",
+      "invariant": "A durably saved promotion is confirmed only if the exact reviewed files still hold the names",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (root == null || !backingMatches(root, candidate)) {",
+      "new": "                if (root == null) {",
+      "tests": ["*LocalFileRelinkEngineTest.aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold"]
+    },
+    {
+      "id": "cold-admission-trusts-verified-binding",
+      "invariant": "Cold admission binds a verified layout, promoted or confirmed, to its exact reviewed files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "new": "            if (!record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "tests": ["*LocalFileRelinkEngineTest.aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold", "*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
+    },
+    {
+      "id": "start-ignores-reviewed-binding",
+      "invariant": "Start of a reviewed layout requires its exact reviewed files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {",
+      "new": "                    false) {",
+      "tests": ["*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
     }
   ]
 }

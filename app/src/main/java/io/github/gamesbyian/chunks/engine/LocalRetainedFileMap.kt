@@ -26,7 +26,9 @@ internal object LocalRetainedFileMap {
      * [map] is index to Place-relative backing path; [identities] the device, inode and length
      * of each mapped file as reviewed. [verified] means a complete stopped check of exactly those
      * files followed it. Until then the layout is pending and [prior], the snapshot it replaced,
-     * is retained for an explicit recovery; a verified record carries no prior.
+     * is retained for an explicit recovery. A verified record keeps its prior until the files it is
+     * bound to have been confirmed again after it was durably saved ([confirmed]); until then its
+     * registration claims both layouts, exactly like a pending one.
      */
     class Record(
         val map: Map<Int, String>,
@@ -36,11 +38,15 @@ internal object LocalRetainedFileMap {
     ) {
         init {
             require(map.isNotEmpty() && identities.keys == map.keys) { "every mapped file needs its identity" }
-            require(verified == (prior == null)) { "a pending layout retains exactly its prior snapshot" }
+            require(verified || prior != null) { "a pending layout retains its prior snapshot" }
             require(prior == null || prior.size in 1..MAX_PRIOR_BYTES)
         }
 
-        fun promoted() = Record(map, true, identities, null)
+        /** Verified by a check; still bound to its prior until [confirmed]. */
+        fun promoted() = Record(map, true, identities, prior)
+
+        /** Verified, with its exact backing confirmed after the promoted record was durable. */
+        fun confirmed() = Record(map, true, identities, null)
 
         override fun equals(other: Any?): Boolean = other is Record && map == other.map &&
             verified == other.verified && identities == other.identities &&
