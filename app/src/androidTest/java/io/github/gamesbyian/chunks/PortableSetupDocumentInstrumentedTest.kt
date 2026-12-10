@@ -183,4 +183,63 @@ class PortableSetupDocumentInstrumentedTest {
             else colours.choose(remote, previousRemote)
         }
     }
+
+    @Test fun importedNotificationTemplateRemainsInactiveAfterExplicitSave() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = FixtureDocumentsProvider.baseDir(context)
+        val file = File(folder, "portable-notification-template-witness.json")
+        val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context), "root/${file.name}")
+        val pattern = PortableSetupRuleTemplate(LocalCompletionWatches.Event.NATIVE_FAILURE,
+            LocalCompletionWatches.Rule.Match.ALL, charging = true, unmetered = false, wifi = false, battery = 63)
+        val bytes = PortableSetup.export(emptyList(), rules = listOf(pattern)).toByteArray(Charsets.UTF_8)
+        val store = LocalCompletionHistoryStore(context)
+        val before = store.templates()
+        val active = LocalCompletionNotices.watches.centre.value
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val prefix = "chunks.connections.portable_setup"
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                                             options: ActivityOptionsCompat?) {
+                    val intent = contract.createIntent(context, input)
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                    assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                    attempts.incrementAndGet()
+                    dispatchResult(requestCode, uri)
+                }
+            }
+        }
+        fun click(suffix: String) = LazyComposeActions.activateOnce(rule, hasTestTag("$prefix.$suffix"))
+        try {
+            folder.mkdirs()
+            file.writeBytes(bytes)
+            rule.setContent {
+                ChunksTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            PortableSetupPanel(emptyList(), true) { error("Rule import cannot open a client connection") }
+                        }
+                    }
+                }
+            }
+            click("import")
+            click("document")
+            rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("$prefix.apply_rules")).fetchSemanticsNodes().size == 1 }
+            assertEquals(1, attempts.get())
+            assertEquals(before, store.templates())
+            assertEquals(active, LocalCompletionNotices.watches.centre.value)
+            click("apply_rules")
+            rule.waitUntil(30_000) { store.templates().size == before.size + 1 }
+            val reloaded = LocalCompletionHistoryStore(context).templates()
+            assertEquals(before, reloaded.dropLast(1))
+            assertEquals(pattern.disabledTemplate(), reloaded.last().rule)
+            assertEquals(active, LocalCompletionNotices.watches.centre.value)
+            assertArrayEquals(bytes, file.readBytes())
+        } finally {
+            store.templates().filter { it !in before && it.rule == pattern.disabledTemplate() }
+                .forEach { LocalCompletionNotices.deleteTemplate(context, it) }
+            file.delete()
+        }
+    }
 }
