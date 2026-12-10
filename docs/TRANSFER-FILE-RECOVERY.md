@@ -98,6 +98,38 @@ Three named Android cases passed with a real fixture provider and injected picke
   - JVM tests run on a Linux temporary folder with the JDK's equivalent calls; the installed case uses app-private storage. Android shared storage (Chunks Downloads) is not yet qualified.
   - Still to do: installed/SAF provider qualification, batch Apply/Undo, sidecar planning, folder rename and remote renames.
 
+## Implemented: Local move files to another place (O102 Local, 2026-12-10)
+
+- **Scope.** A stopped Local transfer whose every file is complete, with no renamed files, part folder or pending problem, can be moved to another Chunks download Place. It is two separate actions: a non-destructive copy and switch, then a separately confirmed removal of the original files. Same-volume rename moves, partial payloads and remote clients are out of scope here; the remote half of O102 is [#2677](https://github.com/gamesbyian/Chunks/pull/2677).
+- **Copy and switch (non-destructive).** `LocalPayloadCopy` copies each declared file into the chosen Place:
+  - It refuses before writing anything when the Place is the current folder, lies inside it or contains it, when any top-level name is already there, when another transfer claims those paths (`claimedByAnyone`, `competingBackingProblem`), when free space is short of the payload plus a 64 MiB margin, or when a source is not a single-link file of the declared size.
+  - Folders are created one at a time and files with `CREATE_NEW`, so nothing at a name is ever written over. Data is streamed in 1 MiB blocks with cancellation, then forced to storage.
+  - After each file the source must still be the same file (device, inode, size and modification time, one link).
+  - When stopped, refused or unconfirmed, only what the copy created is removed: a folder still the same device and inode and empty, a file still exactly as it was written (device, inode, size and modification time). A file removed and replaced at the same name can be given the same inode, so the inode alone is not trusted.
+  - `switchToCopy` re-confirms every created item and then points the job at the copy through the same reviewed rebind as a found moved folder (`rebindStoppedFolder`, with the original allowed to remain). Details then runs a stopped check. No original file is touched.
+- **Remove the original files (destructive, separately confirmed).** `removeOriginalFiles` first runs its own fresh stopped check and requires 1,000,000 ppm. Under the engine lock it then requires that:
+  - the job is still stopped and complete, its save folder is the copy, and it is not rebinding;
+  - every original is still the exact file that was copied (same identity, one link);
+  - no transfer claims those paths, including a removed job whose claim is retired but not yet released.
+  Each file is re-observed immediately before it is deleted (a mismatch stops with `Partial`), then emptied folders are removed deepest first. Folders that still hold other files are kept and counted, and unrelated files are never touched.
+- **Where it appears.** In canonical Details of a stopped Local transfer, **Move files to another place** offers **Choose a place…**. The list holds only verified Local download Places and is read off the main thread. Choosing one shows what will happen, and **Copy files and switch** runs the copy with a byte count and **Stop copying**. The switch runs inside the shared Local mutation fence. Once switched, an error-coloured **Remove the original files** section states the exact count, size and folder and that it cannot be undone. Its **Remove original files…** button opens a second confirmation, **Check copy and remove N original files**, with **Keep the original files** beside it. ChunksSemantics: `chunks.details.relocate[.choose|.place|.confirm|.cancel|.outcome|.remove|.remove.confirm]`.
+- **Evidence.**
+  - JVM, real libtorrent (`LocalPayloadRelocationEngineTest`):
+    - copy, switch, verify, then removal, after which the transfer seeds after a cold restart;
+    - an occupied Place, a running transfer and a cancelled copy change nothing;
+    - a copy damaged after it verified once keeps every original;
+    - a same-bytes replacement of an original, and a claim by another transfer (also after that transfer's removal), keep the originals;
+    - cleanup never removes a file substituted at a created name, and a file that appears during the copy is never written over;
+    - a source changed during the copy stops it and leaves nothing.
+  - Compose (`LocalPayloadRelocationTest`): choosing a Place is not the approval, removal needs its own confirmation, a refused copy offers no removal, Stop copying reports what was left, and a held fence leaves the transfer on its originals.
+  - Installed (`InstalledLocalPayloadRelocationTest`, storage scope): drives the Details control against the SQLite-backed engine in app-private storage. The copy verifies at 100% while the originals stay; removal deletes only the job's files and its emptied folder; the reopened engine uses the copy and seeds.
+  - Invariant controls that must be KILLED: `relocation-removes-originals-without-fresh-check`, `relocation-removes-claimed-originals`, `relocation-cleanup-removes-unconfirmed-file`, `relocation-copy-writes-over-existing-name`.
+- **Open.**
+  - The copied result lives only in the open Details screen; no durable journal records it. Leaving Details after the switch keeps both copies, and the originals can then be removed only by hand. An interrupted copy can leave created files, which are reported.
+  - There is no same-volume rename fast path; every move copies.
+  - Android shared storage (Chunks Downloads), removable volumes, SAF providers and the physical tier are not yet qualified.
+  - Remote relocation is tracked on #2677.
+
 ## Engine distinctions
 
 - **Local Arvid libtorrent4j.** Treat `rename_file` as a physical file operation. Use `reset_save_path` only for a reviewed whole-folder rebind. The pinned native library verifies a mapped layout supplied in `add_torrent_params`, but its resume export strips the torrent-folder component from a mapped path inside that folder, and `torrentFile()` always reports declared paths (`LocalNativeFileMapExportContractTest`). Cold admission therefore declines any native map that a Chunks-retained exact record does not cover. [Cold admission](https://github.com/gamesbyian/Chunks/pull/2456#issuecomment-7480839942) · [Native persistence probe](https://github.com/gamesbyian/Chunks/issues/7#issuecomment-7484155414) [Cold admission](https://github.com/gamesbyian/Chunks/pull/2456#issuecomment-7480839942) · [Native persistence probe](https://github.com/gamesbyian/Chunks/issues/7#issuecomment-7484155414)
