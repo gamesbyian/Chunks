@@ -236,10 +236,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (bytes % 1024 == 0L) put(DiskCacheField.MEMORY_LIMIT, bytes / 1024)
             put(DiskCacheField.FILE_POOL, files)
         }
-        return NativeDiskCache(values, sizeStepKiB = 1)
+        val version = try { version() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        return NativeDiskCache(values, sizeStepKiB = 1, readOnlyReasons = openFileLimitReadOnlyReason(version)
+            ?.let { mapOf(DiskCacheField.FILE_POOL to it) }.orEmpty())
     }
 
-    /** ONE write of the piece memory limit (KiB, sent as bytes) or the open-file limit; never replayed. */
+    /** ONE write of the piece memory limit (KiB, sent as bytes) or the open-file limit; never replayed.
+     * Callers offer the open-file write only where [openFileLimitReadOnlyReason] allows it. */
     internal suspend fun setDiskValue(memoryKiB: Long?, openFiles: Long?) {
         when {
             memoryKiB != null && openFiles == null && memoryKiB in 1024..64L * 1024 * 1024 ->
@@ -2929,4 +2933,17 @@ internal fun rTorrentTrackerOutcome(busy: Boolean, successTimeLast: Long, failed
     successTimeLast == 0L && failedTimeLast == 0L -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED
     successTimeLast >= failedTimeLast -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.WORKING
     else -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.FAILING
+}
+
+/**
+ * rTorrent 0.9 applies `network.max_open_files.set` (verified by real-daemon readback). Current
+ * rTorrent keeps the command only as a deprecated stub that logs and discards the value
+ * (0.16.29 read back unchanged after 4093 and 4099), so the write would be acknowledged
+ * without effect. Only the verified 0.9 line is offered for editing; any other or unknown
+ * version shows the limit read-only.
+ */
+internal fun openFileLimitReadOnlyReason(version: String?): String? {
+    val parts = version?.trim()?.split('.')?.map { it.toIntOrNull() }
+    if (parts != null && parts.size >= 2 && parts[0] == 0 && parts[1] == 9) return null
+    return "This rTorrent version does not apply open-file limit changes Chunks can verify"
 }

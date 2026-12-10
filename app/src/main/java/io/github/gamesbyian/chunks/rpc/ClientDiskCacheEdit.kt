@@ -12,7 +12,9 @@ internal data class NativeDiskCache(
     /** qBittorrent's -1: libtorrent sizes the cache itself. */
     val autoCacheExpressible: Boolean = false,
     /** Why the engine does not apply the cache fields (Deluge on libtorrent 2); they are then shown only. */
-    val cacheIgnoredReason: String? = null
+    val cacheIgnoredReason: String? = null,
+    /** Fields this client reports but does not apply when written; they are shown only, with the reason. */
+    val readOnlyReasons: Map<DiskCacheField, String> = emptyMap()
 ) {
     companion object { const val AUTO = -1L }
 }
@@ -68,11 +70,13 @@ internal class ClientDiskCacheEditor(
         fun cacheField(field: DiskCacheField) = field == DiskCacheField.CACHE_SIZE || field == DiskCacheField.CACHE_EXPIRY
 
         fun editable(reviewed: NativeDiskCache, field: DiskCacheField) =
-            field in reviewed.values && !(cacheField(field) && reviewed.cacheIgnoredReason != null)
+            field in reviewed.values && !(cacheField(field) && reviewed.cacheIgnoredReason != null) &&
+                field !in reviewed.readOnlyReasons
 
         fun representable(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget): String? {
             if (field !in reviewed.values) return "This client has no such disk setting"
             if (cacheField(field)) reviewed.cacheIgnoredReason?.let { return it }
+            reviewed.readOnlyReasons[field]?.let { return it }
             return when (target) {
                 DiskCacheTarget.Auto ->
                     if (field == DiskCacheField.CACHE_SIZE && reviewed.autoCacheExpressible) null

@@ -85,4 +85,19 @@ class ClientDiskCacheEditorTest {
         assertTrue("$outcome", outcome is SettingEditOutcome.Pending)
         assertEquals(1, daemon.writes.size)
     }
+
+    @Test fun aReportedFieldTheClientDoesNotApplyIsShownOnlyAndRefusedUnsent() {
+        // Real rTorrent 0.16.29 acknowledged network.max_open_files.set and kept 4096; 0.9.8 applied it.
+        assertNull(openFileLimitReadOnlyReason("0.9.8"))
+        assertNotNull(openFileLimitReadOnlyReason("0.16.29"))
+        assertNotNull(openFileLimitReadOnlyReason("0.10.0"))
+        assertNotNull(openFileLimitReadOnlyReason(null))
+        assertNotNull(openFileLimitReadOnlyReason("unknown"))
+        val reason = requireNotNull(openFileLimitReadOnlyReason("0.16.29"))
+        val rtorrent = NativeDiskCache(mapOf(DiskCacheField.MEMORY_LIMIT to 32 * 1024L, DiskCacheField.FILE_POOL to 4096L),
+            sizeStepKiB = 1, readOnlyReasons = mapOf(DiskCacheField.FILE_POOL to reason))
+        assertTrue(ClientDiskCacheEditor.editable(rtorrent, DiskCacheField.MEMORY_LIMIT))
+        assertTrue(!ClientDiskCacheEditor.editable(rtorrent, DiskCacheField.FILE_POOL))
+        assertEquals(reason, ClientDiskCacheEditor.representable(rtorrent, DiskCacheField.FILE_POOL, DiskCacheTarget.Value(4093)))
+    }
 }

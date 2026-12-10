@@ -78,6 +78,10 @@ internal fun NativeDiskCacheSettings(
             }
             Text(DISK_CACHE_MEMORY_NOTE, style = MaterialTheme.typography.bodySmall)
             it.cacheIgnoredReason?.let { reason -> Text("$reason. They are shown only.", style = MaterialTheme.typography.bodySmall) }
+            it.readOnlyReasons.forEach { (field, reason) ->
+                Text("${diskFieldName(field).replaceFirstChar(Char::uppercase)}: $reason. It is shown only.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             restartNote?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall) }
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
