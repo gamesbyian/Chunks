@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,13 +26,21 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientDiskCacheEditor
 import io.github.gamesbyian.chunks.rpc.DiskCacheField
 import io.github.gamesbyian.chunks.rpc.DiskCacheTarget
 import io.github.gamesbyian.chunks.rpc.NativeDiskCache
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -41,6 +50,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun NativeDiskCacheSettings(
     label: String, kind: String, editor: ClientDiskCacheEditor, restartNote: String? = null,
+    /** The caller's exact-client authority (selected profile, account), re-checked up to the wire. */
+    ownerCurrent: () -> Boolean = { true },
     load: suspend () -> NativeDiskCache?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -50,6 +61,11 @@ internal fun NativeDiskCacheSettings(
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // A plain flag, not Compose state: two activations of the same confirmation before
+    // recomposition must not both start the workflow, which permits one write per invocation.
+    val inFlight = remember(editor) { AtomicBoolean(false) }
+    val shown = remember(editor) { AtomicBoolean(true) }
+    DisposableEffect(editor) { onDispose { shown.set(false) } }
     LaunchedEffect(editor, refresh) {
         loading = true
         disk = null
@@ -96,19 +112,40 @@ internal fun NativeDiskCacheSettings(
                 }
             } else {
                 DiskCacheEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
+                    if (!inFlight.compareAndSet(false, true)) return@DiskCacheEditReview
+                    if (editing != field || disk !== current) {
+                        inFlight.set(false)
+                        return@DiskCacheEditReview
+                    }
                     applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                    // Authority captured at confirmation: the selected client, saved credentials, privacy
+                    // policy and lifecycle must all be unchanged at every check up to the wire write.
+                    val credentialEpoch = RemoteCredentialLock.capture()
+                    val policyEpoch = TransferPrivacyPolicyStore.revision
+                    val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
+                    val authority = {
+                        shown.get() && ownerCurrent() && RemoteCredentialLock.current(credentialEpoch) &&
+                            policyEpoch == TransferPrivacyPolicyStore.revision &&
+                            lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+                    }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            val outcome = try {
+                                withContext(RemoteWriteOwnerFence(authority)) { editor.apply(current, field, target) }
+                            } catch (cancel: CancellationException) {
+                                // The fence refuses before dispatch; only a cancelled section propagates.
+                                if (!currentCoroutineContext().isActive) throw cancel
+                                SettingEditOutcome.Refused("The selected connection changed; nothing was written")
+                            } catch (_: Exception) {
+                                SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                            }
+                            result = diskOutcomeText(diskFieldName(field), outcome)
+                            editing = null
+                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                        } finally {
+                            applying = false
+                            inFlight.set(false)
                         }
-                        result = diskOutcomeText(diskFieldName(field), outcome)
-                        editing = null
-                        applying = false
-                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
                     }
                 }
             }

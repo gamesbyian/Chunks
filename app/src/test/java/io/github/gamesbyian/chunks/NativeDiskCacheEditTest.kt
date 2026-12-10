@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
@@ -15,6 +17,7 @@ import io.github.gamesbyian.chunks.rpc.DiskCacheTarget
 import io.github.gamesbyian.chunks.rpc.NativeDiskCache
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,7 +35,13 @@ class NativeDiskCacheEditTest {
     private class Daemon(var value: NativeDiskCache) : TorrentClient {
         override val kind = TorrentClientKind.TRANSMISSION
         val writes = mutableListOf<Pair<DiskCacheField, DiskCacheTarget>>()
-        override suspend fun nativeDiskCache() = value
+        /** When set, a read takes its observation and then waits: a fresh read held in flight. */
+        @Volatile var hold: CompletableDeferred<Unit>? = null
+        override suspend fun nativeDiskCache(): NativeDiskCache {
+            val observed = value
+            hold?.await()
+            return observed
+        }
         override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
             writes += field to target
             value = value.copy(values = value.values + (field to ClientDiskCacheEditor.wire(target)))
@@ -83,5 +92,49 @@ class NativeDiskCacheEditTest {
         rule.onNodeWithText("Deluge runs libtorrent 2.0.11.0, which ignores these cache settings. They are shown only.").assertExists()
         rule.onNodeWithText("Change disk cache").assertDoesNotExist()
         assertTrue(daemon.writes.isEmpty())
+    }
+
+    private fun reviewThirtyTwoMiB(daemon: Daemon) {
+        rule.setContent {
+            ChunksTheme { NativeDiskCacheSettings("Studio", "Transmission", ClientDiskCacheEditor(daemon, 2, 0)) { daemon.nativeDiskCache() } }
+        }
+        waitForText("Disk cache · 4 MiB")
+        rule.onNodeWithText("Change disk cache").performClick()
+        rule.onNodeWithText("New disk cache (MiB)").performTextInput("32")
+        rule.onNodeWithText("Review value").performClick()
+        rule.onNodeWithText("Apply change").assertExists()
+    }
+
+    @Test fun twoActivationsOfOneConfirmationSendOneWrite() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4 * 1024L), sizeStepKiB = 1024))
+        reviewThirtyTwoMiB(daemon)
+        val held = CompletableDeferred<Unit>()
+        daemon.hold = held
+        // No frame between the two activations (as with TalkBack or keyboard activation): both
+        // invoke the same, not yet recomposed, confirmation.
+        rule.mainClock.autoAdvance = false
+        val apply = rule.onNodeWithText("Apply change")
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.autoAdvance = true
+        daemon.hold = null
+        held.complete(Unit)
+        waitForText("Changed: the client now reports the new disk cache.")
+        waitForText("Disk cache · 32 MiB")
+        assertEquals(listOf(DiskCacheField.CACHE_SIZE to DiskCacheTarget.Value(32 * 1024L)), daemon.writes)
+    }
+
+    @Test fun aCredentialChangeDuringTheHeldFreshReadRefusesTheWrite() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4 * 1024L), sizeStepKiB = 1024))
+        reviewThirtyTwoMiB(daemon)
+        val held = CompletableDeferred<Unit>()
+        daemon.hold = held
+        rule.onNodeWithText("Apply change").performClick()
+        RemoteCredentialLock.invalidate() // another Connect, Forget or account change
+        daemon.hold = null
+        held.complete(Unit)
+        waitForText("No change sent: The selected connection changed; nothing was written.")
+        assertTrue(daemon.writes.isEmpty())
+        waitForText("Disk cache · 4 MiB")
     }
 }

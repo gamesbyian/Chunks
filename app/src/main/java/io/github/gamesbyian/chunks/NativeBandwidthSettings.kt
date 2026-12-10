@@ -68,6 +68,7 @@ internal fun RTorrentBandwidthSettingsEntry(
     if ((profileId != null && profileId != identity.value) ||
         remote.readAuthenticationEvidence() != RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED) return
     val privacyScope = RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(accountScope) ?: return
+    val latestIdentity = androidx.compose.runtime.rememberUpdatedState(identity)
     var opened by remember(privacyScope, remote) { mutableStateOf(initiallyOpen) }
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) RemoteTransferPrivacyGate(privacyScope, onBack = { opened = false }, controlsInContent = true) {
@@ -82,7 +83,9 @@ internal fun RTorrentBandwidthSettingsEntry(
             NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                 remote.nativeNetwork()
             }
-            NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+            val boundIdentity = remember(adapter) { identity }
+            NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
+                ownerCurrent = { latestIdentity.value == boundIdentity }) {
                 remote.nativeDiskCache()
             }
         }
@@ -106,6 +109,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         RemoteBackendKind.RTORRENT -> return
     }
     var opened by remember(profile) { mutableStateOf(initiallyOpen) }
+    val latestWitness = androidx.compose.runtime.rememberUpdatedState(profile.identityWitness)
     BandwidthSettingsToggle(opened) { opened = !opened }
     if (opened) ProtocolTransferPrivacyGate(privacyScope, kind, onBack = { opened = false }, controlsInContent = true) {
         val client = remember(profile) { operations().client }
@@ -156,7 +160,9 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
-        NativeDiskCacheSettings(profile.label, kind, diskEditor) { client.nativeDiskCache() }
+        val boundWitness = remember(client) { profile.identityWitness }
+        NativeDiskCacheSettings(profile.label, kind, diskEditor,
+            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
         }
     }
 }
