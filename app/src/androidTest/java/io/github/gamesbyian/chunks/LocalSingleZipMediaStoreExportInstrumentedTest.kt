@@ -114,7 +114,8 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
             val reviewed = LocalZipDocumentInspector.inspect(context, source)
             assertTrue(LocalSingleZipMediaStoreExport.eligible(reviewed))
             val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
-            assertEquals(result.message, LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
+            assertEquals("${result.message} [${result.cause}]",
+                LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
             val newUri = requireNotNull(result.publishedUri)
             try {
                 assertTrue(requireNotNull(result.publishedName).startsWith("episode-"))

@@ -95,7 +95,9 @@ internal object LocalSingleZipMediaStoreExport {
         val state: State,
         val message: String,
         val publishedName: String? = null,
-        val publishedUri: Uri? = null
+        val publishedUri: Uri? = null,
+        /** Forensic, never shown: which publisher check refused, without names or paths. */
+        val cause: String? = null
     )
 
     /**
@@ -196,15 +198,22 @@ internal object LocalSingleZipMediaStoreExport {
                     Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
                         receipt.publishedName, receipt.uri)
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (!dispatched) return@use Result(State.BLOCKED,
                     "Extraction was cancelled or the verified ZIP changed. No destination was created.")
                 // An interrupted insert/write/update may leave a pending row.
                 // Keep the exact-row forensic journal; never guess a path for
                 // deletion or claim that no destination was modified.
                 Result(State.NEEDS_ATTENTION,
-                    "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.")
+                    "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.",
+                    cause = forensicCause(error))
             }
         }
     }
+
+    // Publisher IOExceptions carry fixed, name-free text by design; any other
+    // platform exception may embed a URI or path, so only its type is kept.
+    private fun forensicCause(error: Exception): String =
+        if (error is IOException) "IOException: ${error.message.orEmpty().take(160)}"
+        else error.javaClass.simpleName
 }
