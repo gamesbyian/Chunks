@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
+import io.github.gamesbyian.chunks.engine.LocalRequiredRoute
 import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.File
@@ -35,13 +36,20 @@ internal object LocalEngineHolder {
         // The upstream portable backend avoids the reproduced Android 15 FUSE
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
         // F13.01: a saved peer proxy is part of the start settings, so the session never runs direct first.
-        val proxy = LocalPeerProxySettings.startProxy(LocalPeerProxyStore(context))
+        val savedProxy = LocalPeerProxySettings.startProxy(LocalPeerProxyStore(context))
+        // O074: a saved VPN requirement is part of the start settings too, bound or held before anything connects.
+        val route = LocalVpnRequiredSettings.startRoute(LocalVpnRequiredStore(context)) {
+            LocalVpnRouteSource.read(context.applicationContext)
+        }
+        // The two are never saved together; if both somehow are, hold (nothing connects) rather than combine them.
+        val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
                 stateDirectory = stateDirectory(context),
                 diskIoMode = LocalDiskIoMode.POSIX,
                 peerProxy = proxy,
+                requiredRoute = if (route != null && savedProxy != null) LocalRequiredRoute.HELD else route,
                 listenInterfaces = LocalPeerListenPortStore.interfaces(listenPort),
                 allowListenPortFallback = listenPort == 0,
                 startHold = { localConditionStartHold(context.applicationContext) }
@@ -70,6 +78,7 @@ internal object LocalEngineHolder {
         // Never expose a partially started engine as the live singleton.
         speedEnforcement.confirm(startupLimits)
         engine = verified
+        startRouteMonitor(context)
         return verified
     }
 
@@ -156,11 +165,43 @@ internal object LocalEngineHolder {
         return store.save(proposed)
     }
 
+    @Volatile private var routeMonitor: LocalVpnRouteMonitor? = null
+
+    /** O074: follows Android's default network for the life of the process once an engine exists. */
+    private fun startRouteMonitor(context: Context) {
+        if (routeMonitor != null) return
+        val app = context.applicationContext
+        routeMonitor = LocalVpnRouteMonitor(app) { observed -> followVpnRoute(app, observed) }
+            .also { if (it.start()) it.refresh() }
+    }
+
+    @Synchronized
+    private fun followVpnRoute(context: Context, observed: LocalRequiredRoute) {
+        LocalVpnRequiredSettings.follow(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context), observed)
+    }
+
+    fun vpnRequiredSaved(context: Context) = runCatching { LocalVpnRequiredStore(context).read() != false }.getOrDefault(true)
+
+    /** O074: saved first; a running engine is bound to the VPN observed now, or held. */
+    @Synchronized
+    fun requireVpn(context: Context): LocalVpnRequiredSettings.Result {
+        val result = LocalVpnRequiredSettings.require(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context),
+            proxySaved = peerProxySaved(context), observed = LocalVpnRouteSource.read(context.applicationContext))
+        if (engine != null) startRouteMonitor(context)
+        return result
+    }
+
+    @Synchronized
+    fun stopRequiringVpn(context: Context) =
+        LocalVpnRequiredSettings.stop(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context))
+
     fun peerProxySaved(context: Context) = runCatching { LocalPeerProxyStore(context).read() != null }.getOrDefault(true)
 
     /** F13.01: refused while DHT is preferred; applied to a running engine with readback before it is saved. */
     @Synchronized
-    fun usePeerProxy(context: Context, proxy: LocalPeerProxy) = LocalPeerProxySettings.use(
+    fun usePeerProxy(context: Context, proxy: LocalPeerProxy) = if (vpnRequiredSaved(context))
+        LocalPeerProxySettings.Result.Refused("Stop requiring a VPN first: VPN required and a peer proxy are not combined.")
+    else LocalPeerProxySettings.use(
         engine?.peerProxyAccess(), LocalPeerProxyStore(context), proxy, dhtOn = dhtPreferred(context))
 
     @Synchronized

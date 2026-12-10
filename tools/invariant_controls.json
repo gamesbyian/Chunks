@@ -2462,6 +2462,30 @@
       "old": "        if (proxy != null && appliedRoute != null) return false\n",
       "new": "",
       "tests": ["*LocalRequiredRouteEngineTest"]
+    },
+    {
+      "id": "required-route-held-admits-start",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "A held VPN-required route refuses Start with a reason instead of admitting it",
+      "old": "config.startHold() ?: if (appliedRoute?.held == true)",
+      "new": "config.startHold() ?: if (false)",
+      "tests": ["*LocalRequiredRouteEngineTest"]
+    },
+    {
+      "id": "vpn-required-unsaved-reaches-engine",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalVpnRequiredSettings.kt",
+      "invariant": "Turning VPN required on is refused before the engine changes when the choice cannot be saved",
+      "old": "        if (!journal.write(true)) return Result.Refused(\"The setting could not be saved, so nothing was changed.\")\n",
+      "new": "",
+      "tests": ["*LocalVpnRequiredSettingsTest"]
+    },
+    {
+      "id": "vpn-required-unreadable-starts-unbound",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalVpnRequiredSettings.kt",
+      "invariant": "An unreadable VPN-required choice starts the engine bound or held, never unbound",
+      "old": "if (runCatching { journal.read() }.getOrNull() != false) observe() else null",
+      "new": "if (runCatching { journal.read() }.getOrNull() == true) observe() else null",
+      "tests": ["*LocalVpnRequiredSettingsTest"]
     }
   ]
 }

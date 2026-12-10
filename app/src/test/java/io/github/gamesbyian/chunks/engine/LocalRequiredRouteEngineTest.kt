@@ -59,7 +59,9 @@ class LocalRequiredRouteEngineTest {
         assertEquals("nothing listens while held", 0, held.listenPort())
         val heldHash = (held.addStopped(torrent, temp.newFolder("held"), listOf(peer)) as LocalAddResult.AddedStopped)
             .status.infoHash
-        held.resume(heldHash)
+        val heldStart = held.resume(heldHash)
+        assertEquals("Start is held while the route is", LocalCommandOutcome.REFUSED, heldStart.outcome)
+        assertTrue("${heldStart.refusalReason}", heldStart.refusalReason!!.startsWith("Waiting for a VPN."))
         repeat(40) { held.connectPeer(heldHash, peer); seen(); Thread.sleep(100) }
         assertEquals(0L, held.status(heldHash)!!.doneBytes)
 
@@ -69,7 +71,7 @@ class LocalRequiredRouteEngineTest {
             LocalRequiredRoute.HELD, vanished.requiredRoute())
         val vanishedHash = (vanished.addStopped(torrent, temp.newFolder("vanished"), listOf(peer)) as
             LocalAddResult.AddedStopped).status.infoHash
-        vanished.resume(vanishedHash)
+        assertEquals(LocalCommandOutcome.REFUSED, vanished.resume(vanishedHash).outcome)
         repeat(30) { vanished.connectPeer(vanishedHash, peer); seen(); Thread.sleep(100) }
         assertEquals(0L, vanished.status(vanishedHash)!!.doneBytes)
         assertFalse("never seen from the device's physical address: $everSeen", "127.0.0.1" in everSeen)
@@ -84,9 +86,18 @@ class LocalRequiredRouteEngineTest {
         device.resume(hash)
         wait(30_000, { "seen=${seen()} done=${device.status(hash)?.doneBytes}" }) {
             device.connectPeer(hash, peer); "127.0.0.7" in seen() && device.status(hash)!!.doneBytes > 0 }
-        val beforeRotation = device.status(hash)!!.doneBytes
+        // Held mid-transfer (the VPN went away): connections end at once and no byte moves while held.
+        assertTrue(device.setRequiredRoute(LocalRequiredRoute.HELD))
+        assertEquals(0, device.listenPort())
+        wait(10_000, { "seen=${seen()}" }) { "127.0.0.7" !in seen() }
+        val frozen = device.status(hash)!!.doneBytes
+        val seenWhileHeld = HashSet<String>()
+        repeat(30) { device.connectPeer(hash, peer); seenWhileHeld += seen(); Thread.sleep(100) }
+        assertEquals("no byte while held", frozen, device.status(hash)!!.doneBytes)
+        assertFalse("not seen while held: $seenWhileHeld", seenWhileHeld.any { it.startsWith("127.0.0.") && it != "127.0.0.2" })
+        val beforeRotation = frozen
 
-        // Rotation: connections from the old address end, the transfer continues only from the new one.
+        // Rotation onto the VPN's new address: the transfer continues only from the new one.
         assertTrue(device.setRequiredRoute(route("127.0.0.8")))
         assertEquals(route("127.0.0.8"), device.requiredRoute())
         wait(20_000, { "seen=${seen()}" }) { device.connectPeer(hash, peer); val now = seen()
@@ -102,6 +113,7 @@ class LocalRequiredRouteEngineTest {
         // The held device is released onto a route and completes from that address alone.
         seeder.setRateLimits(LocalRateLimits())
         assertTrue(held.setRequiredRoute(route("127.0.0.9")))
+        assertEquals(LocalCommandOutcome.VERIFIED, held.resume(heldHash).outcome)
         wait(60_000, { "state=${held.status(heldHash)?.state}" }) {
             held.connectPeer(heldHash, peer); seen(); held.status(heldHash)?.state == LocalTransferState.SEEDING
         }
@@ -124,7 +136,7 @@ class LocalRequiredRouteEngineTest {
         assertNull(held.requiredRoute())
         wait(10_000, { "listen=${held.listenPort()}" }) { held.listenPort() > 0 }
         println("CHUNKS_LOCAL_REQUIRED_ROUTE: verified_through_route=$verified bytes_before_rotation=$beforeRotation " +
-            "held_bytes=0 vanished_bytes=0 physical_seen=false old_after_rotation=false released_seen=true " +
+            "held_mid_transfer_bytes=0 held_bytes=0 vanished_bytes=0 physical_seen=false old_after_rotation=false released_seen=true " +
             "proxy_refused=true cleared_listens=true")
     }
 

@@ -90,6 +90,8 @@ class LocalOptionsSearchTest {
         assertTrue(LocalOptionsShortcut.PEER_BLOCKLIST in LocalOptionsShortcut.search("ip filter"))
         assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("socks5"))
         assertTrue(LocalOptionsShortcut.PEER_PROXY in LocalOptionsShortcut.search("proxy"))
+        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in LocalOptionsShortcut.search("kill switch"))
+        assertTrue(LocalOptionsShortcut.VPN_REQUIRED in LocalOptionsShortcut.search("vpn"))
         assertTrue(LocalOptionsShortcut.PEER_LISTEN_PORT in LocalOptionsShortcut.search("listening port"))
         assertTrue(LocalOptionsShortcut.DOWNLOAD_SIGNINS in LocalOptionsShortcut.search("cookie"))
         assertTrue(LocalOptionsShortcut.CONNECTION_PRESET in LocalOptionsShortcut.search("connections"))

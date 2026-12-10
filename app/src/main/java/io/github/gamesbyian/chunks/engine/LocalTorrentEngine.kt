@@ -570,7 +570,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
-            if (problem != null || !autoStart || config.startHold() != null) {
+            if (problem != null || !autoStart || effectiveStartHold() != null) {
                 // Don't clear UPLOAD_MODE while the native pause is still
                 // asynchronous. A paused magnet can persist and be revived
                 // only by a *fresh* path survey on explicit Start.
@@ -1116,6 +1116,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     fun requiredRoute(): LocalRequiredRoute? = appliedRoute
 
+    /** A held VPN-required route holds Start like any other condition, with a reason the person can act on. */
+    private fun effectiveStartHold(): String? = config.startHold() ?: if (appliedRoute?.held == true)
+        "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network." else null
+
     private fun routePack(pack: SettingsPack, route: LocalRequiredRoute?): SettingsPack {
         val port = LocalRequiredRoute.portOf(config.listenInterfaces)
         pack.setString(settings_pack.string_types.listen_interfaces.swigValue(),
@@ -1630,7 +1634,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
-        config.startHold()?.let { return LocalAddResult.Refused(it) }
+        effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)
         if (error.value() != 0 || !raw.is_valid)
@@ -1675,7 +1679,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         var deferred = false
         var admitted = false
         val result = resumeWithReview(review.infoHash, readbackTimeoutMs, review, startHold = {
-            config.startHold()?.also { deferred = true }
+            effectiveStartHold()?.also { deferred = true }
         }, authorize = {
             conditionsPermit().also { admitted = it; deferred = !it }
         })
@@ -1688,7 +1692,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun resumeWithReview(
         infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
-        startHold: () -> String? = config.startHold, authorize: () -> Boolean = { true }
+        startHold: () -> String? = ::effectiveStartHold, authorize: () -> Boolean = { true }
     ): LocalCommandResult =
         command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = startHold) { handle ->
             val key = normal(infoHash)
