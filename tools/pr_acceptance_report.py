@@ -251,17 +251,46 @@ def attach_steps(repo: str, checks: list[dict]) -> None:
                 check["steps"] = []
 
 
-def fetch_verified_native_execution(repo: str, sha: str, run_id: int) -> list[dict]:
-    """Read only executed gates from one successful exact-source manual native run."""
+def require_current_ready_native_source(repo: str, sha: str, pr_number: int, run: dict) -> None:
+    api = f"https://api.github.com/repos/{repo}"
+    pull = _get(f"{api}/pulls/{pr_number}")
+    current_head = pull.get("head") or {}
+    current_base = pull.get("base") or {}
+    base_sha = current_base.get("sha") or ""
+    merge_sha = pull.get("merge_commit_sha") or ""
+    if (pull.get("number") != pr_number or pull.get("state") != "open" or pull.get("draft") is not False or
+            current_head.get("sha") != sha or current_base.get("ref") != "main" or
+            not re.fullmatch(r"[0-9a-f]{40}", base_sha) or not re.fullmatch(r"[0-9a-f]{40}", merge_sha)):
+        raise ValueError("Ready native execution requires the current exact head of an open ready main pull request")
+    pulls = run.get("pull_requests") or []
+    if len(pulls) != 1:
+        raise ValueError("Ready native execution must identify one exact pull request")
+    observed = pulls[0]
+    if (observed.get("number") != pr_number or (observed.get("head") or {}).get("sha") != sha or
+            (observed.get("base") or {}).get("ref") != "main" or (observed.get("base") or {}).get("sha") != base_sha):
+        raise ValueError("Ready native execution must match the current pull request head and base")
+    merge = _get(f"{api}/git/commits/{merge_sha}")
+    parents = [parent.get("sha") for parent in merge.get("parents", [])]
+    if (merge.get("sha") != merge_sha or parents != [base_sha, sha] or
+            not re.fullmatch(r"[0-9a-f]{40}", (merge.get("tree") or {}).get("sha") or "")):
+        raise ValueError("Ready native execution requires the current verified synthetic merge identity")
+
+
+def fetch_verified_native_execution(
+        repo: str, sha: str, run_id: int, pr_number: int | None = None) -> list[dict]:
+    """Read only executed gates from one successful, exact-source native run."""
     base = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
     run = _get(base)
     attempt = run.get("run_attempt")
+    event = "workflow_dispatch" if pr_number is None else "pull_request"
     if (run.get("id") != run_id or run.get("head_sha") != sha.lower() or
             (run.get("head_repository") or {}).get("full_name") != repo or
-            run.get("path") != NATIVE_WORKFLOW or run.get("event") != "workflow_dispatch" or
+            run.get("path") != NATIVE_WORKFLOW or run.get("event") != event or
             run.get("status") != "completed" or run.get("conclusion") != "success" or
             type(attempt) is not int or attempt <= 0):
-        raise ValueError("Native execution must be a successful same-repository manual run on the exact SHA")
+        raise ValueError("Native execution must be a successful same-repository run of the declared event on the exact SHA")
+    if pr_number is not None:
+        require_current_ready_native_source(repo, sha.lower(), pr_number, run)
     data = _get(base + f"/attempts/{attempt}/jobs?per_page=100")
     jobs = data.get("jobs", [])
     if not jobs or len(jobs) != data.get("total_count"):
@@ -284,6 +313,10 @@ def fetch_verified_native_execution(repo: str, sha: str, run_id: int) -> list[di
             checked.append(dict(job, details_url=f"https://github.com/{repo}/actions/runs/{run_id}/job/{identity}"))
     if not checked:
         raise ValueError("Native execution did not execute any recognized gate")
+    if pr_number is not None and not {
+            "build-once", "add-review-device-test (0)", "add-review-device-test (1)", "verify-complete-native-add"
+    } <= {job["name"] for job in checked}:
+        raise ValueError("Ready native execution requires the producer, both shards and the complete verifier")
     return checked
 
 
@@ -424,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="disclose one cancelled native PR duplicate that stopped before build and execution")
     parser.add_argument("--native-execution", type=int, action="append", default=[], metavar="RUN_ID",
                         help="verify a successful exact-source manual native run when another scope skipped its gates")
+    parser.add_argument("--native-ready-execution", action="append", default=[], metavar="PR:RUN_ID",
+                        help="verify an exact ready native run when later manual scopes skipped its executed gates")
     parser.add_argument("--ready-pr-recovery", action="append", default=[], metavar="PR:READY_RUN:SKIPPED_RUN",
                         help="verify an unallocated draft snapshot superseded by a later-started exact ready rerun")
     parser.add_argument("--waive", action="append", default=[], metavar="GATE=REASON",
@@ -438,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
         waivers[gate] = reason.strip()
     verified_native = []
     if args.fixture:
-        if args.native_execution or args.ready_pr_recovery:
+        if args.native_execution or args.native_ready_execution or args.ready_pr_recovery:
             parser.error("Execution attribution requires live GitHub evidence")
         if args.superseded_native_pr_run is not None:
             parser.error("Superseded native PR run attribution requires live GitHub evidence")
@@ -464,6 +499,11 @@ def main(argv: list[str] | None = None) -> int:
                 if run_id <= 0:
                     raise ValueError("Native execution run ID must be positive")
                 verified_native.extend(fetch_verified_native_execution(args.repo, sha, run_id))
+            for execution in dict.fromkeys(args.native_ready_execution):
+                if args.draft or not re.fullmatch(r"[1-9]\d*:[1-9]\d*", execution):
+                    raise ValueError("Ready native execution requires PR:RUN_ID for an open ready PR")
+                pr_number, run_id = map(int, execution.split(":"))
+                verified_native.extend(fetch_verified_native_execution(args.repo, sha, run_id, pr_number=pr_number))
         except ValueError as exc:
             parser.error(str(exc))
         attach_steps(args.repo, checks)

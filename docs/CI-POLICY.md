@@ -80,6 +80,8 @@ Write and change tests by [TEST-ARCHITECTURE](TEST-ARCHITECTURE.md): stable sema
 
 Use `--native-execution RUN_ID` when an exact-source manual native campaign executed a gate and a later routed workflow only emitted a skipped job. The report verifies the workflow, source, complete job inventory and executed step and names the run and attempt it used. Newer pending, failed or canceled jobs still block attribution. Use the existing narrow pre-build duplicate exclusion only when its official checks prove no APK or installed execution started.
 
+Use `--native-ready-execution PR:RUN_ID` to identify a successful ready-PR native campaign whose executed gates were followed by unexecuted jobs from supplemental manual scopes. The report checks the current ready pull request, its exact head and main base, the synthetic merge identity, the immutable producer, both shards and the strict verifier. The same newest failure, pending and cancellation guards apply.
+
 GitHub can process a draft synchronization after a ready event on the same head, leaving an unallocated skipped workflow with a higher run ID. Requeue the canceled ready run after the draft event settles. Use `--ready-pr-recovery PR:READY_RUN:SKIPPED_RUN` only when the completed ready attempt started after the skipped workflow ended. The report requires the same live ready PR, source and workflow, an unallocated first attempt, the actual executed gates and a wholly skipped workflow with no runner or artifacts. It removes only the identified placeholder checks from attribution and records both runs. Other pending, failed, canceled or skipped gates retain their normal effect.
 
 ## Merge and release acceptance

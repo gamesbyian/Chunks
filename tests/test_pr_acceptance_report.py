@@ -362,6 +362,52 @@ class AcceptanceReportTest(unittest.TestCase):
                 with patch.object(r, "_get", side_effect=[run, inventory]), self.assertRaises(ValueError):
                     r.fetch_verified_native_execution(repo, sha, 20)
 
+    def ready_native_execution_fixture(self):
+        repo, sha, run, _ = self.manual_native_fixture()
+        base_sha, merge_sha = "b" * 40, "c" * 40
+        identity = {"number": 7, "head": {"sha": sha}, "base": {"ref": "main", "sha": base_sha}}
+        run.update(event="pull_request", pull_requests=[identity])
+        pull = dict(identity, state="open", draft=False, merge_commit_sha=merge_sha)
+        merge = {"sha": merge_sha, "parents": [{"sha": base_sha}, {"sha": sha}], "tree": {"sha": "d" * 40}}
+        names = ("build-once", "add-review-device-test (0)", "add-review-device-test (1)",
+                 "verify-complete-native-add", "api29 / api29-downloads")
+        jobs = [dict(check(name), id=30 + index, head_sha=sha, run_id=20, run_attempt=1,
+                     steps=[{"name": r.NATIVE_EXECUTION_STEPS[name], "conclusion": "success"}])
+                for index, name in enumerate(names)]
+        return repo, sha, run, pull, merge, {"total_count": len(jobs), "jobs": jobs}
+
+    def test_current_ready_native_execution_attributes_its_own_jobs_over_later_manual_skips(self):
+        repo, sha, run, pull, merge, inventory = self.ready_native_execution_fixture()
+        names = ["build-once", "add-review-device-test (0)", "add-review-device-test (1)",
+                 "verify-complete-native-add", "api29-downloads"]
+        skips = [dict(check(name, "skipped"), id=91 + index,
+                      details_url=f"https://github.com/{repo}/actions/runs/23/job/{91 + index}")
+                 for index, name in enumerate(("build-once", "add-review-device-test",
+                                                "verify-complete-native-add", "api29"))]
+        with patch.object(r, "_get", side_effect=[run, pull, merge, inventory]):
+            executed = r.fetch_verified_native_execution(repo, sha, 20, pr_number=7)
+        self.assertTrue(r.evaluate(skips, names, CONFIG, {}, verified_native=executed)["acceptable"])
+        blocker = dict(check("add-review-device-test (1)", "failure"), id=80,
+                       details_url=f"https://github.com/{repo}/actions/runs/22/job/80")
+        self.assertFalse(r.evaluate([*skips, blocker], names, CONFIG, {}, verified_native=executed)["acceptable"])
+
+    def test_ready_native_execution_requires_current_base_merge_and_both_executed_shards(self):
+        for fault in ("draft", "stale base", "other PR", "wrong merge parents", "missing shard"):
+            with self.subTest(fault=fault):
+                repo, sha, run, pull, merge, inventory = self.ready_native_execution_fixture()
+                if fault == "draft":
+                    pull["draft"] = True
+                elif fault == "stale base":
+                    pull["base"] = {"ref": "main", "sha": "e" * 40}
+                elif fault == "other PR":
+                    run["pull_requests"] = [dict(run["pull_requests"][0], number=8)]
+                elif fault == "wrong merge parents":
+                    merge["parents"].reverse()
+                elif fault == "missing shard":
+                    inventory["jobs"][2]["conclusion"] = "skipped"
+                with patch.object(r, "_get", side_effect=[run, pull, merge, inventory]), self.assertRaises(ValueError):
+                    r.fetch_verified_native_execution(repo, sha, 20, pr_number=7)
+
     def ready_recovery_fixture(self):
         repo, sha = "gamesbyian/Chunks", "a" * 40
         pull = {"number": 7, "state": "open", "draft": False, "head": {"sha": sha}, "base": {"ref": "main"}}
