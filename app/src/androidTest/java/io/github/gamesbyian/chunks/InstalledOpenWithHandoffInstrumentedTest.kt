@@ -207,7 +207,8 @@ class InstalledOpenWithHandoffInstrumentedTest {
         val uri = document(name)
         val store = SmartRoutingPolicyStore(context)
         val previous = store.read() as SmartRoutingPolicyStore.Read.Ready
-        val rule = SmartRoutingPreview.Rule("tv", 1, SmartRoutingPreview.Kind.TV, 60, "local")
+        val rule = SmartRoutingPreview.Rule("tv", 1, SmartRoutingPreview.Kind.TV, 60, "local",
+            conditions = listOf(io.github.gamesbyian.chunks.routing.RoutingCondition.Extension("mkv")))
         assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(previous.revision,
             SmartRoutingPolicyStore.Policy(enabled = true, rules = listOf(rule), autoSelect = true)))
         try {

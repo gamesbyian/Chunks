@@ -1238,7 +1238,7 @@ internal fun ChunksApp(
     val routingSessions = rememberAddRoutingSessions(routingEnabled, combinedProtocolProfiles)
     val routingRTorrent = server.takeIf { connectedRTorrentId != null && !stale }
     val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
-    val routingResult = remember(routingPolicy, routingSource, routingMagnetName, connectedRTorrentId,
+    val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
         combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
         localAddStart.value) {
         val candidates = AddRouting.candidates(
@@ -1248,7 +1248,11 @@ internal fun ChunksApp(
             magnetSource = routingSource == null, startNow = localAddStart.value)
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
             routingSource?.name ?: routingMagnetName,
-            routingSource?.files?.map { it.path }.orEmpty(), candidates)
+            routingSource?.let { source ->
+                if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
+                else source.files.filterNot { it.padding }.map { it.path }
+            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts, sizeBytes = routingSource?.sizeBytes,
+            sourcePresent = routingSource != null || routingMagnetHash != null)
     }
     val routingSuggestion = (routingResult as?
         io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
@@ -1266,7 +1270,9 @@ internal fun ChunksApp(
             }
         }
     }
-    val routingSourceKey = routingSource?.infoHashV1 ?: routingMagnetHash
+    val routingSourceKey = routingSource?.let { source ->
+        source.v2InfoHash?.let { "${source.infoHashV1}/$it" } ?: source.infoHashV1
+    } ?: routingMagnetHash
     val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
         addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
         localSelected = addDestination == UniversalAddRouteTarget.Local)
@@ -1321,8 +1327,7 @@ internal fun ChunksApp(
             onAuthenticatedRemote = { routingPersonChoiceFor = routingSourceKey; selectAuthenticatedAddTarget() },
             protocolDestinations = combinedProtocolProfiles.filter { it.operations != null }
                 .map { UniversalAddSavedDestination(it.id, it.label) },
-            routingSuggestion = routingSuggestion?.let { it.label to
-                (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.kindLabel(it.kind).lowercase() + " rule") },
+            routingSuggestion = routingSuggestion?.let { it.label to it.basis },
             routingSuggestionSelected = routingSuggestionIsSelected,
             onUseRoutingSuggestion = { useRoutingSuggestion() },
             selectedProtocolId = addProtocolTargetId,
@@ -1408,6 +1413,7 @@ internal fun ChunksApp(
                 profileId = profile.id,
                 clientLabel = profile.label,
                 createOperations = requireNotNull(profile.operations),
+                placeShortcutScope = protocolPrivacyScope?.takeIf { savedOwner != null },
                 isSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE &&
                         addDestination == UniversalAddRouteTarget.Protocol(profile.id) &&
@@ -1427,6 +1433,7 @@ internal fun ChunksApp(
                 aliasState = addAliasDraft,
                 artworkExpandedState = artworkExpanded,
                 onBack = ::returnFromAdd,
+                onDiscover = { openTool(Section.DISCOVER, Section.ADD_CHOOSE) },
                 externalSourceReading = sharedTorrentReading,
                 onViewTransfer = { hash ->
                     viewAddedTransfer(io.github.gamesbyian.chunks.model.EnvironmentId(profile.id), hash)
@@ -1476,8 +1483,7 @@ internal fun ChunksApp(
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onSmartRouting = { openTool(Section.ROUTING,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
-                onDiscover = { openTool(Section.DISCOVER,
-                    if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
+                onDiscover = { openTool(Section.DISCOVER, section) },
                 onReviewFolderTorrent = retainedAddOwner::offerAdd,
                 isQrSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE && addDestination == UniversalAddRouteTarget.Local &&
@@ -1606,6 +1612,7 @@ internal fun ChunksApp(
                 addDestination == UniversalAddRouteTarget.RTorrent(exactScope) && section == Section.ADD_CHOOSE
             VerifiedAddScreen(
                 remote = connectedRemote, magnet = magnet, destination = addSession.destination,
+                onDiscover = { openTool(Section.DISCOVER, Section.ADD_CHOOSE) },
                 session = addSession,
                 isSourceOwnerCurrent = ::currentRemoteDraft,
                 // Configuration-retained owner, never a disposable
@@ -1671,9 +1678,19 @@ internal fun ChunksApp(
                 onMutationSettled = settledRemoteMutation,
                 mutationReady = canBeginRemoteAdd(),
                 recentPlaces = recentPlaces,
+                pinnedPlace = remember(aliasScope, recentPlaceRevision) {
+                    runCatching { recentPlaceStore.pinned(exactScope) }.getOrNull()
+                },
+                onChangePinnedPlace = { expected, path, authorized ->
+                    val saved = currentRemoteDraft() && withContext(Dispatchers.IO) {
+                        recentPlaceStore.replacePin(exactScope, expected, path, authorized)
+                    }
+                    if (saved && currentRemoteDraft()) recentPlaceRevision++
+                    saved
+                },
                 onClearRecentPlaces = {
                     val cleared = currentRemoteDraft() && withContext(Dispatchers.IO) {
-                        recentPlaceStore.clearRecent(exactScope)
+                        recentPlaceStore.clearRecent(exactScope, ::currentRemoteDraft)
                     }
                     if (cleared) recentPlaceRevision++
                     cleared
@@ -1804,6 +1821,7 @@ internal fun ChunksApp(
             }
             CombinedTransfersScreen(
                 showNavigationFooter = false,
+                onDiscover = { openTool(Section.DISCOVER, Section.COMBINED) },
                 scopeFocusRequest = savedProfileCatalogFocus,
                 onScopeFocusConsumed = { savedProfileCatalogFocus = null },
                 returnToCatalogRevision = returnToCatalogRevision,
