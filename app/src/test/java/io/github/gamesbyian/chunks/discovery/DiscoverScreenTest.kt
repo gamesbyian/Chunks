@@ -98,7 +98,7 @@ class DiscoverScreenTest {
         assertEquals(DiscoveryWatchPolicy.filterIdentity("distro -beta"), watch.settings().alertFilters[feed.id])
     }
 
-    @Test fun reviewingASavedIndexerSearchSchedulesOnlyThatSourceAndOpensTheCheckedRowsWithoutRefetching() {
+    @Test fun reviewingASavedIndexerSearchUsesTheExactSourceForBackgroundAndManualChecks() {
         val sources = FeedSubscriptionStore(context, Keys())
         val saved = DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search")
         val query = "distro release"
@@ -106,10 +106,22 @@ class DiscoverScreenTest {
         val source = (sources.add("Exact indexer", "https://saved-indexer.example/api", kind = FeedSubscription.Kind.TORZNAB,
             apiKey = "only-fixture-key") as FeedSubscriptionStore.Saved.Persisted).subscription
         assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val requests = java.util.concurrent.CopyOnWriteArrayList<URI>()
+        val publicAddress = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = -1L
+                override fun header(name: String): String? = null
+                override fun body() = feed.byteInputStream()
+                override fun close() = Unit
+            }
+        }
+        val fetcher = { gate: DiscoveryGate -> DiscoveryFeedFetcher(gate, { listOf(publicAddress) }, transport, { 1_000L }) }
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { error("Background results cannot enter Add without a listing review") },
-                fetcherFactory = { error("Configuring and viewing a scheduled check must not search") },
-                storeFactory = { sources }, searchStoreFactory = { saved }, syncWatch = {})
+                fetcherFactory = fetcher, storeFactory = { sources }, searchStoreFactory = { saved }, syncWatch = {})
         }
         val list = rule.onNodeWithTag("chunks.discover")
         val queryField = "chunks.discover.query"
@@ -124,29 +136,24 @@ class DiscoverScreenTest {
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
         rule.waitUntil(5_000) { watch.settings().enabled }
 
-        val requests = mutableListOf<URI>()
-        val publicAddress = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
-        val transport = TorrentLinkTransport { uri, _, _ ->
-            requests += uri
-            object : TorrentLinkHop {
-                override val status = 200
-                override val contentLength = -1L
-                override fun header(name: String): String? = null
-                override fun body() = feed.byteInputStream()
-                override fun close() = Unit
-            }
-        }
+        assertTrue("Watch setup is not a request", requests.isEmpty())
         assertEquals(0, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
-            fetcher = { DiscoveryFeedFetcher(it, { listOf(publicAddress) }, transport, { 1_000L }) }))
+            fetcher = fetcher))
         assertEquals("t=search&q=distro%20release&apikey=only-fixture-key", requests.single().rawQuery)
         assertTrue(DiscoveryResults.searchQuery.value == null)
         activate("View checked results from Exact indexer")
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithText("Distro 1.0").assertExists()
         assertEquals(1, requests.size)
+        rule.runOnIdle { DiscoveryResults.clear() }
+        activate("Check this search on Exact indexer now")
+        rule.waitUntil(5_000) { DiscoveryResults.searchStates[source.id] is FeedRefreshState.Updated }
+        assertEquals(2, requests.size)
+        assertEquals(requests[0], requests[1])
         activate("Stop scheduled search on Exact indexer")
-        rule.waitUntil(5_000) { watch.settings().searches.isEmpty() && DiscoveryResults.searchQuery.value == null }
-        assertEquals(1, requests.size)
+        rule.waitUntil(5_000) { watch.settings().searches.isEmpty() }
+        assertEquals(query, DiscoveryResults.searchQuery.value)
+        assertEquals(2, requests.size)
     }
 
     @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {

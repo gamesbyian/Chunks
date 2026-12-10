@@ -562,7 +562,7 @@ internal fun DiscoverScreen(
                         if (scheduled != null) {
                             Text("Saved check on ${sub.label}: $scheduled", style = MaterialTheme.typography.bodySmall)
                             val checked = DiscoveryResults.watchedSearches[sub.id]
-                            if (checked != null && checked.queryId == queryId && checked.update.authority?.current != false)
+                            if (checked != null && checked.queryId == queryId && checked.update.authority?.current != false) {
                                 OutlinedButton(onClick = {
                                     if (gate?.enabled == true && DiscoveryResults.watchedSearches[sub.id] === checked &&
                                         checked.update.authority?.current != false) {
@@ -574,6 +574,17 @@ internal fun DiscoverScreen(
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("View checked results from ${sub.label}")
                                 }
+                            } else {
+                                OutlinedButton(onClick = {
+                                    val url = sub.searchUrl(scheduled) ?: return@OutlinedButton
+                                    clearSearch()
+                                    queryText = scheduled
+                                    DiscoveryResults.searchQuery.value = scheduled
+                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates)
+                                }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Check this search on ${sub.label} now")
+                                }
+                            }
                         }
                         if (queryId != null) OutlinedButton(onClick = { changeSearchWatch(sub, null) },
                             enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
