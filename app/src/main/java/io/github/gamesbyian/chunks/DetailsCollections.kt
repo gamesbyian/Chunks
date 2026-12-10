@@ -1,15 +1,19 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,12 +31,13 @@ internal fun DetailsCollections(
     displayName: String,
     /** MF02: the exact Details read for an optional device-local outcome; null omits the section. */
     outcome: OutcomeObservation? = null,
-    noteCopyOwner: DetailCopyOwner? = null
+    noteCopyOwner: DetailCopyOwner? = null,
+    originalName: String? = null,
+    requireEditOwner: Boolean = false
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
     val registry = remember(context) { CollectionNameRegistry(context) }
-    val coroutines = rememberCoroutineScope()
     var revision by remember(scope, infoHash) { mutableIntStateOf(0) }
     var known by remember(scope, infoHash) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(scope, infoHash, revision) {
@@ -40,13 +45,33 @@ internal fun DetailsCollections(
             CollectionNameRegistryRules.ordered(registry.names(scope) + store.forTransfer(scope, infoHash))
         }
     }
-    TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections") {
-        coroutines.launch {
-            withContext(Dispatchers.IO) {
-                // Persist only names explicitly saved via manual membership.
-                store.forTransfer(scope, infoHash).forEach { registry.create(scope, it) }
+    val editOwner = noteCopyOwner?.takeIf { it.current() && (!requireEditOwner || outcome?.current == true) }
+    key(scope, infoHash, noteCopyOwner?.generation, editOwner != null, requireEditOwner) {
+        // A stale Details read can retain the hash and scope. Retire the draft and
+        // revoke queued callbacks when the reviewed observation loses its owner.
+        val mounted = remember { AtomicBoolean(true) }
+        DisposableEffect(mounted) {
+            onDispose { mounted.set(false) }
+        }
+        val latestOwner by rememberUpdatedState(editOwner)
+        val canEdit: () -> Boolean = {
+            mounted.get() && (latestOwner?.current() ?: (!requireEditOwner && noteCopyOwner == null))
+        }
+        val coroutines = rememberCoroutineScope()
+        var suggested by remember { mutableStateOf<String?>(null) }
+        if (originalName != null && editOwner != null && outcome?.current == true) {
+            CollectionSuggestionControls(scope, originalName, registry, revision,
+                DetailCopyOwner(editOwner.generation, canEdit)) { name -> suggested = name }
+        }
+        TransferCollectionEditor(infoHash, displayName, scope, store, known, title = "Collections",
+            suggestedName = suggested, onSuggestionOpened = { suggested = null }, canEdit = canEdit) {
+            coroutines.launch {
+                withContext(Dispatchers.IO) {
+                    // Register names only after an explicit, verified membership save.
+                    store.forTransfer(scope, infoHash).forEach { registry.create(scope, it) }
+                }
+                revision++
             }
-            revision++
         }
     }
     TransferNotesSection(scope, infoHash, noteCopyOwner)
