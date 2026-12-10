@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.external;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.os.Bundle;
 import android.widget.TextView;
@@ -15,8 +16,11 @@ public final class CompletionSummaryReceiverActivity extends Activity {
         String observed = "Completion handoff refused";
         try {
             JSONObject parsed = new JSONObject(payload);
+            ClipData clip = request.getClipData();
             if (Intent.ACTION_SEND.equals(request.getAction()) && "text/plain".equals(request.getType())
-                    && request.getData() == null && request.getClipData() == null
+                    && request.getData() == null && clip != null && clip.getItemCount() == 1
+                    && payload.contentEquals(clip.getItemAt(0).getText())
+                    && clip.getItemAt(0).getUri() == null && clip.getItemAt(0).getIntent() == null
                     && request.getExtras().size() == 1 && request.hasExtra(Intent.EXTRA_TEXT)
                     && (request.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) == 0
                     && parsed.length() == 3 && "local_selected_files_verified".equals(parsed.getString("event"))

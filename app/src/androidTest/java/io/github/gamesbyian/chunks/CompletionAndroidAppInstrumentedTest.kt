@@ -67,11 +67,14 @@ class CompletionAndroidAppInstrumentedTest {
             rule.onNodeWithText(offered.payload()).assertExists()
             assertTrue(LocalCompletionNotices.pendingHandoffs.value.contains(offered))
             rule.onNodeWithText("Send summary to this app").performClick()
-            assertTrue(device.wait(Until.hasObject(By.pkg(instrument.context.packageName).text(offered.payload())), 10_000))
-            device.pressBack()
             rule.waitUntil(10_000) { LocalCompletionNotices.readHistory(context).orEmpty().any {
-                it.key == "${offered.id}.1" && it.outcome == LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED
+                it.key == "${offered.id}.1" && it.outcome != LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED
             } }
+            assertEquals(LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED,
+                LocalCompletionNotices.readHistory(context)?.single { it.key == "${offered.id}.1" }?.outcome)
+            assertTrue("The external app must independently present the exact reviewed text",
+                device.wait(Until.hasObject(By.pkg(instrument.context.packageName).text(offered.payload())), 10_000))
+            device.pressBack()
             assertFalse(LocalCompletionNotices.claimHandoff(context, offered))
             assertTrue(LocalCompletionNotices.clearHistory(context))
             assertFalse(LocalCompletionNotices.recordHandoff(context, offered, LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED))

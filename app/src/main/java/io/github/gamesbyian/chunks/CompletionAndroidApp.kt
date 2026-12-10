@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -54,8 +55,11 @@ internal object CompletionAndroidApp {
 
     internal fun reviewedIntent(offer: CompletionHandoffOffer, recipient: Recipient): Intent? {
         if (offer.kind != CompletionHandoffKind.ANDROID_APP) return null
-        // This action carries only reviewed text. Android grants no file or provider access.
-        return textRequest().setComponent(recipient.component).putExtra(Intent.EXTRA_TEXT, offer.payload())
+        val text = offer.payload()
+        // Supply a text-only clip so Android need not migrate ACTION_SEND extras into a grant-bearing clip.
+        return textRequest().setComponent(recipient.component).putExtra(Intent.EXTRA_TEXT, text).apply {
+            clipData = ClipData.newPlainText(null, text)
+        }
     }
 
     /** The caller has durably consumed the offer and just rechecked the reviewed recipient. */
