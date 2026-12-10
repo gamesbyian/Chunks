@@ -100,6 +100,34 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
         }
     }
 
+    @Test fun aMemberBeyondTheOldBufferedLimitStreamsToAVerifiedNewDownload() {
+        val payload = kotlin.random.Random(809).nextBytes(9 * 1024 * 1024 + 123)
+        assertTrue(payload.size > LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES)
+        val zipBytes = ByteArrayOutputStream().also { buffer ->
+            ZipOutputStream(buffer).use { zip ->
+                zip.putNextEntry(ZipEntry("episode.mkv"))
+                zip.write(payload)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        document("streamed-single-zip.zip", "application/zip", zipBytes) { source ->
+            val reviewed = LocalZipDocumentInspector.inspect(context, source)
+            assertTrue(LocalSingleZipMediaStoreExport.eligible(reviewed))
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            assertEquals(result.message, LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
+            val newUri = requireNotNull(result.publishedUri)
+            try {
+                assertTrue(requireNotNull(result.publishedName).startsWith("episode-"))
+                // Independent readback through the provider, not the publisher's receipt.
+                assertArrayEquals(payload, read(newUri))
+                assertArrayEquals(zipBytes, read(source))
+            } finally {
+                // Only delete the test's exact newly published row.
+                assertEquals(1, resolver.delete(newUri, null, null))
+            }
+        }
+    }
+
     @Test fun traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary() {
         val canary = "protected user data".toByteArray()
         document("preserved.bin", "application/octet-stream", canary) { previous ->

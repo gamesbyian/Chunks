@@ -2422,6 +2422,14 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "streamed-zip-member-skips-final-crc",
+      "invariant": "A streamed ZIP member completes only on its declared size and CRC; a changed byte never reaches publication",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExport.kt",
+      "old": "                    if (total != entry.size || crc.value != entry.crc)\n",
+      "new": "                    if (total != entry.size)\n",
+      "tests": ["*LocalSingleZipStreamedMemberTest"]
     }
   ]
 }
