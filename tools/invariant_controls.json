@@ -1181,6 +1181,26 @@
       ]
     },
     {
+      "id": "local-write-after-revoked-owner",
+      "invariant": "Native writes recheck exact ownership after acquiring the existing Local mutation fence",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
+      "old": "try {\n                RemoteWriteOwnerFence.check()\n                block(running)",
+      "new": "try {\n                block(running)",
+      "tests": [
+        "*LocalTorrentClientTest"
+      ]
+    },
+    {
+      "id": "local-add-lost-owner-after-start-preflight",
+      "invariant": "The reviewed Local Add rechecks exact ownership after the start-limit read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
+      "old": "if (request.startNow) requireStartLimits(running)\n            RemoteWriteOwnerFence.check()",
+      "new": "if (request.startNow) requireStartLimits(running)",
+      "tests": [
+        "*LocalTorrentClientTest"
+      ]
+    },
+    {
       "id": "local-add-place-identity-ignored",
       "invariant": "A reviewed Local ticket never runs against a different verified Place",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalUniversalAddAdapter.kt",

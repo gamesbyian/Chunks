@@ -25,6 +25,7 @@ import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -152,12 +153,15 @@ internal class LocalTorrentClient(
             if (!ClientFileLayout.reviewMatches(source.preview, request.reviewedChoices.mapValues { it.value.path }))
                 throw ClientRefusedException("File choices no longer match the reviewed metainfo; nothing was added")
         }
-        val folder = withContext(io) { places.resolve(request.directory) }
-            ?: throw ClientRefusedException(
+        val folder = withContext(io) {
+            RemoteWriteOwnerFence.check()
+            places.resolve(request.directory)
+        } ?: throw ClientRefusedException(
                 if (request.directory == null) "No verified download location on this device"
                 else "That folder is not a verified download location on this device")
         write(forAdd = true) { running ->
             if (request.startNow) requireStartLimits(running)
+            RemoteWriteOwnerFence.check()
             fun refusedOrUncertain(added: LocalAddResult.Refused): Nothing {
                 // A Refused after the native write boundary (read-back or
                 // stop-enforcement failure) can leave a registered handle.
@@ -179,6 +183,7 @@ internal class LocalTorrentClient(
                                 ?.let { matched -> files.filter { it.index in matched } }
                         },
                         startNow = request.startNow,
+                        beforeStart = { RemoteWriteOwnerFence.check() },
                         reviewedPriorities = request.filePriorities.takeIf { it.isNotEmpty() }?.let { reviewed ->
                             { files ->
                                 ClientFileLayout.match(files.map(::fileOf), source.preview, reviewed.mapValues { (_, c) -> c.path })
@@ -205,7 +210,10 @@ internal class LocalTorrentClient(
     override suspend fun setStarted(hash: String, started: Boolean) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
-            if (started) requireStartLimits(running)
+            if (started) {
+                requireStartLimits(running)
+                RemoteWriteOwnerFence.check()
+            }
             val result = if (started) running.resume(exact) else running.pause(exact)
             when (result.outcome) {
                 LocalCommandOutcome.VERIFIED -> if (started) notifyStarted()
@@ -352,9 +360,13 @@ internal class LocalTorrentClient(
     /** One fenced native change; the fence settles even on failure, never retried. */
     private suspend fun write(forAdd: Boolean = false, block: suspend (LocalTorrentEngine) -> Unit) =
         withContext(io) {
+            RemoteWriteOwnerFence.check()
             val running = if (forAdd) engineForAdd() else engine() ?: throw ClientRefusedException(ENGINE_UNAVAILABLE)
             if (!fence.begin()) throw ClientRefusedException(LOCKED)
-            try { block(running) } finally { fence.settle() }
+            try {
+                RemoteWriteOwnerFence.check()
+                block(running)
+            } finally { fence.settle() }
         }
 
     internal companion object {
