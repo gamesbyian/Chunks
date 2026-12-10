@@ -74,7 +74,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     REMOTE_INVENTORY_REFRESH("Remote transfer refresh", "Foreground inventory reads · in Privacy & network",
         "remote foreground inventory refresh polling update interval adaptive manual automatic reconnect list"),
     REMOTE_CLIENT_SETTINGS("Remote client settings",
-        "Bandwidth, speed schedule, queue, seeding limits, network, download defaults and disk cache of a verified remote client · opens the connected client's settings, or Connections",
+        "Bandwidth, speed schedule, queue, seeding limits, network and download defaults of a verified remote client · opens the connected client's settings, or Connections",
         "remote client server settings setting native bandwidth speed limit limits queue queueing active slots checking " +
             "schedule scheduling scheduler days alternate alternative alt-speed-time-day scheduler_days " +
             "seeding seed ratio time idle network dht pex lsd peer peers connections port forwarding upnp preallocate " +

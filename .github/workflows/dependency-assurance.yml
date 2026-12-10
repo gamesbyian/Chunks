@@ -22,7 +22,7 @@ on:
       - "tools/dependency_advisory_triage.json"
       - "tests/test_dependency_sbom.py"
       - ".github/workflows/dependency-assurance.yml"
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
