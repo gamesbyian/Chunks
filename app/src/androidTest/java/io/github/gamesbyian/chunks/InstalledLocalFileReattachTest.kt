@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -114,6 +115,12 @@ class InstalledLocalFileReattachTest {
             assertTrue(device.status(hash)!!.stopped)
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
+            // As the screen's observation pump does after a settled change: a fresh list read
+            // releases the process-wide fence, which this bare composable has no pump for.
+            val fence = LocalMutationFence.revision
+            assertTrue(fence.blocksMutations())
+            assertTrue(fence.acceptObservation(fence.snapshot(), device.list()))
+            assertFalse(fence.blocksMutations())
 
             device.close()
             first = null
@@ -129,6 +136,8 @@ class InstalledLocalFileReattachTest {
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
         } finally {
+            // Never leave the shared fence latched for later tests in this process.
+            LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Any>()) }
             first?.close()
             second?.close()
             place.deleteRecursively()
