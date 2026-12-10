@@ -99,7 +99,8 @@ class DiscoverScreenTest {
     }
 
     @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
-        val sources = FeedSubscriptionStore(context, Keys())
+        val feedKeys = TestFeedSignInKeys()
+        val sources = FeedSubscriptionStore(context, Keys(), feedKeys::forSource)
         assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
         val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<URI, Map<String, String>>>())
         val transport = object : TorrentLinkTransport {

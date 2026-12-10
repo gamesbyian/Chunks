@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.job.JobScheduler
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -23,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.LocalAddAttemptOwner
 import io.github.gamesbyian.chunks.LocalEngineHolder
@@ -242,6 +246,60 @@ class InstalledDiscoveryWatchInstrumentedTest {
             DebugTorrentLinkTransportOverride.fixture = oldTransport
             gate.setEnabled(oldGate)
             DiscoveryWatch.sync(context)
+        }
+    }
+
+    @Test fun revokedAndroidKeystoreSignInCannotBeUsedFromAnOlderRestoredRoster() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("chunks_installed_discovery_revocation_fixture", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().clear().commit())
+        fun storeContext(persistence: SharedPreferences): Context = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int) = persistence
+        }
+        val working = FeedSubscriptionStore(storeContext(prefs))
+        val gate = DiscoveryGate(object : DiscoveryGate.Store {
+            override fun read() = DiscoveryGate.Settings(enabled = true)
+            override fun write(settings: DiscoveryGate.Settings) = true
+        })
+        val signIn = DownloadSignIn("https://discovery-revoke.example", DownloadSignIn.Kind.HEADER,
+            "Authorization", "Bearer installed-revocation-fixture")
+        val saved = (working.add("Revoked fixture", "https://discovery-revoke.example/rss", signIn = signIn)
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        try {
+            assertEquals(signIn, FeedSubscriptionStore(storeContext(prefs)).list().single().signIn)
+            val previous = prefs.getString(FeedSubscriptionStore.K_RECORD, null)
+            val unavailable = object : SharedPreferences by prefs {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = prefs.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                            editor.putString(key, value)
+                            return this
+                        }
+
+                        override fun remove(key: String?): SharedPreferences.Editor {
+                            editor.remove(key)
+                            return this
+                        }
+
+                        override fun commit() = false
+                    }
+                }
+            }
+            val failed = FeedSubscriptionStore(storeContext(unavailable))
+            assertEquals(saved, failed.list().single())
+            assertTrue(failed.changeFeedSignIn(saved, null) is FeedSubscriptionStore.Saved.MemoryOnly)
+            assertEquals(previous, prefs.getString(FeedSubscriptionStore.K_RECORD, null))
+            val retained = FeedSubscriptionStore(storeContext(prefs)).list().single()
+            assertEquals(saved.copy(signIn = null), retained)
+            val fetcher = DiscoveryFeedFetcher(gate, { error("Revoked feed cannot resolve a host") },
+                TorrentLinkTransport { _, _, _ -> error("Revoked feed cannot contact a host") }, { 1_000L })
+            assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.SIGN_IN_REQUIRED),
+                fetcher.refresh(retained.url, requireNotNull(gate.begin()), retained))
+        } finally {
+            working.remove(saved.id)
+            prefs.edit().clear().commit()
         }
     }
 
