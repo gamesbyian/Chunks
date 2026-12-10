@@ -725,6 +725,7 @@ class TransferMediaController(
                 s.recognition.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } == title &&
                 (source.recognition.year == null || s.recognition.year == null || s.recognition.year == source.recognition.year) &&
                 (s.match == null || source.match?.ref == s.match?.ref) &&
+                s.assignment?.userPosterUrl == null && s.assignment?.userBannerUrl == null &&
                 s.state != MediaAssignmentState.CHOSEN_BY_USER && s.state != MediaAssignmentState.CATEGORY_ART_BY_USER
         }.map { RelatedCandidate(it.key, it.recognition.raw, it.recognition.season, it.recognition.episode) }
             .sortedWith(compareBy({ it.season ?: -1 }, { it.episode ?: -1 }, { it.originalName }))
@@ -743,7 +744,9 @@ class TransferMediaController(
                 it.stateBeforeImage != MediaAssignmentState.AUTOMATIC }?.match ?: return@withContext 0
             val series = chosen.copy(episodeTitle = null, overview = if (chosen.kind == MediaKind.TV_EPISODE) null else chosen.overview,
                 artwork = chosen.artwork.filter { it.role != ArtworkRole.BANNER })
-            val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
+            data class Edit(val flow: MutableStateFlow<TransferMediaUiState>, val before: TransferMediaAssignment?,
+                            val after: TransferMediaAssignment)
+            val batch = mutableListOf<Edit>()
             val eligible = relatedForChoice(source).toSet()
             for (candidate in targets.distinctBy { it.key }) {
                 if (candidate !in eligible) continue
@@ -751,7 +754,8 @@ class TransferMediaController(
                 val f = flow(t) ?: continue
                 val prev = store.get(t)
                 if (prev?.state == MediaAssignmentState.CHOSEN_BY_USER || prev?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) continue
-                if (prev?.displayMatch?.ref?.let { it != chosen.ref } == true || prev?.userPosterUrl != null) continue
+                if (prev?.displayMatch?.ref?.let { it != chosen.ref } == true ||
+                    prev?.userPosterUrl != null || prev?.userBannerUrl != null) continue
                 val r = f.value.recognition
                 val c = if (chosen.kind.isTv) series.copy(kind = if (r.episode != null) MediaKind.TV_EPISODE else if (r.season != null) MediaKind.TV_SEASON else MediaKind.TV_SERIES,
                     season = r.season, episode = r.episode,
@@ -759,13 +763,22 @@ class TransferMediaController(
                     artwork = series.artwork.filter { a -> a.season == null || a.season == r.season }) else series
                 val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
                     updatedAtMs = clock())
-                batch.add(f to a)
+                batch.add(Edit(f, prev, a))
             }
-            val currentBatch = batch.filter { authorization(it.second.key)() }
-            if (currentBatch.isEmpty() || !authorization(source)() || store.get(source) != reviewed) return@withContext 0
-            store.putAll(currentBatch.map { it.second })
-            for ((f, a) in currentBatch) {
-                f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
+            val currentBatch = synchronized(assignmentLock) {
+                if (!authorization(source)() || store.get(source) != reviewed) return@withContext 0
+                val accepted = batch.filter { edit ->
+                    authorization(edit.after.key)() && store.get(edit.after.key) == edit.before
+                }
+                if (accepted.isEmpty()) return@withContext 0
+                store.putAll(accepted.map(Edit::after))
+                accepted
+            }
+            for ((f, _, a) in currentBatch) {
+                f.update { state ->
+                    if (store.get(a.key) == a) state.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null)
+                    else state
+                }
                 loadArtwork(a.key, pin = true)
             }
             currentBatch.size

@@ -550,31 +550,38 @@ class TransferMediaControllerTest {
 
     @Test fun applyingRelatedPresentationRechecksTheSameClientAndItsRevokedAndNewlyOverriddenTargets() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
-        val c = controller()
+        val store = InMemoryTransferMediaAssignmentStore()
+        val c = controller(assignmentStore = { store })
         val source = MediaTransferKey("local|" + "1".repeat(40))
         val live = MediaTransferKey("local|" + "2".repeat(40))
         val revoked = MediaTransferKey("local|" + "3".repeat(40))
         val overridden = MediaTransferKey("local|" + "4".repeat(40))
+        val bannerOverride = MediaTransferKey("local|" + "5".repeat(40))
         val otherClient = MediaTransferKey("other|" + "2".repeat(40))
         val sourceFlow = c.observe(source, "Babylon.5.S02E07.mkv")
         val current = c.observe(live, "Babylon.5.S02E08.mkv")
         var currentAuthorization = true
         val held = c.observe(revoked, "Babylon.5.S02E09.mkv", isAuthorized = { currentAuthorization })
         val manual = c.observe(overridden, "Babylon.5.S02E10.mkv")
+        c.observe(bannerOverride, "Babylon.5.S02E11.mkv")
         val elsewhere = c.observe(otherClient, "Babylon.5.S02E08.mkv")
         val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"),
             MediaKind.TV_EPISODE, "Babylon 5", 1993, season = 2, episode = 7, attribution = MediaAttribution("TVmaze", "CC", null))
         c.choose(source, show)
         val reviewedSource = sourceFlow.value.assignment
         val preview = c.relatedForChoice(source)
-        assertEquals(setOf(live, revoked, overridden), preview.map { it.key }.toSet())
+        assertEquals(setOf(live, revoked, overridden, bannerOverride), preview.map { it.key }.toSet())
         currentAuthorization = false
         c.useCategoryArt(overridden, MediaKind.DOCUMENT)
-        assertEquals(listOf(live), c.relatedForChoice(source).map { it.key })
+        assertEquals(setOf(live, bannerOverride), c.relatedForChoice(source).map { it.key }.toSet())
+        val chosenBanner = TransferMediaAssignment(bannerOverride, MediaAssignmentState.AUTOMATIC,
+            match = show, userBannerUrl = "https://static.tvmaze.com/banner.jpg")
+        store.put(chosenBanner)
         assertEquals(1, kotlinx.coroutines.runBlocking { c.applyChoiceTo(source, reviewedSource, preview) })
         assertEquals(8, current.value.match?.episode)
         assertNull(held.value.assignment)
         assertEquals(MediaKind.DOCUMENT, manual.value.displayKind)
+        assertEquals(chosenBanner, store.get(bannerOverride))
         assertNull(elsewhere.value.assignment)
         assertEquals(0, kotlinx.coroutines.runBlocking { c.applyChoiceTo(source, reviewedSource, preview) })
     }
