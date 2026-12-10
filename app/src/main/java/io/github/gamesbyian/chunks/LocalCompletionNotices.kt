@@ -164,7 +164,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
                      val event: Event = Event.COMPLETION)
-    data class CollectionAction(val name: String, val privacyRevision: Long) {
+    data class CollectionAction(val name: String, val privacyRevision: Int) {
         init { require(CollectionMembershipRules.cleanName(name) == name) }
     }
 
