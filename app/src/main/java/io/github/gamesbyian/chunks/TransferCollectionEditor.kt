@@ -205,7 +205,7 @@ private fun ScopedCollectionEditor(
                     Text("Reload memberships")
                 }
             }
-            if (writeUnverified && current != null && !readFailed) {
+            if (editable && writeUnverified && current != null && !readFailed) {
                 Text("Review the observed memberships before confirming a save.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(
@@ -216,19 +216,18 @@ private fun ScopedCollectionEditor(
                             success = "Collection memberships confirmed saved."
                         )
                     },
-                    enabled = !saving && editable,
+                    enabled = !saving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Confirm save observed memberships") }
                 OutlinedButton(onClick = { reload++ }, enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload memberships") }
             }
-            OutlinedButton(
-                onClick = { expanded = !expanded },
-                enabled = !saving && editable,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(if (expanded) "Close collection editor" else "Edit collections")
-            }
+            if (editable) {
+                OutlinedButton(onClick = { expanded = !expanded }, enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (expanded) "Close collection editor" else "Edit collections")
+                }
+            } else Text("Refresh or reconnect to edit collections.", style = MaterialTheme.typography.bodySmall)
             if (expanded && editable) {
                 Text(
                     "A transfer can belong to several collections. These names stay on this device; no folders or torrent data change.",

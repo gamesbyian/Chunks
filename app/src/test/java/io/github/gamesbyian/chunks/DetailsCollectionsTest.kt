@@ -5,7 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -159,7 +158,8 @@ class DetailsCollectionsTest {
         waitText("No manual collections")
         rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
         rule.onNodeWithText("Add to collection").assertDoesNotExist()
-        rule.onNodeWithText("Edit collections").assertIsNotEnabled()
+        rule.onNodeWithText("Edit collections").assertDoesNotExist()
+        rule.onNodeWithText("Refresh or reconnect to edit collections.").assertExists()
         assertTrue(store.readForEdit(serverScope, hash).isEmpty())
 
         rule.runOnIdle {
