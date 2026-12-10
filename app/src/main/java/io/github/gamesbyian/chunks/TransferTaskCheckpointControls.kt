@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.text.DateFormat
@@ -43,7 +44,8 @@ internal fun TransferTaskCheckpointControls(
     mayShow: (EnvironmentId) -> Boolean,
     resolve: (UnifiedTransferKey) -> UnifiedTransferObservation?,
     label: (EnvironmentId) -> String,
-    onOpen: (UnifiedTransferKey) -> Unit = {}
+    onOpen: (UnifiedTransferKey) -> Unit = {},
+    onConnections: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferOutcomeStore(context) }
@@ -61,6 +63,8 @@ internal fun TransferTaskCheckpointControls(
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun authorized(task: TransferTaskCheckpoint): Boolean = latestCurrent() &&
         task.members.all { latestMayShow(it.key.environment) }
+    fun needsConnection(member: TransferTaskCheckpoint.Member, observation: TransferTaskCheckpoint.Current) =
+        member.key.environment != EnvironmentSnapshots.LOCAL && observation == TransferTaskCheckpoint.Current.Unavailable
     LaunchedEffect(opened) {
         if (opened) {
             saved = withContext(Dispatchers.IO) { store.readTasks() }
@@ -131,7 +135,11 @@ internal fun TransferTaskCheckpointControls(
             }
         } else {
             val visible = tasks.filter(::authorized)
-            if (tasks.size != visible.size) Text("Some task checkpoints need an available, unlocked client.")
+            val hidden = tasks.size != visible.size
+            if (hidden) Text("Some task checkpoints need an available, unlocked client.")
+            if (hidden && onConnections != null) OutlinedButton(onClick = {
+                if (!busy && latestCurrent() && tasks.any { !authorized(it) }) onConnections()
+            }, enabled = !busy, modifier = target) { Text("Open Connections to recover a task") }
             if (tasks.isEmpty()) Text("Select two or more transfers to save a task checkpoint.")
             for (task in visible) key(task.id) {
                 val continues = activeId == task.id
@@ -157,6 +165,11 @@ internal fun TransferTaskCheckpointControls(
                                 onOpen(member.key)
                         }, enabled = !busy, modifier = target) { Text("Open ${observation.row.displayName} on $client") }
                     }
+                    if (onConnections != null && members.any { (member, live) -> needsConnection(member, live) }) OutlinedButton(onClick = {
+                        if (!busy && authorized(task) && task.members.any { member ->
+                                needsConnection(member, member.reconcile(latestResolve(member.key)))
+                            }) onConnections()
+                    }, enabled = !busy, modifier = target) { Text("Check task clients in Connections") }
                     key(task.savedAtMillis) {
                         TaskCheckpointFields(task.title, task.nextStep, busy, "Save updated checkpoint") { title, step ->
                             val refreshed = members.map { (member, observation) ->
