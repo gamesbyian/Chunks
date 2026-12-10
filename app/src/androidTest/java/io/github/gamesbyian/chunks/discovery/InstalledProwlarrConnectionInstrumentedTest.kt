@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.LazyComposeActions
 import java.net.URI
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +40,11 @@ class InstalledProwlarrConnectionInstrumentedTest {
         val oldDiscovery = gate.enabled
         val root = "https://prowlarr-installed.example/config"
         val key = "disposable-installed-prowlarr-key"
+        val direct = (sources.add("Existing direct indexer", "$root/7/api",
+            kind = FeedSubscription.Kind.TORZNAB, apiKey = key) as FeedSubscriptionStore.Saved.Persisted).subscription
+        val unrelated = (sources.add("Separate direct indexer", "https://other-installed-indexer.example/api",
+            kind = FeedSubscription.Kind.TORZNAB, apiKey = "separate-fixture-key") as FeedSubscriptionStore.Saved.Persisted).subscription
+        val independent = listOf(direct, unrelated)
         val requests = ConcurrentLinkedQueue<String>()
         val service = ServiceHttp { address, headers ->
             assertEquals(URI(root).host, address.host)
@@ -48,7 +54,8 @@ class InstalledProwlarrConnectionInstrumentedTest {
                 "/config/api/v1/system/status" -> """{"appName":"Prowlarr","version":"3.1.0.5799"}"""
                 "/config/api/v1/indexer" -> """[
                     {"id":1,"name":"Installed Public","protocol":"torrent","enable":true,"privacy":"public"},
-                    {"id":4,"name":"Installed Private","protocol":"torrent","enable":true,"privacy":"private"}
+                    {"id":4,"name":"Installed Private","protocol":"torrent","enable":true,"privacy":"private"},
+                    {"id":7,"name":"Existing direct","protocol":"torrent","enable":true,"privacy":"public"}
                 ]"""
                 else -> error("Unexpected fixture request")
             }
@@ -75,17 +82,23 @@ class InstalledProwlarrConnectionInstrumentedTest {
             button("$PROWLARR_TAG.check")
             button("$PROWLARR_TAG.indexer.1")
             button("$PROWLARR_TAG.indexer.4")
-            assertTrue(sources.list().isEmpty())
+            button("$PROWLARR_TAG.indexer.7")
+            assertEquals(independent, sources.list())
             button("$PROWLARR_TAG.add")
-            rule.waitUntil(25_000) { FeedSubscriptionStore(isolated).list().size == 2 }
-            val saved = FeedSubscriptionStore(isolated).list()
+            rule.waitUntil(25_000) { FeedSubscriptionStore(isolated).list().size == 4 }
+            val roster = FeedSubscriptionStore(isolated).list()
+            assertEquals(independent, roster.filter { it.prowlarrBase == null })
+            val saved = roster.filter { it.prowlarrBase == root }
+            assertEquals(2, saved.size)
             assertTrue(saved.all { it.prowlarrBase == root && it.apiKey == key })
+            assertNull(ProwlarrDisconnectReview.from(direct, roster))
+            val beforeWithdrawal = requireNotNull(prefs.getString(FeedSubscriptionStore.K_RECORD, null))
             assertEquals(2, requests.size)
             action("Use a saved Prowlarr sign-in")
             assertEquals(2, requests.size)
             button("$PROWLARR_TAG.saved.${saved.first().id}")
             rule.waitUntil(25_000) { requests.size == 4 }
-            assertEquals(saved.map { it.id }, sources.list().map { it.id })
+            assertEquals(roster.map { it.id }, sources.list().map { it.id })
 
             button("chunks.discover.enabled")
             rule.waitUntil(25_000) { !gate.enabled && !DiscoveryResults.changingEnabled.value }
@@ -94,12 +107,21 @@ class InstalledProwlarrConnectionInstrumentedTest {
             rule.onNodeWithTag("chunks.discover").performScrollToNode(heading)
             if (rule.onAllNodes(manage).fetchSemanticsNodes().isNotEmpty()) action("Manage saved Prowlarr sign-ins")
             action("Review disconnect for Installed Public · Prowlarr")
-            assertTrue(FeedSubscriptionStore(isolated).list().all { it.apiKey == key })
+            assertEquals(roster, FeedSubscriptionStore(isolated).list())
             action("Disconnect sign-in")
-            rule.waitUntil(25_000) { FeedSubscriptionStore(isolated).list().all { it.apiKey == null } }
+            rule.waitUntil(25_000) {
+                FeedSubscriptionStore(isolated).list().filter { it.prowlarrBase == root }.let { group ->
+                    group.size == 2 && group.all { it.apiKey == null }
+                }
+            }
+            val expected = independent + saved.map { it.copy(apiKey = null) }
             val retained = FeedSubscriptionStore(isolated).list()
-            assertEquals(saved.map { it.id }, retained.map { it.id })
-            assertTrue(retained.all { it.searchUrl("distro") == null })
+            assertEquals(expected, retained)
+            assertTrue(prefs.edit().putString(FeedSubscriptionStore.K_RECORD, beforeWithdrawal).commit())
+            val restored = FeedSubscriptionStore(isolated).list()
+            assertEquals(expected, restored)
+            assertTrue(restored.filter { it.prowlarrBase == root }.all { it.searchUrl("distro") == null })
+            assertEquals(unrelated.searchUrl("distro"), restored.single { it.id == unrelated.id }.searchUrl("distro"))
             assertEquals(listOf("/config/api/v1/system/status", "/config/api/v1/indexer").let { it + it }, requests.toList())
         } finally {
             sources.list().forEach { sources.remove(it.id) }
