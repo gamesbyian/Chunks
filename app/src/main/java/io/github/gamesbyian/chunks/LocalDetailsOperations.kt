@@ -63,6 +63,11 @@ internal interface LocalDetailsPort {
         expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Reattaching files is unavailable")
+    /** A reattachment awaiting confirmation, or null. Reads engine memory only. */
+    fun pendingReattachment(infoHash: String): io.github.gamesbyian.chunks.engine.LocalPendingReattachment? = null
+    /** Explicit recovery: restore the snapshot a pending reattachment replaced; never moves files. */
+    fun restorePriorLayout(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalFileRelink =
+        io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
     /** O103: rename one complete file of a stopped transfer within its own folder; never replaces a file. */
     fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
@@ -133,6 +138,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun relinkFiles(infoHash: String, token: String, savePath: String, map: Map<Int, String>,
         expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>) =
         engine.relinkFiles(infoHash, token, savePath, map, expected)
+    override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
+    override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String) =
         engine.renameFile(infoHash, token, savePath, index, newName)
     override fun dhtEnabled() = engine.isDhtEnabled()

@@ -16,12 +16,38 @@ package io.github.gamesbyian.chunks.engine
  */
 internal object LocalRetainedFileMap {
     const val KEY = "chunks-effective-files"
-    private const val VERSION = 1L
+    private const val VERSION = 2L
+    /** Bound on the retained prior snapshot carried while a layout is pending. */
+    const val MAX_PRIOR_BYTES = 32 * 1024 * 1024
     const val MAX_ENTRIES = 4_096
     private const val MAX_DEPTH = 64
 
-    /** [map] is index to Place-relative backing path; [verified] means a complete stopped check followed it. */
-    data class Record(val map: Map<Int, String>, val verified: Boolean)
+    /**
+     * [map] is index to Place-relative backing path; [identities] the device, inode and length
+     * of each mapped file as reviewed. [verified] means a complete stopped check of exactly those
+     * files followed it. Until then the layout is pending and [prior], the snapshot it replaced,
+     * is retained for an explicit recovery; a verified record carries no prior.
+     */
+    class Record(
+        val map: Map<Int, String>,
+        val verified: Boolean,
+        val identities: Map<Int, LocalBackingIdentity>,
+        val prior: ByteArray?
+    ) {
+        init {
+            require(map.isNotEmpty() && identities.keys == map.keys) { "every mapped file needs its identity" }
+            require(verified == (prior == null)) { "a pending layout retains exactly its prior snapshot" }
+            require(prior == null || prior.size in 1..MAX_PRIOR_BYTES)
+        }
+
+        fun promoted() = Record(map, true, identities, null)
+
+        override fun equals(other: Any?): Boolean = other is Record && map == other.map &&
+            verified == other.verified && identities == other.identities &&
+            (prior?.contentEquals(other.prior) ?: (other.prior == null))
+
+        override fun hashCode(): Int = map.hashCode() * 31 + identities.hashCode() + if (verified) 1 else 0
+    }
 
     /** Problem with a proposed map against the declared layout, or null. Does not inspect disk. */
     fun problem(map: Map<Int, String>, declared: List<LocalEffectivePayloadRoster.DeclaredFile>): String? {
@@ -89,7 +115,7 @@ internal object LocalRetainedFileMap {
 
     /** Replace or insert the record; null when [resume] is not a bencoded dictionary. */
     fun embed(resume: ByteArray, record: Record): ByteArray? {
-        require(record.map.isNotEmpty() && record.map.size <= MAX_ENTRIES)
+        require(record.map.size <= MAX_ENTRIES)
         val top = Scanner(resume).topLevel() ?: return null
         val encoded = encodeRecord(record)
         val out = java.io.ByteArrayOutputStream(resume.size + encoded.size + KEY.length + 8)
@@ -126,15 +152,21 @@ internal object LocalRetainedFileMap {
 
     private fun encodeRecord(record: Record): ByteArray {
         val out = java.io.ByteArrayOutputStream()
-        // Sorted keys: map, v, verified.
-        out.write("d3:mapl".toByteArray(Charsets.US_ASCII))
+        fun ascii(text: String) = out.write(text.toByteArray(Charsets.US_ASCII))
+        // Sorted keys: ids, map, prior, v, verified.
+        ascii("d3:idsl")
+        for ((index, id) in record.identities.toSortedMap())
+            ascii("li${index}ei${id.device}ei${id.inode}ei${id.size}ee")
+        ascii("e3:mapl")
         for ((index, path) in record.map.toSortedMap()) {
             require(index >= 0)
-            out.write("li${index}e".toByteArray(Charsets.US_ASCII))
+            ascii("li${index}e")
             out.write(string(path.toByteArray(Charsets.UTF_8)))
             out.write('e'.code)
         }
-        out.write("e1:vi${VERSION}e8:verifiedi${if (record.verified) 1 else 0}ee".toByteArray(Charsets.US_ASCII))
+        ascii("e")
+        record.prior?.let { ascii("5:prior"); out.write(string(it)) }
+        ascii("1:vi${VERSION}e8:verifiedi${if (record.verified) 1 else 0}ee")
         return out.toByteArray()
     }
 
@@ -142,6 +174,8 @@ internal object LocalRetainedFileMap {
         val reader = Reader(bytes, range.valueStart, range.end)
         reader.expect('d')
         var map: Map<Int, String>? = null
+        var identities: Map<Int, LocalBackingIdentity>? = null
+        var prior: ByteArray? = null
         var version: Long? = null
         var verified: Long? = null
         var previous: String? = null
@@ -164,6 +198,21 @@ internal object LocalRetainedFileMap {
                     reader.expect('e')
                     map = entries
                 }
+                "ids" -> {
+                    reader.expect('l')
+                    val entries = LinkedHashMap<Int, LocalBackingIdentity>()
+                    while (!reader.peek('e')) {
+                        reader.expect('l')
+                        val index = reader.integer()
+                        require(index in 0..Int.MAX_VALUE.toLong()) { "bad index" }
+                        val id = LocalBackingIdentity(reader.integer(), reader.integer(), reader.integer())
+                        reader.expect('e')
+                        require(id.size >= 0 && entries.put(index.toInt(), id) == null && entries.size <= MAX_ENTRIES) { "bad ids" }
+                    }
+                    reader.expect('e')
+                    identities = entries
+                }
+                "prior" -> prior = reader.bytes(MAX_PRIOR_BYTES)
                 "v" -> version = reader.integer()
                 "verified" -> verified = reader.integer()
                 else -> throw IllegalArgumentException("unknown record field")
@@ -171,8 +220,8 @@ internal object LocalRetainedFileMap {
         }
         reader.expect('e')
         require(reader.position == range.end) { "trailing record bytes" }
-        require(version == VERSION && verified in setOf(0L, 1L) && !map.isNullOrEmpty()) { "unsupported record" }
-        return Record(map, verified == 1L)
+        require(version == VERSION && verified in setOf(0L, 1L) && !map.isNullOrEmpty() && identities != null) { "unsupported record" }
+        return Record(map, verified == 1L, identities, prior)
     }
 
     private class Reader(val bytes: ByteArray, var position: Int, val end: Int) {
@@ -192,6 +241,16 @@ internal object LocalRetainedFileMap {
             require(text == "0" || text.matches(Regex("-?[1-9][0-9]*"))) { "bad integer" }
             position++
             return text.toLong()
+        }
+
+        fun bytes(limit: Int): ByteArray {
+            val start = position
+            while (position < end && bytes[position] in '0'.code.toByte()..'9'.code.toByte()) position++
+            require(position < end && bytes[position].toInt() == ':'.code && position - start in 1..9) { "bad length" }
+            val length = String(bytes, start, position - start, Charsets.US_ASCII).toInt()
+            position++
+            require(length in 1..limit && length <= end - position) { "bad byte string" }
+            return bytes.copyOfRange(position, position + length).also { position += length }
         }
 
         fun string(): String {

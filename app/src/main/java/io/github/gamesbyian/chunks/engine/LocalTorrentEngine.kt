@@ -372,6 +372,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
         "using this transfer; its old and new file layouts both stay reserved until then."
+    private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Nothing is read or " +
+        "started; restore the previous file layout, or remove the transfer and keep its files."
+    /** Pending layouts whose backing identity no longer matches the review: read-only until a recovery choice. */
+    private val unresolvedBacking = ConcurrentHashMap.newKeySet<String>()
     /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
     private val indeterminateLayouts = ConcurrentHashMap.newKeySet<String>()
     /** Test seam: invoked after a relink's snapshot commit returns, to model commit-then-throw. */
@@ -806,6 +810,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) {
             return Result.failure(IllegalStateException("Restored torrent file paths cannot be inspected"))
         }
+        // A pending layout claims both its own paths and those of the snapshot it replaced,
+        // before any survey: a missing or changed file must not release either claim.
+        val claim = pendingClaim(key, declared)?.let { union ->
+            when (val held = checkedPayloadReservations.reserve(key, root, union, allowExistingOwner = true)) {
+                LocalCheckedPayloadReservations.Result.Reserved -> union
+                is LocalCheckedPayloadReservations.Result.Refused ->
+                    return Result.failure(IllegalStateException(held.problem))
+            }
+        }
         val roster = try {
             val reviewed = effectiveMaps[key]?.map.orEmpty()
             // Independent native readback of the registered layout, in the pinned export form.
@@ -825,6 +838,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         unreadableExistingPayload(root, roster.survey)?.let {
             return Result.failure(IllegalStateException(it))
         }
+        if (claim != null) return Result.success(roster)
         return when (val reserved = checkedPayloadReservations.reserve(
             key, root, roster.backingPaths, allowExistingOwner = true
         )) {
@@ -832,6 +846,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is LocalCheckedPayloadReservations.Result.Refused -> Result.failure(IllegalStateException(reserved.problem))
         }
     }
+
+    /** Non-pad Place-relative backing paths of [declared] under [map]. */
+    private fun layoutPaths(declared: List<LocalEffectivePayloadRoster.DeclaredFile>, map: Map<Int, String>) =
+        declared.indices.filterNot { declared[it].padding }.map { map[it] ?: declared[it].path }
+
+    /** The prior snapshot's layout of a pending record, or null when none is pending. */
+    private fun priorLayout(record: LocalRetainedFileMap.Record?): Map<Int, String>? =
+        record?.prior?.let { LocalRetainedFileMap.read(it)?.map.orEmpty() }
+
+    /** Both layouts of a pending record, or null when [key] has no pending layout. */
+    private fun pendingClaim(key: String, declared: List<LocalEffectivePayloadRoster.DeclaredFile>): List<String>? {
+        val record = effectiveMaps[key] ?: return null
+        val prior = priorLayout(record) ?: return null
+        return (layoutPaths(declared, prior) + layoutPaths(declared, record.map)).distinct()
+    }
+
+    /** True when every mapped file of [record] is still the reviewed file. */
+    private fun backingMatches(root: File, record: LocalRetainedFileMap.Record): Boolean =
+        record.identities.all { (index, identity) ->
+            val path = record.map[index] ?: return@all false
+            LocalBackingIdentity.of(root.toPath().resolve(path)) == identity
+        }
 
     /**
      * Request a non-blocking resume snapshot as soon as magnet metadata exists.
@@ -1799,8 +1835,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 verified.size == files.numFiles() &&
                     record.map.keys.all { verified[it] == files.fileSize(it) }
             } catch (_: Exception) { false }
-            if (!complete) return@synchronized false
-            effectiveMaps[key] = record.copy(verified = true)
+            if (!complete || unresolvedBacking.contains(key)) return@synchronized false
+            // The check read whatever held the names; it confirms the review only if those are
+            // still the reviewed files. Otherwise nothing is promoted and the layout is unresolved.
+            val root = try { File(handle.savePath()) } catch (_: Exception) { return@synchronized false }
+            if (!backingMatches(root, record)) {
+                unresolvedBacking += key
+                checkedStartProblems[key] = UNRESOLVED_BACKING
+                return@synchronized false
+            }
+            // Only now is the prior layout's claim released.
+            val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { return@synchronized false }
+            if (!checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, record.map)))
+                return@synchronized false
+            effectiveMaps[key] = record.promoted()
             if (checkedStartProblems[key] == UNCHECKED_REATTACHMENT) checkedStartProblems.remove(key)
             requestCompletionResumeSave(key, handle)
             true
@@ -2116,12 +2164,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             val prior = effectiveMaps[key]
             if (renameJournal?.present(key) == true) return LocalFileRelink.Refused(UNRESOLVED_RENAME)
+            if (prior?.verified == false || unresolvedBacking.contains(key))
+                return LocalFileRelink.Refused("Finish checking or restore the previous reattachment first")
             val root = File(handle.savePath())
             // A rename moves exactly one complete, verified file within its own folder.
             val move = rename?.let { (index, name) ->
                 val entry = declared.getOrNull(index)?.takeUnless { it.padding || it.symlink }
                     ?: return LocalFileRelink.Refused("That file cannot be renamed")
-                if (prior?.verified == false) return LocalFileRelink.Refused(UNCHECKED_REATTACHMENT)
                 val complete = try { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(index) == entry.size }
                     catch (_: Exception) { false }
                 if (!complete || checkedStartProblems.containsKey(key))
@@ -2142,8 +2191,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (move != null && merged.isEmpty())
                 return LocalFileRelink.Refused("Restoring the torrent's original file names is not available yet")
             LocalRetainedFileMap.problem(merged, declared)?.let { return LocalFileRelink.Refused(it) }
-            val oldPaths = declared.indices.filterNot { declared[it].padding }.map { prior?.map?.get(it) ?: declared[it].path }
-            val newPaths = declared.indices.filterNot { declared[it].padding }.map { merged[it] ?: declared[it].path }
+            val oldPaths = layoutPaths(declared, prior?.map.orEmpty())
+            val newPaths = layoutPaths(declared, merged)
             // A reattachment surveys the new layout; a rename surveys the current one it starts from.
             val roster = try {
                 val surveyed = if (move == null) merged else prior?.map.orEmpty()
@@ -2162,8 +2211,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, newPaths)
                 ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
+            // Every mapped file is bound to its reviewed identity: the selected ones to the
+            // descriptor that was checked, already-verified ones to what holds them now.
+            val identities = merged.mapValues { (index, path) ->
+                val held = if (move?.first?.index == index) move.first.from else path
+                expected[index] ?: LocalBackingIdentity.of(root.toPath().resolve(held))
+                    ?: return LocalFileRelink.Refused("A reattached file cannot be identified")
+            }
             // Compose the replacement from the snapshot just committed for this exact handle.
             val base = store.current(key) ?: return LocalFileRelink.Refused("The saved transfer state is unavailable")
+            if (base.size > LocalRetainedFileMap.MAX_PRIOR_BYTES)
+                return LocalFileRelink.Refused("The saved transfer state is too large to keep for recovery")
             val replacement = try {
                 val error = error_code()
                 val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(base), error)
@@ -2180,7 +2238,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 raw.set_unfinished_pieces(org.libtorrent4j.swig.int_bitfield_map())
                 params.setFlags(params.flags.and_(org.libtorrent4j.TorrentFlags.SEED_MODE.inv()))
                 val native = requireNotNull(persistableResume(params))
-                requireNotNull(LocalRetainedFileMap.embed(native, LocalRetainedFileMap.Record(merged, verified = false)))
+                // Pending until identity and a complete stopped check confirm it; the snapshot it
+                // replaces travels with it for an explicit recovery.
+                requireNotNull(LocalRetainedFileMap.embed(native,
+                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base)))
             } catch (_: Exception) {
                 return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
             }
@@ -2188,7 +2249,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val held = checkedPayloadReservations.reserve(key, root, oldPaths, allowExistingOwner = true)
                 if (held is LocalCheckedPayloadReservations.Result.Refused) return LocalFileRelink.Refused(held.problem)
             }
-            when (val target = checkedPayloadReservations.reserveRebindTarget(key, root, newPaths)) {
+            // Both layouts stay claimed until the new one is confirmed (promoteCheckedMap) or
+            // the prior one is explicitly restored (restorePriorLayout).
+            val pendingClaim = (oldPaths + newPaths).distinct()
+            when (val target = checkedPayloadReservations.reserveRebindTarget(key, root, pendingClaim)) {
                 LocalCheckedPayloadReservations.Result.Reserved -> Unit
                 is LocalCheckedPayloadReservations.Result.Refused -> return LocalFileRelink.Refused(target.problem)
             }
@@ -2200,7 +2264,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (move != null) {
                 val (renamed, outcome) = renameAndCommit(
-                    store, key, handle, base, replacement, move.first, move.second, root, newPaths, merged, drainTimeoutMs)
+                    store, key, handle, base, replacement, move.first, move.second, root, pendingClaim, merged, drainTimeoutMs)
                 return@relink renamed ?: return requireNotNull(outcome)
             }
             // Repeat the identity check at the commit boundary, with the old handle fenced.
@@ -2240,12 +2304,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
                 }
             }
-            if (!checkedPayloadReservations.confirmRebind(key, root, newPaths))
+            // The owner's claim becomes both layouts; neither is released here.
+            if (!checkedPayloadReservations.confirmRebind(key, root, pendingClaim))
                 return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
             admitStoredRecord(store, key, replacement)?.let {
                 return LocalFileRelink.Uncertain("The reattachment is saved but was not admitted: $it")
             }
             val admitted = synchronized(handles) { handles[key] }
+            if (admitted != null && unresolvedBacking.contains(key)) return LocalFileRelink.Uncertain(UNRESOLVED_BACKING)
             if (admitted == null || effectiveMaps[key]?.map != merged || checkedStartProblems[key] != UNCHECKED_REATTACHMENT)
                 return LocalFileRelink.Uncertain("The reattached layout could not be read back")
             admitted
@@ -2257,6 +2323,81 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) { handles[key] } == committed)
     }
 
+    /** Whether [infoHash] holds a pending reattachment, and whether its backing is unresolved. */
+    internal fun pendingReattachment(infoHash: String): LocalPendingReattachment? {
+        val key = normal(infoHash)
+        val record = effectiveMaps[key]?.takeIf { !it.verified } ?: return null
+        return LocalPendingReattachment(unresolved = unresolvedBacking.contains(key), files = record.map.size)
+    }
+
+    /**
+     * Explicit recovery of a pending reattachment of one exact STOPPED registration: the snapshot
+     * it replaced, retained in its record, becomes the committed snapshot again and is admitted
+     * through the shared routine. No file is moved, renamed, created or deleted. Both layouts stay
+     * claimed until the prior one is admitted; a commit that throws is indeterminate, as in
+     * [relinkFiles]. The restored layout keeps whatever verification its own snapshot carried.
+     */
+    internal fun restorePriorLayout(infoHash: String, reviewToken: String, drainTimeoutMs: Long = 5_000L): LocalFileRelink {
+        require(drainTimeoutMs in 0L..30_000L)
+        val key = normal(infoHash)
+        return synchronized(this) restore@{
+            val store = resumeEvents ?: return LocalFileRelink.Refused("Saved engine state is unavailable")
+            val handle = synchronized(handles) { handles[key] }?.takeIf { started && it.isValid }
+                ?: return LocalFileRelink.Refused("The transfer is no longer listed")
+            val current = snapshot(key, handle) ?: return LocalFileRelink.Refused("The transfer changed since review")
+            if (current.nativeReviewToken != reviewToken) return LocalFileRelink.Refused("The transfer changed since review")
+            if (!current.stopped || indeterminateLayouts.contains(key) || checkedPayloadReservations.isRebinding(key) ||
+                stoppedVerificationRequests.contains(key))
+                return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
+            val record = effectiveMaps[key]?.takeIf { !it.verified }
+                ?: return LocalFileRelink.Refused("This transfer has no pending reattachment")
+            val prior = requireNotNull(record.prior)
+            val root = File(handle.savePath())
+            val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) {
+                return LocalFileRelink.Refused("Torrent file layout is unsupported")
+            }
+            val priorPaths = layoutPaths(declared, priorLayout(record).orEmpty())
+            synchronized(handles) {
+                pendingSaves.cancel(key, handle)
+                pendingFlushes.cancel(key, handle)
+                handles.remove(key)
+            }
+            try {
+                store.save(key, prior)
+                relinkCommitFault?.invoke(key)
+            } catch (_: Exception) {
+                indeterminateLayouts += key
+                checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                synchronized(handles) { handles[key] = handle }
+                return LocalFileRelink.Uncertain(INDETERMINATE_LAYOUT)
+            }
+            nativeReviewTokens.remove(key)
+            effectiveMaps.remove(key)
+            unresolvedBacking.remove(key)
+            restoredNativeJobs.remove(key)
+            checkedStartProblems.remove(key)
+            storageFileErrors.remove(key)
+            val restart = "The previous layout is saved; restart the app's engine to finish restoring it"
+            try { session.remove(handle) } catch (_: Exception) { return LocalFileRelink.Uncertain(restart) }
+            val deadline = System.nanoTime() + drainTimeoutMs * 1_000_000
+            while (runCatching { handle.isValid }.getOrDefault(true)) {
+                if (System.nanoTime() >= deadline) return LocalFileRelink.Uncertain(restart)
+                try { Thread.sleep(10) } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return LocalFileRelink.Uncertain(restart)
+                }
+            }
+            // Release the abandoned layout's claim only now, keeping the prior one.
+            if (!checkedPayloadReservations.narrowTo(key, root, priorPaths)) return LocalFileRelink.Uncertain(restart)
+            admitStoredRecord(store, key, prior)?.let {
+                return LocalFileRelink.Uncertain("The previous layout is saved but was not admitted: $it")
+            }
+            val admitted = synchronized(handles) { handles[key] } ?: return LocalFileRelink.Uncertain(restart)
+            LocalFileRelink.Relinked(snapshot(key, admitted), LocalCommandOutcome.VERIFIED,
+                verified = effectiveMaps[key]?.verified != false)
+        }
+    }
+
     /**
      * The physical half of [renameFile], under the engine monitor with [handle] already fenced
      * from further snapshots. Returns the admitted replacement handle, or the outcome to report.
@@ -2265,7 +2406,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun renameAndCommit(
         store: LocalResumeStore, key: String, handle: TorrentHandle, base: ByteArray, replacement: ByteArray,
         entry: LocalRenameJournal.Entry, observed: LocalExclusiveRename.Observed, root: File,
-        newPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long
+        claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long
     ): Pair<TorrentHandle?, LocalFileRelink?> {
         val journal = requireNotNull(renameJournal)
         val restart = "The rename did not finish; restart the app's engine to reconcile the file name"
@@ -2307,7 +2448,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         // Commit point: the snapshot that names the new file.
         try { store.save(key, replacement) } catch (_: Exception) { return null to LocalFileRelink.Uncertain(restart) }
-        if (!checkedPayloadReservations.confirmRebind(key, root, newPaths)) return null to LocalFileRelink.Uncertain(restart)
+        if (!checkedPayloadReservations.confirmRebind(key, root, claimedPaths)) return null to LocalFileRelink.Uncertain(restart)
         admitStoredRecord(store, key, replacement)?.let {
             return null to LocalFileRelink.Uncertain("The rename is saved but was not admitted: $it")
         }
@@ -2377,7 +2518,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
-                if (checkedPayloadReservations.isRebinding(key) ||
+                if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
+                    indeterminateLayouts.contains(key) ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
                     startWhenMetadataArrives.contains(key))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
@@ -3615,6 +3757,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         effectiveMaps.remove(key)
         // Removing keeps every file where it is; a pending rename intent no longer applies.
         renameJournal?.delete(key)
+        unresolvedBacking.remove(key)
         storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
         pendingSaves.cancel(key, handle)
@@ -4177,6 +4320,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredNativeHandles.clear()
         nativeReviewTokens.clear()
         indeterminateLayouts.clear()
+        unresolvedBacking.clear()
         effectiveMaps.clear()
         // The native session has stopped before its in-process path claims
         // are discarded. This does not grant ownership to any restored job.
@@ -4263,6 +4407,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Only paths the admission survey just accepted inside the Place are stat'ed.
         else if (claimed != null && restoredPayloadIsShort(restored, claimed, admission.getOrThrow())) {
             armRestoredRecheck(key, restored)
+        }
+        // A pending layout is bound to the reviewed files, not to whatever now holds their names.
+        unresolvedBacking.remove(key)
+        if (record != null && !record.verified && !backingMatches(File(restored.savePath()), record)) {
+            unresolvedBacking += key
+            checkedStartProblems[key] = UNRESOLVED_BACKING
         }
         unresolvedRename?.let { checkedStartProblems[key] = it }
         return null

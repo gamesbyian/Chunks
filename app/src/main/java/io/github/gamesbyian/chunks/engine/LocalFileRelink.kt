@@ -13,3 +13,6 @@ internal sealed interface LocalFileRelink {
     /** The outcome is not established; never retried automatically. */
     data class Uncertain(val reason: String) : LocalFileRelink
 }
+
+/** A reattachment awaiting confirmation; [unresolved] when its backing no longer matches the review. */
+internal data class LocalPendingReattachment(val unresolved: Boolean, val files: Int)

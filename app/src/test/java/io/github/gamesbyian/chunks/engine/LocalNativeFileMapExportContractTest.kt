@@ -110,18 +110,19 @@ class LocalNativeFileMapExportContractTest {
             val definition = TorrentBuilder().path(root).pieceSize(16 * 1024)
                 .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
             val info = TorrentInfo.bdecode(definition)
-            val declared = info.files().filePath(0)
-            assertEquals("Series/a-original.bin", declared)
+            // TorrentBuilder orders files by the filesystem's directory listing; find ours by name.
+            val declared = "Series/a-original.bin"
+            val index = (0 until info.files().numFiles()).single { info.files().filePath(it) == declared }
             val target = File(place, case.mapped).apply { parentFile.mkdirs() }
             Files.move(File(root, "a-original.bin").toPath(), target.toPath())
             // An unrelated same-size file at the declared name must not be read.
             File(root, "a-original.bin").writeBytes(ByteArray(first.size) { 0x55 })
 
-            val reviewed = mapOf(0 to case.mapped)
+            val reviewed = mapOf(index to case.mapped)
             val live = add(session(), info, place, reviewed)
             val livePpm = checkedPpm(live)
             val exported = exportedMap(live)
-            val reported = live.torrentFile().files().filePath(0)
+            val reported = live.torrentFile().files().filePath(index)
 
             val replay = add(session(), info, place, exported)
             val replayPpm = checkedPpm(replay)

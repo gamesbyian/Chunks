@@ -282,4 +282,131 @@ class LocalFileRelinkEngineTest {
         wait(30_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
         assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
     }
+
+    @Test fun aSameBytesReplacementAfterTheCommitStaysUnresolvedThroughColdReopenUntilRestored() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        // After the snapshot naming the reviewed inode commits, an equal-byte different file
+        // takes the reviewed name. A piece check alone would accept it.
+        device.relinkCommitFault = {
+            val staged = File(f.place, "Show/Season 1/.staged").apply { writeBytes(f.episode) }
+            Files.move(staged.toPath(), File(f.place, renamed).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), checked(f, index))
+        device.relinkCommitFault = null
+        assertTrue("$result", result is LocalFileRelink.Uncertain)
+        val replacedAt = snapshot(f.place)
+        fun unresolvedAndFenced(engine: LocalTorrentEngine) {
+            assertEquals(true, engine.pendingReattachment(hash)?.unresolved)
+            assertTrue(engine.status(hash)!!.error!!.contains("no longer the file that was checked"))
+            assertEquals(LocalCommandOutcome.REFUSED, engine.resume(hash).outcome)
+            assertEquals(LocalCommandOutcome.REFUSED, engine.recheckStopped(hash, 5_000).outcome)
+            val current = engine.status(hash)!!
+            assertTrue(engine.relinkFiles(hash, current.nativeReviewToken, current.savePath, mapOf(index to renamed),
+                checked(f, index)) is LocalFileRelink.Refused)
+            // Neither the reviewed name nor the prior declared name can be claimed by another job.
+            for (claimed in listOf("Show - S01E01 - Pilot.1080p.WEB.x264-GRP.mkv", "Show.S01E01.1080p.WEB.x264-GRP.mkv")) {
+                val other = File(temp.newFolder(), "Show").apply { mkdirs() }
+                File(other, "Season 1").mkdirs()
+                File(other, "Season 1/$claimed").writeBytes(ByteArray(10) { 1 })
+                val competing = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+                    .generate().entry().bencode()
+                assertTrue(claimed, engine.addStoppedChecked(competing, f.place) is LocalAddResult.Refused)
+            }
+            assertEquals(replacedAt, snapshot(f.place))
+        }
+        unresolvedAndFenced(device)
+
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertTrue(again.restoreProblems.toString(), again.restoreProblems.isEmpty())
+        assertEquals(renamed, again.files(hash)!!.single { it.index == index }.path)
+        unresolvedAndFenced(again)
+
+        // The explicit recovery restores the retained prior snapshot; no file changes.
+        val current = again.status(hash)!!
+        assertTrue(again.restorePriorLayout(hash, "stale") is LocalFileRelink.Refused)
+        val restored = again.restorePriorLayout(hash, current.nativeReviewToken)
+        assertTrue("$restored", restored is LocalFileRelink.Relinked)
+        assertEquals(null, again.pendingReattachment(hash))
+        assertEquals(declared, again.files(hash)!!.single { it.index == index }.path)
+        assertEquals(replacedAt, snapshot(f.place))
+        again.close(); engines.remove(again)
+        val third = engine(state)
+        wait(20_000) { third.status(hash) != null }
+        assertTrue(third.restoreProblems.isEmpty())
+        assertEquals(declared, third.files(hash)!!.single { it.index == index }.path)
+        assertEquals(null, third.pendingReattachment(hash))
+        assertEquals(replacedAt, snapshot(f.place))
+    }
+
+    @Test fun aPendingReattachmentKeepsThePriorLayoutClaimedUntilItsCheckConfirmsIt() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        // The reviewed file does not yet hold the right bytes, so the relink's own check
+        // cannot confirm it and the layout deterministically stays pending.
+        val hash = stoppedAfterExternalRename(device, f, renamedBytes = ByteArray(f.episode.size) { 0x33 })
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        fun competingFor(name: String): ByteArray {
+            val other = File(temp.newFolder(), "Show").apply { mkdirs() }
+            File(other, "Season 1").mkdirs()
+            File(other, "Season 1/$name").writeBytes(ByteArray(10) { 1 })
+            return TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        }
+        val priorName = "Show.S01E01.1080p.WEB.x264-GRP.mkv"
+        wait(60_000) { device.status(hash)?.state != LocalTransferState.CHECKING }
+        // A check that did not verify the mapped file is not a confirmation: still pending, both names claimed.
+        assertEquals(false, device.pendingReattachment(hash)?.unresolved)
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        val blocked = device.addStoppedChecked(competingFor(priorName), f.place)
+        println("CHUNKS_PENDING_PRIOR_CLAIM: $blocked")
+        assertTrue("$blocked", blocked is LocalAddResult.Refused && blocked.reason.contains("reserve"))
+        // The right bytes written into the same reviewed file; a confirming stopped check then
+        // promotes the layout and only then releases the prior name.
+        val before = checked(f, index)
+        File(f.place, renamed).writeBytes(f.episode)
+        assertEquals(before, checked(f, index))
+        assertEquals(LocalCommandOutcome.VERIFIED, device.recheckStopped(hash, 60_000).outcome)
+        assertEquals(null, device.pendingReattachment(hash))
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(null, again.pendingReattachment(hash))
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+    }
+
+    @Test fun aReplacementBetweenAdmissionAndCheckIsNeverPromoted() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f, renamedBytes = ByteArray(f.episode.size) { 0x33 })
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        wait(60_000) { device.status(hash)?.state != LocalTransferState.CHECKING }
+        assertEquals(false, device.pendingReattachment(hash)?.unresolved)
+        // Equal bytes, different file: the check passes on content, the identity does not.
+        val staged = File(f.place, "Show/Season 1/.staged").apply { writeBytes(f.episode) }
+        Files.move(staged.toPath(), File(f.place, renamed).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        device.recheckStopped(hash, 60_000)
+        assertEquals(true, device.pendingReattachment(hash)?.unresolved)
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(true, again.pendingReattachment(hash)?.unresolved)
+        assertEquals(LocalCommandOutcome.REFUSED, again.resume(hash).outcome)
+    }
 }
