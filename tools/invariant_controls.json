@@ -2515,8 +2515,8 @@
       "id": "promotion-releases-claim-before-durable-record",
       "invariant": "A confirmed check releases the prior claim and reports verified only after the promoted record is saved and read back",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                if (!durable || handles[key] != handle) {",
-      "new": "                if (handles[key] != handle) {",
+      "old": "        return saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }",
+      "new": "        return true || saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }",
       "tests": ["*LocalFileRelinkEngineTest.aFinalSaveThatFailsLeavesTheLayoutUnverifiedWithBothClaimsUntilReopened"]
     },
     {
@@ -2550,6 +2550,14 @@
       "old": "                    !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {",
       "new": "                    false) {",
       "tests": ["*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
+    },
+    {
+      "id": "prior-claim-released-before-confirmed-record-is-durable",
+      "invariant": "A reattachment's prior name is released only after its confirmed record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, confirmed)\n",
+      "new": "",
+      "tests": ["*LocalFileRelinkEngineTest.thePriorNameIsReleasedOnlyAfterTheConfirmedRecordIsDurable"]
     }
   ]
 }

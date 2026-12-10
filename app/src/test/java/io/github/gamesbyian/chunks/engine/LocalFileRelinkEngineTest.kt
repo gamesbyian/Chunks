@@ -528,6 +528,49 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalCommandOutcome.REFUSED, again.resume(hash).outcome)
     }
 
+    @Test fun thePriorNameIsReleasedOnlyAfterTheConfirmedRecordIsDurable() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        // The first save (promoted, prior kept) lands; the second (confirmed) is held, then fails.
+        val saves = java.util.concurrent.atomic.AtomicInteger()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        device.promotionSaveFault = {
+            if (saves.incrementAndGet() == 2) {
+                entered.countDown(); release.await()
+                throw java.io.IOException("confirmed save refused")
+            }
+        }
+        val outcome = java.util.concurrent.atomic.AtomicReference<LocalFileRelink?>()
+        val worker = Thread {
+            outcome.set(device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+                checked(f, index)))
+        }.apply { start() }
+        assertTrue(entered.await(60, java.util.concurrent.TimeUnit.SECONDS))
+        // The promoted record is durable and matched, but the confirmed one is not yet: the prior
+        // name, Start and Remove all stay held.
+        assertBothNamesHeld(device, f, hash)
+        release.countDown()
+        worker.join(60_000)
+        device.promotionSaveFault = null
+        val result = outcome.get()
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        assertTrue(device.status(hash)!!.error!!.contains("Saving the reattachment did not confirm"))
+        assertBothNamesHeld(device, f, hash)
+        // A reopen finds the durable promoted record, confirms its exact files and only then
+        // releases the prior name.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(null, again.pendingReattachment(hash))
+        assertTrue(again.addStoppedChecked(competingFor(priorName), f.place) !is LocalAddResult.Refused)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+    }
+
     @Test fun aReplacementBetweenAdmissionAndCheckIsNeverPromoted() {
         val f = fixture()
         val state = temp.newFolder("state")
