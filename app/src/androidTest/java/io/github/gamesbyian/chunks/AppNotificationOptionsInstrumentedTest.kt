@@ -57,13 +57,20 @@ class AppNotificationOptionsInstrumentedTest {
             assertEquals(60, store.settings().intervalMinutes)
             assertTrue(store.settings().enabled)
             LazyComposeActions.activateOnce(rule, hasText("Open Discovery notification channel"))
-            assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 10_000))
+            rule.waitUntil(5_000) { observed.get() != null }
             val started = requireNotNull(observed.get())
             assertEquals(context.packageName, started.getStringExtra(Settings.EXTRA_APP_PACKAGE))
             assertEquals(channel, started.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+            assertTrue("Android Settings must display the channel before returning to Chunks",
+                device.wait(Until.hasObject(By.pkg("com.android.settings")), 10_000))
             device.pressBack()
+            assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000))
             rule.onNodeWithTag(alerts).assertIsOff()
         } finally {
+            if (observed.get() != null && device.currentPackageName == "com.android.settings") {
+                device.pressBack()
+                device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000)
+            }
             monitor.removeIntentCallback(capture)
             store.setWatchSchedule(previous.enabled, previous.intervalMinutes)
             store.setNotifications(previous.notifyNewItems)
