@@ -72,6 +72,10 @@ class LocalFileRelinkEngineTest {
         return hash
     }
 
+    /** The identity the UI carries from its last descriptor check to the engine's commit. */
+    private fun checked(f: Fixture, index: Int, path: String = renamed) =
+        mapOf(index to requireNotNull(LocalBackingIdentity.of(File(f.place, path).toPath())))
+
     private fun episodeIndex(device: LocalTorrentEngine, hash: String) =
         device.files(hash)!!.single { it.path == declared || it.path == renamed }.index
 
@@ -84,7 +88,7 @@ class LocalFileRelinkEngineTest {
         val before = snapshot(f.place)
         val review = device.status(hash)!!
 
-        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed))
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), checked(f, index))
         result as LocalFileRelink.Relinked
         assertEquals(LocalCommandOutcome.VERIFIED, result.check)
         assertTrue("every mapped file verified", result.verified)
@@ -142,7 +146,7 @@ class LocalFileRelinkEngineTest {
         val hash = stoppedAfterExternalRename(device, f, renamedBytes = corrupted)
         val index = episodeIndex(device, hash)
         val review = device.status(hash)!!
-        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed))
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), checked(f, index))
         result as LocalFileRelink.Relinked
         assertFalse(result.verified)
         assertTrue(result.status!!.progressPpm < 1_000_000)
@@ -173,7 +177,9 @@ class LocalFileRelinkEngineTest {
         val review = device.status(hash)!!
         var before = snapshot(f.place)
         fun refused(map: Map<Int, String>, token: String = review.nativeReviewToken, path: String = review.savePath) {
-            val result = device.relinkFiles(hash, token, path, map)
+            val identities = map.mapValues { (i, p) ->
+                LocalBackingIdentity.of(File(f.place, p).toPath()) ?: LocalBackingIdentity(0, 0, 0) }
+            val result = device.relinkFiles(hash, token, path, map, identities)
             assertTrue("$map -> $result", result is LocalFileRelink.Refused)
             assertEquals(before, snapshot(f.place))
             assertEquals(declared, device.files(hash)!!.single { it.index == index }.path)
@@ -198,12 +204,82 @@ class LocalFileRelinkEngineTest {
         wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
         val running = device.status(hash)!!
         assertTrue(device.relinkFiles(hash, running.nativeReviewToken, running.savePath,
-            mapOf(index to renamed)) is LocalFileRelink.Refused)
+            mapOf(index to declared), checked(f, index, declared)) is LocalFileRelink.Refused)
         // Nothing durable changed: a cold restart restores the declared layout.
         device.close(); engines.remove(device)
         val again = engine(state)
         wait(20_000) { again.status(hash) != null }
         assertEquals(declared, again.files(hash)!!.single { it.index == index }.path)
         assertTrue(again.restoreProblems.isEmpty())
+    }
+
+    @Test fun aPathReplacedAfterItsCheckIsRefusedAndNothingChanges() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val identity = checked(f, index)
+        // Same name, same bytes and length, different file: the checked descriptor is gone.
+        val staged = File(f.place, "Show/Season 1/.staged")
+        staged.writeBytes(f.episode)
+        Files.move(staged.toPath(), File(f.place, renamed).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val before = snapshot(f.place)
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), identity)
+        assertTrue("$result", result is LocalFileRelink.Refused)
+        assertEquals(before, snapshot(f.place))
+        assertEquals(declared, device.files(hash)!!.single { it.index == index }.path)
+        assertEquals(review.nativeReviewToken, device.status(hash)!!.nativeReviewToken)
+        // Identities must cover exactly the proposed files.
+        assertTrue(device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            emptyMap()) is LocalFileRelink.Refused)
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(declared, again.files(hash)!!.single { it.index == index }.path)
+    }
+
+    @Test fun aCommitThatThrowsKeepsBothLayoutsFencedUntilTheRecordIsReopened() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = device.status(hash)!!
+        val before = snapshot(f.place)
+        device.relinkCommitFault = { throw java.io.IOException("commit outcome unknown") }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed), checked(f, index))
+        device.relinkCommitFault = null
+        assertTrue("$result", result is LocalFileRelink.Uncertain)
+        assertEquals(before, snapshot(f.place))
+        // The old handle can neither Start, Recheck, be removed nor overwrite the possible new map.
+        assertEquals(LocalCommandOutcome.REFUSED, device.resume(hash).outcome)
+        assertTrue(device.status(hash)!!.error!!.contains("Restart"))
+        assertEquals(LocalCommandOutcome.REFUSED, device.recheckStopped(hash, 5_000).outcome)
+        val current = device.status(hash)!!
+        assertFalse(device.removeKeepingDataIfMatching(hash, current.name, current.savePath, current.nativeReviewToken))
+        assertTrue(device.relinkFiles(hash, current.nativeReviewToken, current.savePath, mapOf(index to renamed),
+            checked(f, index)) is LocalFileRelink.Refused)
+        // Another job cannot claim the unconfirmed target name.
+        val other = File(temp.newFolder("other source"), "Show").apply { mkdirs() }
+        File(other, "Season 1").mkdirs()
+        File(other, "Season 1/Show - S01E01 - Pilot.1080p.WEB.x264-GRP.mkv").writeBytes(ByteArray(10) { 1 })
+        val competing = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        assertTrue(device.addStoppedChecked(competing, f.place) is LocalAddResult.Refused)
+        assertEquals(before, snapshot(f.place))
+        // The commit did land: reopening the durable record admits the new layout, which no
+        // save from the fenced old handle overwrote.
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertTrue(again.restoreProblems.toString(), again.restoreProblems.isEmpty())
+        assertEquals(renamed, again.files(hash)!!.single { it.index == index }.path)
+        assertEquals(LocalCommandOutcome.REFUSED, again.resume(hash).outcome)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.recheckStopped(hash, 60_000).outcome)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
+        wait(30_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
+        assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
     }
 }

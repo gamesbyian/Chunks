@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -469,7 +470,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     }
     message?.let {
         Text(it, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(RENAMED_FILE_MESSAGE_TAG))
     }
     matched?.let { (selected, _) ->
         if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -523,3 +524,5 @@ private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checke
         window.siblings.forEach { add("Shared piece bytes supplied for · ${reviewedPath(it.path)}") }
     }.joinToString("\n")
 }
+
+internal const val RENAMED_FILE_MESSAGE_TAG = "local.renamedFile.message"

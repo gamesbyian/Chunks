@@ -11,6 +11,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -70,6 +73,15 @@ class InstalledLocalFileReattachTest {
         try {
             val device = requireNotNull(first)
             val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
+            // The recovery case: a job that has checked and seeded its files, then is stopped
+            // and has one renamed outside Chunks. A never-started Add still owns its first check.
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            val seeded = System.currentTimeMillis() + 30_000
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                assertTrue("seeding before the rename", System.currentTimeMillis() < seeded)
+                Thread.sleep(100)
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
             assertTrue(declared.renameTo(renamed))
             val canary = ByteArray(bytes.size) { 0x33 }
             declared.writeBytes(canary)
@@ -88,10 +100,15 @@ class InstalledLocalFileReattachTest {
             }
             rule.onNodeWithText("Use this file for the transfer…").performClick()
             rule.onNodeWithText("Use this file").performClick()
-            rule.waitUntil(60_000) {
-                rule.onAllNodesWithText("Reattached.", substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            rule.onNodeWithText("every piece of it verified", substring = true).assertExists()
+            // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
+            // report whatever it says, so a refusal or an unverified result is diagnosable.
+            fun outcome(): String? = rule.onAllNodesWithTag(RENAMED_FILE_MESSAGE_TAG).fetchSemanticsNodes()
+                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                ?.takeUnless { it.startsWith("Reattaching") }
+            rule.waitUntil(150_000) { outcome() != null }
+            val terminal = requireNotNull(outcome())
+            assertTrue("reattachment outcome: $terminal", terminal.startsWith("Reattached. ") &&
+                terminal.contains("every piece of it verified"))
             assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
             assertEquals(1_000_000, device.status(hash)?.progressPpm)
             assertTrue(device.status(hash)!!.stopped)

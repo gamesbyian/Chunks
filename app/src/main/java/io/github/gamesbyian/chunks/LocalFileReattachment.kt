@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.system.Os
 import android.system.OsConstants
+import io.github.gamesbyian.chunks.engine.LocalBackingIdentity
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
 import java.io.File
 import java.io.FileDescriptor
@@ -50,16 +51,18 @@ internal object LocalFileReattachment {
         // Repeat the complete-piece comparison against a freshly opened grant.
         val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1), cancelled)
         if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
+        // The identity of the last bound descriptor is what the engine must find at its commit.
         val bound = resolver.openFileDescriptor(document, "r")?.use { parcel ->
-            LocalReattachmentBackingProof.observe(place, relative, review.window.length, parcel.fileDescriptor) != null
-        } == true
-        if (!bound || cancelled()) return Outcome.Refused("The selected file changed. Check it again.")
+            LocalReattachmentBackingProof.observe(place, relative, review.window.length, parcel.fileDescriptor)
+                ?.let { LocalBackingIdentity(it.dev, it.inode, it.size) }
+        }
+        if (bound == null || cancelled()) return Outcome.Refused("The selected file changed. Check it again.")
         val fresh = port()?.status(review.hash)
         if (fresh == null || !review.current(port()) || fresh.nativeReviewToken != status.nativeReviewToken)
             return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
         val engine = port() ?: return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
         return when (val result = engine.relinkFiles(review.hash, status.nativeReviewToken, status.savePath,
-            mapOf(review.window.index to relative))) {
+            mapOf(review.window.index to relative), mapOf(review.window.index to bound))) {
             is LocalFileRelink.Relinked -> Outcome.Reattached(relative, result.verified, result.status?.progressPpm)
             is LocalFileRelink.Refused -> Outcome.Refused(result.reason)
             is LocalFileRelink.Uncertain -> Outcome.Uncertain(result.reason)

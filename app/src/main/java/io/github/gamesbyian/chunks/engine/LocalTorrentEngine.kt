@@ -367,6 +367,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val stoppedVerificationRequests = ConcurrentHashMap.newKeySet<String>()
     private val checkedStartProblems = ConcurrentHashMap<String, String>()
     private val UNCHECKED_REATTACHMENT = "Reattached files need a complete Recheck files before Start"
+    private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
+        "using this transfer; its old and new file layouts both stay reserved until then."
+    /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
+    private val indeterminateLayouts = ConcurrentHashMap.newKeySet<String>()
+    /** Test seam: invoked after a relink's snapshot commit returns, to model commit-then-throw. */
+    @Volatile internal var relinkCommitFault: ((String) -> Unit)? = null
     /**
      * Committed Chunks-reviewed per-file layouts of current registrations (LocalRetainedFileMap).
      * Every Chunks consumer of a backing path uses [backingPath]; the native torrentFile()
@@ -1624,6 +1630,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
                     return@command false
             }
+            if (indeterminateLayouts.contains(key)) {
+                checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                return@command false
+            }
             if (checkedPayloadReservations.isRebinding(key)) return@command false
             if (effectiveMaps[key]?.verified == false) {
                 checkedStartProblems[key] = UNCHECKED_REATTACHMENT
@@ -2034,11 +2044,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun relinkFiles(
         infoHash: String, reviewToken: String, savePath: String, proposed: Map<Int, String>,
+        expected: Map<Int, LocalBackingIdentity>,
         drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
         val key = normal(infoHash)
         if (config.stateDirectory == null) return LocalFileRelink.Refused("Reattachment needs saved engine state")
+        if (proposed.isEmpty() || expected.keys != proposed.keys)
+            return LocalFileRelink.Refused("Each reattached file needs the identity it was checked with")
         // Refresh the committed snapshot of the exact handle before composing its replacement.
         val reviewed = synchronized(handles) { handles[key] } ?: return LocalFileRelink.Refused("The transfer is no longer listed")
         if (!saveResumeDataFor(key, 3_000L, expectedHandle = reviewed))
@@ -2058,9 +2071,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 state.state() == TorrentStatus.State.CHECKING_FILES ||
                 state.state() == TorrentStatus.State.CHECKING_RESUME_DATA ||
                 awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key) ||
-                checkedFirstStarts.containsKey(key) || pendingNativeDeletions.containsKey(key) ||
+                pendingNativeDeletions.containsKey(key) || indeterminateLayouts.contains(key) ||
                 checkedPayloadReservations.isRebinding(key) || stoppedVerificationRequests.contains(key))
                 return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
+            // A never-started checked Add still owns its first check of the declared names.
+            if (checkedFirstStarts.containsKey(key))
+                return LocalFileRelink.Refused("Start this transfer and let it check its files once before reattaching a file")
             val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalFileRelink.Refused("Torrent metadata is unavailable")
             val declared = try { declaredFiles(info.files()) } catch (_: Exception) {
                 return LocalFileRelink.Refused("Torrent file layout is unsupported")
@@ -2076,6 +2092,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileRelink.Refused(failure.message ?: "The selected files cannot be reattached")
             }
             unreadableExistingPayload(root, roster.survey)?.let { return LocalFileRelink.Refused(it) }
+            // The exact files that were checked, not whatever now holds their names.
+            fun replacedSinceCheck() = proposed.any { (index, path) ->
+                LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
+            }
+            if (replacedSinceCheck())
+                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
             val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, roster.backingPaths)
                 ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
@@ -2115,13 +2137,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingFlushes.cancel(key, handle)
                 handles.remove(key)
             }
-            try {
-                store.save(key, replacement)
-            } catch (_: Exception) {
+            // Repeat the identity check at the commit boundary, with the old handle fenced.
+            if (replacedSinceCheck()) {
                 synchronized(handles) { handles[key] = handle }
                 checkedPayloadReservations.abandonRebind(key)
-                return LocalFileRelink.Uncertain(
-                    "Saving the reattachment did not confirm. The transfer is kept as it was; restart the app's engine before trying again.")
+                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
+            }
+            try {
+                store.save(key, replacement)
+                relinkCommitFault?.invoke(key)
+            } catch (_: Exception) {
+                // An exception does not prove the replacement was not committed. Keep the old
+                // handle listed but fenced from every snapshot, and keep both claims: the
+                // unconfirmed rebind target refuses Start, Recheck and competing claims until a
+                // restart reopens the durable record and admits whichever layout it holds.
+                indeterminateLayouts += key
+                checkedStartProblems[key] = INDETERMINATE_LAYOUT
+                synchronized(handles) { handles[key] = handle }
+                return LocalFileRelink.Uncertain(INDETERMINATE_LAYOUT)
             }
             nativeReviewTokens.remove(key)
             effectiveMaps.remove(key)
@@ -3394,6 +3427,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val store = resumeEvents
         if (config.stateDirectory != null && store == null)
             return LocalDeleteDataDispatch.REFUSED
+        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -3975,6 +4009,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredThisSession.clear()
         retiredNativeHandles.clear()
         nativeReviewTokens.clear()
+        indeterminateLayouts.clear()
         effectiveMaps.clear()
         // The native session has stopped before its in-process path claims
         // are discarded. This does not grant ownership to any restored job.
@@ -4255,6 +4290,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun writeResume(key: String, bytes: ByteArray) {
         if (config.stateDirectory == null) return
+        // The durable record may already hold a different layout than this handle's.
+        if (indeterminateLayouts.contains(key)) return
         checkNotNull(resumeEvents) { "Resume store is not initialized" }.save(key, bytes)
     }
 

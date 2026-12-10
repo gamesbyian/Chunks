@@ -258,6 +258,22 @@
       "tests": ["*LocalFileRelinkEngineTest.unsafeOrStaleRelinksChangeNothing"]
     },
     {
+      "id": "reattachment-binds-replaced-path",
+      "invariant": "Reattachment commits only the exact file identity observed at the last descriptor check, never a path replaced since",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]",
+      "new": "LocalBackingIdentity.of(root.toPath().resolve(path)) == null",
+      "tests": ["*LocalFileRelinkEngineTest.aPathReplacedAfterItsCheckIsRefusedAndNothingChanges"]
+    },
+    {
+      "id": "indeterminate-relink-commit-releases-target",
+      "invariant": "A relink commit that throws keeps both layout claims until the durable record is reopened",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                indeterminateLayouts += key\n",
+      "new": "                indeterminateLayouts += key; checkedPayloadReservations.abandonRebind(key)\n",
+      "tests": ["*LocalFileRelinkEngineTest.aCommitThatThrowsKeepsBothLayoutsFencedUntilTheRecordIsReopened"]
+    },
+    {
       "id": "reservation-allows-path-escape",
       "invariant": "A torrent path containing .. can never be reserved (no path escape)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",
