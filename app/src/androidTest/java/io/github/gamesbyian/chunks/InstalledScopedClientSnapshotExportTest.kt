@@ -1,11 +1,10 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ContextWrapper
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -27,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +37,8 @@ class InstalledScopedClientSnapshotExportTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun exactQbittorrentDetailsExportsInventoryUntilOriginalsReceiveTheirOwnConsent() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
         val owned = OwnedDiagnosticExportProvider.folder(context)
         val before = owned.listFiles().orEmpty().map { it.name }.toSet()
         val original = ("d8:announce14:http://ignored4:infod6:lengthi5e4:name8:test.txt12:piece lengthi16384e" +
@@ -64,8 +65,12 @@ class InstalledScopedClientSnapshotExportTest {
             }
         }
         val export = AtomicReference<Intent>()
-        val capturedContext = object : ContextWrapper(compose.activity) {
-            override fun startActivity(intent: Intent) { export.set(intent) }
+        val chooserMonitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                export.set(Intent(intent))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
         }
         val profile = CombinedReadOnlyProtocolProfile(profileId, RemoteBackendKind.QBITTORRENT,
             "Fixture qBittorrent", 1000L,
@@ -76,17 +81,19 @@ class InstalledScopedClientSnapshotExportTest {
             UnifiedTransferKey.of(EnvironmentId(profileId), hash), "Private display alias", "test.txt",
             sizeBytes = 5, progressPpm = 0, started = false, downloadBytesPerSecond = 0,
             uploadBytesPerSecond = 0, peers = null, reportedSaveFolder = "/private/source-folder")
+        instrumentation.addMonitor(chooserMonitor)
         try {
             compose.setContent {
                 ChunksTheme {
-                    CompositionLocalProvider(LocalContext provides capturedContext) {
-                        ScopedClientSnapshotExport(profile, transfer, 1000L, DetailCopyOwner(profile to hash) { true })
-                    }
+                    ScopedClientSnapshotExport(profile, transfer, 1000L, DetailCopyOwner(profile to hash) { true })
                 }
             }
             fun press(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
             fun readArchive(): SnapshotManifestV1.Verified {
-                compose.waitUntil(20_000) { export.get() != null }
+                val refused = hasText("Could not verify and share this snapshot.", substring = true)
+                fun shareFailed() = compose.onAllNodes(refused).fetchSemanticsNodes().isNotEmpty()
+                compose.waitUntil(20_000) { export.get() != null || shareFailed() }
+                assertFalse("Snapshot export reported a failure before the chooser", shareFailed())
                 val chooser = requireNotNull(export.getAndSet(null))
                 assertEquals(Intent.ACTION_CHOOSER, chooser.action)
                 val send = requireNotNull(IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java))
@@ -117,6 +124,7 @@ class InstalledScopedClientSnapshotExportTest {
             assertArrayEquals(original, enriched.verifiedMetainfo(hash))
             assertEquals(2, calls.get())
         } finally {
+            instrumentation.removeMonitor(chooserMonitor)
             owned.listFiles().orEmpty().filter { it.name !in before && it.name.endsWith(".chunksnap") }.forEach { it.delete() }
         }
     }

@@ -184,7 +184,7 @@ internal object SnapshotManifestV1 {
             source,
             items
         )
-        require(version == 1L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
+        require(version != 2L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
         val originals = contents.metainfoByHash
         val mappings = verify(manifest, originals)
         return Verified(manifest, originals,
