@@ -58,6 +58,16 @@ internal interface LocalDetailsPort {
     fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String): LocalDeleteDataReceipt
     fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
         LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
+    /** Reviewed in-place per-file reattachment (TRANSFER-FILE-RECOVERY); never moves or deletes files. */
+    fun relinkFiles(infoHash: String, token: String, savePath: String, map: Map<Int, String>,
+        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>):
+        io.github.gamesbyian.chunks.engine.LocalFileRelink =
+        io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Reattaching files is unavailable")
+    /** A reattachment awaiting confirmation, or null. Reads engine memory only. */
+    fun pendingReattachment(infoHash: String): io.github.gamesbyian.chunks.engine.LocalPendingReattachment? = null
+    /** Explicit recovery: restore the snapshot a pending reattachment replaced; never moves files. */
+    fun restorePriorLayout(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalFileRelink =
+        io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -121,6 +131,11 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
         engine.removeWithDataIfMatching(infoHash, name, savePath, token)
     override fun previewDeleteWithData(review: LocalTransferStatus) = engine.previewDeleteWithData(review)
+    override fun relinkFiles(infoHash: String, token: String, savePath: String, map: Map<Int, String>,
+        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>) =
+        engine.relinkFiles(infoHash, token, savePath, map, expected)
+    override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
+    override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)

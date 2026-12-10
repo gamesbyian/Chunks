@@ -19,6 +19,7 @@ REQUIRED_CLASSES = {
     "io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest",
     "io.github.gamesbyian.chunks.LocalSingleLibraryMediaStoreCopyInstrumentedTest",
     "io.github.gamesbyian.chunks.LocalMultiZipMediaStoreExportInstrumentedTest",
+    "io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemovalInstrumentedTest",
 }
 
 
