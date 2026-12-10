@@ -19,6 +19,7 @@ import java.net.URI
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -300,5 +301,51 @@ class ProwlarrConnectTest {
         rule.onNodeWithTag("$PROWLARR_TAG.add").performClick()
         waitText("Added 1: Private Four.")
         assertEquals(listOf("$root/1/api", "$root/4/api"), store.list().map { it.url })
+    }
+
+    @Test fun disconnectRevokesTheReviewedExactSignInAndKeepsOtherSignInsAndSourceRows() {
+        val base = "https://prowlarr.example/base"
+        val other = "https://prowlarr.example/another"
+        val store = FeedSubscriptionStore(context, Keys())
+        val first = ProwlarrClient(DiscoveryGate(Gate()), prowlarr()).check(base, key) as ProwlarrCheck.Connected
+        first.saveSelected(store, setOf(1, 4), 5L)
+        store.add("Other origin path", "$other/1/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = key, prowlarrBase = other)
+        val before = store.list()
+        val initial = requireNotNull(ProwlarrDisconnectReview.from(before[0], before))
+        val retired = requireNotNull(store.ticket(before[0]))
+        val otherKey = "another-sign-in"
+        assertTrue(store.replaceApiKey(before[1].id, otherKey) is FeedSubscriptionStore.Saved.Persisted)
+        assertEquals(FeedSubscriptionStore.DisconnectResult.CHANGED, store.disconnectProwlarr(initial))
+        assertTrue(retired.current)
+        assertEquals(key, store.list().first().apiKey)
+        val current = requireNotNull(ProwlarrDisconnectReview.from(before[0], store.list()))
+        assertEquals(listOf(before[0]), current.sources)
+        assertEquals(FeedSubscriptionStore.DisconnectResult.CONFIRMED, store.disconnectProwlarr(current))
+        assertFalse(retired.current)
+        val reopened = FeedSubscriptionStore(context, Keys()).list()
+        assertEquals(before.map { it.id }, reopened.map { it.id })
+        assertEquals(listOf(null, otherKey, key), reopened.map { it.apiKey })
+        assertNull(reopened.first().searchUrl("distro"))
+    }
+
+    @Test fun disconnectFromThePanelRequiresConfirmationAndWorksWithDiscoveryOff() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val store = FeedSubscriptionStore(context, Keys())
+        val checked = ProwlarrClient(gate, prowlarr()).check(root, key) as ProwlarrCheck.Connected
+        checked.saveSelected(store, setOf(1, 4), 5L)
+        val saved = store.list()
+        assertTrue(gate.setEnabled(false))
+        rule.setContent {
+            ProwlarrConnectSection(enabled = false, check = { _, _ -> error("Discovery off") }, import = { _, _ -> error("Discovery off") },
+                savedSources = saved, checkSaved = { error("Discovery off") }, disconnect = { store.disconnectProwlarr(it) })
+        }
+        rule.onNodeWithText("Use a saved Prowlarr sign-in").performClick()
+        rule.onNodeWithText("Review disconnect for Public One · Prowlarr").performClick()
+        assertEquals(saved, store.list())
+        rule.onNodeWithText("Disconnect sign-in").performClick()
+        waitText("Prowlarr sign-in removed.")
+        assertEquals(saved.map { it.id }, store.list().map { it.id })
+        assertTrue(store.list().all { it.searchUrl("distro") == null })
     }
 }

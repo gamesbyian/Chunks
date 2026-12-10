@@ -224,7 +224,7 @@ internal fun DiscoverScreen(
     }
 
     val subs = subscriptions.orEmpty()
-    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB }
+    val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
     val selectedIndexers = indexers.filterNot { it.id in excludedIndexers }
 
     fun search(query: String) {
@@ -344,6 +344,17 @@ internal fun DiscoverScreen(
                     s.list()
                     val ticket = s.ticket(source) ?: return@saved ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED)
                     gate?.let { prowlarrFactory(it).checkSaved(ticket) } ?: ProwlarrCheck.Stopped
+                }, disconnect = revoke@{ review ->
+                    val s = store ?: return@revoke FeedSubscriptionStore.DisconnectResult.UNCONFIRMED
+                    withContext(NonCancellable) {
+                        val (result, current) = withContext(Dispatchers.IO) { s.disconnectProwlarr(review) to s.list() }
+                        if (result != FeedSubscriptionStore.DisconnectResult.CHANGED) review.sources.forEach { source ->
+                            jobs.remove(SEARCH + source.id)?.cancel()
+                            DiscoveryResults.searchStates.remove(source.id)
+                        }
+                        subscriptions = current
+                        result
+                    }
                 })
         }
         if (!enabled) return@LazyColumn
@@ -658,8 +669,12 @@ private fun FeedsSection(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val indexer = sub.kind == FeedSubscription.Kind.TORZNAB
                     val source = if (indexer) "Torznab indexer · contacts ${sub.host}" else "RSS/Atom feed · contacts ${sub.host}"
-                    val status = if (!indexer) feedStatus(state, enabled)
-                        else if (enabled) "Searched only when you tap Search." else "Not searched while Discovery is off."
+                    val status = when {
+                        !indexer -> feedStatus(state, enabled)
+                        sub.apiKey == null -> "Sign-in removed. Save a new key to use this source."
+                        enabled -> "Searched only when you tap Search."
+                        else -> "Not searched while Discovery is off."
+                    }
                     val review = reviewing?.takeIf { it.subscription == sub }
                     val sourceText: @Composable () -> Unit = {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

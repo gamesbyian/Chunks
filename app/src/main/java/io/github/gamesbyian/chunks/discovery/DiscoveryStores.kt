@@ -30,10 +30,11 @@ data class FeedSubscription(
     /** Torznab `t=search` request for [query]; null for a feed or an empty or overlong query. */
     fun searchUrl(query: String): String? {
         if (kind != Kind.TORZNAB) return null
+        val credential = apiKey?.takeIf { validApiKey(it) } ?: return null
         val q = query.filterNot { it.isISOControl() }.trim().takeIf { it.isNotEmpty() && it.length <= MAX_QUERY } ?: return null
         fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
         val separator = if ('?' in url) "&" else "?"
-        return url + separator + "t=search&q=" + enc(q) + (apiKey?.let { "&apikey=" + enc(it) } ?: "")
+        return url + separator + "t=search&q=" + enc(q) + "&apikey=" + enc(credential)
     }
 
     companion object {
@@ -156,6 +157,21 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         val linked = expected.copy(prowlarrBase = base)
         revoke(expected.id)
         return persist(before.map { if (it == expected) linked else it }) && list().any { it == linked }
+    }
+
+    internal enum class DisconnectResult { CONFIRMED, CHANGED, UNCONFIRMED }
+
+    /** Revoke the exact reviewed sign-in everywhere it was used for this Prowlarr base. */
+    @Synchronized internal fun disconnectProwlarr(review: ProwlarrDisconnectReview): DisconnectResult {
+        val current = list()
+        val affected = ProwlarrDisconnectReview.from(review.selected, current)?.sources ?: return DisconnectResult.CHANGED
+        if (affected != review.sources) return DisconnectResult.CHANGED
+        val ids = affected.map { it.id }.toSet()
+        affected.forEach { revoke(it.id) }
+        val next = current.map { if (it.id in ids) it.copy(apiKey = null) else it }
+        val saved = persist(next)
+        return if (saved && list() == next) DisconnectResult.CONFIRMED
+            else DisconnectResult.UNCONFIRMED
     }
 
     /**

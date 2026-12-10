@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -279,13 +282,26 @@ internal object ProwlarrImport {
 
 internal const val PROWLARR_TAG = "chunks.discover.prowlarr"
 
+internal class ProwlarrDisconnectReview private constructor(val selected: FeedSubscription, val sources: List<FeedSubscription>) {
+    companion object {
+        fun from(selected: FeedSubscription, roster: List<FeedSubscription>): ProwlarrDisconnectReview? {
+            val base = selected.prowlarrBase ?: return null
+            val key = selected.apiKey ?: return null
+            if (selected !in roster) return null
+            val sources = roster.filter { it.prowlarrBase == base && it.apiKey == key }
+            return ProwlarrDisconnectReview(selected, sources)
+        }
+    }
+}
+
 @Composable
 internal fun ProwlarrConnectSection(
     enabled: Boolean,
     check: (String, String) -> ProwlarrCheck,
     import: (ProwlarrCheck.Connected, Set<Int>) -> String,
     savedSources: List<FeedSubscription> = emptyList(),
-    checkSaved: ((FeedSubscription) -> ProwlarrCheck)? = null
+    checkSaved: ((FeedSubscription) -> ProwlarrCheck)? = null,
+    disconnect: (suspend (ProwlarrDisconnectReview) -> FeedSubscriptionStore.DisconnectResult)? = null
 ) {
     val scope = rememberCoroutineScope()
     val stillEnabled by rememberUpdatedState(enabled)
@@ -297,6 +313,7 @@ internal fun ProwlarrConnectSection(
     var chosen by remember { mutableStateOf(setOf<Int>()) }
     var message by remember { mutableStateOf<String?>(null) }
     var showSaved by remember { mutableStateOf(false) }
+    var reviewDisconnect by remember { mutableStateOf<ProwlarrDisconnectReview?>(null) }
     fun discardReview() {
         result = null
         chosen = emptySet()
@@ -333,19 +350,52 @@ internal fun ProwlarrConnectSection(
             style = MaterialTheme.typography.bodySmall)
         val reusable = savedSources.filter { source ->
             source.prowlarrBase != null && source.apiKey?.let { FeedSubscription.validApiKey(it) } == true
-        }
-        if (enabled && checkSaved != null && reusable.isNotEmpty()) {
+        }.distinctBy { it.prowlarrBase to it.apiKey }
+        if (reusable.isNotEmpty() && (checkSaved != null || disconnect != null)) {
             OutlinedButton(onClick = { showSaved = !showSaved }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(if (showSaved) "Hide saved Prowlarr sign-ins" else "Use a saved Prowlarr sign-in")
             }
             if (showSaved) reusable.forEach { source ->
-                OutlinedButton(onClick = { beginCheck({ true }) { checkSaved(source) } }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.saved.${source.id}")) {
-                    Text("Review using ${source.label} on ${source.host}")
+                if (enabled && checkSaved != null) {
+                    OutlinedButton(onClick = { beginCheck({ true }) { checkSaved(source) } }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.saved.${source.id}")) {
+                        Text("Review using ${source.label} on ${source.host}")
+                    }
+                }
+                if (disconnect != null) OutlinedButton(onClick = {
+                    if (!busy) reviewDisconnect = ProwlarrDisconnectReview.from(source, savedSources)
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Review disconnect for ${source.label}")
                 }
             }
         }
+        val revoke = reviewDisconnect
+        if (revoke != null && disconnect != null) AlertDialog(onDismissRequest = { reviewDisconnect = null },
+            title = { Text("Disconnect Prowlarr sign-in?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Remove the saved key for ${revoke.selected.host} from these sources. Each source will need a new key before search.")
+                    revoke.sources.forEach { Text(it.label) }
+                }
+            },
+            confirmButton = { OutlinedButton(onClick = {
+                if (busy || reviewDisconnect !== revoke) return@OutlinedButton
+                reviewDisconnect = null
+                discardReview()
+                busy = true
+                scope.launch {
+                    try {
+                        message = when (disconnect(revoke)) {
+                            FeedSubscriptionStore.DisconnectResult.CONFIRMED -> "Prowlarr sign-in removed."
+                            FeedSubscriptionStore.DisconnectResult.CHANGED -> "The saved sources changed. Review the sign-in again."
+                            FeedSubscriptionStore.DisconnectResult.UNCONFIRMED -> "The sign-in removal could not be confirmed. Review the saved sources."
+                        }
+                    } finally { busy = false }
+                }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Disconnect sign-in") } },
+            dismissButton = { OutlinedButton(onClick = { reviewDisconnect = null },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
         OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
         OutlinedTextField(key, { key = it.take(200); discardReview() }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
