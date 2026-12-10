@@ -1349,6 +1349,7 @@ internal fun CombinedTransfersScreen(
                         LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
                         LocalMovedFolderRecovery(focusedKey.infoHash)
+                        if (!localFrame.stale) LocalPayloadRelocation(focusedKey.infoHash)
                         if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                         if (!localFrame.stale) LocalFileRename(focusedKey.infoHash)
                         if (!localFrame.stale) LocalPendingReattachmentRecovery(focusedKey.infoHash)
