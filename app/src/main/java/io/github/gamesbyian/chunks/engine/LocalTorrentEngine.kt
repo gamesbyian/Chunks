@@ -4336,14 +4336,48 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 unresolvedBacking += key
                 checkedStartProblems[key] = UNRESOLVED_BACKING
             } else if (record.verified && record.prior != null && admission.isSuccess) {
-                // A durably promoted layout whose exact files are confirmed again: only now does
-                // the prior layout's claim go. Anything else keeps both.
+                // A durably promoted layout whose exact files match again. The prior layout's claim
+                // goes only once the confirmed record is itself durable and read back, and the files
+                // still match afterwards; anything else keeps both claims and Start refused.
                 val declared = runCatching { declaredFiles(restored.torrentFile()!!.files()) }.getOrNull()
-                if (declared != null && checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, record.map)))
-                    effectiveMaps[key] = record.confirmed()
+                val confirmed = record.confirmed()
+                if (declared == null || !confirmedOnRestore(store, key, restored, bytes, confirmed)) {
+                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT
+                } else if (!backingMatches(root, confirmed)) {
+                    // As on the live path: durable but no longer bound, so unresolved, both claims kept.
+                    effectiveMaps[key] = confirmed
+                    unresolvedBacking += key
+                    checkedStartProblems[key] = UNRESOLVED_BACKING
+                } else if (checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, confirmed.map))) {
+                    effectiveMaps[key] = confirmed
+                } else {
+                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT
+                }
             }
         }
         return null
+    }
+
+    /**
+     * Rewrites the exact validated restore snapshot with its confirmed record, through the same
+     * exact-handle write fence as native saves, and reads it back. Cold admission runs under
+     * startup ordering, so this does not wait for an asynchronous native resume alert.
+     */
+    private fun confirmedOnRestore(
+        store: LocalResumeStore, key: String, handle: TorrentHandle, snapshot: ByteArray,
+        confirmed: LocalRetainedFileMap.Record
+    ): Boolean {
+        if (config.stateDirectory == null || indeterminateLayouts.contains(key)) return false
+        val bytes = runCatching { LocalRetainedFileMap.embed(snapshot, confirmed) }.getOrNull() ?: return false
+        return runCatching {
+            promotionSaveFault?.invoke(key)
+            var written = false
+            LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
+                store.save(key, bytes)
+                written = true
+            }
+            written && store.current(key)?.let(LocalRetainedFileMap::read) == confirmed
+        }.getOrDefault(false)
     }
 
     /**
