@@ -1,0 +1,178 @@
+package io.github.gamesbyian.chunks.storage
+
+import android.util.Base64
+import android.util.Xml
+import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
+import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
+import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Locale
+import org.xmlpull.v1.XmlPullParser
+
+/** Exact, temporary credential and collection selection for an independent copy. */
+internal class WebDavPlace private constructor(val collection: URI, val principal: String, internal val authorization: String) {
+    override fun toString() = "WebDAV place (private)"
+
+    val scope: String = sha256((collection.host.lowercase(Locale.ROOT) + "\u0000" +
+        (if (collection.port == -1) 443 else collection.port) + "\u0000" + collection.path + "\u0000" + principal).toByteArray())
+
+    fun objectUri(name: String): URI {
+        require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")) && name != "." && name != "..")
+        return collection.resolve(name)
+    }
+
+    companion object {
+        fun review(address: String, username: String, password: String): WebDavPlace? = runCatching {
+            val uri = URI(address.trim())
+            val path = uri.rawPath.orEmpty()
+            require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.port != 0 &&
+                uri.port <= 65535 && uri.rawQuery == null && uri.rawFragment == null && path.length in 1..1024 &&
+                path.startsWith('/') && path.endsWith('/') && !path.contains("//") &&
+                uri.path.split('/').none { it == "." || it == ".." || '\\' in it || it.any(Char::isISOControl) } &&
+                !Regex("%2f|%5c", RegexOption.IGNORE_CASE).containsMatchIn(path) &&
+                !Regex("%[0-9A-Fa-f]{2}").containsMatchIn(uri.path))
+            require(username.length in 1..128 && ':' !in username && username.none(Char::isISOControl) &&
+                password.length in 1..512 && password.none(Char::isISOControl))
+            val authorization = "Basic " + Base64.encodeToString("$username:$password".toByteArray(), Base64.NO_WRAP)
+            WebDavPlace(uri, username, authorization)
+        }.getOrNull()
+    }
+}
+
+internal class WebDavDelivery(
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
+) {
+    class ReviewedPlace internal constructor(internal val place: WebDavPlace, internal val owner: WebDavDelivery)
+
+    fun inspect(place: WebDavPlace, current: () -> Boolean): ReviewedPlace {
+        transport.inspectDavCollection(place.collection, addresses(place.collection, current), TIMEOUT, place.authorization).use {
+            if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
+            val bytes = ByteArrayOutputStream()
+            val buffer = ByteArray(4 * 1024)
+            it.body().use { body ->
+                while (true) {
+                    val count = body.read(buffer)
+                    if (count == -1) break
+                    if (!current() || count <= 0 || count > MAX_PROPFIND - bytes.size())
+                        throw IOException("WebDAV collection inspection exceeded its bounds")
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            if (!current() || !matchesCollection(place.collection, bytes.toByteArray()))
+                throw IOException("The reviewed WebDAV collection could not be confirmed")
+        }
+        return ReviewedPlace(place, this)
+    }
+
+    /** A strong validator from a newly created object is required before independent readback. */
+    fun create(review: ReviewedPlace, objectName: String, bytes: ByteArray, current: () -> Boolean): String? {
+        require(review.owner === this && bytes.size in 1..MAX_DAV_UPLOAD_BYTES)
+        val place = review.place
+        val uri = place.objectUri(objectName)
+        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes).use {
+            if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null
+        }
+    }
+
+    fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String,
+               current: () -> Boolean): Boolean {
+        require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && strongEtag(etag) != null)
+        val place = review.place
+        val uri = place.objectUri(objectName)
+        val headers = mapOf("Authorization" to place.authorization, "If-Match" to etag, "Accept-Encoding" to "identity")
+        transport.getSigned(uri, addresses(uri, current), TIMEOUT, headers).use { response ->
+            if (response.status != 200 || response.header("ETag") != etag ||
+                (response.contentLength >= 0 && response.contentLength != size)) return false
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            response.body().use { stream ->
+                var remaining = size
+                while (remaining > 0) {
+                    if (!current()) return false
+                    val count = stream.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                    if (count <= 0) return false
+                    digest.update(buffer, 0, count)
+                    remaining -= count
+                }
+                return stream.read() == -1 && current() && digest.digest().hex() == expected
+            }
+        }
+    }
+
+    private fun addresses(uri: URI, current: () -> Boolean): List<InetAddress> {
+        if (!current()) throw IOException("Delivery review expired")
+        val pinned = resolve(uri.host)
+        if (!current() || pinned.isEmpty() || !pinned.all(TorrentLinkAddressPolicy::allowed))
+            throw IOException("The WebDAV destination is unavailable")
+        return pinned
+    }
+
+    companion object {
+        private const val TIMEOUT = 20_000
+        private const val MAX_PROPFIND = 64 * 1024
+
+        internal fun strongEtag(value: String?): String? = value?.takeIf {
+            it.length in 3..128 && it.first() == '"' && it.last() == '"' &&
+                it.substring(1, it.length - 1).all { char -> char in '!'..'~' && char != '"' }
+        }
+
+        internal fun matchesCollection(uri: URI, xml: ByteArray): Boolean = runCatching {
+            val parser = Xml.newPullParser().apply {
+                setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                setInput(xml.inputStream(), null)
+            }
+            val path = mutableListOf<String>()
+            val response = listOf("multistatus", "response")
+            val property = response + "propstat"
+            val text = StringBuilder()
+            var href: URI? = null
+            var count = 0
+            var collection = false
+            var collectionProperty = false
+            var propertyOk = false
+            while (true) {
+                when (parser.nextToken()) {
+                    XmlPullParser.END_DOCUMENT -> break
+                    XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> return@runCatching false
+                    XmlPullParser.START_TAG -> {
+                        path += if (parser.namespace == "DAV:") parser.name else ""
+                        text.clear()
+                        if (path == response) count++
+                        if (path == property) { propertyOk = false; collectionProperty = false }
+                        if (path == property + listOf("prop", "resourcetype", "collection")) collectionProperty = true
+                    }
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT -> text.append(parser.text.orEmpty())
+                    XmlPullParser.END_TAG -> {
+                        when (path.toList()) {
+                            response + "href" -> {
+                                if (href != null) return@runCatching false
+                                href = uri.resolve(text.toString().trim())
+                            }
+                            property + "status" -> propertyOk = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
+                            property -> if (propertyOk && collectionProperty) collection = true
+                        }
+                        path.removeAt(path.lastIndex)
+                        text.clear()
+                    }
+                }
+            }
+            count == 1 && collection && href?.let { matchingCollection(uri, it) } == true
+        }.getOrDefault(false)
+
+        private fun matchingCollection(expected: URI, actual: URI): Boolean =
+            actual.scheme == expected.scheme && actual.host.equals(expected.host, ignoreCase = true) &&
+                (if (actual.port == -1) 443 else actual.port) == (if (expected.port == -1) 443 else expected.port) &&
+                actual.rawUserInfo == null && actual.rawQuery == null && actual.rawFragment == null &&
+                actual.rawPath?.trimEnd('/') == expected.rawPath.trimEnd('/')
+    }
+}
+
+internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }

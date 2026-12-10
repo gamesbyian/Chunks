@@ -1,0 +1,149 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavPlace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun LocalWebDavDeliveryEntry(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?, enabled: Boolean) {
+    val revision = TransferPrivacyPolicyStore.revision
+    var open by remember(transfer.infoHash, transfer.nativeReviewToken, revision) { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Deliver to WebDAV…")
+    }
+    if (open) LocalWebDavDeliveryDialog(transfer, engine, revision) { open = false }
+}
+
+@Composable
+private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () -> LocalTorrentEngine?,
+                                     privacyRevision: Int, close: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    val delivery = remember { WebDavDelivery() }
+    var address by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var review by remember { mutableStateOf<Pair<LocalWebDavDelivery.Source, WebDavDelivery.ReviewedPlace>?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var outcome by remember { mutableStateOf<LocalWebDavDelivery.Outcome?>(null) }
+
+    fun startCurrent(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        TransferPrivacyPolicyStore.revision == privacyRevision
+
+    fun run(copy: Boolean) {
+        val (source, destination) = review ?: return
+        if (busy || !startCurrent()) return
+        val revision = LocalMutationFence.revision.snapshot()
+        busy = true
+        status = if (copy) "Delivering a new copy…" else "Checking the saved delivery…"
+        scope.launch {
+            try {
+                outcome = withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    fun active() = job.isActive && startCurrent() && engine() === source.engine &&
+                        LocalMutationFence.revision.isCurrent(revision)
+                    if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
+                    else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, ::active)
+                    else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
+                }
+                status = when (val result = outcome) {
+                    is LocalWebDavDelivery.Outcome.Verified -> "Verified at the destination · ${result.name}"
+                    is LocalWebDavDelivery.Outcome.Held -> if (result.canCheck) "Delivery needs readback · ${result.name}"
+                        else "Delivery could not be confirmed. Check ${result.name} in the reviewed WebDAV folder."
+                    is LocalWebDavDelivery.Outcome.Refused -> result.message
+                    null -> null
+                }
+            } finally { busy = false }
+        }
+    }
+
+    AlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (review == null) {
+                Text("Choose a WebDAV folder you control. This supports one completed single-file torrent up to 8 MiB.")
+                OutlinedTextField(address, { address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
+                    label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
+                    label = { Text("WebDAV username") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it.take(512); status = null }, enabled = !busy, singleLine = true,
+                    label = { Text("WebDAV password") }, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = {
+                    if (busy || !startCurrent()) return@OutlinedButton
+                    val place = WebDavPlace.review(address, username, password)
+                    if (place == null) {
+                        status = "Check the collection address and sign-in."
+                        return@OutlinedButton
+                    }
+                    password = ""
+                    busy = true
+                    status = "Checking the source and WebDAV collection…"
+                    scope.launch {
+                        try {
+                            review = withContext(Dispatchers.IO) {
+                                val job = currentCoroutineContext()
+                                val running = engine() ?: return@withContext null
+                                val source = LocalWebDavDelivery.reviewSource(running, transfer) ?: return@withContext null
+                                source to delivery.inspect(place) { job.isActive && startCurrent() && engine() === running }
+                            }
+                            status = if (review == null) "A supported completed source is unavailable." else null
+                        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { status = "The exact WebDAV collection could not be confirmed." }
+                        finally { busy = false }
+                    }
+                }, enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review destination") }
+            } else review?.let { (source, destination) ->
+                Text("${source.name} · ${source.size} bytes")
+                Text(destination.place.collection.toASCIIString(), style = MaterialTheme.typography.bodySmall)
+                Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
+                if (outcome !is LocalWebDavDelivery.Outcome.Held && outcome !is LocalWebDavDelivery.Outcome.Verified) {
+                    OutlinedButton(onClick = { run(copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Create WebDAV copy")
+                    }
+                }
+                if (outcome !is LocalWebDavDelivery.Outcome.Verified) {
+                    OutlinedButton(onClick = { run(copy = false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Check a prior delivery")
+                    }
+                }
+            }
+            status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        }
+    }, confirmButton = { OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
+}
