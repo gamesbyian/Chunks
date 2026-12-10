@@ -313,10 +313,13 @@ class LocalFileInspectionInstrumentedTest {
                 .joinToString("\n")
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             var recoveredFocus = false
-            compose.waitUntil(15_000) {
-                val focused = compose.activity.hasWindowFocus()
-                if (!focused && !recoveredFocus) recoveredFocus = dismissExactUnrelatedSystemAnr(device)
-                focused
+            ForegroundFocusWitness.atBoundary(ForegroundFocusWitness.Stage.FILES_MANIFEST_COPY, device, compose.activity.packageName,
+                { compose.activity.hasWindowFocus() }) {
+                compose.waitUntil(15_000) {
+                    val focused = compose.activity.hasWindowFocus()
+                    if (!focused && !recoveredFocus) recoveredFocus = dismissExactUnrelatedSystemAnr(device)
+                    focused
+                }
             }
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             LazyComposeActions.activateOnce(compose, copy)

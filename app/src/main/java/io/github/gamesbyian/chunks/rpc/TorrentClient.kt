@@ -73,6 +73,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its seeding limits")
     }
 
+    /** Client-wide disk, cache and file settings the client reports, or null when none or unconfirmed. */
+    suspend fun nativeDiskCache(): NativeDiskCache? = null
+
+    /** ONE client-wide write of one disk/cache [field]; called only by [ClientDiskCacheEditor]. Never replayed. */
+    suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        throw ClientRefusedException("This client cannot change its disk and cache settings")
+    }
+
     /** Client-wide active-transfer queue limits, or null when this client has none or they cannot be confirmed. */
     suspend fun nativeQueue(): NativeQueue? = null
 
@@ -254,7 +262,9 @@ internal data class NativeQueue(
     val queueing: Boolean?,
     val downloads: Limit,
     val seeds: Limit,
-    val total: Limit?
+    val total: Limit?,
+    /** Torrents hashing at once; only clients that expose it (qBittorrent). */
+    val checking: Limit? = null
 ) {
     data class Limit(val limited: Boolean, val slots: Long)
 }
