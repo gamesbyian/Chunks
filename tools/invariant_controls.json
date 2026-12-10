@@ -1759,6 +1759,30 @@
       ]
     },
     {
+      "id": "discovery-failed-opt-in-activates-alerts",
+      "invariant": "An unconfirmed alert opt-in cannot authorize a background notification",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "!unconfirmedNotifications.containsKey(prefs) && prefs.getBoolean(K_NOTIFY, true)",
+      "new": "prefs.getBoolean(K_NOTIFY, true)",
+      "tests": ["*DiscoveryWatchTest.aFailedNotificationOptInDoesNotAuthorizeTheNextBackgroundAlert"]
+    },
+    {
+      "id": "discovery-watch-commit-persists-unconfirmed-opt-in",
+      "invariant": "A schedule or observation write cannot save an unconfirmed alert allowance from the preference cache",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "        if (reviewed != WatchEdit.ALERTS && unconfirmedNotifications.containsKey(prefs)) writer.putBoolean(K_NOTIFY, false)\n",
+      "new": "",
+      "tests": ["*DiscoveryWatchTest.aFailedNotificationOptInDoesNotAuthorizeTheNextBackgroundAlert"]
+    },
+    {
+      "id": "discovery-schedules-unconfirmed-background-check",
+      "invariant": "An unconfirmed background switch cannot admit source observation",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
+      "old": "Settings(!unconfirmedSchedules.containsKey(prefs) && prefs.getBoolean(K_ENABLED, false)",
+      "new": "Settings(prefs.getBoolean(K_ENABLED, false)",
+      "tests": ["*DiscoveryWatchTest.aFailedScheduleOptInCannotStartAWatchOrLeakIntoAnotherSavedEdit"]
+    },
+    {
       "id": "discovery-watch-notifies-backlog",
       "invariant": "A feed's first successful background check records a baseline and notifies no backlog",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",

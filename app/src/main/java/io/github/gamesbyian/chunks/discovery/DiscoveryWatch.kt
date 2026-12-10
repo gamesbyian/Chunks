@@ -119,6 +119,8 @@ internal object DiscoveryWatchPolicy {
 internal class DiscoveryWatchStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private enum class WatchEdit { SCHEDULE, ALERTS, SOURCES, FILTERS }
+
     data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
         /** Existing users who opted into background alerts keep that choice on upgrade. */
         val notifyNewItems: Boolean = true,
@@ -135,36 +137,67 @@ internal class DiscoveryWatchStore(context: Context) {
                 !prefs.contains(K_SELECTED) -> null
                 else -> prefs.getStringSet(K_SELECTED, null)?.toSet()?.takeIf(::validSelection).orEmpty()
             }
-            Settings(prefs.getBoolean(K_ENABLED, false),
+            Settings(!unconfirmedSchedules.containsKey(prefs) && prefs.getBoolean(K_ENABLED, false),
                 prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
                     .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
-                prefs.getBoolean(K_NOTIFY, true), selected, decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")))
-        } catch (_: RuntimeException) { Settings(selectedSources = emptySet()) }
-        catch (_: org.json.JSONException) { Settings(selectedSources = emptySet()) }
+                !unconfirmedNotifications.containsKey(prefs) && prefs.getBoolean(K_NOTIFY, true),
+                selected, unconfirmedAlertFilters[prefs] ?: decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")))
+        } catch (_: RuntimeException) { Settings(notifyNewItems = false, selectedSources = emptySet()) }
+        catch (_: org.json.JSONException) { Settings(notifyNewItems = false, selectedSources = emptySet()) }
     }
 
     fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
         generation = Any()
-        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
-            .putBoolean(K_NOTIFY, settings.notifyNewItems).apply {
-                if (settings.selectedSources == null) remove(K_SELECTED)
-                else putStringSet(K_SELECTED, settings.selectedSources)
-                putString(K_ALERT_FILTERS, JSONObject(settings.alertFilters).toString())
-            }.commit().also { if (it) {
-                unconfirmedSelections.remove(prefs)
-                unconfirmedAlertFilters.remove(prefs)
-            } }
+        commitWatch {
+            putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
+            putBoolean(K_NOTIFY, settings.notifyNewItems)
+            if (settings.selectedSources == null) remove(K_SELECTED)
+            else putStringSet(K_SELECTED, settings.selectedSources)
+            putString(K_ALERT_FILTERS, JSONObject(settings.alertFilters).toString())
+        }
     }
 
     fun setWatchSchedule(enabled: Boolean, minutes: Int): Boolean = synchronized(settingsLock) {
         if (minutes !in DiscoveryWatchPolicy.INTERVALS_MINUTES) return@synchronized false
-        setSettings(settings().copy(enabled = enabled, intervalMinutes = minutes))
+        generation = Any()
+        val confirmed = try {
+            commitWatch(WatchEdit.SCHEDULE) { putBoolean(K_ENABLED, enabled).putInt(K_INTERVAL, minutes) } &&
+                prefs.getBoolean(K_ENABLED, !enabled) == enabled && prefs.getInt(K_INTERVAL, -1) == minutes
+        } catch (_: RuntimeException) { false }
+        if (confirmed) unconfirmedSchedules.remove(prefs)
+        else {
+            unconfirmedSchedules[prefs] = true
+            commitWatch()
+        }
+        confirmed
     }
 
     fun setNotifications(allowed: Boolean): Boolean = synchronized(settingsLock) {
         generation = Any()
-        prefs.edit().putBoolean(K_NOTIFY, allowed).commit() && settings().notifyNewItems == allowed
+        val confirmed = try {
+            commitWatch(WatchEdit.ALERTS) { putBoolean(K_NOTIFY, allowed) } && prefs.getBoolean(K_NOTIFY, !allowed) == allowed
+        } catch (_: RuntimeException) { false }
+        if (confirmed) unconfirmedNotifications.remove(prefs)
+        else {
+            unconfirmedNotifications[prefs] = true
+            // A failed commit can still change SharedPreferences' in-process cache.
+            // Keep watch reads available and remove the tentative alert permission.
+            commitWatch()
+        }
+        confirmed
     }
+
+    private fun commitWatch(reviewed: WatchEdit? = null,
+                            edit: android.content.SharedPreferences.Editor.() -> Unit = {}): Boolean = try {
+        val writer = prefs.edit().apply(edit)
+        if (reviewed != WatchEdit.SCHEDULE && unconfirmedSchedules.containsKey(prefs)) writer.putBoolean(K_ENABLED, false)
+        if (reviewed != WatchEdit.ALERTS && unconfirmedNotifications.containsKey(prefs)) writer.putBoolean(K_NOTIFY, false)
+        if (reviewed != WatchEdit.SOURCES && unconfirmedSelections.containsKey(prefs)) writer.putStringSet(K_SELECTED, emptySet())
+        if (reviewed != WatchEdit.FILTERS) unconfirmedAlertFilters[prefs]?.let {
+            writer.putString(K_ALERT_FILTERS, JSONObject(it).toString())
+        }
+        writer.commit()
+    } catch (_: RuntimeException) { false }
 
     /** Update source admission and discard that source's old baseline in the same write. */
     fun setSourceWatched(id: String, currentFeeds: Set<String>, watched: Boolean, current: () -> Boolean): Boolean =
@@ -177,7 +210,7 @@ internal class DiscoveryWatchStore(context: Context) {
             generation = Any()
             val remaining = encodeStates(states() - id)
             val saved = try {
-                prefs.edit().putStringSet(K_SELECTED, selected).putString(K_STATES, remaining).commit() &&
+                commitWatch(WatchEdit.SOURCES) { putStringSet(K_SELECTED, selected).putString(K_STATES, remaining) } &&
                     prefs.getStringSet(K_SELECTED, null) == selected && id !in states()
             } catch (_: RuntimeException) { false }
             if (saved) {
@@ -200,11 +233,13 @@ internal class DiscoveryWatchStore(context: Context) {
             if (filter == null) updated.remove(id) else updated[id] = filter
             generation = Any()
             val saved = try {
-                prefs.edit().putString(K_ALERT_FILTERS, JSONObject(updated).toString())
-                    .putString(K_STATES, encodeStates(states() - id)).commit() && settings().alertFilters == updated && id !in states()
+                commitWatch(WatchEdit.FILTERS) {
+                    putString(K_ALERT_FILTERS, JSONObject(updated).toString())
+                    putString(K_STATES, encodeStates(states() - id))
+                } && decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")) == updated && id !in states()
             } catch (_: RuntimeException) { false }
             if (saved) unconfirmedAlertFilters.remove(prefs)
-            else unconfirmedAlertFilters[prefs] = true
+            else unconfirmedAlertFilters[prefs] = previous
             saved
         }
 
@@ -240,9 +275,11 @@ internal class DiscoveryWatchStore(context: Context) {
         }
     } catch (_: Exception) { emptyMap() }
 
-    fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean {
-        return prefs.edit().putString(K_STATES, encodeStates(states))
-            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+    fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean = synchronized(settingsLock) {
+        commitWatch {
+            putString(K_STATES, encodeStates(states))
+            if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis)
+        }
     }
 
     private fun encodeStates(states: Map<String, DiscoveryWatchPolicy.FeedState>): String {
@@ -259,12 +296,14 @@ internal class DiscoveryWatchStore(context: Context) {
     internal companion object {
         private val settingsLock = Any()
         @Volatile private var generation: Any = Any()
+        private val unconfirmedSchedules = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
+        private val unconfirmedNotifications = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
         private val unconfirmedSelections = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
-        private val unconfirmedAlertFilters = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
+        private val unconfirmedAlertFilters = java.util.WeakHashMap<android.content.SharedPreferences, Map<String, String>>()
 
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
-        private const val K_NOTIFY = "notify_new_feed_items"
+        const val K_NOTIFY = "notify_new_feed_items"
         private const val K_SELECTED = "selected_feed_ids"
         private const val K_ALERT_FILTERS = "alert_filter_ids"
         const val K_STATES = "states"; const val K_LAST = "last_check"
