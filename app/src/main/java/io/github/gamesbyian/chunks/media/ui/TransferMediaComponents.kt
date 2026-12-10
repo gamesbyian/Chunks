@@ -250,7 +250,9 @@ fun MediaIdentifyPanel(
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
-    onApplyToRelated: ((List<MediaTransferKey>) -> Unit)? = null,
+    relatedFeedback: String? = null,
+    relatedApplying: Boolean = false,
+    onApplyToRelated: ((List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>) -> Unit)? = null,
     /** "Also use this for future transfers named …" (saves a removable rule). */
     onSaveRule: (() -> Unit)? = null,
     /** A saved rule that matches this transfer, with its removal action. */
@@ -302,7 +304,8 @@ fun MediaIdentifyPanel(
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
-            ApplyToRelated(related, onApplyToRelated)
+            ApplyToRelated(related, relatedApplying, onApplyToRelated)
+        relatedFeedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && onSaveRule != null && ruleSummary == null)
@@ -455,22 +458,20 @@ fun MediaIdentifyPanel(
 
 @Composable
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
-                           onApply: (List<MediaTransferKey>) -> Unit) {
-    // Default: every listed transfer selected; each can be excluded before applying.
-    var excluded by remember(related) { mutableStateOf(emptySet<MediaTransferKey>()) }
-    var done by remember(related) { mutableStateOf(false) }
+                           saving: Boolean, onApply: (List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>) -> Unit) {
+    var selected by remember(related) { mutableStateOf(emptySet<MediaTransferKey>()) }
     Column(Modifier.fillMaxWidth().background(ChunksColors.Surface, RoundedCornerShape(12.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // Only transfers actually shown here can be applied: nothing unseen is ever changed.
         val shown = related.take(MAX_RELATED_SHOWN)
         Text("Also use this for ${shown.size} similar transfer" + (if (shown.size == 1) "" else "s") + "?",
             style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
-        Text("Matched by the same recognized name. Check each one; only how Chunks shows them changes.",
+        Text("Review the matching names on this client. Select the transfers whose display you want to update.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         shown.forEach { r ->
-            val on = r.key !in excluded
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) {
-                excluded = if (it) excluded - r.key else excluded + r.key },
+            val on = r.key in selected
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled = !saving, role = Role.Checkbox) {
+                selected = if (it) selected + r.key else selected - r.key },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
                 Text(r.originalName, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text, maxLines = 2,
@@ -479,9 +480,9 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
         }
         if (related.size > shown.size) Text("${related.size - shown.size} more are not included; apply again after these to review them.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-        val chosen = shown.map { it.key }.filter { it !in excluded }
-        Button(onClick = { onApply(chosen); done = true }, enabled = chosen.isNotEmpty() && !done,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text(if (done) "Applied" else "Apply to ${chosen.size}") }
+        val chosen = shown.filter { it.key in selected }
+        Button(onClick = { onApply(chosen) }, enabled = chosen.isNotEmpty() && !saving,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(if (saving) "Applying…" else "Apply to ${chosen.size}") }
     }
 }
 

@@ -26,6 +26,9 @@ import io.github.gamesbyian.chunks.media.MediaPrivacySettings
 import io.github.gamesbyian.chunks.media.MediaTransferKey
 import io.github.gamesbyian.chunks.media.artwork.ArtworkBytesPolicy
 import io.github.gamesbyian.chunks.media.providers.TmdbProvider
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,6 +50,12 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val controller = LocalTransferMediaController.current ?: media.controller
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
     val settings by controller.presentation.collectAsState()
+    val assignmentRevision by controller.assignmentRevision.collectAsState()
+    val relatedAvailability by controller.relatedAvailability.collectAsState()
+    val privacyRevision = TransferPrivacyPolicyStore.revision
+    val lifecycleRevision = TransferPrivacyRuntime.lifecycleRevision
+    var relatedFeedback by remember(key, state.match?.ref, privacyRevision, lifecycleRevision) { mutableStateOf<String?>(null) }
+    var applyingRelated by remember(key, state.match?.ref) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
     val localCover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
@@ -82,9 +91,31 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onRemoveImage = { controller.removeUserImage(key) },
         onImageUrl = { controller.importImageUrl(key, it) },
         localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
-        related = remember(state.assignment) { controller.relatedForChoice(key) },
+        related = remember(state.assignment, assignmentRevision, relatedAvailability, privacyRevision, lifecycleRevision) {
+            controller.relatedForChoice(key)
+        },
+        relatedFeedback = relatedFeedback,
+        relatedApplying = applyingRelated,
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
-        onApplyToRelated = { targets -> controller.applyChoiceTo(key, targets) },
+        onApplyToRelated = { targets ->
+            if (!applyingRelated) {
+                applyingRelated = true
+                val reviewed = state.assignment
+                scope.launch {
+                    try {
+                        val count = controller.applyChoiceTo(key, reviewed, targets)
+                        if (TransferPrivacyPolicyStore.revision == privacyRevision && TransferPrivacyRuntime.lifecycleRevision == lifecycleRevision) {
+                            relatedFeedback = if (count == 0) "No transfers changed. Review the current matches."
+                            else "Updated the display for $count related ${if (count == 1) "transfer" else "transfers"}."
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        relatedFeedback = "The related artwork change could not be confirmed."
+                    } finally { applyingRelated = false }
+                }
+            }
+        },
         onSaveRule = { controller.saveRuleFrom(key); ruleVersion++ },
         ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { "Future transfers with this name use “${it.candidate.title}”." } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },

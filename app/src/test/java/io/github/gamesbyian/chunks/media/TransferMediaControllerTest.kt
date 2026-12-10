@@ -508,10 +508,12 @@ class TransferMediaControllerTest {
             artwork = listOf(ArtworkCandidate("tvmaze", "https://static.tvmaze.com/p.jpg", ArtworkRole.POSTER)), attribution = MediaAttribution("TVmaze", "CC", null))
         assertTrue(c.relatedForChoice(k(1)).isNotEmpty()) // preview is available before and after choosing
         c.choose(k(1), show)
-        val preview = c.relatedForChoice(k(1)).map { it.key }
-        assertEquals(listOf(k(2), k(3), k(5)).toSet(), preview.toSet()) // not Babylon Berlin, not the decided one
+        val preview = c.relatedForChoice(k(1))
+        assertEquals(listOf(k(2), k(3), k(5)).toSet(), preview.map { it.key }.toSet())
         assertTrue(http.requests.size <= 1) // only the shared artwork download, no per-episode lookups
-        c.applyChoiceTo(k(1), preview - k(5))
+        assertEquals(2, kotlinx.coroutines.runBlocking {
+            c.applyChoiceTo(k(1), c.observe(k(1), "Babylon.5.S02E07.Soul.Mates.mkv").value.assignment, preview.filter { it.key != k(5) })
+        })
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, e8.value.state)
         assertEquals(8, e8.value.match!!.episode); assertNull(e8.value.match!!.episodeTitle)
         assertEquals(MediaKind.TV_SEASON, pack.value.match!!.kind); assertEquals(3, pack.value.match!!.season)
@@ -530,15 +532,51 @@ class TransferMediaControllerTest {
                 ArtworkCandidate("tvmaze", "https://static.tvmaze.com/s1.jpg", ArtworkRole.POSTER, season = 1),
                 ArtworkCandidate("tvmaze", "https://static.tvmaze.com/show.jpg", ArtworkRole.POSTER)))
         c.choose(k(1), season1)
-        c.applyChoiceTo(k(1), listOf(k(2)))
+        kotlinx.coroutines.runBlocking {
+            c.applyChoiceTo(k(1), c.observe(k(1), "Babylon.5.S01.1080p.WEB-DL").value.assignment,
+                c.relatedForChoice(k(1)).filter { it.key == k(2) })
+        }
         assertEquals(listOf("https://static.tvmaze.com/show.jpg"), s3.value.match!!.artwork.map { it.url })
         // An automatic match under a user image is not a user choice and does not spread.
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val src = c.observe(local, name); val target = c.observe(MediaTransferKey("local|" + "c".repeat(40)), "Babylon.5.S02E09.mkv")
         c.lookup(local); c.importUserImage(local, png(Color.BLUE))
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, src.value.state)
-        c.applyChoiceTo(local, listOf(target.value.key))
+        kotlinx.coroutines.runBlocking {
+            c.applyChoiceTo(local, src.value.assignment, c.relatedForChoice(local).filter { it.key == target.value.key })
+        }
         assertEquals(MediaAssignmentState.NOT_LOOKED_UP, target.value.state)
+    }
+
+    @Test fun applyingRelatedPresentationRechecksTheSameClientAndItsRevokedAndNewlyOverriddenTargets() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller()
+        val source = MediaTransferKey("local|" + "1".repeat(40))
+        val live = MediaTransferKey("local|" + "2".repeat(40))
+        val revoked = MediaTransferKey("local|" + "3".repeat(40))
+        val overridden = MediaTransferKey("local|" + "4".repeat(40))
+        val otherClient = MediaTransferKey("other|" + "2".repeat(40))
+        val sourceFlow = c.observe(source, "Babylon.5.S02E07.mkv")
+        val current = c.observe(live, "Babylon.5.S02E08.mkv")
+        var currentAuthorization = true
+        val held = c.observe(revoked, "Babylon.5.S02E09.mkv", isAuthorized = { currentAuthorization })
+        val manual = c.observe(overridden, "Babylon.5.S02E10.mkv")
+        val elsewhere = c.observe(otherClient, "Babylon.5.S02E08.mkv")
+        val show = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"),
+            MediaKind.TV_EPISODE, "Babylon 5", 1993, season = 2, episode = 7, attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(source, show)
+        val reviewedSource = sourceFlow.value.assignment
+        val preview = c.relatedForChoice(source)
+        assertEquals(setOf(live, revoked, overridden), preview.map { it.key }.toSet())
+        currentAuthorization = false
+        c.useCategoryArt(overridden, MediaKind.DOCUMENT)
+        assertEquals(listOf(live), c.relatedForChoice(source).map { it.key })
+        assertEquals(1, kotlinx.coroutines.runBlocking { c.applyChoiceTo(source, reviewedSource, preview) })
+        assertEquals(8, current.value.match?.episode)
+        assertNull(held.value.assignment)
+        assertEquals(MediaKind.DOCUMENT, manual.value.displayKind)
+        assertNull(elsewhere.value.assignment)
+        assertEquals(0, kotlinx.coroutines.runBlocking { c.applyChoiceTo(source, reviewedSource, preview) })
     }
 
     @Test fun manualArtOnExcludedTransferRespectsConsentButNotAutomaticExclusion() {

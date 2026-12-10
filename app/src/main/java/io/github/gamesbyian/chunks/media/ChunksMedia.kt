@@ -276,6 +276,7 @@ fun rememberTransferMedia(key: MediaTransferKey, name: String, files: List<Media
     val flow = remember(controller, key, name, files) { controller.observe(key, name, files, isAuthorized) }
     androidx.compose.runtime.DisposableEffect(controller, key) {
         authorized.set(true)
+        controller.relatedAvailabilityChanged()
         controller.refreshAutomatic(key)
         onDispose { authorized.set(false); controller.stopObserving(key, isAuthorized) }
     }
