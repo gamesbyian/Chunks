@@ -262,8 +262,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
         val hash = "79fc08a483e5a92e644b0d996270edca8819bf49"
         val itemTitle = "Private fixture release"
         val host = "rss-installed.example"
+        val unselectedHost = "rss-unselected-installed.example"
         val feedUrl = "https://$host/rss?token=fixture-key"
         val requests = AtomicInteger()
+        val unselectedLookups = AtomicInteger()
         val newItem = AtomicBoolean()
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         val fixture = TorrentLinkTransport { uri, addresses, _ ->
@@ -292,10 +294,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
             "CHUNKS_SAFE_DIAG discovery-watch stage=$label")
 
         var source: FeedSubscription? = null
+        var unselectedSource: FeedSubscription? = null
         try {
             stage("entry")
             assertTrue(gate.setEnabled(false))
-            assertTrue(settings.setSettings(DiscoveryWatchStore.Settings()))
+            assertTrue(settings.setSettings(DiscoveryWatchStore.Settings(selectedSources = emptySet())))
             DiscoveryWatch.sync(context)
             notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -307,8 +310,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
             }
             assertTrue("Fixture subscription must be sealed", saved is FeedSubscriptionStore.Saved.Persisted)
             val feed = requireNotNull(source)
+            unselectedSource = (sources.add("Unselected RSS fixture", "https://$unselectedHost/rss")
+                as FeedSubscriptionStore.Saved.Persisted).subscription
             stage("fixture")
             DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(fixture) {
+                if (it == unselectedHost) unselectedLookups.incrementAndGet()
                 if (it == host) listOf(ip) else throw UnknownHostException()
             }
             val launch = Intent(context, MainActivity::class.java)
@@ -322,6 +328,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 rule.waitUntil(10_000) { gate.enabled }
                 assertNull(pendingJob())
                 assertEquals(0, requests.get())
+                LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch_source") and
+                    hasText("Include Installed RSS fixture in background checks"))
+                rule.waitUntil(10_000) { settings.settings().selectedSources == setOf(feed.id) }
+                assertNull(pendingJob())
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.watch"))
                 rule.waitUntil(10_000) { pendingJob() != null }
                 stage("opt-in")
@@ -360,6 +370,8 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     assertNull(add.session.attemptedTicket)
                 }
                 assertNull(LocalEngineHolder.current()?.status(hash))
+                assertEquals("An unselected feed must never be resolved by the watch", 0, unselectedLookups.get())
+                assertNull(settings.states()[requireNotNull(unselectedSource).id])
                 stage("privacy")
 
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.enabled"))
@@ -372,6 +384,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
             DiscoveryWatch.sync(context)
             notifications.cancel(DiscoveryWatch.NOTIFICATION_ID)
             source?.let { sources.remove(it.id) }
+            unselectedSource?.let { sources.remove(it.id) }
             settings.write(originalStates, originalLastCheck)
             if (originalLastCheck == null) context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
                 .edit().remove(DiscoveryWatchStore.K_LAST).commit()
