@@ -138,19 +138,27 @@ data class LocalEngineConfig(
 }
 
 /**
- * F13.01: one SOCKS5 proxy for this device's peer and tracker connections. [host] is a literal address or a DNS
- * name (resolved by the engine to reach the proxy itself). Never printed with its password.
+ * F13.01: one proxy for this device's peer and tracker connections. [host] is a literal address or a DNS name
+ * (resolved by the engine to reach the proxy itself). Never printed with its password.
+ *
+ * O073: [kind] is one of the protocols the engine qualifies. SOCKS5 carries TCP and UDP trackers. An HTTP proxy
+ * carries TCP only, through `CONNECT`, so UDP trackers are skipped rather than reached directly.
  */
-class LocalPeerProxy(val host: String, val port: Int, val username: String? = null, val password: String? = null) {
+class LocalPeerProxy(
+    val host: String, val port: Int, val username: String? = null, val password: String? = null,
+    val kind: Kind = Kind.SOCKS5
+) {
+    enum class Kind { SOCKS5, HTTP }
+
     init {
         require(valid(host, port)) { "invalid proxy address" }
         require((username == null) == (password == null)) { "username and password go together" }
         require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { "credential length" }
     }
     override fun equals(other: Any?) = other is LocalPeerProxy && other.host == host && other.port == port &&
-        other.username == username && other.password == password
-    override fun hashCode() = host.hashCode() * 31 + port
-    override fun toString() = "LocalPeerProxy($host:$port${if (username != null) ", with sign-in" else ""})"
+        other.username == username && other.password == password && other.kind == kind
+    override fun hashCode() = (host.hashCode() * 31 + port) * 31 + kind.hashCode()
+    override fun toString() = "LocalPeerProxy($kind $host:$port${if (username != null) ", with sign-in" else ""})"
 
     companion object {
         /** An endpoint nothing listens on: a saved proxy that cannot be configured fails closed through it. */
@@ -1041,12 +1049,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
-        val type = when {
-            proxy == null -> settings_pack.proxy_type_t.none
-            proxy.username != null -> settings_pack.proxy_type_t.socks5_pw
-            else -> settings_pack.proxy_type_t.socks5
-        }
-        pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), type.swigValue())
+        pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
         pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), proxy?.host ?: "")
         pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), proxy?.port ?: 0)
         pack.setString(settings_pack.string_types.proxy_username.swigValue(), proxy?.username ?: "")
@@ -1065,13 +1068,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return pack
     }
 
+    private fun proxyType(proxy: LocalPeerProxy?) = when {
+        proxy == null -> settings_pack.proxy_type_t.none
+        proxy.kind == LocalPeerProxy.Kind.HTTP ->
+            if (proxy.username != null) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http
+        proxy.username != null -> settings_pack.proxy_type_t.socks5_pw
+        else -> settings_pack.proxy_type_t.socks5
+    }
+
     /** Every proxy setting reads back, DHT and uTP are off and the listen socket is closed (no direct incoming). */
     private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
         val deadline = System.nanoTime() + 3_000_000_000L
         while (true) {
             val s = session.settings()
             val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val ok = type == (if (proxy.username != null) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5).swigValue() &&
+            val ok = type == proxyType(proxy).swigValue() &&
                 s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
                 s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
                 s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&

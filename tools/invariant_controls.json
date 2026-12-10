@@ -2486,6 +2486,30 @@
       "old": "if (runCatching { journal.read() }.getOrNull() != false) observe() else null",
       "new": "if (runCatching { journal.read() }.getOrNull() == true) observe() else null",
       "tests": ["*LocalVpnRequiredSettingsTest"]
+    },
+    {
+      "id": "http-proxy-sent-as-socks5",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "An HTTP peer proxy is configured as HTTP, not as SOCKS5",
+      "old": "            if (proxy.username != null) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http\n",
+      "new": "            if (proxy.username != null) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5\n",
+      "tests": ["*LocalHttpPeerProxyEngineTest"]
+    },
+    {
+      "id": "http-proxy-trackers-direct",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "Tracker announces go through the peer proxy, and UDP trackers are skipped rather than reached directly",
+      "old": "        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)\n",
+      "new": "        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), false)\n",
+      "tests": ["*LocalHttpPeerProxyEngineTest"]
+    },
+    {
+      "id": "peer-proxy-unknown-kind-reads-socks5",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "invariant": "A saved proxy of an unknown kind fails closed instead of being read as SOCKS5",
+      "old": "            else -> return SavedPeerProxy.Unreadable(host, port)\n",
+      "new": "            else -> LocalPeerProxy.Kind.SOCKS5\n",
+      "tests": ["*LocalPeerProxySettingsTest"]
     }
   ]
 }

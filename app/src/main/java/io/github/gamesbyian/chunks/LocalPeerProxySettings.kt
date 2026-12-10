@@ -4,6 +4,10 @@ import android.content.Context
 import android.util.Base64
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,10 +24,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -40,7 +47,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * F13.01: one optional SOCKS5 proxy for This device's peer and tracker connections. While it is set nothing goes
+ * F13.01: one optional proxy for This device's peer and tracker connections. O073: SOCKS5 or HTTP (`CONNECT`), the
+ * two protocols the engine qualifies; an HTTP proxy cannot carry UDP trackers, so they are skipped while it is set. While it is set nothing goes
  * direct: no listen socket, DHT, uTP, local discovery or port mapping. A saved proxy whose sign-in cannot be
  * unsealed fails closed (an endpoint nothing answers), never direct. Other traffic is named as not covered.
  */
@@ -64,13 +72,19 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
         val port = prefs.getInt(K_PORT, 0)
         val user = prefs.getString(K_USER, null)
         val sealed = prefs.getString(K_PASSWORD, null)
+        // Saved before O073 without a kind: SOCKS5, the only kind then. An unknown kind fails closed.
+        val kind = when (prefs.getString(K_KIND, null)) {
+            null, KIND_SOCKS5 -> LocalPeerProxy.Kind.SOCKS5
+            KIND_HTTP -> LocalPeerProxy.Kind.HTTP
+            else -> return SavedPeerProxy.Unreadable(host, port)
+        }
         if (!LocalPeerProxy.valid(host, port) || (user == null) != (sealed == null)) return SavedPeerProxy.Unreadable(host, port)
-        if (user == null) return SavedPeerProxy.Usable(LocalPeerProxy(host, port))
+        if (user == null) return SavedPeerProxy.Usable(LocalPeerProxy(host, port, kind = kind))
         val password = runCatching {
             val key = checkNotNull(keys.decryptionKey())
             String(SealedBlob.open(key, Base64.decode(sealed, Base64.NO_WRAP)), Charsets.UTF_8)
         }.getOrNull() ?: return SavedPeerProxy.Unreadable(host, port)
-        return runCatching { SavedPeerProxy.Usable(LocalPeerProxy(host, port, user, password)) }
+        return runCatching { SavedPeerProxy.Usable(LocalPeerProxy(host, port, user, password, kind)) }
             .getOrElse { SavedPeerProxy.Unreadable(host, port) }
     }
 
@@ -78,6 +92,7 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
         val edit = prefs.edit().clear()
         if (proxy != null) {
             edit.putString(K_HOST, proxy.host).putInt(K_PORT, proxy.port)
+                .putString(K_KIND, if (proxy.kind == LocalPeerProxy.Kind.HTTP) KIND_HTTP else KIND_SOCKS5)
             if (proxy.username != null) {
                 val sealed = runCatching { SealedBlob.seal(keys.encryptionKey(), proxy.password!!.toByteArray(Charsets.UTF_8)) }
                     .getOrNull() ?: return false
@@ -90,6 +105,7 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
     private companion object {
         const val ALIAS = "chunks_local_peer_proxy_key_v1"
         const val K_HOST = "host"; const val K_PORT = "port"; const val K_USER = "user"; const val K_PASSWORD = "password"
+        const val K_KIND = "kind"; const val KIND_SOCKS5 = "socks5"; const val KIND_HTTP = "http"
     }
 }
 
@@ -137,7 +153,8 @@ internal object LocalPeerProxySettings {
             restore(engine, journal)
             return Result.Refused("The proxy could not be saved, so the engine was set back.")
         }
-        return Result.Applied("Peers and trackers now go only through ${address(proxy)}, as the engine reports.")
+        return Result.Applied("Peers and trackers now go only through ${address(proxy)}, as the engine reports." +
+            if (proxy.kind == LocalPeerProxy.Kind.HTTP) " UDP trackers are skipped." else "")
     }
 
     /** Stopping is saved first, so a failed engine change leaves this device proxied (the safer side) until restart. */
@@ -156,10 +173,16 @@ internal object LocalPeerProxySettings {
     fun address(proxy: LocalPeerProxy): String =
         (if (':' in proxy.host) "[${proxy.host}]" else proxy.host) + ":${proxy.port}"
 
+    fun kindName(kind: LocalPeerProxy.Kind) = when (kind) {
+        LocalPeerProxy.Kind.SOCKS5 -> "SOCKS5"
+        LocalPeerProxy.Kind.HTTP -> "HTTP"
+    }
+
     fun describe(saved: SavedPeerProxy?) = when (saved) {
         null -> "Not set: peers and trackers are reached directly."
-        is SavedPeerProxy.Usable -> "Set: ${address(saved.proxy)}" +
-            (if (saved.proxy.username != null) " with sign-in." else ".")
+        is SavedPeerProxy.Usable -> "Set: ${kindName(saved.proxy.kind)} proxy ${address(saved.proxy)}" +
+            (if (saved.proxy.username != null) " with sign-in." else ".") +
+            (if (saved.proxy.kind == LocalPeerProxy.Kind.HTTP) " UDP trackers are skipped." else "")
         is SavedPeerProxy.Unreadable -> "Set to ${saved.host}:${saved.port}, but its sign-in cannot be read on this device. " +
             "Nothing connects until you enter it again or stop using the proxy."
     }
@@ -170,7 +193,40 @@ internal object LocalPeerProxySettings {
  * no third party is contacted.
  */
 internal object LocalPeerProxyProbe {
-    fun test(proxy: LocalPeerProxy, timeoutMs: Int = 5_000): String = try {
+    fun test(proxy: LocalPeerProxy, timeoutMs: Int = 5_000): String =
+        if (proxy.kind == LocalPeerProxy.Kind.HTTP) testHttp(proxy, timeoutMs) else testSocks5(proxy, timeoutMs)
+
+    /**
+     * Asks the HTTP proxy about itself (`OPTIONS *`), never to connect anywhere. Many proxies only check a sign-in
+     * when asked to connect, so an accepted answer here does not prove the sign-in is right.
+     */
+    private fun testHttp(proxy: LocalPeerProxy, timeoutMs: Int): String = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(proxy.host, proxy.port), timeoutMs)
+            socket.soTimeout = timeoutMs
+            val auth = proxy.username?.let {
+                "Proxy-Authorization: Basic " + java.util.Base64.getEncoder()
+                    .encodeToString("$it:${proxy.password}".toByteArray(Charsets.UTF_8)) + "\r\n"
+            }.orEmpty()
+            val host = LocalPeerProxySettings.address(proxy)
+            socket.getOutputStream().write("OPTIONS * HTTP/1.1\r\nHost: $host\r\n${auth}Connection: close\r\n\r\n"
+                .toByteArray(Charsets.ISO_8859_1))
+            socket.getOutputStream().flush()
+            val status = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1).readLine().orEmpty()
+            val code = Regex("^HTTP/1\\.[01] (\\d{3})").find(status)?.groupValues?.get(1)?.toInt()
+            when {
+                code == null -> "That address answered, but not as an HTTP proxy."
+                code == 407 && proxy.username != null -> "The proxy did not accept this username and password."
+                code == 407 -> "The proxy requires a sign-in."
+                proxy.username != null -> "The proxy answered. It may check the sign-in only when a transfer connects " +
+                    "through it. No connection was made through it."
+                else -> "The proxy answered without asking for a sign-in. No connection was made through it."
+            }
+        }
+    } catch (_: java.net.SocketTimeoutException) { "The proxy did not answer in time." }
+    catch (_: Exception) { "Could not reach the proxy at ${proxy.host}:${proxy.port}." }
+
+    private fun testSocks5(proxy: LocalPeerProxy, timeoutMs: Int): String = try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(proxy.host, proxy.port), timeoutMs)
             socket.soTimeout = timeoutMs
@@ -222,6 +278,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
     var savedReadable by remember { mutableStateOf(false) }
     var copyOwner by remember { mutableStateOf<Any?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf(LocalPeerProxy.Kind.SOCKS5) }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
@@ -242,7 +299,9 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
     LaunchedEffect(Unit) {
         readSaved(allowCopy = true)
         when (val s = saved) {
-            is SavedPeerProxy.Usable -> { host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty() }
+            is SavedPeerProxy.Usable -> {
+                kind = s.proxy.kind; host = s.proxy.host; portText = s.proxy.port.toString(); user = s.proxy.username.orEmpty()
+            }
             is SavedPeerProxy.Unreadable -> { host = s.host; portText = s.port.toString() }
             null -> {}
         }
@@ -253,7 +312,7 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         val u = user.trim().takeIf { it.isNotEmpty() }
         if (!LocalPeerProxy.valid(h, p)) { message = "Enter the proxy's address and a port from 1 to 65535."; return null }
         if ((u == null) != password.isEmpty()) { message = "Enter both a username and a password, or neither."; return null }
-        return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }) }
+        return runCatching { LocalPeerProxy(h, p, u, password.takeIf { u != null }, kind) }
             .getOrElse { message = "That username or password is too long."; null }
     }
     fun run(changesSaved: Boolean = true, work: () -> LocalPeerProxySettings.Result) {
@@ -269,11 +328,27 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         }
     }
     Column(Modifier.fillMaxWidth().testTag(PEER_PROXY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Peer proxy (SOCKS5)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text("Peer proxy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Optional. Covers this device's peer connections and tracker announces only. While it is set nothing goes " +
             "direct: if the proxy stops, transfers wait. Incoming peers, DHT, local discovery and port mapping stay off. " +
             "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups and " +
             "remote clients. A proxy is not anonymity on its own.", style = MaterialTheme.typography.bodySmall)
+        Text("SOCKS5 carries peers and every tracker. HTTP carries peers and web trackers through CONNECT; it cannot " +
+            "carry UDP trackers, so they are skipped. A sign-in is sent to the proxy unencrypted. Not offered: SOCKS4, " +
+            "proxies reached over HTTPS, and Tor or I2P.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("$PEER_PROXY_TAG.kinds"))
+        Column(Modifier.selectableGroup()) {
+            LocalPeerProxy.Kind.entries.forEach { option ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(selected = kind == option, enabled = !busy, role = Role.RadioButton) { kind = option }
+                    .testTag("$PEER_PROXY_TAG.kind.${option.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = kind == option, onClick = null, enabled = !busy)
+                    Text(if (option == LocalPeerProxy.Kind.HTTP) "HTTP (CONNECT)" else "SOCKS5",
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
         if (loaded) {
             val state = if (savedReadable) LocalPeerProxySettings.describe(saved) else "Saved proxy settings are unavailable."
             val owner = copyOwner
