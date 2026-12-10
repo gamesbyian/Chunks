@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule as createComposeRuleV2
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,7 +55,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class DiscoverScreenTest {
-    @get:Rule val rule = createComposeRule()
+    // Use the queued test dispatcher for asynchronous source-loading/refresh continuations.
+    @get:Rule val rule = createComposeRuleV2()
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val hash = "0123456789abcdef0123456789abcdef01234567"
     private val feed = """<rss><channel><title>ISOs</title>
