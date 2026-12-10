@@ -261,8 +261,8 @@
       "id": "file-rename-replaces-existing-name",
       "invariant": "An engine-backed file rename creates its new name by exclusive link and never replaces an existing file",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
-      "old": "            Files.createLink(target, source)\n",
-      "new": "            Files.deleteIfExists(target); Files.createLink(target, source)\n",
+      "old": "            link(target, source)\n",
+      "new": "            Files.deleteIfExists(target); link(target, source)\n",
       "tests": ["*LocalExclusiveRenameTest.neverReplacesAnExistingNameEvenAnEmptyOne"]
     },
     {
