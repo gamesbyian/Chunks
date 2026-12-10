@@ -1,10 +1,13 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -18,6 +21,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,6 +55,80 @@ class NativeNetworkEditTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    /** O064 upload slots on a qBittorrent-shaped client; a read can be held after taking its observation. */
+    private class SlotDaemon(var value: NativeNetwork) : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val writes = mutableListOf<Pair<NetworkField, NetworkTarget>>()
+        @Volatile var hold: CompletableDeferred<Unit>? = null
+        override suspend fun nativeNetwork(): NativeNetwork {
+            val observed = value
+            hold?.await()
+            return observed
+        }
+        override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+            writes += field to target
+            value = value.copy(uploadSlotsGlobal = NativeNetwork.Limit(true, (target as NetworkTarget.Count).count))
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    private fun slots() = SlotDaemon(NativeNetwork(6881, null, true, true, true, true,
+        NativeNetwork.Limit(true, 500), NativeNetwork.Limit(true, 100), unlimitedPeersExpressible = true,
+        uploadSlotsGlobal = NativeNetwork.Limit(true, 20), uploadSlotsPerTorrent = NativeNetwork.Limit(true, 4)))
+
+    private fun reviewTwelveSlots(daemon: SlotDaemon) {
+        rule.setContent {
+            ChunksTheme { NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0)) { daemon.nativeNetwork() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Upload slots, all transfers · 20")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Change overall upload-slot limit").performClick()
+        rule.onNodeWithText("New overall upload-slot limit (upload slots)").performTextInput("12")
+        rule.onNodeWithText("Review limit").performClick()
+        rule.onNodeWithText("Apply change").assertExists()
+    }
+
+    @Test fun twoActivationsOfOneUploadSlotConfirmationSendOneWrite() {
+        val daemon = slots()
+        reviewTwelveSlots(daemon)
+        val held = CompletableDeferred<Unit>()
+        daemon.hold = held
+        rule.mainClock.autoAdvance = false
+        val apply = rule.onNodeWithText("Apply change")
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        apply.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.autoAdvance = true
+        daemon.hold = null
+        held.complete(Unit)
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Upload slots, all transfers · 12")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(NetworkField.UPLOAD_SLOTS_GLOBAL to NetworkTarget.Count(12)), daemon.writes)
+    }
+
+    @Test fun aCredentialChangeDuringTheHeldUploadSlotReadRefusesTheWrite() {
+        val daemon = slots()
+        reviewTwelveSlots(daemon)
+        val held = CompletableDeferred<Unit>()
+        daemon.hold = held
+        rule.onNodeWithText("Apply change").performClick()
+        RemoteCredentialLock.invalidate()
+        daemon.hold = null
+        held.complete(Unit)
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("The selected connection changed; nothing was written", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(daemon.writes.isEmpty())
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Upload slots, all transfers · 20")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun enablingDhtIsReviewedWithItsDiscoveryEffectAndSentOnce() {

@@ -76,14 +76,15 @@ internal fun RTorrentBandwidthSettingsEntry(
         val editor = remember(adapter) { ClientBandwidthEditor(adapter) }
         val networkEditor = remember(adapter) { ClientNetworkEditor(adapter) }
         val diskEditor = remember(adapter) { ClientDiskCacheEditor(adapter) }
+        val boundIdentity = remember(adapter) { identity }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             NativeBandwidthSettings(label, "rTorrent", identity, editor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
                 remote.nativeBandwidth()?.let(BandwidthReading::Configured)
             }
-            NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE) {
+            NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
+                ownerCurrent = { latestIdentity.value == boundIdentity }) {
                 remote.nativeNetwork()
             }
-            val boundIdentity = remember(adapter) { identity }
             NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
                 ownerCurrent = { latestIdentity.value == boundIdentity }) {
                 remote.nativeDiskCache()
@@ -118,6 +119,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         val seedingEditor = remember(client) { ClientSeedingLimitEditor(client) }
         val networkEditor = remember(client) { ClientNetworkEditor(client) }
         val diskEditor = remember(client) { ClientDiskCacheEditor(client) }
+        val boundWitness = remember(client) { profile.identityWitness }
         val downloadsEditor = remember(client) { ClientDownloadsEditor(client) }
         val scheduleEditor = remember(client) { ClientScheduleEditor(client) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -156,11 +158,11 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                     })
             }
         }) { client.nativeSeedingLimits() }
-        NativeNetworkSettings(profile.label, kind, networkEditor) { client.nativeNetwork() }
+        NativeNetworkSettings(profile.label, kind, networkEditor,
+            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeNetwork() }
         if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
-        val boundWitness = remember(client) { profile.identityWitness }
         NativeDiskCacheSettings(profile.label, kind, diskEditor,
             ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeDiskCache() }
         }

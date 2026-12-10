@@ -39,6 +39,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 internal fun NativeNetworkSettings(
     label: String, kind: String, editor: ClientNetworkEditor, restartNote: String? = null,
+    /** The caller's exact-client authority (selected profile, account), re-checked up to the wire. */
+    ownerCurrent: () -> Boolean = { true },
     load: suspend () -> NativeNetwork?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -48,6 +50,7 @@ internal fun NativeNetworkSettings(
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     LaunchedEffect(editor, refresh) {
         loading = true
         network = null
@@ -88,20 +91,14 @@ internal fun NativeNetworkSettings(
                 }
             } else {
                 NetworkEditReview(label, current, field, restartNote, onCancel = { editing = null }) { target ->
-                    applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-                        }
-                        result = networkOutcomeText(networkFieldName(field), outcome)
-                        editing = null
-                        applying = false
-                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
-                    }
+                    guard.start(scope, stillReviewed = { editing == field && network === current },
+                        begin = { applying = true }, edit = { editor.apply(current, field, target) },
+                        settle = { outcome ->
+                            result = networkOutcomeText(networkFieldName(field), outcome)
+                            editing = null
+                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                        },
+                        release = { applying = false })
                 }
             }
         }
