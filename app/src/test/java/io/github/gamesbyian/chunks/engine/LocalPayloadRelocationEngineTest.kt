@@ -1,0 +1,231 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * TRANSFER-FILE-RECOVERY, Local relocation (O102), against real libtorrent: a stopped seeding
+ * job's payload is copied to another Place by exclusive creation, the job is switched to the
+ * copy, a stopped check verifies every piece from the copied bytes, and only then, as a separate
+ * step with its own fresh check, are exactly the original files removed. The job seeds from the
+ * new Place, also after an engine restart.
+ */
+class LocalPayloadRelocationEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        stateDirectory = state)).also { it.start(); engines += it }
+
+    private fun wait(timeoutMs: Long, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
+        throw AssertionError("Timed out")
+    }
+
+    private fun snapshot(root: File): Map<String, Pair<Long, Long>> =
+        root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).path to (it.length() to it.lastModified()) }
+
+    private class Fixture(val original: File, val other: File, val torrent: ByteArray, val episode: ByteArray, val extra: ByteArray)
+
+    private fun fixture(): Fixture {
+        val original = temp.newFolder("Chunks Downloads")
+        val other = temp.newFolder("Removable")
+        val show = File(original, "Show").apply { mkdirs() }
+        val episode = ByteArray(200 * 1024 + 123).also { Random(21).nextBytes(it) }
+        val extra = ByteArray(90 * 1024).also { Random(22).nextBytes(it) }
+        File(show, "Season 1").mkdirs()
+        File(show, "Season 1/Show.S01E01.mkv").writeBytes(episode)
+        File(show, "notes.txt").writeBytes(extra)
+        File(original, "unrelated.txt").writeText("keep")
+        val torrent = TorrentBuilder().path(show).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        return Fixture(original, other, torrent, episode, extra)
+    }
+
+    private fun stoppedSeed(device: LocalTorrentEngine, f: Fixture): String {
+        val hash = (device.addStoppedChecked(f.torrent, f.original) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+        return hash
+    }
+
+    @Test fun aStoppedTransferIsCopiedSwitchedVerifiedThenItsOriginalsRemovedAndItSeedsAfterRestart() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedSeed(device, f)
+        val originals = snapshot(f.original)
+
+        val (copy, result) = device.copyStoppedPayload(hash, f.other)
+        assertTrue("$result", result is LocalPayloadCopy.Result.Copied)
+        requireNotNull(copy)
+        assertEquals("the originals are only read", originals, snapshot(f.original))
+        assertArrayEquals(f.episode, File(f.other, "Show/Season 1/Show.S01E01.mkv").readBytes())
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+        assertEquals((f.episode.size + f.extra.size).toLong(), copy.bytes)
+        assertEquals(File(f.original.canonicalPath), File(device.status(hash)!!.savePath).canonicalFile)
+
+        val switched = device.switchToCopy(copy) as LocalMovedFolderRebind.Rebound
+        assertTrue(switched.persisted)
+        assertEquals(f.other.canonicalPath, File(device.status(hash)!!.savePath).canonicalPath)
+        assertEquals("switching moves and deletes nothing", originals, snapshot(f.original))
+        val checked = device.recheckStopped(hash, 60_000)
+        assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
+        assertEquals("every piece verified from the copy", 1_000_000, checked.status!!.progressPpm)
+
+        val removed = device.removeOriginalFiles(copy) as LocalOriginalRemoval.Removed
+        assertEquals(2, removed.files)
+        assertEquals(copy.bytes, removed.bytes)
+        assertEquals(0, removed.keptFolders)
+        assertFalse("the emptied torrent folders are gone", File(f.original, "Show").exists())
+        assertEquals("only the transfer's files were removed", "keep", File(f.original, "unrelated.txt").readText())
+        assertTrue(f.original.isDirectory)
+        assertArrayEquals(f.episode, File(f.other, "Show/Season 1/Show.S01E01.mkv").readBytes())
+
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        device.close(); engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(f.other.canonicalPath, File(again.status(hash)!!.savePath).canonicalPath)
+        again.resume(hash)
+        wait(60_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
+        assertFalse(File(f.original, "Show").exists())
+        println("CHUNKS_LOCAL_RELOCATION: hash=$hash files=2 bytes=${copy.bytes} verified_ppm=1000000 originals=removed restart=seeding")
+    }
+
+    @Test fun anOccupiedDestinationARunningTransferOrACancelledCopyChangesNothing() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val originals = snapshot(f.original)
+
+        File(f.other, "Show").mkdirs()
+        File(f.other, "Show/mine.txt").writeText("theirs")
+        val occupied = device.copyStoppedPayload(hash, f.other).second
+        assertTrue("$occupied", occupied is LocalPayloadCopy.Result.Refused)
+        assertEquals(mapOf("Show/mine.txt" to File(f.other, "Show/mine.txt").let { it.length() to it.lastModified() }),
+            snapshot(f.other))
+        File(f.other, "Show/mine.txt").delete(); File(f.other, "Show").delete()
+
+        assertTrue(device.copyStoppedPayload(hash, f.original).second is LocalPayloadCopy.Result.Refused)
+        assertTrue("a folder inside the transfer's folder",
+            device.copyStoppedPayload(hash, File(f.original, "Show")).second is LocalPayloadCopy.Result.Refused)
+
+        var files = 0
+        val (none, stopped) = device.copyStoppedPayload(hash, f.other, cancelled = { files > 0 },
+            progress = { files++ })
+        assertNull(none)
+        assertTrue("$stopped", stopped is LocalPayloadCopy.Result.Stopped && stopped.cleaned)
+        assertEquals("a cancelled copy leaves nothing it created", emptyMap<String, Pair<Long, Long>>(), snapshot(f.other))
+        assertTrue(f.other.list()!!.isEmpty())
+        assertEquals(originals, snapshot(f.original))
+
+        assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+        wait(30_000) { device.status(hash)?.state == LocalTransferState.SEEDING }
+        assertTrue(device.copyStoppedPayload(hash, f.other).second is LocalPayloadCopy.Result.Refused)
+        assertTrue(f.other.list()!!.isEmpty())
+    }
+
+    // Owner control: an original replaced after the copy, or claimed by another job, is kept.
+    @Test fun originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val (copy, _) = device.copyStoppedPayload(hash, f.other)
+        requireNotNull(copy)
+
+        // Not yet switched: the job still uses the originals.
+        assertTrue(device.removeOriginalFiles(copy) is LocalOriginalRemoval.Refused)
+        assertTrue(device.switchToCopy(copy) is LocalMovedFolderRebind.Rebound)
+
+        // A same-bytes replacement at an original's name is a different file.
+        val notes = File(f.original, "Show/notes.txt")
+        val replaced = File(f.original, "Show/notes.replacement").apply { writeBytes(f.extra) }
+        Files.move(replaced.toPath(), notes.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val before = snapshot(f.original)
+        val refused = device.removeOriginalFiles(copy)
+        assertTrue("$refused", refused is LocalOriginalRemoval.Refused)
+        assertEquals("nothing was removed", before, snapshot(f.original))
+
+        // With that file accepted as the original, another job registered on it still keeps it.
+        val accepted = copy.copy(originals = copy.originals.map { original ->
+            if (original.path == "Show/notes.txt")
+                original.copy(identity = requireNotNull(LocalExclusiveRename.observe(notes.toPath())).identity)
+            else original
+        })
+        val source = temp.newFolder("competing source", "Show")
+        File(source, "notes.txt").writeBytes(ByteArray(8 * 1024) { 7 })
+        File(source, "other.txt").writeBytes(byteArrayOf(1))
+        val competing = TorrentBuilder().path(source).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val other = device.addStoppedChecked(competing, f.original)
+        assertTrue("$other", other is LocalAddResult.AddedStopped)
+        val claimed = device.removeOriginalFiles(accepted)
+        assertTrue("$claimed", claimed is LocalOriginalRemoval.Refused)
+        assertEquals(before, snapshot(f.original).filterKeys { it in before })
+        // A removed job's path claim is retired, not released: its paths still are not removed.
+        assertTrue(device.removeKeepingData((other as LocalAddResult.AddedStopped).status.infoHash))
+        assertTrue(device.removeOriginalFiles(accepted) is LocalOriginalRemoval.Refused)
+        assertEquals(before, snapshot(f.original).filterKeys { it in before })
+        assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
+    }
+
+    // Owner control: cleanup after a stopped copy removes only what the copy created.
+    @Test fun aFileSubstitutedAtACreatedNameIsNeverRemovedByCleanUp() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "Show").mkdirs()
+        File(from, "Show/a.bin").writeBytes(ByteArray(10) { 1 })
+        File(from, "Show/b.bin").writeBytes(ByteArray(10) { 2 })
+        var stop = false
+        val result = LocalPayloadCopy.copy(from, to, listOf("Show/a.bin", "Show/b.bin"), listOf(10L, 10L),
+            usableSpace = { Long.MAX_VALUE }, cancelled = { stop },
+            afterFile = { index ->
+                if (index == 0) {
+                    // Another writer replaces the copied file at its name, then the copy is stopped.
+                    Files.delete(File(to, "Show/a.bin").toPath())
+                    File(to, "Show/a.bin").writeBytes(ByteArray(3) { 9 })
+                    stop = true
+                }
+            })
+        assertTrue("$result", result is LocalPayloadCopy.Result.Stopped && !result.cleaned)
+        assertArrayEquals(ByteArray(3) { 9 }, File(to, "Show/a.bin").readBytes())
+        assertFalse(File(to, "Show/b.bin").exists())
+        assertArrayEquals(ByteArray(10) { 1 }, File(from, "Show/a.bin").readBytes())
+    }
+
+    @Test fun aSourceThatChangesDuringTheCopyStopsItAndLeavesNothing() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "Show").mkdirs()
+        val a = File(from, "Show/a.bin").apply { writeBytes(ByteArray(10) { 1 }) }
+        File(from, "Show/b.bin").writeBytes(ByteArray(10) { 2 })
+        val result = LocalPayloadCopy.copy(from, to, listOf("Show/a.bin", "Show/b.bin"), listOf(10L, 10L),
+            usableSpace = { Long.MAX_VALUE },
+            progress = { if (it == 10L) a.setLastModified(a.lastModified() - 60_000) })
+        assertTrue("$result", result is LocalPayloadCopy.Result.Stopped && result.cleaned)
+        assertTrue(to.list()!!.isEmpty())
+        val short = LocalPayloadCopy.copy(from, to, listOf("Show/a.bin", "Show/b.bin"), listOf(10L, 10L),
+            usableSpace = { 10L })
+        assertTrue("not enough space is refused before anything", short is LocalPayloadCopy.Result.Refused)
+        assertTrue(to.list()!!.isEmpty())
+    }
+}
