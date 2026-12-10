@@ -760,7 +760,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && operations.client.reportsMetainfo) {
             val picker = remoteFolderPicker ?: key(hash, sourceClientId) { rememberRemotePathFolderPicker() }
             RemoteFilesOnThisDevice(hash, clientLabel, sourceClientId, current = current, client = operations.client,
-                folderPicker = picker)
+                folderPicker = picker, copyOwner = copyOwner)
         }
         // F08.13: the client's own exported definition, reviewed as host names, or shared as a copy without trackers.
         if (!moveOnly && operations.client.reportsMetainfo) {

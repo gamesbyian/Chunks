@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.media.ui.ReviewedMediaTechnicalDetails
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.FileNotFoundException
@@ -41,6 +42,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -245,7 +247,8 @@ internal fun RemoteFilesOnThisDevice(
     storeFactory: (Context) -> RemotePathRuleStore = ::RemotePathRuleStore,
     treeFactory: (Context, String) -> MappedTree = { c, uri -> SafMappedTree(c, Uri.parse(uri)) },
     clock: () -> Long = System::currentTimeMillis,
-    folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() }
+    folderPicker: RemotePathFolderPicker = key(hash, clientId) { rememberRemotePathFolderPicker() },
+    copyOwner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { storeFactory(context) }
@@ -255,6 +258,10 @@ internal fun RemoteFilesOnThisDevice(
     var busy by remember(hash, clientId) { mutableStateOf(false) }
     var status by remember(hash, clientId) { mutableStateOf<String?>(null) }
     var found by remember(hash, clientId) { mutableStateOf<List<MappingCheck.Found>>(emptyList()) }
+    val currentOwner by rememberUpdatedState(copyOwner?.takeIf { current })
+    val ownerId = currentOwner?.generation
+    var mediaReview by remember(hash, clientId, client, ownerId) { mutableStateOf<MappedMediaReview?>(null) }
+    var selectedMedia by remember(hash, clientId, client, ownerId) { mutableStateOf<MappingCheck.Found?>(null) }
     val draft = folderPicker.draft
     LaunchedEffect(clientId, generation) { rules = withContext(Dispatchers.IO) { store.read(clientId) } }
 
@@ -270,6 +277,7 @@ internal fun RemoteFilesOnThisDevice(
         val saved = (rules as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
         OutlinedButton(onClick = {
             busy = true; status = null; found = emptyList()
+            mediaReview = null; selectedMedia = null
             scope.launch {
                 try {
                     val (torrent, metainfo) = readTransfer()
@@ -278,12 +286,22 @@ internal fun RemoteFilesOnThisDevice(
                     when {
                         torrent == null -> status = "$clientLabel no longer lists this transfer."
                         rule == null -> status = "No folder on this device is set up for ${dir ?: "this transfer's folder"} on $clientLabel."
-                        else -> when (val check = withContext(Dispatchers.IO) {
-                            RemotePathMapper.check(rule.remoteRoot, treeFactory(context, rule.treeUri), torrent, metainfo)
-                        }) {
-                            is MappingCheck.Verified -> { found = check.files; status = "Found ${check.files.size} " +
-                                (if (check.files.size == 1) "file" else "files") + " here; ${check.pieces} pieces match the torrent." }
-                            is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
+                        else -> {
+                            val (tree, check) = withContext(Dispatchers.IO) {
+                                val tree = treeFactory(context, rule.treeUri)
+                                tree to RemotePathMapper.check(rule.remoteRoot, tree, torrent, metainfo)
+                            }
+                            when (check) {
+                                is MappingCheck.Verified -> {
+                                    found = check.files
+                                    status = "Found ${check.files.size} " + (if (check.files.size == 1) "file" else "files") +
+                                        " here; ${check.pieces} pieces match the torrent."
+                                    if (metainfo != null && ownerId != null && currentOwner?.generation == ownerId &&
+                                        currentOwner?.current() == true)
+                                        mediaReview = MappedMediaReview(rule, tree, metainfo, check)
+                                }
+                                is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
+                            }
                         }
                     }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
@@ -308,6 +326,45 @@ internal fun RemoteFilesOnThisDevice(
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.open")) {
                 Text("Open ${file.path}")
             }
+            val review = mediaReview?.takeIf { file in it.mapping.files }
+            if (review != null && ownerId != null &&
+                file.path.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in LocalCompletedMediaFiles.INSPECTABLE) {
+                val selected = selectedMedia == file
+                OutlinedButton(onClick = { selectedMedia = file.takeUnless { selected } },
+                    enabled = currentOwner?.current() == true && !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (selected) "Close media details" else "Media details for ${file.path}")
+                }
+                if (selected) key(review, file) {
+                    fun selectionCurrent() = mediaReview === review && selectedMedia == file &&
+                        currentOwner?.generation == ownerId && currentOwner?.current() == true
+
+                    fun grantCurrent() = AndroidTreeReadGrants.hasRead(context, Uri.parse(review.rule.treeUri)) &&
+                        (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules?.contains(review.rule) == true
+
+                    var grantReady by remember { mutableStateOf(false) }
+                    LaunchedEffect(review, file) {
+                        while (selectionCurrent()) {
+                            if (!withContext(Dispatchers.IO) { grantCurrent() }) {
+                                mediaReview = null
+                                selectedMedia = null
+                                status = "The folder can no longer be read. Find the file again to inspect its media details."
+                                break
+                            }
+                            grantReady = true
+                            delay(1_000)
+                        }
+                    }
+                    if (grantReady && selectionCurrent()) {
+                        val reportOwner = DetailCopyOwner(ownerId to file) { selectionCurrent() && grantCurrent() }
+                        ReviewedMediaTechnicalDetails(file.path, copyOwner = reportOwner, readAllowed = ::selectionCurrent,
+                            readerDescription = "Checks up to 16 MiB of torrent pieces to read this file’s headers. " +
+                                "The chosen folder provider may use network data.",
+                            inspect = { allowed -> RemotePathMapper.inspectMedia(hash, review.metainfo, review.tree,
+                                review.mapping, file) { allowed() && grantCurrent() } })
+                    }
+                }
+            }
         }
         if (found.size > MAX_LISTED) Text("And ${found.size - MAX_LISTED} more files.", style = MaterialTheme.typography.bodySmall)
 
@@ -321,6 +378,7 @@ internal fun RemoteFilesOnThisDevice(
             Text("$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces.",
                 style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = {
+                mediaReview = null; selectedMedia = null
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         store.remove(clientId, rule.remoteRoot)
@@ -397,3 +455,6 @@ internal fun RemoteFilesOnThisDevice(
 }
 
 private const val MAX_LISTED = 20
+
+private class MappedMediaReview(val rule: RemotePathRule, val tree: MappedTree, val metainfo: ByteArray,
+                                val mapping: MappingCheck.Verified)

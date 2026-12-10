@@ -104,6 +104,36 @@ class RemotePathMappingTest {
             torrent(fx.infoHashV1, fx.totalBytes, "/downloads"), fx.torrent) as MappingCheck.Refused).reason)
     }
 
+    @Test fun mediaInspectionVerifiesTheActualHeaderPiecesEvenOutsideTheMappingSample() = runBlocking {
+        val pieceSize = 16 * 1024
+        val header = checkNotNull(javaClass.classLoader?.getResource("media-fixtures/embedded/tracks.mkv")).readBytes()
+        val files = linkedMapOf("a.bin" to bytes(pieceSize), "b.mkv" to header.copyOf(5 * pieceSize))
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
+            files.map { (path, content) -> TorrentMetainfoBuilder.Entry(listOf(path), content.size.toLong()) { content.inputStream() } },
+            pieceLength = pieceSize))
+        val folder = temp.newFolder("exact media")
+        write(folder, "Show", files)
+        val tree = FileMappedTree(folder)
+        val row = torrent(fx.infoHashV1, fx.totalBytes, "/downloads").copy(name = "Show")
+        val mapping = RemotePathMapper.check("/downloads", tree, row, fx.torrent) as MappingCheck.Verified
+        val movie = mapping.files.single { it.path == "Show/b.mkv" }
+        val observed = RemotePathMapper.inspectMedia(fx.infoHashV1, fx.torrent, tree, mapping, movie) { true }
+        assertEquals("Matroska", observed?.container)
+        assertTrue(observed?.video?.isNotEmpty() == true)
+
+        tree.opened.clear()
+        assertNull(RemotePathMapper.inspectMedia(fx.infoHashV1, fx.torrent, tree, mapping, movie) { false })
+        assertNull(RemotePathMapper.inspectMedia("0".repeat(40), fx.torrent, tree, mapping, movie) { true })
+        assertTrue("Revoked and wrong-hash requests open no byte ranges", tree.opened.isEmpty())
+
+        val changed = files.getValue("b.mkv").copyOf().apply { this[10_000] = (this[10_000] + 1).toByte() }
+        File(folder, "Show/b.mkv").writeBytes(changed)
+        assertTrue("The bounded folder proof does not sample the header piece",
+            RemotePathMapper.check("/downloads", tree, row, fx.torrent) is MappingCheck.Verified)
+        assertNull("Technical facts require independent proof of the requested header piece",
+            RemotePathMapper.inspectMedia(fx.infoHashV1, fx.torrent, tree, mapping, movie) { true })
+    }
+
     @Test fun incompleteProviderInventoryCannotProveAFolderEvenWhenTheMatchingNamesAreVisible() = runBlocking {
         val (fx, files) = fixture()
         val device = temp.newFolder("large listing")

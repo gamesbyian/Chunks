@@ -271,6 +271,17 @@ internal fun MediaTechnicalDetails(
     fileName: String, open: () -> MediaByteSource?, modifier: Modifier = Modifier,
     copyOwner: DetailCopyOwner? = null, readAllowed: () -> Boolean = { true }, relativePathForNaming: String? = null
 ) {
+    ReviewedMediaTechnicalDetails(fileName, modifier, copyOwner, readAllowed, relativePathForNaming,
+        readerDescription = "Reads only this file's container headers, on this device.",
+        inspect = { authorized -> inspectReviewedMedia(authorized, open) })
+}
+
+@Composable
+internal fun ReviewedMediaTechnicalDetails(
+    fileName: String, modifier: Modifier = Modifier, copyOwner: DetailCopyOwner?, readAllowed: () -> Boolean,
+    relativePathForNaming: String? = null, readerDescription: String,
+    inspect: suspend (() -> Boolean) -> MediaTechnicalInfo?
+) {
     var state by remember(fileName) { mutableStateOf(MediaInspectionState()) }
     var expanded by rememberSaveable(fileName) { mutableStateOf(false) }
     var chaptersExpanded by rememberSaveable(fileName) { mutableStateOf(false) }
@@ -354,13 +365,13 @@ internal fun MediaTechnicalDetails(
                 }
             }
             state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-            else -> Text("Reads only this file's container headers, on this device.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            else -> Text(readerDescription, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         if (!state.running && state.info == null) OutlinedButton(onClick = {
             if (!currentReadAllowed()) return@OutlinedButton
             state = MediaInspectionState(running = true)
             scope.launch {
-                val result = inspectReviewedMedia(currentReadAllowed, open)
+                val result = inspect(currentReadAllowed)
                 state = MediaInspectionState(info = result.takeIf { currentReadAllowed() }, attempted = true)
             }
         }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }

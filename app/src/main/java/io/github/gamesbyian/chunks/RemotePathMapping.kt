@@ -1,7 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
+import io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.IOException
 import java.io.InputStream
@@ -117,14 +121,16 @@ internal object RemotePathMapper {
     const val MAX_PROVIDER_ROWS = 50_000
     const val MAX_SAMPLE_BYTES = 128L * 1024 * 1024
     const val MAX_STREAM_SKIP_BYTES = 16L * 1024 * 1024
+    const val MEDIA_PIECE_BUDGET_BYTES = 16 * 1024 * 1024
+    private const val MEDIA_BUDGET_MILLIS = 20_000L
     private const val DIRECTORY_BUDGET_MILLIS = 20_000L
     private val directoryCalls = Semaphore(2)
 
     private class ReadLimit : IOException()
     private class DirectoryFailure(val reason: MappingCheck.Reason) : IOException()
 
-    /** Android can leave a directory Binder call held after the caller cancels. */
-    private suspend fun <T> readDirectory(deadline: TimeMark, read: (() -> Unit) -> T): T {
+    /** Android can hold a provider call after the caller cancels. Keep its slot until it exits. */
+    private suspend fun <T> readProvider(deadline: TimeMark, read: (() -> Unit) -> T): T {
         val remaining = (-deadline.elapsedNow()).inWholeMilliseconds
         if (remaining <= 0) throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
         val result = withTimeoutOrNull(remaining) {
@@ -161,7 +167,7 @@ internal object RemotePathMapper {
         private val byFolder = HashMap<String, Map<String, List<MappedTree.Node>>>()
 
         suspend fun boundedChildren(folder: MappedTree.Node, deadline: TimeMark): Map<String, List<MappedTree.Node>> =
-            byFolder[folder.id] ?: readDirectory(deadline) { checkActive -> children(folder, checkActive) }
+            byFolder[folder.id] ?: readProvider(deadline) { checkActive -> children(folder, checkActive) }
 
         fun children(folder: MappedTree.Node, checkActive: () -> Unit): Map<String, List<MappedTree.Node>> =
             byFolder.getOrPut(folder.id) {
@@ -197,12 +203,12 @@ internal object RemotePathMapper {
         if (!preview.infoHashV1.equals(torrent.hash, ignoreCase = true) || preview.sizeBytes != torrent.totalBytes)
             return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
         val digests = TorrentMetainfoReader.v1PieceHashes(bytes)
-        val layout = preview.files.ifEmpty { listOf(io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
+        val layout = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
 
         val operation = currentCoroutineContext()
         val directoryDeadline = TimeSource.Monotonic.markNow() + directoryBudgetMillis.milliseconds
         val directories = DirectoryReads(tree)
-        val start = try { readDirectory(directoryDeadline) { tree.root() }?.takeIf { it.folder } }
+        val start = try { readProvider(directoryDeadline) { tree.root() }?.takeIf { it.folder } }
             catch (error: DirectoryFailure) { return refuse(error.reason) }
             catch (_: IOException) { null } catch (_: SecurityException) { null }
             ?: return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
@@ -256,7 +262,11 @@ internal object RemotePathMapper {
             val offset = piece.toLong() * preview.pieceLength
             val length = minOf(preview.pieceLength, preview.sizeBytes - offset)
             sha.reset()
-            try { readRange(tree, layout, nodes, offset, length, sha, streamBudget) }
+            try {
+                readRange(tree, layout, nodes, offset, length, streamBudget, operation::ensureActive) { buffer, size ->
+                    sha.update(buffer, 0, size)
+                }
+            }
             catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
             catch (_: IOException) { return refuse(MappingCheck.Reason.READ_FAILED) }
             catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
@@ -265,6 +275,80 @@ internal object RemotePathMapper {
         }
         operation.ensureActive()
         return MappingCheck.Verified(chosen.size, found)
+    }
+
+    /** Parse only verified portions of the exact file from a fresh, previously mapped layout. */
+    suspend fun inspectMedia(
+        exactHash: String, metainfo: ByteArray, tree: MappedTree, verified: MappingCheck.Verified,
+        selected: MappingCheck.Found, authorized: () -> Boolean
+    ): MediaTechnicalInfo? = try {
+        val deadline = TimeSource.Monotonic.markNow() + MEDIA_BUDGET_MILLIS.milliseconds
+        readProvider(deadline) { ensureActive ->
+            fun checkCurrent() {
+                ensureActive()
+                if (!authorized()) throw IOException("Mapped media authorization changed")
+            }
+            checkCurrent()
+            if (selected !in verified.files) return@readProvider null
+            val preview = TorrentMetainfoReader.preview(metainfo)
+            if (!preview.infoHashV1.equals(exactHash, ignoreCase = true)) return@readProvider null
+            val layout = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
+            val mapped = verified.files.associateBy(MappingCheck.Found::path)
+            val selectedIndex = layout.indexOfFirst { !it.padding && it.path == selected.path }
+            if (selectedIndex < 0 || mapped.size != layout.count { !it.padding }) return@readProvider null
+            val nodes = layout.map { file ->
+                if (file.padding) null else mapped[file.path]?.node?.takeIf { !it.folder && it.size == file.sizeBytes }
+                    ?: return@readProvider null
+            }
+            val fileStart = layout.take(selectedIndex).sumOf(TorrentMetainfoFile::sizeBytes)
+            val digests = TorrentMetainfoReader.v1PieceHashes(metainfo)
+            val pieces = mutableMapOf<Int, ByteArray>()
+            var remaining = MEDIA_PIECE_BUDGET_BYTES
+            fun pieceAt(index: Int): ByteArray = pieces.getOrPut(index) {
+                checkCurrent()
+                val start = index.toLong() * preview.pieceLength
+                val size = minOf(preview.pieceLength, preview.sizeBytes - start)
+                if (size !in 1L..remaining.toLong()) throw IOException("Mapped media exceeded the piece budget")
+                val contents = ByteArray(size.toInt())
+                var filled = 0
+                readRange(tree, layout, nodes, start, size, null, ensureActive) { buffer, count ->
+                    buffer.copyInto(contents, filled, 0, count)
+                    filled += count
+                }
+                val digest = MessageDigest.getInstance("SHA-1").digest(contents)
+                if (filled != contents.size || !digest.contentEquals(digests.copyOfRange(index * 20, index * 20 + 20)))
+                    throw IOException("Mapped media bytes changed")
+                remaining -= contents.size
+                contents
+            }
+            val parsed = MediaTrackInspector.inspect(object : MediaByteSource {
+                override val size = layout[selectedIndex].sizeBytes
+
+                override fun read(offset: Long, length: Int): ByteArray {
+                    ensureActive()
+                    if (offset < 0 || length < 0 || length > MediaTrackInspector.READ_BUDGET)
+                        throw IOException("Invalid media range")
+                    if (offset >= size) return ByteArray(0)
+                    val result = ByteArray(minOf(length.toLong(), size - offset).toInt())
+                    var copied = 0
+                    while (copied < result.size) {
+                        val position = fileStart + offset + copied
+                        val piece = pieceAt((position / preview.pieceLength).toInt())
+                        val withinPiece = (position % preview.pieceLength).toInt()
+                        val count = minOf(result.size - copied, piece.size - withinPiece)
+                        piece.copyInto(result, copied, withinPiece, withinPiece + count)
+                        copied += count
+                    }
+                    return result
+                }
+            })
+            checkCurrent()
+            parsed
+        }
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        null
     }
 
     private class StreamBudget {
@@ -276,12 +360,11 @@ internal object RemotePathMapper {
         }
     }
 
-    private suspend fun readRange(
-        tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
-        nodes: List<MappedTree.Node?>, offset: Long, length: Long, sha: MessageDigest,
-        streamBudget: StreamBudget
+    private fun readRange(
+        tree: MappedTree, layout: List<TorrentMetainfoFile>, nodes: List<MappedTree.Node?>,
+        offset: Long, length: Long, streamBudget: StreamBudget?, checkActive: () -> Unit,
+        consume: (ByteArray, Int) -> Unit
     ) {
-        val operation = currentCoroutineContext()
         var fileStart = 0L
         val buffer = ByteArray(64 * 1024)
         for ((index, file) in layout.withIndex()) {
@@ -289,17 +372,23 @@ internal object RemotePathMapper {
             val from = maxOf(offset, fileStart)
             val to = minOf(offset + length, fileEnd)
             if (from < to) {
+                checkActive()
                 val node = nodes[index]
                 if (node == null) {
                     var left = to - from
                     java.util.Arrays.fill(buffer, 0)
-                    while (left > 0) { val n = minOf(left, buffer.size.toLong()).toInt(); sha.update(buffer, 0, n); left -= n }
+                    while (left > 0) {
+                        checkActive()
+                        val n = minOf(left, buffer.size.toLong()).toInt()
+                        consume(buffer, n)
+                        left -= n
+                    }
                 } else {
                     val fileOffset = from - fileStart
                     var skip = 0L
                     val stream = try { tree.open(node, fileOffset, to - from) }
                     catch (unseekable: MappedTree.NonSeekable) {
-                        if (fileOffset == 0L) throw unseekable
+                        if (fileOffset == 0L || streamBudget == null) throw unseekable
                         streamBudget.admitSkip(fileOffset)
                         skip = fileOffset
                         tree.open(node, 0, to - fileStart)
@@ -307,13 +396,13 @@ internal object RemotePathMapper {
                     stream.use { input ->
                         var left = to - from
                         while (skip > 0 || left > 0) {
-                            operation.ensureActive()
+                            checkActive()
                             val requested = if (skip > 0) skip else left
                             val n = input.read(buffer, 0, minOf(requested, buffer.size.toLong()).toInt())
                             if (n <= 0) throw IOException("short or stalled file")
                             if (skip > 0) skip -= n
                             else {
-                                sha.update(buffer, 0, n)
+                                consume(buffer, n)
                                 left -= n
                             }
                         }

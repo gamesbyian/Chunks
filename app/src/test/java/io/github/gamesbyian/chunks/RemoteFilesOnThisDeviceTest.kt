@@ -17,7 +17,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -195,5 +197,50 @@ class RemoteFilesOnThisDeviceTest {
             assertEquals("", picker.draft.remoteRoot)
             assertNull(picker.draft.tree)
         }
+    }
+
+    @Test fun theMappedFileCanShowTechnicalFactsUntilItsDetailsOwnerIsLost() {
+        val header = checkNotNull(javaClass.classLoader?.getResource("media-fixtures/embedded/tracks.mkv")).readBytes()
+        val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("movie.mkv",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("movie.mkv"), header.size.toLong()) { header.inputStream() })))
+        val folder = temp.newFolder("mapped-movie")
+        File(folder, "movie.mkv").writeBytes(header)
+        val tree = FileMappedTree(folder)
+        val client = Client(ClientTorrent(fx.infoHashV1, "movie.mkv", ClientRunState.SEEDING,
+            fx.totalBytes, fx.totalBytes, 0, 0, "/downloads"), fx.torrent)
+        context.contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val store = RemotePathRuleStore(context)
+        assertTrue(store.add("qb-studio", RemotePathRule("/downloads", picked.toString(),
+            RemotePathRule.Proof(fx.infoHashV1, 1, 1, 500L))))
+        var current by mutableStateOf(true)
+        val owner = DetailCopyOwner("exact-mapped-profile") { current }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    RemoteFilesOnThisDevice(fx.infoHashV1, "Studio", "qb-studio", current, client,
+                        treeFactory = { _, _ -> tree }, copyOwner = owner.takeIf { current })
+                }
+            }
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Studio's /downloads is a folder on this device", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("$tag.find").assertIsEnabled().performClick()
+        waitForStatus("Found 1 file here")
+        val beforeInspection = tree.opened.size
+        rule.onNodeWithText("Media details for movie.mkv").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Inspect media").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("Opening the review does not read the file again", beforeInspection, tree.opened.size)
+        rule.onNodeWithText("Inspect media").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Matroska", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(tree.opened.size > beforeInspection)
+        rule.onNodeWithText("Copy displayed media details").assertExists()
+        rule.runOnIdle { current = false }
+        rule.onNodeWithText("Matroska", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Copy displayed media details").assertDoesNotExist()
+        rule.runOnIdle { current = true }
+        rule.onNodeWithText("Matroska", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Media details for movie.mkv").assertDoesNotExist()
     }
 }

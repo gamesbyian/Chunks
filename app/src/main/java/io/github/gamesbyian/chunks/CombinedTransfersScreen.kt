@@ -1451,7 +1451,7 @@ internal fun CombinedTransfersScreen(
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
                             clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
                             metainfo = { boundRemote.readOriginalMetainfo(it) },
-                            folderPicker = requireNotNull(mappingFolderPicker))
+                            folderPicker = requireNotNull(mappingFolderPicker), copyOwner = copyOwner)
                         if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
                             MetainfoReviewSection(
                                 infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
