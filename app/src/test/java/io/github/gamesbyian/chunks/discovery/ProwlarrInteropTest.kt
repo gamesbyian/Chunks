@@ -105,13 +105,14 @@ class ProwlarrInteropTest {
         val gate = DiscoveryGate(Gate(true))
         val client = ProwlarrClient(gate, fixtureHttp)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = FeedSubscriptionStore(context, FixtureSealingKey())
+        val sourceKeys = TestFeedSignInKeys()
+        val store = FeedSubscriptionStore(context, FixtureSealingKey(), sourceKeys::forSource)
         val direct = client.check(reviewedRoot.toString(), key) as ProwlarrCheck.Connected
         val indexer = direct.indexers.single { it.name == "Fixture Torznab" }
         assertEquals(listOf(indexer.name), direct.saveSelected(store, setOf(indexer.id), 1L)?.added)
 
         requests.clear()
-        val reopened = FeedSubscriptionStore(context, FixtureSealingKey())
+        val reopened = FeedSubscriptionStore(context, FixtureSealingKey(), sourceKeys::forSource)
         val source = reopened.list().single()
         val ticket = requireNotNull(reopened.ticket(source))
         assertEquals(reviewedRoot.toString(), source.prowlarrBase)

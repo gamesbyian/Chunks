@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.discovery
 
 import android.app.job.JobScheduler
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.io.ByteArrayInputStream
@@ -59,6 +60,35 @@ class DiscoveryWatchTest {
         val again = DiscoveryWatchPolicy.run(listOf(feed), later.states, emptyList(), hour, 2 * hour, { false },
             { fetched(entry("c", "Distro 2.0"), entry("e", "Distro 3 beta")) })
         assertEquals("an item is counted once", 0, again.newMatches)
+    }
+
+    @Test fun eachFeedUsesItsOwnAlertFilterAndADisappearedFilterHoldsOnlyThatFeed() {
+        val store = DiscoveryWatchStore(context)
+        val feeds = listOf(feed, other)
+        val filter = DiscoveryWatchPolicy.filterIdentity("distro")
+        val chosen = setOf(feed.id, other.id)
+        val initial = feeds.associate { it.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList()) }
+        assertTrue(store.write(initial, null))
+        assertTrue(store.setSourceAlertFilter(feed.id, chosen, filter) { true })
+        assertNull(store.states()[feed.id])
+        assertEquals(initial[other.id], store.states()[other.id])
+        assertTrue(store.setSourceAlertFilter(other.id, chosen, DiscoveryWatchPolicy.ANY_NEW_ITEM) { true })
+        val rules = DiscoveryWatchStore(context).settings().alertFilters
+        assertEquals(mapOf(feed.id to filter, other.id to DiscoveryWatchPolicy.ANY_NEW_ITEM), rules)
+
+        val baseline = DiscoveryWatchPolicy.run(feeds, store.states(), listOf("distro", "sports"), hour, 0,
+            { false }, { fetched(entry("old", "Old distro")) }, alertFilters = rules)
+        assertEquals(0, baseline.newMatches)
+        val polled = DiscoveryWatchPolicy.run(feeds, baseline.states, listOf("distro", "sports"), hour, hour,
+            { false }, { sub -> if (sub.id == feed.id) fetched(entry("sports", "New sports"), entry("distro", "New distro"))
+                else fetched(entry("any", "New book")) }, alertFilters = rules)
+        assertEquals("only distro from the first feed, any title from the second", 2, polled.newMatches)
+
+        val removed = DiscoveryWatchPolicy.run(feeds, polled.states, listOf("sports"), hour, 2 * hour,
+            { false }, { fetched(entry("missing", "Another sports item")) }, alertFilters = rules)
+        assertEquals("losing the first filter does not switch that feed to the other rule", 1, removed.newMatches)
+        assertTrue("held alert items still become part of the baseline", DiscoveryWatchPolicy.digest("missing") in
+            requireNotNull(removed.states.getValue(feed.id).known))
     }
 
     @Test fun failuresBackOffKeepHistoryIndexersAreNeverReadAndRemovedFeedsArePruned() {
@@ -197,6 +227,105 @@ class DiscoveryWatchTest {
         onRequest = { DiscoveryRuntime.gate(context).setEnabled(false) }
         assertEquals(0, pass(2 * hour)); assertEquals(listOf(1), notified)
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
+    }
+
+    @Test fun scheduledReadUsesOnlyTheFeedGrantAndHoldsAfterRevocation() {
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<Pair<String, Map<String, String>>>()
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                getSigned(uri, addresses, timeoutMs, emptyMap())
+
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>): TorrentLinkHop {
+                requests += uri.path to headers
+                return object : TorrentLinkHop {
+                    override val status = 200
+                    override val contentLength = -1L
+                    override fun header(name: String): String? = null
+                    override fun body() = rss("Witness").byteInputStream()
+                    override fun close() = Unit
+                }
+            }
+        }
+        val privateFeed = feed.copy(requiresSignIn = true, signIn = DownloadSignIn("https://feeds.example",
+            DownloadSignIn.Kind.HEADER, "Authorization", "Bearer feed-only"))
+        val publicFeed = other.copy(url = "https://feeds.example/public")
+        var current = privateFeed
+        fun run(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport, { now }) },
+            subscriptions = { listOf(current, publicFeed) }, savedFilters = { emptyList() },
+            notifier = { error("A source sign-in edit cannot notify an old listing") })
+
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true, intervalMinutes = 60))
+        assertEquals(0, run(0))
+        assertEquals(listOf("/rss" to mapOf("Authorization" to "Bearer feed-only"), "/public" to emptyMap()), requests)
+        requests.clear()
+        current = privateFeed.copy(signIn = null)
+        assertEquals(0, run(hour))
+        assertEquals(listOf("/public" to emptyMap<String, String>()), requests)
+    }
+
+    @Test fun onlySelectedFeedsAreCheckedAndReenabledFeedStartsWithANewBaseline() {
+        val store = DiscoveryWatchStore(context)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        var body = rss("Before source selection")
+        var current = listOf(feed, other)
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {}, { now }) },
+            subscriptions = { current }, savedFilters = { emptyList() }, notifier = { error("Changes must begin with a baseline") })
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertEquals(0, pass(0))
+        assertEquals(listOf(feed.host, other.host), requests.map { it.host })
+        val (oldTicket) = store.beginWatch()
+        assertTrue(store.setSourceWatched(other.id, current.mapTo(mutableSetOf()) { it.id }, false) { true })
+        assertTrue(!store.currentWatch(oldTicket))
+        assertTrue(other.id !in store.states())
+        val newFeed = FeedSubscription("f3", "New feed", "https://new.example/rss", 0)
+        current = listOf(feed, other, newFeed)
+        requests.clear()
+        assertEquals(0, pass(hour))
+        assertEquals(listOf(feed.host), requests.map { it.host })
+        assertEquals(setOf(feed.id), DiscoveryWatchStore(context).settings().selectedSources)
+        assertTrue(store.setSourceWatched(other.id, current.mapTo(mutableSetOf()) { it.id }, true) { true })
+        current = listOf(other, newFeed)
+        body = rss("Arrived while the feed was unwatched")
+        requests.clear()
+        assertEquals(0, pass(2 * hour))
+        assertEquals(listOf(other.host), requests.map { it.host })
+        assertTrue(DiscoveryResults.states[other.id] is FeedRefreshState.Updated)
+    }
+
+    @Test fun notificationOptOutKeepsCurrentResultsAndDoesNotReplayThemAfterReenable() {
+        val store = DiscoveryWatchStore(context)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        val notices = mutableListOf<Int>()
+        var body = rss("Before opting in")
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {}, { now }) },
+            subscriptions = { listOf(feed) }, savedFilters = { emptyList() }, notifier = { notices += it })
+        DiscoveryRuntime.gate(context).setEnabled(true)
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertEquals(0, pass(0))
+        assertTrue(store.setNotifications(false))
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertTrue(!DiscoveryWatchStore(context).settings().notifyNewItems)
+        body = rss("Previously seen", "Review without notification")
+        assertEquals(2, pass(hour))
+        val updated = DiscoveryResults.states.getValue(feed.id) as FeedRefreshState.Updated
+        assertTrue(updated.entries.any { it.title == "Review without notification" })
+        assertTrue(notices.isEmpty())
+        assertTrue(store.setNotifications(true))
+        assertEquals(0, pass(2 * hour))
+        assertTrue(notices.isEmpty())
+        body = rss("Previously seen", "Review without notification", "Later notification")
+        assertEquals(1, pass(3 * hour))
+        assertEquals(listOf(1), notices)
+        assertEquals(4, requests.size)
     }
 
     @Test fun notificationsCountMatchingHashesOnceAndProviderIdsSeparately() {

@@ -42,6 +42,10 @@ internal object DiscoveryWatchPolicy {
     fun digest(key: String): String = MessageDigest.getInstance("SHA-256")
         .digest(key.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
 
+    const val ANY_NEW_ITEM = "any"
+    fun filterIdentity(filter: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(filter.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
     fun backoff(intervalMs: Long, failures: Int): Long =
         minOf(MAX_BACKOFF_MS, intervalMs shl minOf(failures, 10)).coerceAtLeast(intervalMs)
 
@@ -57,12 +61,13 @@ internal object DiscoveryWatchPolicy {
         now: Long,
         isSeen: (String) -> Boolean,
         fetch: (FeedSubscription) -> FeedFetch,
-        onFetched: (FeedSubscription, FeedFetch.Fetched) -> Unit = { _, _ -> }
+        onFetched: (FeedSubscription, FeedFetch.Fetched) -> Unit = { _, _ -> },
+        alertFilters: Map<String, String> = emptyMap()
     ): Outcome {
         val feeds = subs.filter { it.kind == FeedSubscription.Kind.FEED }
         // Removed feeds leave no state behind.
         val states = previous.filterKeys { id -> feeds.any { it.id == id } }.toMutableMap()
-        val parsedFilters = filters.map(DiscoveryFilter::parse)
+        val parsedFilters = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
         val fresh = mutableSetOf<String>()
         var checked = 0
         for (sub in feeds) {
@@ -81,14 +86,21 @@ internal object DiscoveryWatchPolicy {
                     val current = entries.map { digest(it.magnetIdentity ?: it.key) }
                     state?.known?.let { baseline ->
                         val known = baseline.toHashSet()
+                        val alertFilter = alertFilters[sub.id]
                         for ((index, entry) in entries.withIndex()) {
                             val key = entry.reviewKey(sub.id)
                             // An old v1 digest cannot distinguish the hybrid discussed at that time.
                             // Suppress a replay on the first successful migrated check only.
                             val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
                                 digest(entry.key) in known
-                            if (current[index] !in known && !knownFromLegacyWatch && key !in fresh && !isSeen(key) &&
-                                (parsedFilters.isEmpty() || parsedFilters.any { it.matches(entry, now, sub.host) })) {
+                            if (current[index] in known || knownFromLegacyWatch || key in fresh || isSeen(key)) continue
+                            val eligible = when (alertFilter) {
+                                null -> parsedFilters.isEmpty() || parsedFilters.values.any { it.matches(entry, now, sub.host) }
+                                ANY_NEW_ITEM -> true
+                                else -> parsedFilters[alertFilter]?.takeIf { !it.isEmpty && it.invalid.isEmpty() }
+                                    ?.matches(entry, now, sub.host) == true
+                            }
+                            if (eligible) {
                                 fresh += key
                             }
                         }
@@ -107,17 +119,102 @@ internal object DiscoveryWatchPolicy {
 internal class DiscoveryWatchStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+    data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
+        /** Existing users who opted into background alerts keep that choice on upgrade. */
+        val notifyNewItems: Boolean = true,
+        /** Null preserves the original all-feeds selection until the person configures individual sources. */
+        val selectedSources: Set<String>? = null,
+        val alertFilters: Map<String, String> = emptyMap()) {
+        fun watches(id: String): Boolean = selectedSources?.contains(id) ?: true
+    }
 
-    fun settings(): Settings = try {
-        Settings(prefs.getBoolean(K_ENABLED, false),
-            prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
-                .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
-    } catch (_: RuntimeException) { Settings() }
+    fun settings(): Settings = synchronized(settingsLock) {
+        try {
+            val selected = when {
+                unconfirmedSelections.containsKey(prefs) || unconfirmedAlertFilters.containsKey(prefs) -> emptySet()
+                !prefs.contains(K_SELECTED) -> null
+                else -> prefs.getStringSet(K_SELECTED, null)?.toSet()?.takeIf(::validSelection).orEmpty()
+            }
+            Settings(prefs.getBoolean(K_ENABLED, false),
+                prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
+                    .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
+                prefs.getBoolean(K_NOTIFY, true), selected, decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")))
+        } catch (_: RuntimeException) { Settings(selectedSources = emptySet()) }
+        catch (_: org.json.JSONException) { Settings(selectedSources = emptySet()) }
+    }
 
     fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
         generation = Any()
-        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes).commit()
+        prefs.edit().putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
+            .putBoolean(K_NOTIFY, settings.notifyNewItems).apply {
+                if (settings.selectedSources == null) remove(K_SELECTED)
+                else putStringSet(K_SELECTED, settings.selectedSources)
+                putString(K_ALERT_FILTERS, JSONObject(settings.alertFilters).toString())
+            }.commit().also { if (it) {
+                unconfirmedSelections.remove(prefs)
+                unconfirmedAlertFilters.remove(prefs)
+            } }
+    }
+
+    fun setWatchSchedule(enabled: Boolean, minutes: Int): Boolean = synchronized(settingsLock) {
+        if (minutes !in DiscoveryWatchPolicy.INTERVALS_MINUTES) return@synchronized false
+        setSettings(settings().copy(enabled = enabled, intervalMinutes = minutes))
+    }
+
+    fun setNotifications(allowed: Boolean): Boolean = synchronized(settingsLock) {
+        generation = Any()
+        prefs.edit().putBoolean(K_NOTIFY, allowed).commit() && settings().notifyNewItems == allowed
+    }
+
+    /** Update source admission and discard that source's old baseline in the same write. */
+    fun setSourceWatched(id: String, currentFeeds: Set<String>, watched: Boolean, current: () -> Boolean): Boolean =
+        synchronized(settingsLock) {
+            if (!validSelection(currentFeeds) || id !in currentFeeds || !current()) return@synchronized false
+            val previous = settings().selectedSources
+            val before = (previous ?: currentFeeds).intersect(currentFeeds)
+            val selected = if (watched) before + id else before - id
+            if (selected == previous && !unconfirmedSelections.containsKey(prefs)) return@synchronized true
+            generation = Any()
+            val remaining = encodeStates(states() - id)
+            val saved = try {
+                prefs.edit().putStringSet(K_SELECTED, selected).putString(K_STATES, remaining).commit() &&
+                    prefs.getStringSet(K_SELECTED, null) == selected && id !in states()
+            } catch (_: RuntimeException) { false }
+            if (saved) {
+                unconfirmedSelections.remove(prefs)
+                true
+            } else {
+                unconfirmedSelections[prefs] = true
+                false
+            }
+        }
+
+    /** A changed condition starts its own baseline. Other feeds keep their saved observations. */
+    fun setSourceAlertFilter(id: String, currentFeeds: Set<String>, filter: String?, current: () -> Boolean): Boolean =
+        synchronized(settingsLock) {
+            if (!validSelection(currentFeeds) || id !in currentFeeds || (filter != null && !validAlertFilter(filter)) || !current())
+                return@synchronized false
+            val previous = settings().alertFilters
+            if (previous[id] == filter && !unconfirmedAlertFilters.containsKey(prefs)) return@synchronized true
+            val updated = previous.filterKeys { it in currentFeeds }.toMutableMap()
+            if (filter == null) updated.remove(id) else updated[id] = filter
+            generation = Any()
+            val saved = try {
+                prefs.edit().putString(K_ALERT_FILTERS, JSONObject(updated).toString())
+                    .putString(K_STATES, encodeStates(states() - id)).commit() && settings().alertFilters == updated && id !in states()
+            } catch (_: RuntimeException) { false }
+            if (saved) unconfirmedAlertFilters.remove(prefs)
+            else unconfirmedAlertFilters[prefs] = true
+            saved
+        }
+
+    private fun decodeAlertFilters(raw: String?): Map<String, String> {
+        require(raw != null && raw.length <= 8_000)
+        val json = JSONObject(raw)
+        check(json.length() <= 50)
+        val rules = json.keys().asSequence().associateWith { requireNotNull(json.opt(it) as? String) }
+        check(validSelection(rules.keys) && rules.values.all(::validAlertFilter))
+        return rules
     }
 
     fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }
@@ -144,13 +241,17 @@ internal class DiscoveryWatchStore(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun write(states: Map<String, DiscoveryWatchPolicy.FeedState>, lastCheckMillis: Long?): Boolean {
+        return prefs.edit().putString(K_STATES, encodeStates(states))
+            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+    }
+
+    private fun encodeStates(states: Map<String, DiscoveryWatchPolicy.FeedState>): String {
         val json = JSONObject()
         states.forEach { (id, s) ->
             json.put(id, JSONObject().put("next", s.nextDueMillis).put("fails", s.failures)
                 .put("hasBaseline", s.known != null).put("known", JSONArray(s.known.orEmpty())).put("fullTopics", s.fullTopics))
         }
-        return prefs.edit().putString(K_STATES, json.toString())
-            .apply { if (lastCheckMillis != null) putLong(K_LAST, lastCheckMillis) }.commit()
+        return json.toString()
     }
 
     val lastCheckMillis: Long? get() = prefs.getLong(K_LAST, -1).takeIf { it >= 0 }
@@ -158,10 +259,20 @@ internal class DiscoveryWatchStore(context: Context) {
     internal companion object {
         private val settingsLock = Any()
         @Volatile private var generation: Any = Any()
+        private val unconfirmedSelections = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
+        private val unconfirmedAlertFilters = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
 
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
+        private const val K_NOTIFY = "notify_new_feed_items"
+        private const val K_SELECTED = "selected_feed_ids"
+        private const val K_ALERT_FILTERS = "alert_filter_ids"
         const val K_STATES = "states"; const val K_LAST = "last_check"
+
+        private fun validSelection(ids: Set<String>) = ids.size <= 50 &&
+            ids.all { it.length in 1..64 && it.all { char -> char.isLetterOrDigit() || char == '-' } }
+        private fun validAlertFilter(key: String) = key == DiscoveryWatchPolicy.ANY_NEW_ITEM ||
+            (key.length == 64 && key.all { it in '0'..'9' || it in 'a'..'f' })
     }
 }
 
@@ -182,7 +293,7 @@ internal object DiscoveryWatch {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         val gate = DiscoveryRuntime.gate(context)
         val settings = DiscoveryWatchStore(context).settings()
-        if (!gate.enabled || !settings.enabled) {
+        if (!gate.enabled || !settings.enabled || settings.selectedSources?.isEmpty() == true) {
             scheduler.cancel(JOB_ID)
             return false
         }
@@ -210,25 +321,27 @@ internal object DiscoveryWatch {
         val ticket = gate.begin() ?: return 0
         fun watchActive() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
         if (!settings.enabled || !watchActive()) return 0
-        val feeds = (subscriptions?.invoke() ?: sourceStore.list()).filter { it.kind == FeedSubscription.Kind.FEED }
+        val feeds = (subscriptions?.invoke() ?: sourceStore.list())
+            .filter { it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id) }
         val sourceTickets = if (subscriptions == null) {
             feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
         } else emptyMap()
         fun active() = watchActive() && sourceTickets.values.all { it.current }
         val seen = DiscoverySeenStore(context)
         val f = fetcher(gate)
+        val filtersUsed = savedFilters()
         val observations = mutableListOf<Pair<String, FeedRefreshState.Updated>>()
         val outcome = DiscoveryWatchPolicy.run(
             subs = feeds,
             previous = store.states(),
-            filters = savedFilters(),
+            filters = filtersUsed,
             intervalMs = settings.intervalMinutes * 60_000L,
             now = now,
             isSeen = seen::isSeen,
-            fetch = { sub -> f.refresh(sub.url, ticket, ::active) },
+            fetch = { sub -> f.refresh(sub.url, ticket, sub, ::active) },
             onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
-                sourceTickets[sub.id]) })
+                sourceTickets[sub.id]) }, alertFilters = settings.alertFilters)
         if (outcome.stopped || !active()) return 0
 
         var publishedCount = 0
@@ -239,8 +352,10 @@ internal object DiscoveryWatch {
                     if (!active()) return@publishIfCurrent
                     // Pair the baseline update with the matching notification.
                     if (!store.write(outcome.states, if (outcome.checked > 0) now else null)) return@publishIfCurrent
-                    if (outcome.newMatches > 0) notifier(outcome.newMatches)
-                    publishedCount = outcome.newMatches
+                    if (savedFilters() == filtersUsed) {
+                        if (outcome.newMatches > 0 && settings.notifyNewItems) notifier(outcome.newMatches)
+                        publishedCount = outcome.newMatches
+                    }
                     committed = true
                 }
             }

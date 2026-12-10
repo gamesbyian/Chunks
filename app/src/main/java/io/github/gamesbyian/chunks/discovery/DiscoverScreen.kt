@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -24,9 +27,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.rememberInformationClipboard
@@ -91,6 +97,7 @@ internal fun DiscoverScreen(
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
     var subscriptions by remember { mutableStateOf<List<FeedSubscription>?>(null) }
+    var signInUpdating by remember { mutableStateOf<Set<String>>(emptySet()) }
     var notice by remember { mutableStateOf<String?>(null) }
     var filterText by rememberSaveable { mutableStateOf("") }
     var showHidden by rememberSaveable { mutableStateOf(false) }
@@ -103,6 +110,7 @@ internal fun DiscoverScreen(
     var searchStore by remember { mutableStateOf<DiscoverySavedFilterStore?>(null) }
     var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
     var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
+    var watchSourceChanging by remember { mutableStateOf(false) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
     val jobs = DiscoveryResults.foregroundJobs
 
@@ -130,10 +138,56 @@ internal fun DiscoverScreen(
     fun saveWatch(next: DiscoveryWatchStore.Settings) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                DiscoveryWatchStore(context).setSettings(next).also { runCatching { syncWatch(context) } }
+                DiscoveryWatchStore(context).setWatchSchedule(next.enabled, next.intervalMinutes).also { runCatching { syncWatch(context) } }
             }
             watch = withContext(Dispatchers.IO) { DiscoveryWatchStore(context).settings() }
             notice = if (ok) null else "The background check setting could not be saved."
+        }
+    }
+
+    fun setSourceWatched(sub: FeedSubscription, checked: Boolean) {
+        val subscriptions = store ?: return
+        val source = subscriptions.ticket(sub) ?: return
+        if (watchSourceChanging || !source.current || sub.id in signInUpdating) return
+        watchSourceChanging = true
+        scope.launch {
+            try {
+                val (saved, observed) = withContext(Dispatchers.IO) {
+                    val ids = subscriptions.list().filter { it.kind == FeedSubscription.Kind.FEED }.mapTo(mutableSetOf()) { it.id }
+                    val settings = DiscoveryWatchStore(context)
+                    val committed = settings.setSourceWatched(sub.id, ids, checked) { source.current }
+                    syncWatch(context)
+                    committed to settings.settings()
+                }
+                watch = observed
+                notice = if (saved) null else "The watched-source change could not be confirmed."
+            } finally { watchSourceChanging = false }
+        }
+    }
+
+    fun setSourceAlertFilter(sub: FeedSubscription, selected: String?) {
+        val subscriptions = store ?: return
+        val source = subscriptions.ticket(sub) ?: return
+        val g = gate ?: return
+        val permission = g.begin() ?: return
+        val savedOwner = filterStore ?: return
+        if (watchSourceChanging || sub.id in signInUpdating || DiscoveryResults.changingEnabled.value) return
+        watchSourceChanging = true
+        scope.launch {
+            try {
+                val (saved, observed) = withContext(Dispatchers.IO) {
+                    val ids = subscriptions.list().filter { it.kind == FeedSubscription.Kind.FEED }.mapTo(mutableSetOf()) { it.id }
+                    val settings = DiscoveryWatchStore(context)
+                    val currentFilter = selected == null || selected == DiscoveryWatchPolicy.ANY_NEW_ITEM ||
+                        savedOwner.list().any { DiscoveryWatchPolicy.filterIdentity(it) == selected }
+                    val committed = currentFilter && settings.setSourceAlertFilter(sub.id, ids, selected) {
+                        source.current && g.stillAllowed(permission)
+                    }
+                    committed to settings.settings()
+                }
+                watch = observed
+                notice = if (saved) null else "The feed’s alert filter could not be confirmed."
+            } finally { watchSourceChanging = false }
         }
     }
 
@@ -204,12 +258,12 @@ internal fun DiscoverScreen(
         if (DiscoveryResults.changingEnabled.value) return
         val source = store?.ticket(sub) ?: return
         scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source) { ticket, active ->
-            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, active) }
+            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active) }
         }
     }
 
     fun refresh(sub: FeedSubscription) {
-        if (jobs[sub.id]?.isActive == true) return
+        if (sub.id in signInUpdating || jobs[sub.id]?.isActive == true) return
         val previous = when (val s = DiscoveryResults.states[sub.id].fromCurrentSource(sub)) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
@@ -253,9 +307,13 @@ internal fun DiscoverScreen(
         }
     }
 
+    val sourcesLoaded = subscriptions != null
+    // Loading and privacy changes replace the list's available sections. Start at the heading
+    // when that happens so measured positions cannot refer to the previous sections.
+    key(sourcesLoaded, enabled) {
     LazyColumn(Modifier.fillMaxSize().testTag("chunks.discover"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
+        item(key = "section:heading") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
                     if (activeSelection != null) selectionTicket = null else onBack()
@@ -278,9 +336,11 @@ internal fun DiscoverScreen(
                 }
             }
         }
-        if (subscriptions == null) { item { Text("Loading…") }; return@LazyColumn }
-        item {
-            FeedsSection(subs, enabled, jobs.keys, gate = gate, sourceTicket = { store?.ticket(it) },
+        if (!sourcesLoaded) { item(key = "section:loading") { Text("Loading…") }; return@LazyColumn }
+        item(key = "section:feeds") {
+            FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
+                savedFilters, ::setSourceAlertFilter, gate = gate,
+                sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
                 jobs.remove(sub.id)?.cancel()
@@ -296,10 +356,10 @@ internal fun DiscoverScreen(
                         notice = if (removed) null else "The feed’s removal could not be confirmed on disk."
                     }
                 }
-            }, onAdd = { label, url, kind, apiKey, done ->
+            }, onAdd = { label, url, kind, apiKey, signIn, done ->
                 val s = store ?: return@FeedsSection
                 scope.launch {
-                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey) }
+                    val saved = withContext(Dispatchers.IO) { s.add(label, url, kind = kind, apiKey = apiKey, signIn = signIn) }
                     notice = when (saved) {
                         is FeedSubscriptionStore.Saved.Persisted -> null
                         is FeedSubscriptionStore.Saved.MemoryOnly ->
@@ -328,9 +388,37 @@ internal fun DiscoverScreen(
                         subscriptions = current
                     }
                 }
-            })
+            }, onChangeSignIn = { sub, signIn, done ->
+                val s = store ?: return@FeedsSection
+                if (sub.id in signInUpdating) return@FeedsSection
+                signInUpdating = signInUpdating + sub.id
+                jobs.remove(sub.id)?.cancel()
+                DiscoveryResults.states.remove(sub.id)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) {
+                        try {
+                            val (saved, current) = withContext(Dispatchers.IO) { s.changeFeedSignIn(sub, signIn) to s.list() }
+                            val replacement = current.singleOrNull { it.id == sub.id }
+                            if (replacement == null || DiscoveryResults.states[sub.id].fromCurrentSource(replacement) == null)
+                                DiscoveryResults.states.remove(sub.id)
+                            subscriptions = current
+                            notice = when (saved) {
+                                is FeedSubscriptionStore.Saved.Persisted -> if (signIn == null)
+                                    "Sign-in removed. Reads for this feed are held until it is reconnected."
+                                    else "The sign-in for ${sub.label} was saved."
+                                is FeedSubscriptionStore.Saved.MemoryOnly ->
+                                    "The sign-in changed for this session. Chunks could not confirm the change on disk."
+                                is FeedSubscriptionStore.Saved.Refused -> saved.message
+                            }
+                            if (saved !is FeedSubscriptionStore.Saved.Refused) done()
+                        } finally {
+                            signInUpdating = signInUpdating - sub.id
+                        }
+                    }
+                }
+            }, clock = clock)
         }
-        item {
+        item(key = "section:prowlarr") {
             ProwlarrConnectSection(enabled = enabled && !changingEnabled,
                 check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
                 import = { verified, picked ->
@@ -359,10 +447,10 @@ internal fun DiscoverScreen(
         }
         if (!enabled) return@LazyColumn
         val currentWatch = watch
-        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item {
+        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:watch") {
             BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
         }
-        if (indexers.isNotEmpty()) item {
+        if (indexers.isNotEmpty()) item(key = "section:indexers") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 if (indexers.size > 1 || selectedIndexers.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -413,7 +501,7 @@ internal fun DiscoverScreen(
                 }
             }
         }
-        item {
+        item(key = "section:filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (activeQuery != null) "Results for “$activeQuery”" else "Results",
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -494,12 +582,13 @@ internal fun DiscoverScreen(
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget review history") }
             }
         }
-        items(shownRows, key = { it.key }) { row ->
+        items(shownRows, key = { "result:${it.key}" }) { row ->
             val viewTicket = gate?.begin()
             fun current(listing: DiscoverListing): Boolean {
                 if (viewTicket == null || gate?.stillAllowed(viewTicket) != true ||
                     DiscoveryResults.changingEnabled.value) return false
                 val owner = listing.authority ?: return false
+                if (owner.source.id in signInUpdating) return false
                 val states = if (activeQuery == null) DiscoveryResults.states else DiscoveryResults.searchStates
                 val state = states[owner.source.id].fromCurrentSource(owner.source)
                 return when (state) {
@@ -525,6 +614,7 @@ internal fun DiscoverScreen(
             })
         }
     }
+    }
 }
 
 /** The separate consent for background feed checks, with Android's limits stated plainly. */
@@ -545,8 +635,13 @@ private fun BackgroundChecksSection(
         Text("Chunks asks Android to read your RSS/Atom feeds about this often, when a network is available. Android " +
             "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
             "you open Discover. The first check of a feed only notes what is already there. Later, new items that " +
-            "match your saved filters (or any new item if you have none) are counted in one notification. Nothing is " +
+            "match your saved filters (or any new item if you have none) are available to review. " +
+            (if (settings.notifyNewItems) "Feed alerts can post one count-only notification after a check. " else "Feed alerts are off. ") +
+            "Options → Notifications controls feed alerts. Nothing is " +
             "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
+            style = MaterialTheme.typography.bodySmall)
+        Text(if (settings.selectedSources == null) "Background checks include saved RSS and Atom feeds. Choose individual feeds in Sources."
+            else "Background checks use the feeds you select in Sources. New feeds need your selection.",
             style = MaterialTheme.typography.bodySmall)
         if (settings.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DiscoveryWatchPolicy.INTERVALS_MINUTES.forEach { minutes ->
@@ -637,12 +732,20 @@ private fun FeedsSection(
     subs: List<FeedSubscription>,
     enabled: Boolean,
     refreshing: Set<String>,
+    signInUpdating: Set<String>,
+    watch: DiscoveryWatchStore.Settings?,
+    watchSourceChanging: Boolean,
+    onWatchSource: (FeedSubscription, Boolean) -> Unit,
+    savedFilters: List<String>,
+    onAlertFilter: (FeedSubscription, String?) -> Unit,
     gate: DiscoveryGate?,
     sourceTicket: (FeedSubscription) -> FeedSubscriptionStore.SourceTicket?,
     onRefresh: (FeedSubscription) -> Unit,
     onRemove: (FeedSubscription) -> Unit,
-    onAdd: (String, String, FeedSubscription.Kind, String?, () -> Unit) -> Unit,
-    onReplaceKey: (FeedSubscription, String, () -> Unit) -> Unit = { _, _, _ -> }
+    onAdd: (String, String, FeedSubscription.Kind, String?, DownloadSignIn?, () -> Unit) -> Unit,
+    onReplaceKey: (FeedSubscription, String, () -> Unit) -> Unit,
+    onChangeSignIn: (FeedSubscription, DownloadSignIn?, () -> Unit) -> Unit,
+    clock: () -> Long
 ) {
     var label by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(FeedSubscription.Kind.FEED) }
@@ -653,6 +756,10 @@ private fun FeedsSection(
     // F06.08: a replacement key is typed here, kept in memory only and sent nowhere until a search.
     var replacing by remember { mutableStateOf<String?>(null) }
     var newKey by remember { mutableStateOf("") }
+    var newFeedSignIn by remember { mutableStateOf<FeedSignInDraft?>(null) }
+    var editingSignIn by remember { mutableStateOf<String?>(null) }
+    var signInDraft by remember { mutableStateOf(FeedSignInDraft()) }
+    var revokeSignIn by remember { mutableStateOf<String?>(null) }
     var copyReview by remember { mutableStateOf<SourceStatusReview?>(null) }
     val savedReview = copyReview
     val reviewing = savedReview?.takeIf { it.current(gate, sourceTicket) }
@@ -707,8 +814,28 @@ private fun FeedsSection(
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review source status for ${sub.label}") }
                     }
                     if (review == null) {
+                        val expired = sub.signIn?.expiresAt?.let { clock() >= it } == true
+                        val needsSignIn = sub.requiresSignIn && sub.signIn == null
+                        if (!indexer && sub.requiresSignIn) Text(when {
+                            expired -> DiscoveryFeedFetcher.SIGN_IN_EXPIRED
+                            needsSignIn -> DiscoveryFeedFetcher.SIGN_IN_REQUIRED
+                            else -> "Uses a sign-in saved only for this feed."
+                        }, style = MaterialTheme.typography.bodySmall)
+                        if (!indexer && watch != null) {
+                            val watched = watch.watches(sub.id)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(watched,
+                                enabled = enabled && !watchSourceChanging && sub.id !in signInUpdating,
+                                role = Role.Switch, onValueChange = { onWatchSource(sub, it) })
+                                .testTag("chunks.discover.watch_source"), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Include ${sub.label} in background checks", Modifier.weight(1f))
+                                Switch(checked = watched, onCheckedChange = null)
+                            }
+                            if (enabled && watched) SourceAlertFilter(sub.label, watch.alertFilters[sub.id], savedFilters,
+                                !watchSourceChanging && sub.id !in signInUpdating) { onAlertFilter(sub, it) }
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (!indexer) Button(onClick = { onRefresh(sub) }, enabled = enabled && sub.id !in refreshing,
+                            if (!indexer) Button(onClick = { onRefresh(sub) },
+                                enabled = enabled && sub.id !in refreshing && sub.id !in signInUpdating && !expired && !needsSignIn,
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
                                 Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
                             }
@@ -723,6 +850,38 @@ private fun FeedsSection(
                             if (indexer && replacing != sub.id) OutlinedButton(onClick = { replacing = sub.id; newKey = "" },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.replace_key")
                                     .semantics { contentDescription = "Replace key for ${sub.label}" }) { Text("Replace key…") }
+                            if (!indexer && editingSignIn != sub.id) OutlinedButton(onClick = {
+                                editingSignIn = sub.id
+                                signInDraft = FeedSignInDraft()
+                            }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.edit_feed_signin")) {
+                                Text(if (sub.signIn == null) "Set feed sign-in" else "Replace feed sign-in")
+                            }
+                            if (sub.signIn != null && revokeSignIn != sub.id) OutlinedButton(onClick = { revokeSignIn = sub.id },
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove sign-in…") }
+                        }
+                        if (revokeSignIn == sub.id) {
+                            Text("This feed stays saved. Chunks stops reading it until you save a new sign-in.")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onChangeSignIn(sub, null) { revokeSignIn = null } },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove feed sign-in") }
+                                OutlinedButton(onClick = { revokeSignIn = null },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                            }
+                        }
+                        if (editingSignIn == sub.id) {
+                            FeedSignInFields(signInDraft) { signInDraft = it }
+                            val origin = remember(sub.url) { DownloadSignIn.origin(sub.url) }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    if (origin != null && signInDraft.valid) onChangeSignIn(sub, signInDraft.signIn(origin, clock())) {
+                                        editingSignIn = null
+                                        signInDraft = FeedSignInDraft()
+                                    }
+                                }, enabled = origin != null && signInDraft.valid,
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Save feed sign-in") }
+                                OutlinedButton(onClick = { editingSignIn = null; signInDraft = FeedSignInDraft() },
+                                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                            }
                         }
                         if (indexer && replacing == sub.id) {
                             Text("The new key replaces the saved one for ${sub.host} only. It is sent only with your searches " +
@@ -765,10 +924,18 @@ private fun FeedsSection(
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().testTag("chunks.discover.api_key"))
+        val feedDraft = newFeedSignIn.takeUnless { indexerForm }
+        if (!indexerForm) {
+            OutlinedButton(onClick = { newFeedSignIn = if (feedDraft == null) FeedSignInDraft() else null },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.require_feed_signin")) {
+                Text(if (feedDraft == null) "This feed requires sign-in" else "Use public feed access")
+            }
+            feedDraft?.let { FeedSignInFields(it) { draft -> newFeedSignIn = draft } }
+        }
         val check = remember(url) { TorrentLinkCheck.inspect(url) }
         when (check) {
             is TorrentLinkCheck.Fetchable -> Text(
-                "Chunks will contact ${check.uri.host} only when you tap " + (if (indexerForm) "Search" else "Refresh") +
+                "Chunks will contact ${check.uri.host} " + (if (indexerForm) "when you search" else "when you refresh or turn on background feed checks") +
                     " while Discovery is on. The address" + (if (indexerForm) " and API key are" else ", including any key in it, is") +
                     " stored encrypted on this device, used only for this source and never shown in full.",
                 style = MaterialTheme.typography.bodySmall)
@@ -778,12 +945,54 @@ private fun FeedsSection(
             TorrentLinkCheck.NotALink -> if (url.isNotBlank()) Text(DiscoveryFeedFetcher.NOT_HTTPS,
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = { onAdd(label, url, kind, apiKey.takeIf { indexerForm }) { label = ""; url = ""; apiKey = "" } },
-            enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())),
+        val signInOrigin = (check as? TorrentLinkCheck.Fetchable)?.let { DownloadSignIn.origin(it.uri) }
+        Button(onClick = {
+            val signIn = feedDraft?.let { draft -> signInOrigin?.let { draft.signIn(it, clock()) } }
+            onAdd(label, url, kind, apiKey.takeIf { indexerForm }, signIn) {
+                label = ""; url = ""; apiKey = ""; newFeedSignIn = null
+            }
+        }, enabled = check is TorrentLinkCheck.Fetchable && (!indexerForm || FeedSubscription.validApiKey(apiKey.trim())) &&
+            (feedDraft == null || (signInOrigin != null && feedDraft.valid)),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.discover.save_feed")) {
             Text(if (indexerForm) "Save indexer" else "Save feed")
         }
     }
+}
+
+@Composable
+private fun SourceAlertFilter(label: String, selected: String?, saved: List<String>, enabled: Boolean, choose: (String?) -> Unit) {
+    var open by remember(label) { mutableStateOf(false) }
+    val choices = remember(saved) {
+        saved.filter { text -> DiscoveryFilter.parse(text).let { !it.isEmpty && it.invalid.isEmpty() } }
+            .associateBy(DiscoveryWatchPolicy::filterIdentity)
+    }
+    val summary = when (selected) {
+        null -> "Alerts follow saved filters"
+        DiscoveryWatchPolicy.ANY_NEW_ITEM -> "Alerts for any new item"
+        else -> choices[selected]?.let { "Alert filter · $it" } ?: "Saved alert filter unavailable. Alerts held."
+    }
+    Text(summary, style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Filter alerts for $label…")
+    }
+    if (!open || !enabled) return
+    fun select(value: String?) {
+        open = false
+        if (value != selected) choose(value)
+    }
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Alert filter for $label") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("This feed starts a fresh alert baseline when you change its filter. Refresh and Discover still show the full feed.")
+            OutlinedButton(onClick = { select(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Follow all saved filters") }
+            OutlinedButton(onClick = { select(DiscoveryWatchPolicy.ANY_NEW_ITEM) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert on any new item") }
+            choices.forEach { (id, text) ->
+                OutlinedButton(onClick = { select(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use filter · $text") }
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+    })
 }
 
 private class SourceStatusReview(

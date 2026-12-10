@@ -354,7 +354,11 @@ internal fun ProwlarrConnectSection(
         if (reusable.isNotEmpty() && (checkSaved != null || disconnect != null)) {
             OutlinedButton(onClick = { showSaved = !showSaved }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (showSaved) "Hide saved Prowlarr sign-ins" else "Use a saved Prowlarr sign-in")
+                Text(when {
+                    showSaved -> "Hide saved Prowlarr sign-ins"
+                    enabled -> "Use a saved Prowlarr sign-in"
+                    else -> "Manage saved Prowlarr sign-ins"
+                })
             }
             if (showSaved) reusable.forEach { source ->
                 if (enabled && checkSaved != null) {
