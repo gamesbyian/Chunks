@@ -261,17 +261,25 @@ class ProwlarrClient internal constructor(
 
 /** Adds the ticked indexers as Torznab sources; an indexer already added is reported, never duplicated. */
 internal object ProwlarrImport {
-    data class Outcome(val added: List<String>, val alreadyThere: List<String>, val failed: List<String>, val memoryOnly: Boolean)
+    data class Outcome(
+        val added: List<String>, val alreadyThere: List<String>, val independent: List<String>,
+        val failed: List<String>, val memoryOnly: Boolean
+    )
 
     fun saveVerified(store: FeedSubscriptionStore, base: String, apiKey: String, chosen: List<ProwlarrIndexer>, now: Long): Outcome {
-        val added = ArrayList<String>(); val there = ArrayList<String>(); val failed = ArrayList<String>(); var memory = false
+        val added = ArrayList<String>()
+        val there = ArrayList<String>()
+        val independent = ArrayList<String>()
+        val failed = ArrayList<String>()
+        var memory = false
         val existing = store.list().associateBy { it.url }
         chosen.filter { it.unsupported == null }.forEach { ix ->
             val url = ProwlarrClient.torznabUrl(base, ix)
             val known = existing[url]
             if (known != null) {
-                store.attachReviewedProwlarr(known, base, apiKey)
-                there += ix.name
+                // Older independent credentials can still reopen through the roster key.
+                // Only sources created with a Prowlarr key belong to its disconnect authority.
+                if (known.prowlarrBase == base) there += ix.name else independent += known.label
                 return@forEach
             }
             when (val saved = store.add("${ix.name} · Prowlarr", url, now, FeedSubscription.Kind.TORZNAB, apiKey, prowlarrBase = base)) {
@@ -280,12 +288,13 @@ internal object ProwlarrImport {
                 is FeedSubscriptionStore.Saved.Refused -> failed += ix.name
             }
         }
-        return Outcome(added, there, failed, memory)
+        return Outcome(added, there, independent, failed, memory)
     }
 
     fun describe(o: Outcome): String = buildList {
         if (o.added.isNotEmpty()) add("Added ${o.added.size}: ${o.added.joinToString()}.")
         if (o.alreadyThere.isNotEmpty()) add("Already added: ${o.alreadyThere.joinToString()}.")
+        if (o.independent.isNotEmpty()) add("Managed separately in Sources: ${o.independent.joinToString()}.")
         if (o.failed.isNotEmpty()) add("Could not add: ${o.failed.joinToString()}.")
         if (o.memoryOnly) add("They could not be saved securely, so they are kept only until Chunks closes.")
         if (isEmpty()) add("Nothing was chosen.")
