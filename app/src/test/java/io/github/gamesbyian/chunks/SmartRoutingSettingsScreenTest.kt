@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.routing.RoutingCondition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -101,5 +102,30 @@ class SmartRoutingSettingsScreenTest {
             .assertTextContains("No rule is sure enough, so Add asks", substring = true)
         assertEquals("explaining never saves", 1L,
             (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).revision)
+    }
+
+    @Test fun fileConditionCanDriveTheSavedRuleAndTheSameOfflinePreview() {
+        val store = SmartRoutingPolicyStore(context)
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(0L, SmartRoutingPolicyStore.Policy(enabled = true)))
+        compose.setContent {
+            ChunksTheme {
+                SmartRoutingSettingsScreen(listOf(SmartRoutingTargetChoice("local", "Local"),
+                    SmartRoutingTargetChoice(wood, "Wood")), onBack = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("New rule").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("File extension").performScrollTo().performClick()
+        compose.onNodeWithTag("chunks.smart_routing.condition_value").performScrollTo().performTextReplacement("iso")
+        compose.onNodeWithText("Add condition").performScrollTo().performClick()
+        compose.onNodeWithText("Wood").performScrollTo().performClick()
+        compose.onNodeWithText("Add rule").performScrollTo().performClick()
+        compose.waitUntil(5_000) { (store.read() as? SmartRoutingPolicyStore.Read.Ready)?.revision == 2L }
+        val rule = (store.read() as SmartRoutingPolicyStore.Read.Ready).policy.rules.single()
+        assertEquals(listOf(RoutingCondition.Extension("iso")), rule.conditions)
+        assertEquals(wood, rule.targetEnvironmentId)
+        compose.onNodeWithTag("chunks.smart_routing.try").performScrollTo().performTextReplacement("Sample\nImages/sample.iso")
+        compose.onNodeWithTag("chunks.smart_routing.try_result").performScrollTo()
+            .assertTextContains("Rule 1 suggests Wood", substring = true)
+        assertEquals(2L, (store.read() as SmartRoutingPolicyStore.Read.Ready).revision)
     }
 }
