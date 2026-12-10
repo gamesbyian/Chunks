@@ -47,6 +47,20 @@ class Aria2QueueRpcTest {
         assertTrue(fixture.requests.isEmpty())
     }
 
+    @Test fun aDaemonRestartInvalidatesAnIdenticalQueueBeforeTheWriteBoundary() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        fixture.session = "df".repeat(20)
+        val after = client.reviewQueue()
+        assertEquals(review.roster, after.roster)
+        val result = withContext(ClientOperationWriteBoundary { error("An older daemon review cannot authorize a write") }) {
+            client.moveInPausedQueue(review, review.roster.rows.last(), Aria2QueueMove.FRONT)
+        }
+        assertTrue(result is ClientOperationOutcome.Refused)
+        assertTrue(fixture.requests.isEmpty())
+    }
+
     @Test fun activeOrUnpausedBystanderAndIncompleteMembershipPreventWrites() = runBlocking {
         for (fixture in listOf(Fixture(active = 1), Fixture(bystanderPaused = false))) {
             val client = fixture.client()
@@ -81,6 +95,7 @@ class Aria2QueueRpcTest {
         private val order = mutableListOf(1, 2, 3, 4)
         val requests = mutableListOf<Pair<String, Int>>()
         var changedSelected = false
+        var session = "a1".repeat(20)
 
         fun client() = Aria2Rpc("https://example.invalid/jsonrpc", "ephemeral", Aria2Rpc.Wire { _, bytes ->
             val request = JSONObject(bytes.decodeToString())
@@ -94,6 +109,7 @@ class Aria2QueueRpcTest {
                 assertEquals("token:ephemeral", params.getString(0))
                 val result: Any = when (method) {
                     "aria2.getVersion" -> JSONObject("""{"version":"1.37.0","enabledFeatures":["BitTorrent"]}""")
+                    "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", "$active")
                         .put("numWaiting", if (falsifyCount) "5" else "4").put("numStopped", "0")
                     "aria2.tellWaiting" -> JSONArray(order.map(::row))

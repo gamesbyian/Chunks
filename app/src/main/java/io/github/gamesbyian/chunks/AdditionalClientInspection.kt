@@ -190,6 +190,9 @@ private fun AdditionalClientInspectionDialog(
                 error = ClientInspectionFailure("The client did not answer before the selected job inspection timed out.")
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (changed: Aria2Rpc.DaemonChanged) {
+                result = null
+                error = ClientInspectionFailure(changed.message.orEmpty())
             } catch (failure: Exception) {
                 error = ClientInspectionFailure(failed, failure)
             } finally {
@@ -309,6 +312,8 @@ private fun AdditionalClientInspectionDialog(
                         error = ClientInspectionFailure("The client did not answer before the inspection timed out.")
                     } catch (cancel: CancellationException) {
                         throw cancel
+                    } catch (changed: Aria2Rpc.DaemonChanged) {
+                        error = ClientInspectionFailure(changed.message.orEmpty())
                     } catch (failure: Exception) {
                         error = ClientInspectionFailure(
                             "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)

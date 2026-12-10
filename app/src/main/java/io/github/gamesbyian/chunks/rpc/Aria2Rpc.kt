@@ -63,12 +63,14 @@ internal class Aria2Rpc(
         val downloadBytesPerSecond: Long,
         val uploadBytesPerSecond: Long,
         /** One-based in the full native waiting list, including paused non-BitTorrent jobs. */
-        val waitingPosition: Int? = null
+        val waitingPosition: Int? = null,
+        internal val daemonSession: String? = null
     ) {
         override fun toString() = "aria2 torrent (redacted)"
     }
 
-    data class Snapshot(val version: String, val torrents: List<Torrent>, val nonTorrentCount: Int, val waitingCount: Int) {
+    data class Snapshot(val version: String, val torrents: List<Torrent>, val nonTorrentCount: Int, val waitingCount: Int,
+        internal val daemonSession: String) {
         override fun toString() = "aria2 snapshot (redacted)"
     }
 
@@ -76,7 +78,8 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 file (redacted)"
     }
 
-    class QueueReview internal constructor(internal val binding: Any, val roster: Aria2WaitingQueue)
+    class QueueReview internal constructor(internal val binding: Any, val roster: Aria2WaitingQueue,
+        internal val daemonSession: String)
 
     private data class Counts(val active: Int, val waiting: Int, val stopped: Int)
     private data class Job(val gid: String, val state: State, val torrent: Torrent?) {
@@ -84,13 +87,14 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        VERSION("getVersion"), COUNTS("getGlobalStat"),
+        VERSION("getVersion"), SESSION("getSessionInfo"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
         STATUS("tellStatus"), FILES("getFiles"), QUEUE_MOVE("changePosition")
     }
 
     suspend fun inspect(): Snapshot = withTimeout(40_000) {
         verifyEndpoint()
+        val daemon = readDaemonSession()
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
@@ -108,17 +112,22 @@ internal class Aria2Rpc(
                 throw IOException("The aria2 waiting list changed during the read")
             }
         }
+        requireDaemonSession(daemon)
         val torrents = active.mapNotNull(Job::torrent) + waiting.mapIndexedNotNull { index, job ->
             job.torrent?.copy(waitingPosition = index + 1)
         } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
-        Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+        Snapshot(VERSION, torrents.map { it.copy(daemonSession = daemon) },
+            rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size, daemon)
     }
 
     suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
         verifyEndpoint()
-        QueueReview(queueBinding, readWaitingQueue())
+        val daemon = readDaemonSession()
+        val roster = readWaitingQueue()
+        requireDaemonSession(daemon)
+        QueueReview(queueBinding, roster, daemon)
     }
 
     suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
@@ -134,21 +143,28 @@ internal class Aria2Rpc(
         var dispatched = false
         return try {
             verifyEndpoint()
+            requireDaemonSession(review.daemonSession)
             if (readWaitingQueue() != reviewed)
                 return ClientOperationOutcome.Refused(hash, "The aria2 waiting queue changed. Review it again.")
             val selected = result(Method.STATUS, row.gid, keys) as? JSONObject
             if (selected == null || waitingRow(selected) != row || readWaitingQueue() != reviewed)
                 return ClientOperationOutcome.Refused(hash, "The selected aria2 registration changed.")
+            requireDaemonSession(review.daemonSession)
             currentCoroutineContext().ensureActive()
             boundary.beforeWrite()
             dispatched = true
             val moved = response(Method.QUEUE_MOVE, authenticated = true, row.gid, target - 1, "POS_SET")
             if (exactWireInteger(moved.opt("result")) != (target - 1).toLong())
                 return ClientOperationOutcome.Uncertain(hash, "aria2 did not confirm the requested position.")
-            if (readWaitingQueue() == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
+            val observed = readWaitingQueue()
+            requireDaemonSession(review.daemonSession)
+            if (observed == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
             else ClientOperationOutcome.Pending(hash, null, "The full aria2 waiting queue differed from the reviewed order.")
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (_: DaemonChanged) {
+            if (dispatched) ClientOperationOutcome.Uncertain(hash, DAEMON_CHANGED)
+            else ClientOperationOutcome.Refused(hash, DAEMON_CHANGED)
         } catch (_: Exception) {
             if (dispatched) ClientOperationOutcome.Uncertain(hash, "The aria2 queue order could not be verified.")
             else ClientOperationOutcome.Refused(hash, "Could not confirm the exact aria2 waiting queue.")
@@ -192,8 +208,9 @@ internal class Aria2Rpc(
 
     suspend fun inspectFiles(reviewed: Torrent): List<FileFact> = withTimeout(40_000) {
         if (!canInspectFiles(reviewed)) throw IOException("Select an identified aria2 torrent with a POSIX path")
-        verifyReviewedTorrent(reviewed)
+        val daemon = verifyReviewedTorrent(reviewed)
         verifyEndpoint()
+        requireDaemonSession(daemon)
         val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
         suspend fun observe(): Pair<State, List<FileFact>> {
             val (state, status) = selectedStatus(reviewed, fileStatusKeys)
@@ -202,6 +219,7 @@ internal class Aria2Rpc(
         val before = observe()
         val files = fileFacts(result(Method.FILES, reviewed.gid) as? JSONArray, prefix)
         val after = observe()
+        requireDaemonSession(daemon)
         if (before != after || files != before.second) throw IOException("The aria2 file report changed during the read")
         files
     }
@@ -210,10 +228,12 @@ internal class Aria2Rpc(
 
     suspend fun inspectPieces(reviewed: Torrent): ReportedPieceLayout = withTimeout(40_000) {
         if (!canInspectPieces(reviewed)) throw IOException("Select a current aria2 torrent")
-        verifyReviewedTorrent(reviewed)
+        val daemon = verifyReviewedTorrent(reviewed)
         verifyEndpoint()
+        requireDaemonSession(daemon)
         val first = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
         val latest = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
+        requireDaemonSession(daemon)
         if (first.total != latest.total || first.nominalPieceBytes != latest.nominalPieceBytes)
             throw IOException("The aria2 piece layout changed during the read")
         latest
@@ -239,10 +259,23 @@ internal class Aria2Rpc(
         return ReportedPieceLayout(count.toInt(), size, index.completedIn(0, count).toInt(), shown, positions)
     }
 
-    private fun verifyReviewedTorrent(reviewed: Torrent) {
+    private fun verifyReviewedTorrent(reviewed: Torrent): String {
         if (!GID.matches(reviewed.gid) || reviewed.gid == "0000000000000000" || !INFOHASH.matches(reviewed.infoHash))
             throw IOException("Select an exact aria2 torrent")
+        return reviewed.daemonSession ?: throw IOException("Review the current aria2 daemon before reading this torrent")
     }
+
+    private suspend fun readDaemonSession(): String {
+        val response = result(Method.SESSION) as? JSONObject
+        return (response?.opt("sessionId") as? String)?.takeIf { it.length in 16..128 && HEX.matches(it) }
+            ?: throw IOException("aria2 did not provide an exact daemon session")
+    }
+
+    private suspend fun requireDaemonSession(expected: String) {
+        if (readDaemonSession() != expected) throw DaemonChanged()
+    }
+
+    class DaemonChanged : IOException(DAEMON_CHANGED)
 
     private suspend fun selectedStatus(reviewed: Torrent, statusKeys: JSONArray): Pair<State, JSONObject> {
         val status = result(Method.STATUS, reviewed.gid, statusKeys) as? JSONObject
@@ -396,6 +429,7 @@ internal class Aria2Rpc(
 
     private companion object {
         const val VERSION = "1.37.0"
+        const val DAEMON_CHANGED = "The aria2 daemon restarted or changed. Review the client again."
         const val MAX_JOBS = 512
         const val MAX_FILES = 96
         const val MAX_PIECES = 65_536L

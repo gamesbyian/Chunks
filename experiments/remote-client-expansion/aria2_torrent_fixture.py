@@ -8,6 +8,7 @@ import hashlib
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -149,6 +150,13 @@ class Daemon:
     def status(self, gid):
         return self.rpc("tellStatus", gid, STATUS_KEYS)
 
+    def session_id(self):
+        info = self.rpc("getSessionInfo")
+        value = info.get("sessionId")
+        require(isinstance(value, str) and re.fullmatch(r"[0-9A-Fa-f]{16,128}", value),
+                "aria2 did not report a bounded daemon session ID")
+        return value
+
     def add(self, metainfo, gid, *, paused):
         encoded = base64.b64encode(metainfo).decode("ascii")
         opened = self.rpc("addTorrent", encoded, [], {"gid": gid, "pause": str(paused).lower()})
@@ -270,6 +278,13 @@ def qualify(binary, version):
                 "The target admitted an unauthenticated status request")
         refused(lambda: target.rpc("tellStatus", gid, STATUS_KEYS, token=seed.token), "Unauthorized",
                 "The target admitted the other daemon's token")
+        refused(lambda: target.rpc("getSessionInfo", token=""), "Unauthorized",
+                "The daemon session could be read without authentication")
+        refused(lambda: target.rpc("getSessionInfo", token=seed.token), "Unauthorized",
+                "The target admitted another daemon's token for its session ID")
+        before_restart = target.session_id()
+        require(target.session_id() == before_restart, "The running daemon session ID was unstable")
+        require(seed.session_id() != before_restart, "Distinct daemons shared a session ID")
         require(target.rpc("tellActive", STATUS_KEYS) == [], "Paused Add left an active row")
 
         require(target.rpc("unpause", gid) == gid, "Start did not acknowledge the exact job")
@@ -288,6 +303,7 @@ def qualify(binary, version):
         require(target.rpc("saveSession") == "OK", "aria2 did not save its disposable session")
         target.stop()
         target.start()
+        require(target.session_id() != before_restart, "The restarted daemon reused its old session ID")
         restored = target.status(gid)
         require(restored["status"] == "paused" and restored["infoHash"] == infohash,
                 "Restart did not retain the exact paused registration")
@@ -305,7 +321,7 @@ def qualify(binary, version):
             "version": version, "infohash_v1": infohash, "peer_bytes": len(payload),
             "sha256": hashlib.sha256(payload).hexdigest(),
             "verified": ["auth", "account_isolation", "stopped_add", "download", "seed",
-                         "pause", "paused_restart", "session_only_remove"],
+                         "pause", "paused_restart", "distinct_authenticated_daemon_session", "session_only_remove"],
         }, sort_keys=True))
         qualify_paused_queue(binary, version, root, tracker.server_port)
 

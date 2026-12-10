@@ -42,6 +42,7 @@ class Aria2ReadOnlyRpcTest {
     ) {
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
+        var session = "ae".repeat(20)
         var statsReads = 0
         private var waitingReads = 0
         private var statusReads = 0
@@ -64,6 +65,7 @@ class Aria2ReadOnlyRpcTest {
                 val result = when (method) {
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
+                    "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", "0").put("numStopped", "0")
                         .put("numWaiting", if (statsReads++ == 0) "2" else afterCount)
                     "aria2.tellActive", "aria2.tellStopped" -> JSONArray()
@@ -105,8 +107,9 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(1, snapshot.nonTorrentCount)
         assertEquals(2, snapshot.waitingCount)
         assertEquals(1, torrent.waitingPosition)
-        assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getGlobalStat",
-            "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped", "aria2.getGlobalStat", "aria2.tellWaiting"), fixture.methods)
+        assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getSessionInfo", "aria2.getGlobalStat",
+            "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped", "aria2.getGlobalStat", "aria2.tellWaiting",
+            "aria2.getSessionInfo"), fixture.methods)
     }
 
     @Test fun waitingPositionIncludesOtherDownloadsInNativeOrder(): Unit = runBlocking {
@@ -134,8 +137,8 @@ class Aria2ReadOnlyRpcTest {
             Aria2Rpc.FileFact("/fixture/Fixture café/skip.bin", 31885, 0, false)
         ), report)
         assertFalse(report.toString().contains("Cafe"))
-        assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.getFiles",
-            "aria2.tellStatus"), fixture.methods.takeLast(5))
+        assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getSessionInfo", "aria2.tellStatus", "aria2.getFiles",
+            "aria2.tellStatus", "aria2.getSessionInfo"), fixture.methods.takeLast(7))
     }
 
     @Test fun exactPieceReadbackUsesNativeMsbOrderingAndDistinguishesUnavailableBits(): Unit = runBlocking {
@@ -152,9 +155,28 @@ class Aria2ReadOnlyRpcTest {
                 expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
             val reader = Aria2Rpc(endpoint, secret, fixture.wire)
             assertEquals(expected, reader.inspectPieces(reader.inspect().torrents.single()))
-            assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.tellStatus"),
-                fixture.methods.takeLast(4))
+            assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.getSessionInfo", "aria2.tellStatus",
+                "aria2.tellStatus", "aria2.getSessionInfo"), fixture.methods.takeLast(6))
         }
+    }
+
+    @Test fun retainsExactDaemonAuthorityWhenTheSameGidAndHashSurviveRestart(): Unit = runBlocking {
+        val current = job(gid, "paused", true).put("files", JSONArray().put(file("1", "fixture.bin", "512", "true")))
+        val fixture = Fixture(current, job("b123000000000001", "paused", false), fileReply = current.getJSONArray("files"))
+        val client = Aria2Rpc(endpoint, secret, fixture.wire)
+        val original = client.inspect()
+        val selected = original.torrents.single()
+        val priorMethods = fixture.methods.size
+        fixture.session = "fb".repeat(20)
+        assertTrue(runCatching { client.inspectFiles(selected) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { client.inspectPieces(selected) }.exceptionOrNull() is IOException)
+        assertFalse(fixture.methods.drop(priorMethods).any { it == "aria2.tellStatus" || it == "aria2.getFiles" })
+        val after = client.inspect()
+        assertNotEquals(original.daemonSession, after.daemonSession)
+        assertEquals(gid, after.torrents.single().gid)
+        assertEquals(hash, after.torrents.single().infoHash)
+        assertEquals(1, client.inspectFiles(after.torrents.single()).size)
+        assertFalse(after.toString().contains(fixture.session))
     }
 
     @Test fun exactPieceReadbackRefusesChangedIdentityOrInvalidHexPadding(): Unit = runBlocking {
