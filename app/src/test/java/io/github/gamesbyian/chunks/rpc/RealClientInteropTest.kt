@@ -356,17 +356,20 @@ class RealClientInteropTest {
             }
             return (System.nanoTime() - started) / 1_000_000_000L
         }
-        var now = java.time.LocalTime.now(java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
-        if (now >= 1380 || now < 60) { kotlinx.coroutines.delay((61 - now % 60) * 60_000L); now = 60 }
-        // Inside: from an hour before now to the end of the day, every day.
+        // Windows are relative to the daemon's local time now and may wrap past midnight (start later than end),
+        // which both daemons treat as an overnight window; the journey never waits for a time of day.
+        val now = java.time.LocalTime.now(java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
+        fun at(offset: Int) = Math.floorMod(now + offset, 1440)
+        val wraps = at(-60) > at(60) || at(60) > at(120)
+        // Inside: an hour either side of now, every day.
         set(ScheduleField.DAYS, ScheduleTarget.Days(NativeSchedule.Days.EveryDay))
-        set(ScheduleField.START, ScheduleTarget.Minute(now - 60))
-        set(ScheduleField.END, ScheduleTarget.Minute(1439))
+        set(ScheduleField.START, ScheduleTarget.Minute(at(-60)))
+        set(ScheduleField.END, ScheduleTarget.Minute(at(60)))
         set(ScheduleField.ENABLED, ScheduleTarget.Switch(true))
         val onSeconds = awaitMode(true, "inside the window")
-        // Outside: a window that ended before now.
-        set(ScheduleField.END, ScheduleTarget.Minute(now - 30))
-        set(ScheduleField.START, ScheduleTarget.Minute(0))
+        // Outside: a window that starts an hour from now. The end moves first, so no step makes start equal end.
+        set(ScheduleField.END, ScheduleTarget.Minute(at(120)))
+        set(ScheduleField.START, ScheduleTarget.Minute(at(60)))
         val offSeconds = awaitMode(false, "outside the window")
         // Restore the reviewed schedule exactly; the daemon stays on its normal limits.
         set(ScheduleField.ENABLED, ScheduleTarget.Switch(reviewed.enabled))
@@ -377,7 +380,8 @@ class RealClientInteropTest {
         // The mode the journey found, restored exactly through the same reviewed switch.
         if (originalMode) assertTrue(switchMode(true) is SettingEditOutcome.Verified)
         assertEquals(originalMode, alternateOn())
-        stage("schedule_effect=daemon_switched_on_inside_window_after_${onSeconds}s_and_off_outside_after_${offSeconds}s_exact_restore")
+        stage("schedule_effect=daemon_switched_on_inside_window_after_${onSeconds}s_and_off_outside_after_${offSeconds}s" +
+            "${if (wraps) "_across_midnight" else ""}_exact_restore")
     }
 
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
