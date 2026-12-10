@@ -40,7 +40,7 @@ internal object SnapshotFilePriorities {
         observed: List<Observation>?,
         source: SnapshotManifestV1.Source
     ): List<Level>? {
-        if (source != SnapshotManifestV1.Source.LOCAL && source != SnapshotManifestV1.Source.RTORRENT) return null
+        if (!source.legacyManifest) return null
         val expected = layout(preview)
         if (observed == null || expected.size !in 1..MAX_FILES ||
             observed.size != expected.size) return null

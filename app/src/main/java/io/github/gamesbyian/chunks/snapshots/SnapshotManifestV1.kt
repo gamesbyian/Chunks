@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 
 /**
- * Strict v1 inventory and v2 settings manifests on the unchanged v1 archive transport.
+ * Strict v1 inventory, v2 settings and v3 typed-client manifests on the unchanged archive transport.
  *
  * The archive checksum proves transport integrity only. This parser separately
  * rejects duplicate JSON keys, unknown fields, unsupported formats and lying
@@ -29,7 +29,9 @@ internal object SnapshotManifestV1 {
 
     enum class Source(val wire: String) {
         LOCAL("local"), RTORRENT("rtorrent"), TRANSMISSION("transmission"),
-        QBITTORRENT("qbittorrent"), DELUGE("deluge")
+        QBITTORRENT("qbittorrent"), DELUGE("deluge");
+
+        val legacyManifest get() = this == LOCAL || this == RTORRENT
     }
 
     enum class Recovery(val wire: String) {
@@ -129,7 +131,11 @@ internal object SnapshotManifestV1 {
                 append('}')
             }
         }
-        val version = if (manifest.items.any { it.settings != null }) 2 else 1
+        val version = when {
+            !manifest.source.legacyManifest -> 3
+            manifest.items.any { it.settings != null } -> 2
+            else -> 1
+        }
         val json = "{\"schemaVersion\":$version,\"producer\":" + quote(manifest.producer) +
             ",\"createdAtUtc\":" + quote(manifest.createdAtUtc) +
             ",\"source\":" + quote(manifest.source.wire) +
@@ -147,10 +153,11 @@ internal object SnapshotManifestV1 {
             ?: throw IllegalArgumentException("Snapshot manifest must be an object")
         fields(root, setOf("schemaVersion", "producer", "createdAtUtc", "source", "items"))
         val version = root["schemaVersion"]
-        require(version == 1L || version == 2L) { "Unsupported snapshot schema version" }
-        require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
+        require(version == 1L || version == 2L || version == 3L) { "Unsupported snapshot schema version" }
+        require(version == 2L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
+        require(source.legacyManifest == (version != 3L)) { "Snapshot source and schema disagree" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -237,6 +244,7 @@ internal object SnapshotManifestV1 {
                 safeText(it, MAX_DIRECTORY_HINT, "historical destination hint")
             }
             item.settings?.let { settings ->
+                require(manifest.source.legacyManifest) { "This snapshot source cannot attest to settings" }
                 require(settings.displayAlias != null || settings.filePriorities != null) {
                     "Empty snapshot settings"
                 }
@@ -245,9 +253,6 @@ internal object SnapshotManifestV1 {
                     require(item.recovery == Recovery.METAINFO &&
                         priorities.size in 1..SnapshotFilePriorities.MAX_FILES) {
                         "File priorities require a bounded verified metainfo layout"
-                    }
-                    require(manifest.source == Source.LOCAL || manifest.source == Source.RTORRENT) {
-                        "This snapshot source cannot attest to file priorities"
                     }
                     require(manifest.source != Source.RTORRENT ||
                         SnapshotFilePriorities.Level.LOW !in priorities) {

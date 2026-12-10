@@ -51,7 +51,13 @@ class SnapshotRemoteMetainfoCaptureV1Test {
         for (source in listOf(SnapshotManifestV1.Source.QBITTORRENT,
             SnapshotManifestV1.Source.TRANSMISSION, SnapshotManifestV1.Source.DELUGE)) {
             val captured = SnapshotInventoryCaptureV1.remoteObserved(source, rows, time, false)
-            val inventoryOnly = SnapshotManifestV1.decode(captured.toArchive())
+            val archive = captured.toArchive()
+            val manifest = SnapshotArchiveV1.decode(archive).manifestJson.toString(Charsets.UTF_8)
+            assertTrue(manifest.contains("\"schemaVersion\":3"))
+            val mislabeled = SnapshotArchiveV1.encode(manifest.replace("\"schemaVersion\":3", "\"schemaVersion\":1")
+                .encodeToByteArray(), emptyMap())
+            assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.decode(mislabeled) }
+            val inventoryOnly = SnapshotManifestV1.decode(archive)
             assertEquals(source, inventoryOnly.manifest.source)
             assertEquals(1, inventoryOnly.inventoryOnlyCount)
             assertEquals(hash, inventoryOnly.manifest.items.single().infoHashV1)
