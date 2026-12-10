@@ -292,19 +292,46 @@ class ProwlarrConnectTest {
         assertNull(current.saveSelected(store, setOf(1), 8L))
     }
 
-    @Test fun existingTorznabSourcesJoinOnlyAfterReviewOfTheirExactUrlAndKey() {
+    @Test fun existingTorznabCredentialsStayIndependentWhenAReviewedProwlarrSignInIsWithdrawn() {
         val root = "https://prowlarr.example/base"
-        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
-        store.add("Existing One", "$root/1/api", 5L, FeedSubscription.Kind.TORZNAB, key)
-        store.add("Different Sign-in", "$root/4/api", 5L, FeedSubscription.Kind.TORZNAB, "different-key")
-        store.add("Other Origin", "https://other.example/base/1/api", 5L, FeedSubscription.Kind.TORZNAB, key)
-        val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
+        val keys = Keys()
+        val store = FeedSubscriptionStore(context, keys, sourceKeys::forSource)
+        val existing = (store.add("Existing One", "$root/1/api", 5L, FeedSubscription.Kind.TORZNAB, key)
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        val independent = (store.add("Other Origin", "https://other.example/base/1/api", 5L, FeedSubscription.Kind.TORZNAB,
+            "other-key") as FeedSubscriptionStore.Saved.Persisted).subscription
+        val oldTicket = requireNotNull(store.ticket(existing))
+        val http = prowlarr()
+        val client = ProwlarrClient(DiscoveryGate(Gate()), http)
         val direct = client.check(root, key) as ProwlarrCheck.Connected
-        assertTrue(store.list().all { it.prowlarrBase == null })
-        assertEquals(listOf("Public One", "Private Four"), direct.saveSelected(store, setOf(1, 4), 6L)?.alreadyThere)
-        val reopened = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource).list()
-        assertEquals(listOf(root, null, null), reopened.map { it.prowlarrBase })
-        assertEquals(listOf(key, "different-key", key), reopened.map { it.apiKey })
+        val result = requireNotNull(direct.saveSelected(store, setOf(1, 4), 6L))
+        assertEquals(listOf(existing.label), result.independent)
+        assertEquals(listOf("Private Four"), result.added)
+        assertTrue(result.alreadyThere.isEmpty())
+        assertTrue(ProwlarrImport.describe(result).contains("Managed separately in Sources: Existing One."))
+        val roster = store.list()
+        assertEquals(listOf(existing, independent), roster.take(2))
+        assertTrue(oldTicket.current)
+        assertNull(ProwlarrDisconnectReview.from(existing, roster))
+        val linked = roster.single { it.prowlarrBase == root }
+        val disconnect = requireNotNull(ProwlarrDisconnectReview.from(linked, roster))
+        assertEquals(listOf(linked), disconnect.sources)
+        val disk = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0)
+        val mixedRecord = requireNotNull(disk.getString(FeedSubscriptionStore.K_RECORD, null))
+
+        assertEquals(FeedSubscriptionStore.DisconnectResult.CONFIRMED, store.disconnectProwlarr(disconnect))
+        assertEquals(listOf(existing, independent, linked.copy(apiKey = null)), store.list())
+        assertTrue(disk.edit().putString(FeedSubscriptionStore.K_RECORD, mixedRecord).commit())
+        val reopened = FeedSubscriptionStore(context, keys, sourceKeys::forSource)
+        val reopenedRoster = reopened.list()
+        assertEquals(listOf(existing, independent, linked.copy(apiKey = null)), reopenedRoster)
+        assertNull(reopenedRoster.last().searchUrl("distro"))
+        assertEquals("https://other.example/base/1/api?t=search&q=distro&apikey=other-key", reopenedRoster[1].searchUrl("distro"))
+        http.seen.clear()
+        reopenedRoster.forEach { source ->
+            assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED), client.checkSaved(requireNotNull(reopened.ticket(source))))
+        }
+        assertTrue(http.seen.isEmpty())
     }
 
     @Test fun theSavedSignInIsUsedOnlyAfterChoosingItAndImportStillNeedsApproval() {

@@ -230,20 +230,6 @@ internal class FeedSubscriptionStore(
         return if (persisted) Saved.Persisted(updated) else Saved.MemoryOnly(updated)
     }
 
-    /** An existing Torznab source joins this service only with the same reviewed URL and key. */
-    @Synchronized internal fun attachReviewedProwlarr(expected: FeedSubscription, base: String, key: String): Boolean {
-        if (expected.apiKey != key || FeedSubscription.prowlarrBaseFor(base, expected.url, expected.kind) == null) return false
-        val before = list()
-        if (expected !in before || expected.prowlarrBase != null) return expected in before && expected.prowlarrBase == base
-        val linked = expected.copy(prowlarrBase = base)
-        revoke(expected.id)
-        if (persist(before.map { if (it == expected) linked else it }, keepPriorOnFailure = true))
-            return list().any { it == linked }
-        eraseSourceCredential(expected.id)
-        volatileOnly = before
-        return false
-    }
-
     internal enum class DisconnectResult { CONFIRMED, CHANGED, UNCONFIRMED }
 
     /** Revoke the exact reviewed sign-in everywhere it was used for this Prowlarr base. */
