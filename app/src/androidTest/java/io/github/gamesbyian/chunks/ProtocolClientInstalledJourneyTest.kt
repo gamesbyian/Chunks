@@ -1505,9 +1505,42 @@ class ProtocolClientInstalledJourneyTest {
                         assertNull("Advice leaves the remote inventory unchanged", runBlocking { independentRead(lateHash) })
                         assertEquals(0L, local.status(lateHash)?.payloadDownloadedBytes)
                         stage("move-late-metadata-advice-no-write")
+
+                        val beforeChoice = routing.read() as SmartRoutingPolicyStore.Read.Ready
+                        val existing = SmartRoutingPreview.Rule("existing-books", 1, SmartRoutingPreview.Kind.BOOK, 80, localId)
+                        val disabled = SmartRoutingPolicyStore.Policy(rules = listOf(existing))
+                        assertEquals(SmartRoutingPolicyStore.Save.SAVED, routing.save(beforeChoice.revision, disabled))
+                        clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + profileId, "Copy the verified episode job")
+                        waitFor("verified episode target registration", 90_000) {
+                            visible("Job copied to") && runBlocking { independentRead(lateHash) }?.runState == ClientRunState.STOPPED
+                        }
+                        assertTrue(local.status(lateHash) != null)
+                        assertEquals(disabled, (routing.read() as SmartRoutingPolicyStore.Read.Ready).policy)
+                        rule.onNodeWithText("Remember this choice").assertDoesNotExist()
+                        clickOnce(ChunksSemantics.PROTOCOL_MOVE_RETIRE, "Finish the episode job Move")
+                        waitFor("exact Local source retired with the routing review") {
+                            local.status(lateHash) == null && visible("Remember this choice")
+                        }
+                        assertEquals(disabled, (routing.read() as SmartRoutingPolicyStore.Read.Ready).policy)
+                        LazyComposeActions.activateOnce(rule, hasText("Save routing rule") and hasClickAction())
+                        waitFor("confirmed routing policy save") { visible("Routing rule saved.") }
+                        val remembered = (routing.read() as SmartRoutingPolicyStore.Read.Ready).policy
+                        assertEquals(listOf(existing), remembered.rules.dropLast(1))
+                        val proposed = remembered.rules.last()
+                        assertEquals(SmartRoutingPreview.Kind.TV, proposed.kind)
+                        assertEquals(profileId, proposed.targetEnvironmentId)
+                        assertEquals(96, proposed.minimumConfidence)
+                        assertEquals(false, remembered.enabled)
+                        assertEquals(false, remembered.autoSelect)
+                        assertEquals(ClientRunState.STOPPED, runBlocking { independentRead(lateHash) }?.runState)
+                        assertArrayEquals(payload, File(publisher, title).readBytes())
+                        stage("verified-manual-move-exact-routing-rule-saved-separately")
+                        LazyComposeActions.activateOnce(rule, hasText("Close") and hasClickAction())
                     }
                 } finally {
                     if (local.status(lateHash) != null) assertTrue(local.removeKeepingData(lateHash))
+                    if (runBlocking { independentRead(lateHash) } != null)
+                        runBlocking { witness.remove(lateHash, deleteData = false) }
                     val latestRouting = routing.read() as SmartRoutingPolicyStore.Read.Ready
                     assertEquals(SmartRoutingPolicyStore.Save.SAVED, routing.save(latestRouting.revision, savedRouting.policy))
                 }

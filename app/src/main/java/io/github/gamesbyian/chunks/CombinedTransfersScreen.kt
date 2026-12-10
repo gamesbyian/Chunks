@@ -1104,6 +1104,8 @@ internal fun CombinedTransfersScreen(
     // loop: layout publishes info, composition reads it, then remeasures.
     // Capture only actual size changes and use stable scroll state for visibility.
     val viewportHeightPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val routingMoveReview = remember { SmartRoutingMoveReview() }
+    SmartRoutingMoveReviewDialog(routingMoveReview)
     val focusedKey = detailKey
     val latestDetailScope = rememberUpdatedState(CombinedDetailActionScope(
         server, serverId, focusedKey, localPrivacy.mayShow, serverPrivacy?.mayShow == true
@@ -1220,7 +1222,7 @@ internal fun CombinedTransfersScreen(
         // Metadata-late Smart Routing Ask: an advisory Move suggestion once the
         // job's real name is known. Read-only; never moves anything by itself.
         val routingPolicy by androidx.compose.runtime.produceState<
-            io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null, context) {
+            io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null, context, routingMoveReview.savedVersion) {
             value = withContext(Dispatchers.IO) {
                 (runCatching { io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore(context).read() }.getOrNull()
                     as? io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Read.Ready)?.policy
@@ -1296,6 +1298,8 @@ internal fun CombinedTransfersScreen(
                     suggestedTarget = moveSuggestionFor(protocolTargets),
                     routingMetadataPending = details.observation?.metadataPending,
                     suggestForFiles = { names -> moveSuggestionFor(protocolTargets, names) },
+                    routingReview = routingMoveReview,
+                    routingName = details.observation?.originalName,
                     sourceAliasScope = aliasScopes[focusedKey.environment],
                     sourceGeneration = profile.identityWitness,
                     canReconcile = focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true,
@@ -1376,6 +1380,8 @@ internal fun CombinedTransfersScreen(
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
+                            routingReview = routingMoveReview,
+                            routingName = details.observation?.originalName,
                             sourceAliasScope = aliasScopes[focusedKey.environment],
                             sourceGeneration = EnvironmentSnapshots.LOCAL.value,
                             canReconcile = localMoveReadable,
@@ -1494,6 +1500,8 @@ internal fun CombinedTransfersScreen(
                             suggestedTarget = moveSuggestionFor(connectedTargets),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(connectedTargets, names) },
+                            routingReview = routingMoveReview,
+                            routingName = details.observation?.originalName,
                             sourceAliasScope = aliasScopes[focusedKey.environment],
                             sourceGeneration = boundRemote.commandGeneration,
                             canReconcile = serverMoveReadable,

@@ -148,7 +148,9 @@ internal fun ProtocolClientOperationsPanel(
     /** The last list read failed; said in place so a refresh never looks like a no-op. */
     listRefreshFailed: Boolean = false,
     remoteFolderPicker: RemotePathFolderPicker? = null,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null,
+    routingReview: SmartRoutingMoveReview? = null,
+    routingName: String? = transferName
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -250,7 +252,8 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
-    fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
+    fun run(action: String, kind: ProtocolOperationKind, onVerified: (ClientOperationOutcome.Verified) -> Unit = {},
+            block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
         val key = receiptKey ?: return
         val ticket = receiptOwner.begin(key, sourceGeneration, kind)
@@ -269,12 +272,9 @@ internal fun ProtocolClientOperationsPanel(
         val policyEpoch = TransferPrivacyPolicyStore.revision
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
         val credentialEpoch = RemoteCredentialLock.capture()
-        val ownerCurrent = {
-            (moveOnly || currentOwner === operations) && isOwnerCurrent() &&
-                RemoteCredentialLock.current(credentialEpoch) &&
-                policyEpoch == TransferPrivacyPolicyStore.revision &&
-                lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
-        }
+        fun connectionCurrent() = isOwnerCurrent() && RemoteCredentialLock.current(credentialEpoch) &&
+            policyEpoch == TransferPrivacyPolicyStore.revision && lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+        val ownerCurrent = { (moveOnly || currentOwner === operations) && connectionCurrent() }
         busy = true
         showResult("$action…")
         // Start the structured body before returning from the click, so even
@@ -290,6 +290,7 @@ internal fun ProtocolClientOperationsPanel(
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
                 showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
+                if (outcome is ClientOperationOutcome.Verified && connectionCurrent()) onVerified(outcome)
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -586,7 +587,9 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
             if (finishableCopy != null) Button(onClick = {
-                run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
+                val proposal = routingReview?.prepare(hash, finishableCopy.target, routingName, routingFileNames)
+                run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE,
+                    onVerified = { routingReview?.record(it, proposal) }) {
                     finishableCopy.transfer.retireSource(hash, finishableCopy.receipt) {
                         (moveOnly || currentOwner === operations) && isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
                             currentConnections[finishableCopy.target.id] == finishableCopy.target.connectionWitness

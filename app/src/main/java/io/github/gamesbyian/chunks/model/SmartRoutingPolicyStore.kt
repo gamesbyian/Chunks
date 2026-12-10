@@ -151,9 +151,10 @@ internal class SmartRoutingPolicyStore(context: Context) {
      * Synchronous compare-and-set commit. Call off the UI thread.
      * A rejected update never rewrites, deletes, or "repairs" saved rules.
      */
-    fun save(expectedRevision: Long, next: Policy): Save {
+    fun save(expectedRevision: Long, next: Policy, stillCurrent: () -> Boolean = { true }): Save {
         if (expectedRevision < 0 || !valid(next)) return Save.INVALID
         return synchronized(writeLock) {
+            if (!stillCurrent()) return@synchronized Save.UNAVAILABLE
             val existing = read() as? Read.Ready ?: return@synchronized Save.UNAVAILABLE
             if (existing.revision != expectedRevision) return@synchronized Save.STALE_REVISION
             if (existing.revision == Long.MAX_VALUE) return@synchronized Save.INVALID
@@ -180,6 +181,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
                     }))
             }
             json.put("rules", entries)
+            if (!stillCurrent()) return@synchronized Save.UNAVAILABLE
             try {
                 if (prefs.edit().putString(KEY, json.toString()).commit()) Save.SAVED
                 else Save.STORAGE_FAILED

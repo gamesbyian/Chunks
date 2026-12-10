@@ -36,6 +36,17 @@ class SmartRoutingPolicyStoreTest {
         assertTrue(preferences.edit().clear().commit())
     }
 
+    @Test fun revokedProposalCannotChangeTheStoreAtTheCommitBoundary() {
+        val store = SmartRoutingPolicyStore(app)
+        val before = store.read() as SmartRoutingPolicyStore.Read.Ready
+        val next = before.policy.copy(rules = listOf(rule("one", aliceId)))
+        var checks = 0
+        val saved = store.save(before.revision, next) { ++checks == 1 }
+        assertEquals(SmartRoutingPolicyStore.Save.UNAVAILABLE, saved)
+        assertEquals(2, checks)
+        assertEquals(before, store.read())
+    }
+
     @Test fun absentPolicyIsDisabledAndNeverChoosesAClientAutomatically() {
         val store = SmartRoutingPolicyStore(app)
         assertEquals(SmartRoutingPolicyStore.Read.Ready(

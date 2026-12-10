@@ -1181,6 +1181,26 @@
       ]
     },
     {
+      "id": "remember-move-rule-wrong-job",
+      "invariant": "A Move retirement verification for another hash cannot prepare a routing saved rule",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/SmartRoutingMoveReview.kt",
+      "old": "reviewed.hash == outcome.hash && reviewed.stillAuthorized()",
+      "new": "reviewed.stillAuthorized()",
+      "tests": [
+        "*SmartRoutingMoveReviewTest"
+      ]
+    },
+    {
+      "id": "remember-move-rule-commit-after-revocation",
+      "invariant": "Recheck the proposal authority at the serialized policy commit boundary",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/SmartRoutingPolicyStore.kt",
+      "old": "json.put(\"rules\", entries)\n            if (!stillCurrent()) return@synchronized Save.UNAVAILABLE",
+      "new": "json.put(\"rules\", entries)",
+      "tests": [
+        "*SmartRoutingPolicyStoreTest"
+      ]
+    },
+    {
       "id": "local-add-place-identity-ignored",
       "invariant": "A reviewed Local ticket never runs against a different verified Place",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalUniversalAddAdapter.kt",
