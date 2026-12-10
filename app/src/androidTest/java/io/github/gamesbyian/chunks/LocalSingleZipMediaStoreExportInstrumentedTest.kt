@@ -197,25 +197,33 @@ class LocalSingleZipMediaStoreExportInstrumentedTest {
         return ids
     }
 
+    // Random bytes labelled .mkv: Android 10's media indexing records SIZE 0 for a published
+    // video row it cannot parse, permanently (b79cb1f8, 92a04fca, bebe14e8, 82c3a842). Chunks
+    // must then report the publication as uncertain, never complete, even though the exact
+    // bytes are in place. Later versions index the true size and the export completes.
     @Test fun aMemberBeyondTheOldBufferedLimitStreamsToAVerifiedNewDownload() {
         val payload = kotlin.random.Random(809).nextBytes(9 * 1024 * 1024 + 123)
         assertTrue(payload.size > LocalSingleZipMediaStoreExport.MAX_MEMBER_BYTES)
+        if (android.os.Build.VERSION.SDK_INT != android.os.Build.VERSION_CODES.Q)
+            return streamsToVerifiedNewDownload("episode.mkv", payload)
         val zipBytes = singleMemberZip("episode.mkv", payload)
         document("streamed-single-zip.zip", "application/zip", zipBytes) { source ->
-            val reviewed = LocalZipDocumentInspector.inspect(context, source)
-            assertTrue(LocalSingleZipMediaStoreExport.eligible(reviewed))
+            val rowsBefore = ownedExportRows()
             val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
-            assertEquals("${result.message} [${result.cause}]",
-                LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
-            val newUri = requireNotNull(result.publishedUri)
+            assertEquals(LocalSingleZipMediaStoreExport.State.NEEDS_ATTENTION, result.state)
+            assertEquals("stage=final-identity; category=provider-size:observed-zero", result.cause)
+            assertNull(result.publishedUri)
+            val created = ownedExportRows() - rowsBefore
+            assertEquals("exactly one row was created", 1, created.size)
+            val row = android.content.ContentUris.withAppendedId(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), created.single())
             try {
-                assertTrue(requireNotNull(result.publishedName).startsWith("episode-"))
-                // Independent readback through the provider, not the publisher's receipt.
-                assertArrayEquals(payload, read(newUri))
+                // The bytes themselves are exact; only the provider's indexed size disagrees.
+                assertArrayEquals(payload, read(row))
                 assertArrayEquals(zipBytes, read(source))
             } finally {
-                // Only delete the test's exact newly published row.
-                assertEquals(1, resolver.delete(newUri, null, null))
+                // Only delete the exact row this test created.
+                assertEquals(1, resolver.delete(row, null, null))
             }
         }
     }
