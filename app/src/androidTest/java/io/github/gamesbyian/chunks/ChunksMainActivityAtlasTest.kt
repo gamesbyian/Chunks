@@ -483,6 +483,11 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithContentDescription("Options").performClick()
         save("options-filled-index-real-compose")
         rule.onNodeWithText("Search options").performTextReplacement("server")
+        // The filter field keeps Android IME focus; adjustResize can shrink the
+        // window after the precheck render and hide lower results (#2682 shard 0
+        // rendered Remote places, then failed its displayed check). Close the
+        // keyboard and wait for the window to settle before recording/asserting.
+        dismissSearchKeyboard()
         // Result titles are also shown as standing section headings below the
         // filtered cards. Assert each exact search-result description, scrolling
         // its real LazyColumn into view, before opening the actionable result.
