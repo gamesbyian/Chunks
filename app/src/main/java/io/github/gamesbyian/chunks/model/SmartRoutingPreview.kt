@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.media.MediaConfidence
+import io.github.gamesbyian.chunks.media.MediaFileHint
+import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.routing.RoutingEvidence
+import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
+import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
+import io.github.gamesbyian.chunks.routing.SmartRoutingEvaluator
 import java.util.Locale
 
 /**
@@ -30,7 +37,8 @@ internal object SmartRoutingPreview {
     /** Caller-supplied file inventory, from already authorized local inspection.
      * No original tracker URLs, passkeys, addresses or credentials are needed.
      */
-    data class Evidence(val title: String, val fileNames: List<String> = emptyList()) {
+    data class Evidence(val title: String, val fileNames: List<String> = emptyList(),
+        val trackerHosts: Set<String>? = null, val sizeBytes: Long? = null, val completeFileList: Boolean = true) {
         init {
             require(title.length <= 2048 && title.none { it.isISOControl() })
             require(fileNames.size <= 2000 &&
@@ -64,14 +72,16 @@ internal object SmartRoutingPreview {
         val id: String,
         /** Highest number first; saved list order breaks ties. */
         val priority: Int,
-        val kind: Kind,
+        val kind: Kind?,
         val minimumConfidence: Int,
         /** Exact configured environment ID; never a mere "remote" type. */
-        val targetEnvironmentId: String
+        val targetEnvironmentId: String,
+        val conditions: List<RoutingCondition> = emptyList()
     ) {
         init {
             require(id.isNotBlank() && id.length <= 120 && id.none { it.isISOControl() })
             require(minimumConfidence in 0..100)
+            require(conditions.size <= 16 && (kind != null || conditions.isNotEmpty()))
             require(targetEnvironmentId.isNotBlank() && targetEnvironmentId.length <= 256 &&
                 targetEnvironmentId.none { it.isISOControl() })
         }
@@ -83,7 +93,8 @@ internal object SmartRoutingPreview {
         val ruleId: String? = null,
         /** A candidate only. Add still requires explicit user review/confirmation. */
         val proposedEnvironmentId: String? = null,
-        val reason: String
+        val reason: String,
+        val missingEvidence: Set<RoutingEvidenceField> = emptySet()
     )
 
     private val video = setOf("mkv", "mp4", "avi", "mov", "webm", "m4v")
@@ -149,7 +160,8 @@ internal object SmartRoutingPreview {
         evidence: Evidence,
         rules: List<Rule>,
         destinations: List<Destination>,
-        explicitEnvironmentId: String? = null
+        explicitEnvironmentId: String? = null,
+        fallbackEnvironmentId: String? = null
     ): Decision {
         require(rules.size <= 500 && destinations.size <= 100)
         // Duplicate IDs with equal priorities could otherwise change the
@@ -166,16 +178,35 @@ internal object SmartRoutingPreview {
             else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
                 reason = "explicit-exact-target-unavailable")
         }
-        if (category.ambiguous || category.kind == null)
-            return Decision(Outcome.ASK, category, reason = "classification-ambiguous-or-unknown")
+        val extraEvidence by lazy {
+            RoutingEvidence("review", evidence.title,
+                evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList }?.map { MediaFileHint(it) },
+                evidence.trackerHosts, sizeBytes = evidence.sizeBytes)
+        }
+        val missing = linkedSetOf<RoutingEvidenceField>()
         // Rule order is a person's explicit preference when priorities tie.
-        // Never silently substitute alphabetical IDs for a saved reorder.
-        val chosen = rules.withIndex().asSequence().filter {
-            it.value.kind == category.kind &&
-                category.confidence >= it.value.minimumConfidence
-        }.sortedWith(compareByDescending<IndexedValue<Rule>> { it.value.priority }
-            .thenBy { it.index }).firstOrNull()?.value
-            ?: return Decision(Outcome.ASK, category, reason = "no-confident-rule")
+        val chosen = rules.sortedByDescending { it.priority }.firstOrNull { rule ->
+            val matchesKind = rule.kind == null || (rule.kind == category.kind && category.confidence >= rule.minimumConfidence)
+            if (!matchesKind) return@firstOrNull false
+            if (rule.conditions.isEmpty()) return@firstOrNull true
+            val match = SmartRoutingEvaluator.evaluateConditions(extraEvidence, rule.conditions, MediaConfidence.MEDIUM)
+            if (match.status == RoutingRuleStatus.MISSING_EVIDENCE) missing += match.missing
+            match.status == RoutingRuleStatus.MATCHED
+        }
+        if (chosen == null) {
+            if (fallbackEnvironmentId != null) {
+                val exact = targets[fallbackEnvironmentId]?.singleOrNull()
+                return if (exact?.usable == true) Decision(Outcome.PROPOSED, category,
+                    proposedEnvironmentId = exact.environmentId, reason = "saved-fallback; review-required")
+                else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category, reason = "saved-fallback-unavailable")
+            }
+            val reason = when {
+                missing.isNotEmpty() -> "missing-condition-evidence"
+                category.ambiguous || category.kind == null -> "classification-ambiguous-or-unknown"
+                else -> "no-confident-rule"
+            }
+            return Decision(Outcome.ASK, category, reason = reason, missingEvidence = missing)
+        }
         val exact = targets[chosen.targetEnvironmentId]?.singleOrNull()
         if (exact?.usable != true)
             return Decision(Outcome.TARGET_UNAVAILABLE, category, ruleId = chosen.id,

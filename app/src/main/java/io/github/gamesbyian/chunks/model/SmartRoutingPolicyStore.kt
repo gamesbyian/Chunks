@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.routing.RoutingFallback
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,11 +20,9 @@ import org.json.JSONObject
  * be EnvironmentSnapshots' SHA-256 opaque IDs, never an endpoint address.
  */
 internal class SmartRoutingPolicyStore(context: Context) {
-    enum class Fallback { ASK }
-
     data class Policy(
         val enabled: Boolean = false,
-        val fallback: Fallback = Fallback.ASK,
+        val fallback: RoutingFallback = RoutingFallback.Ask,
         /** Order is user authority when priorities tie. */
         val rules: List<SmartRoutingPreview.Rule> = emptyList(),
         /**
@@ -31,7 +31,9 @@ internal class SmartRoutingPolicyStore(context: Context) {
          * choice). It never submits an Add; the Add tap stays the authority.
          */
         val autoSelect: Boolean = false
-    )
+    ) {
+        val fallbackEnvironmentId get() = (fallback as? RoutingFallback.Target)?.environment?.value
+    }
 
     sealed class Read {
         data class Ready(val revision: Long, val policy: Policy) : Read()
@@ -49,7 +51,8 @@ internal class SmartRoutingPolicyStore(context: Context) {
     companion object {
         private const val PREFERENCES = "chunks-smart-routing-policy"
         private const val KEY = "routing-policy-v1"
-        private const val SCHEMA = 1
+        private const val LEGACY_SCHEMA = 1
+        private const val SCHEMA = 2
         private const val MAX_RULES = 500
         private const val MAX_STORED_CHARS = 250_000
         private val opaqueServerId = Regex("[0-9a-f]{64}")
@@ -60,12 +63,16 @@ internal class SmartRoutingPolicyStore(context: Context) {
         private fun valid(policy: Policy): Boolean =
             policy.rules.size <= MAX_RULES &&
                 policy.rules.map { it.id }.distinct().size == policy.rules.size &&
+                (policy.fallbackEnvironmentId?.let(::validEnvironment) != false) &&
                 policy.rules.all { rule ->
                     safeRuleId.matches(rule.id) &&
-                        (rule.targetEnvironmentId == EnvironmentSnapshots.LOCAL.value ||
-                            opaqueServerId.matches(rule.targetEnvironmentId)) &&
-                        rule.minimumConfidence in 0..100
+                        validEnvironment(rule.targetEnvironmentId) &&
+                        rule.minimumConfidence in 0..100 && rule.conditions.all { condition ->
+                            SmartRoutingConditionInput.from(condition)?.let { (type, value) -> type.parse(value) == condition } == true
+                        }
                 }
+
+        private fun validEnvironment(id: String) = id == EnvironmentSnapshots.LOCAL.value || opaqueServerId.matches(id)
     }
 
     private fun JSONObject.strictInteger(name: String): Int {
@@ -88,7 +95,8 @@ internal class SmartRoutingPolicyStore(context: Context) {
         if (raw.length > MAX_STORED_CHARS) return Read.Unavailable
         return try {
             val objectValue = JSONObject(raw)
-            if (objectValue.strictInteger("schema") != SCHEMA) return Read.Unavailable
+            val schema = objectValue.strictInteger("schema")
+            if (schema != LEGACY_SCHEMA && schema != SCHEMA) return Read.Unavailable
             val revisionValue = objectValue.get("revision")
             if (revisionValue !is Number) return Read.Unavailable
             val revision = revisionValue.toLong()
@@ -96,7 +104,12 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 return Read.Unavailable
             val enabledValue = objectValue.get("enabled")
             if (enabledValue !is Boolean) return Read.Unavailable
-            val fallback = Fallback.valueOf(objectValue.strictString("fallback"))
+            val fallback = when (objectValue.strictString("fallback")) {
+                "ASK" -> RoutingFallback.Ask
+                "TARGET" -> if (schema == SCHEMA) RoutingFallback.Target(EnvironmentId(objectValue.strictString("fallbackEnvironmentId")))
+                    else return Read.Unavailable
+                else -> return Read.Unavailable
+            }
             val jsonRules = objectValue.getJSONArray("rules")
             if (jsonRules.length() > MAX_RULES) return Read.Unavailable
             val rules = ArrayList<SmartRoutingPreview.Rule>(jsonRules.length())
@@ -105,9 +118,11 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 rules.add(SmartRoutingPreview.Rule(
                     id = entry.strictString("id"),
                     priority = entry.strictInteger("priority"),
-                    kind = SmartRoutingPreview.Kind.valueOf(entry.strictString("kind")),
+                    kind = if (schema == SCHEMA && entry.isNull("kind") && entry.has("kind")) null
+                        else SmartRoutingPreview.Kind.valueOf(entry.strictString("kind")),
                     minimumConfidence = entry.strictInteger("minimumConfidence"),
-                    targetEnvironmentId = entry.strictString("targetEnvironmentId")
+                    targetEnvironmentId = entry.strictString("targetEnvironmentId"),
+                    conditions = if (schema == SCHEMA) readConditions(entry.getJSONArray("conditions")) else emptyList()
                 ))
             }
             // Optional (absent in policies saved before it existed = off); a
@@ -120,6 +135,15 @@ internal class SmartRoutingPolicyStore(context: Context) {
             // Never overwrite an unknown future schema, legacy bytes, or a
             // corrupted policy with an apparently valid empty default.
             Read.Unavailable
+        }
+    }
+
+    private fun readConditions(values: JSONArray): List<RoutingCondition> {
+        require(values.length() <= 16)
+        return List(values.length()) { index ->
+            val entry = values.getJSONObject(index)
+            val input = SmartRoutingConditionInput.valueOf(entry.strictString("type"))
+            requireNotNull(input.parse(entry.strictString("value")))
         }
     }
 
@@ -137,16 +161,23 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 .put("schema", SCHEMA)
                 .put("revision", existing.revision + 1)
                 .put("enabled", next.enabled)
-                .put("fallback", next.fallback.name)
+                .put("fallback", if (next.fallback is RoutingFallback.Target) "TARGET" else "ASK")
                 .put("autoSelect", next.autoSelect)
+            next.fallbackEnvironmentId?.let { json.put("fallbackEnvironmentId", it) }
             val entries = JSONArray()
             for (rule in next.rules) {
                 entries.put(JSONObject()
                     .put("id", rule.id)
                     .put("priority", rule.priority)
-                    .put("kind", rule.kind.name)
+                    .put("kind", rule.kind?.name ?: JSONObject.NULL)
                     .put("minimumConfidence", rule.minimumConfidence)
-                    .put("targetEnvironmentId", rule.targetEnvironmentId))
+                    .put("targetEnvironmentId", rule.targetEnvironmentId)
+                    .put("conditions", JSONArray().apply {
+                        rule.conditions.forEach { condition ->
+                            val (type, value) = requireNotNull(SmartRoutingConditionInput.from(condition))
+                            put(JSONObject().put("type", type.name).put("value", value))
+                        }
+                    }))
             }
             json.put("rules", entries)
             try {
@@ -176,6 +207,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 SmartRoutingPreview.classify(evidence),
                 reason = if (state == null) "saved-routing-policy-unavailable"
                     else "smart-routing-disabled")
-        return SmartRoutingPreview.decide(evidence, state.policy.rules, destinations)
+        return SmartRoutingPreview.decide(evidence, state.policy.rules, destinations,
+            fallbackEnvironmentId = state.policy.fallbackEnvironmentId)
     }
 }
