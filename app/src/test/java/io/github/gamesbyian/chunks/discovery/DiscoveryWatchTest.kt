@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.app.job.JobScheduler
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.TorrentLinkHop
@@ -9,6 +11,7 @@ import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.URI
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -297,6 +300,102 @@ class DiscoveryWatchTest {
         assertEquals(0, pass(2 * hour))
         assertEquals(listOf(other.host), requests.map { it.host })
         assertTrue(DiscoveryResults.states[other.id] is FeedRefreshState.Updated)
+    }
+
+    @Test fun aFailedNotificationOptInDoesNotAuthorizeTheNextBackgroundAlert() {
+        val key = DiscoveryWatchStore.K_NOTIFY
+        val durable = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
+        val before = DiscoveryWatchStore(context)
+        assertTrue(before.setWatchSchedule(true, 60))
+        assertTrue(before.setNotifications(false))
+        val failing = FailedBooleanCommit(durable, key)
+        val device = withWatchPreferences(failing)
+        val store = DiscoveryWatchStore(device)
+        assertFalse(store.setNotifications(true))
+        assertTrue(failing.getBoolean(key, false))
+        assertFalse(durable.getBoolean(key, true))
+        assertFalse(DiscoveryWatchStore(device).settings().notifyNewItems)
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertFalse("A later schedule write must not persist the unconfirmed permission", durable.getBoolean(key, true))
+        assertFalse(DiscoveryWatchStore(context).settings().notifyNewItems)
+
+        DiscoveryRuntime.gate(device).setEnabled(true)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        val notifications = mutableListOf<Int>()
+        var body = rss("Baseline")
+        fun pass(now: Long) = DiscoveryWatch.runOnce(device, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, requests) {}, { now }) },
+            subscriptions = { listOf(feed) }, savedFilters = { emptyList() }, notifier = { notifications.add(it) })
+        assertEquals(0, pass(0))
+        body = rss("Baseline", "Item while held")
+        assertEquals(1, pass(hour))
+        assertTrue(notifications.isEmpty())
+        assertEquals(hour, store.lastCheckMillis)
+        assertTrue(store.setNotifications(true))
+        assertEquals(0, pass(2 * hour))
+        body = rss("Baseline", "Item while held", "Item after confirmed permission")
+        assertEquals(1, pass(3 * hour))
+        assertEquals(listOf(1), notifications)
+        assertEquals(4, requests.size)
+    }
+
+    @Test fun aFailedScheduleOptInCannotStartAWatchOrLeakIntoAnotherSavedEdit() {
+        val key = DiscoveryWatchStore.K_ENABLED
+        val durable = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
+        assertTrue(DiscoveryWatchStore(context).setWatchSchedule(false, 60))
+        val failing = FailedBooleanCommit(durable, key)
+        val device = withWatchPreferences(failing)
+        val store = DiscoveryWatchStore(device)
+        DiscoveryRuntime.gate(device).setEnabled(true)
+        assertFalse(store.setWatchSchedule(true, 60))
+        assertTrue(failing.getBoolean(key, false))
+        assertFalse(store.settings().enabled)
+        assertEquals(0, DiscoveryWatch.runOnce(device, subscriptions = {
+            error("An unconfirmed watch may not read even the selected source roster")
+        }))
+        assertTrue(store.setSourceWatched(feed.id, setOf(feed.id, other.id), true) { true })
+        assertFalse(durable.getBoolean(key, true))
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertTrue(DiscoveryWatchStore(context).settings().enabled)
+    }
+
+    private fun withWatchPreferences(failing: SharedPreferences): ContextWrapper = object : ContextWrapper(context) {
+        override fun getApplicationContext() = this
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+            if (name == DiscoveryWatchStore.PREFS) failing else context.getSharedPreferences(name, mode)
+    }
+
+    /** Models a failed enable in the process cache and a refused corrective write. */
+    private class FailedBooleanCommit(private val durable: SharedPreferences, private val key: String) :
+        SharedPreferences by durable {
+        private var proposedInCache: Boolean? = null
+        private var refusals = 2
+
+        override fun getBoolean(name: String?, fallback: Boolean): Boolean =
+            if (name == key) proposedInCache ?: durable.getBoolean(name, fallback)
+            else durable.getBoolean(name, fallback)
+
+        override fun edit(): SharedPreferences.Editor {
+            val writer = durable.edit()
+            var proposal: Boolean? = null
+            return object : SharedPreferences.Editor by writer {
+                override fun putBoolean(name: String?, value: Boolean): SharedPreferences.Editor {
+                    if (name == key) proposal = value else writer.putBoolean(name, value)
+                    return this
+                }
+
+                override fun commit(): Boolean {
+                    if (proposal != null && refusals > 0) {
+                        if (proposal == true) proposedInCache = true
+                        refusals--
+                        return false
+                    }
+                    (proposal ?: proposedInCache)?.let { writer.putBoolean(key, it) }
+                    return writer.commit().also { if (it) proposedInCache = null }
+                }
+            }
+        }
     }
 
     @Test fun notificationOptOutKeepsCurrentResultsAndDoesNotReplayThemAfterReenable() {

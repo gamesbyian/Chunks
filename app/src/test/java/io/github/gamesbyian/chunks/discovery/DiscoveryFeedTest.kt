@@ -359,6 +359,7 @@ class DiscoveryFeedTest {
         val auth = DownloadSignIn("https://feeds.example", DownloadSignIn.Kind.HEADER, "Authorization", "Bearer old-fixture")
         val saved = (store.add("Signed fixture", "https://feeds.example/private", signIn = auth)
             as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertEquals(listOf(saved), store.list())
         val oldTicket = requireNotNull(store.ticket(saved))
         feedKeys.blockErase(saved.id)
         assertEquals(FeedSubscriptionStore.Saved.Refused(FeedSubscriptionStore.SIGN_IN_CHANGE_UNCONFIRMED),
