@@ -6,11 +6,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
@@ -43,7 +45,9 @@ class InstalledArchiveSourceCleanupTest {
             "No verified extraction" in reason -> fail(reason)
             "receipt could not be read" in reason -> fail(reason)
             "changed" in reason -> fail(reason)
-            "single complete file" in reason -> fail(reason)
+            "cannot be found" in reason -> fail(reason)
+            "linked elsewhere" in reason -> fail(reason)
+            "complete file" in reason -> fail(reason)
             "could not be read" in reason -> fail(reason)
             "Only a complete" in reason -> fail(reason)
             "cannot be confirmed" in reason -> fail(reason)
@@ -104,6 +108,17 @@ class InstalledArchiveSourceCleanupTest {
             output = (published as? LocalRarDownloadsExtraction.Outcome.Published)?.receipt?.uri
             assertTrue("$published", published is LocalRarDownloadsExtraction.Outcome.Published)
 
+            // Each precondition of the check on its own line in the receipt.
+            assertTrue("still stopped", device.status(hash)?.stopped == true)
+            assertTrue("priority review offered", device.readStoppedFilePriorities(hash) != null)
+            for (volume in group.volumes) {
+                val path = File(review.savePath).toPath().resolve(volume.file.path)
+                val seen = LocalExclusiveRename.observe(path)
+                assertTrue("present ${volume.file.path}", Files.exists(path, LinkOption.NOFOLLOW_LINKS))
+                assertTrue("observed ${volume.file.path}", seen != null)
+                assertEquals("links ${volume.file.path}", 1, seen!!.links)
+                assertEquals("size ${volume.file.path}", volume.file.sizeBytes, seen.identity.backing.size)
+            }
             val eligible = expectEligible(LocalArchiveSourceCleanup.check(context, device, review, group))
             assertEquals(member, eligible.outputName)
             assertEquals(listOf("Release/release.part1.rar", "Release/release.part2.rar"), eligible.volumes.map { it.path })

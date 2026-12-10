@@ -73,8 +73,12 @@ internal object LocalArchiveSourceCleanup {
             if (cancelled()) return Check.NotEligible("Check stopped")
             val file = volume.file
             val path = root.toPath().resolve(file.path)
-            val before = LocalExclusiveRename.observe(path)?.takeIf { it.links == 1 && it.identity.backing.size == file.sizeBytes }
-                ?: return Check.NotEligible("\"${file.path}\" is not a single complete file")
+            val before = LocalExclusiveRename.observe(path)
+                ?: return Check.NotEligible("\"${file.path}\" cannot be found as a regular file")
+            if (before.links != 1)
+                return Check.NotEligible("\"${file.path}\" is linked elsewhere, so deleting it would not free its data")
+            if (before.identity.backing.size != file.sizeBytes)
+                return Check.NotEligible("\"${file.path}\" is not the transfer's complete file")
             val digest = MessageDigest.getInstance("SHA-256")
             try {
                 FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
