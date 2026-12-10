@@ -1060,12 +1060,24 @@ class ProtocolClientInstalledJourneyTest {
                 }
             }
 
+            LazyComposeActions.activateOnce(rule, hasText("Command history") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, hasText("Save future commands") and hasClickAction())
+            waitFor("the exact transfer opted into saving commands") { visible("No saved commands yet.") }
             clickOnce(ChunksSemantics.PROTOCOL_START_STOP, "Start", 60_000)
             waitFor("Start confirmed", 60_000) { visible("Start: confirmed") }
             val started = runBlocking { independentRead(hash) }
             assertTrue("Independent readback: started", started != null &&
                 started.runState != ClientRunState.STOPPED)
             stage("start-verified-independently")
+            waitFor("Start request and confirmed daemon result in command history") {
+                visible("Requested start") && visible("The client’s readback verified the requested result.")
+            }
+            LazyComposeActions.activateOnce(rule, hasText("Hide command history") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, hasText("Command history") and hasClickAction())
+            waitFor("command history reloaded from the scoped owner") {
+                visible("Requested start") && visible("The client’s readback verified the requested result.")
+            }
+            stage("command-history-start-request-and-readback")
 
             clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Remove…", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Remove, keep files")
