@@ -2492,6 +2492,16 @@
       "tests": [
         "*LocalCompletionAutomationTest.cancellingAfterCollectionIntentButBeforeTheExactReadbackRefusesTheMembershipAndHandoffs"
       ]
+    },
+    {
+      "id": "saved-plex-reads-replacement-machine-libraries",
+      "invariant": "An authenticated Plex endpoint that reports a different machine ID cannot supply a remembered library roster",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/media/PlexLibraryScan.kt",
+      "old": "if (expectedServer != null && server != expectedServer) return null\n            val sections",
+      "new": "val sections",
+      "tests": [
+        "*PlexLibraryScanTest.savedMachineMismatchAndRevocationCannotReadTheReplacementLibraryRoster"
+      ]
     }
   ]
 }

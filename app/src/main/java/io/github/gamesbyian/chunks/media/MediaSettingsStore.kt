@@ -18,6 +18,7 @@ class MediaSettingsStore internal constructor(
     constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks_media_settings", Context.MODE_PRIVATE)
+    internal val plexConnection = PlexConnectionSettings(prefs)
     @Volatile private var volatileCredential: String? = null
 
     fun load(): MediaPrivacySettings = MediaPrivacySettings(

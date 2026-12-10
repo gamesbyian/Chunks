@@ -29,6 +29,23 @@ class PlexLibraryScanTest {
     private val address = "https://plex-fixture.example"
     private val token = "private-test-token"
 
+    @Test fun savedMachineMismatchAndRevocationCannotReadTheReplacementLibraryRoster() = runBlocking {
+        val fixture = PlexFixture()
+        val scanner = PlexLibraryScan(MediaManagerImport.Receipts(), fixture)
+        assertEquals("plex-test-123", scanner.read(address, token, "plex-test-123")?.serverId)
+        fixture.reads.clear()
+        fixture.serverId = "replacement-plex-machine"
+        assertNull(scanner.read(address, token, "plex-test-123"))
+        assertEquals(listOf("/identity"), fixture.reads)
+        fixture.reads.clear()
+        fixture.serverId = "plex-test-123"
+        var authorized = true
+        fixture.afterIdentity = { authorized = false }
+        assertNull(scanner.read(address, token, "plex-test-123") { authorized })
+        assertEquals(listOf("/identity"), fixture.reads)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun scanIsExplicitAndASeparateExactLibraryReadVerifiesNewScannerState() = runBlocking {
         val fixture = PlexFixture()
         val directory = temporary.newFolder()
@@ -157,6 +174,8 @@ class PlexLibraryScanTest {
         var scannedAt: Long? = 500L
         var loseResponse = false
         var sectionOverride: String? = null
+        var afterIdentity: () -> Unit = {}
+        val reads = mutableListOf<String>()
         val writes = mutableListOf<String>()
 
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
@@ -164,11 +183,17 @@ class PlexLibraryScanTest {
             assertEquals(null, uri.query)
             assertEquals(token, headers["X-Plex-Token"])
             return when (uri.path) {
-                "/identity" -> 200 to "<MediaContainer machineIdentifier='$serverId'/>".encodeToByteArray()
-                "/library/sections" -> 200 to (sectionOverride ?: """
+                "/identity" -> {
+                    reads += uri.path
+                    (200 to "<MediaContainer machineIdentifier='$serverId'/>".encodeToByteArray()).also { afterIdentity() }
+                }
+                "/library/sections" -> {
+                    reads += uri.path
+                    200 to (sectionOverride ?: """
                     <MediaContainer size="1"><Directory key="4" uuid="$libraryUUID" title="Test library"
                     type="movie" refreshing="${if (scanning) 1 else 0}" ${scannedAt?.let { "scannedAt=\"$it\"" }.orEmpty()}/></MediaContainer>
-                """.trimIndent()).encodeToByteArray()
+                    """.trimIndent()).encodeToByteArray()
+                }
                 "/library/sections/4/refresh" -> {
                     writes.add(uri.path)
                     if (loseResponse) throw IOException("Fixture lost the reply")

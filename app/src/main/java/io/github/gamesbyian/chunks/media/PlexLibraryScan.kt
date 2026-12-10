@@ -31,10 +31,11 @@ internal class PlexLibraryScan(
         NO_REQUEST, BASELINE_UNAVAILABLE, SCAN_RUNNING, NEW_SCAN_REPORTED, WAITING_FOR_SCAN, CHECK_FAILED
     }
 
-    suspend fun read(address: String, token: String): Snapshot? = runInterruptible(Dispatchers.IO) {
+    suspend fun read(address: String, token: String, expectedServer: String? = null,
+                     authorized: () -> Boolean = { true }): Snapshot? = runInterruptible(Dispatchers.IO) {
         val endpoint = endpoint(address) ?: return@runInterruptible null
         val headers = headers(token) ?: return@runInterruptible null
-        snapshot(endpoint, headers)
+        snapshot(endpoint, headers, expectedServer, authorized)
     }
 
     suspend fun request(reviewed: Snapshot, library: Library, token: String, beforeDispatch: () -> Boolean = { true },
@@ -43,9 +44,8 @@ internal class PlexLibraryScan(
         val baseline = library.scannedAtSeconds ?: 0L
         if (!authorized() || library.scanning != false || library !in reviewed.libraries)
             return@runInterruptible RequestStatus.NOT_SENT
-        val current = snapshot(reviewed.endpoint, headers)
-        if (current == null || current.serverId != reviewed.serverId ||
-            current.libraries.singleOrNull { it.key == library.key } != library)
+        val current = snapshot(reviewed.endpoint, headers, reviewed.serverId, authorized)
+        if (current?.libraries?.singleOrNull { it.key == library.key } != library)
             return@runInterruptible RequestStatus.NOT_SENT
         val receipt = receiptKey(reviewed, library)
         val (previouslyRequested, previousObservation) = receipts.lookup(receipt)
@@ -63,18 +63,19 @@ internal class PlexLibraryScan(
         // The durable claim precedes Plex's state-changing GET. A lost response permits read-only checks.
         receipts.record(receipt, baseline)
         if (!authorized()) return@runInterruptible RequestStatus.NOT_SENT
-        val status = try { http.get(URI("${reviewed.endpoint}/library/sections/${library.key}/refresh"), headers).first }
+        val status = try { http.get(URI("${reviewed.endpoint}/library/sections/${library.key}/refresh"), headers, authorized).first }
             catch (_: IOException) { return@runInterruptible RequestStatus.DELIVERY_UNCERTAIN }
         if (status in 200..299) RequestStatus.ACKNOWLEDGED else RequestStatus.DELIVERY_UNCERTAIN
     }
 
-    suspend fun check(reviewed: Snapshot, library: Library, token: String): ScanStatus = runInterruptible(Dispatchers.IO) {
+    suspend fun check(reviewed: Snapshot, library: Library, token: String,
+                      authorized: () -> Boolean = { true }): ScanStatus = runInterruptible(Dispatchers.IO) {
         val (requested, baseline) = receipts.lookup(receiptKey(reviewed, library))
         if (!requested) return@runInterruptible ScanStatus.NO_REQUEST
         if (baseline == null) return@runInterruptible ScanStatus.BASELINE_UNAVAILABLE
         val headers = headers(token) ?: return@runInterruptible ScanStatus.CHECK_FAILED
-        val current = snapshot(reviewed.endpoint, headers)
-        if (current == null || current.serverId != reviewed.serverId) return@runInterruptible ScanStatus.CHECK_FAILED
+        val current = snapshot(reviewed.endpoint, headers, reviewed.serverId, authorized)
+            ?: return@runInterruptible ScanStatus.CHECK_FAILED
         val observed = current.libraries.singleOrNull { it.key == library.key && it.uuid == library.uuid }
             ?: return@runInterruptible ScanStatus.CHECK_FAILED
         when {
@@ -88,12 +89,14 @@ internal class PlexLibraryScan(
         }
     }
 
-    private fun snapshot(endpoint: String, headers: Map<String, String>): Snapshot? {
+    private fun snapshot(endpoint: String, headers: Map<String, String>, expectedServer: String?,
+                         authorized: () -> Boolean): Snapshot? {
         return try {
-            val identity = http.get(URI("$endpoint/identity"), headers)
+            val identity = http.get(URI("$endpoint/identity"), headers, authorized)
             if (identity.first != 200) return null
             val server = xml(identity.second).attribute("machineIdentifier")?.takeIf(IDENTITY::matches) ?: return null
-            val sections = http.get(URI("$endpoint/library/sections"), headers)
+            if (expectedServer != null && server != expectedServer) return null
+            val sections = http.get(URI("$endpoint/library/sections"), headers, authorized)
             if (sections.first != 200) return null
             val parser = xml(sections.second)
             val count = parser.attribute("size")?.toIntOrNull()?.takeIf { it in 0..MAX_LIBRARIES } ?: return null
@@ -116,7 +119,7 @@ internal class PlexLibraryScan(
                 }
                 event = parser.next()
             }
-            if (libraries.size != count || libraries.distinctBy { it.key }.size != count ||
+            if (!authorized() || libraries.size != count || libraries.distinctBy { it.key }.size != count ||
                 libraries.distinctBy { it.uuid }.size != count) null else Snapshot(endpoint, server, libraries)
         } catch (_: IOException) {
             null
@@ -153,6 +156,8 @@ internal class PlexLibraryScan(
             ?.let { ProwlarrClient.normalBase(it) }?.takeIf { PATH.matches(URI(it).rawPath.orEmpty()) }
 
         fun validToken(value: String) = TOKEN.matches(value.trim())
+
+        fun validServerId(value: String) = IDENTITY.matches(value)
 
         private fun headers(value: String): Map<String, String>? = value.trim().takeIf(::validToken)?.let { token ->
             mapOf("X-Plex-Token" to token, "Accept" to "application/xml", "Cache-Control" to "no-store")
