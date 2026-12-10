@@ -41,6 +41,10 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 
 Historical subjective estimates superseded for closure decisions by the outcome register below; no measured release-acceptance percentage established.
 
+## Native engine adoption (2026-12-09)
+
+[Source audit](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) inventories 218 settings and 12 tagged wrappers. [Binding contract](NATIVE-ENGINE-CAPABILITIES.md) adds O214–O225 to the unified register, with existing settings/policy requirements extended. No new shipping functionality or native acceptance claimed. Full-queue selection allows any/all active jobs with mixed Pause/Stop/Return/Remove/Remove & delete data dispositions, separate destructive review and no arbitrary cap on selected victims. Actual packaged JNI/callers/effects remain to prove.
+
 ## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
@@ -52,4 +56,4 @@ Revalidate only affected rows when choosing work. Change this index for a materi
 
 ## Unified current-specification closure audit (2026-12-09)
 
-[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), census anchor `6006700a`, live delta `d0936a2d`: all 58 advanced IDs mapped; 212 registered outcomes in one denominator, including C1 and E1–E4. After the post-audit #2671 reconciliation: 16 bounded integrated with inspected named installed cases, 29 integrated evidence pending, 145 partial, 0 branch-only, 13 missing, 7 blocked, 2 unresolved/qualification or conditional feasibility. [Exact contract-range, client-variant, branch-delta and issue-owner crosswalk](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) assigns all outcomes to 32 owners and preserves exact evidence scope. No assembled candidate acceptance inferred. WORK-QUEUE remains sole dispatch authority; #2176 tracks fulfillment and release-gate reconciliation.
+[One outcome register and independent source/case evidence](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md), census anchor `6006700a`, live delta `d0936a2d`: all 58 advanced IDs mapped; 224 registered outcomes in one denominator, including C1, E1–E4 and O214–O225 native capabilities. At the #2679 documentation baseline (prior dispositions retained from #2673; live branches must be reconciled): 16 bounded integrated with inspected named installed cases, 29 integrated evidence pending, 152 partial, 0 branch-only recorded at the earlier census, 16 missing, 7 blocked, 4 unresolved/qualification or conditional feasibility. [Exact contract-range, client-variant, branch-delta and issue-owner crosswalk](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) assigns all outcomes to 32 owners and preserves exact evidence scope. No assembled candidate acceptance inferred. WORK-QUEUE remains sole dispatch authority; #2176 tracks fulfillment and release-gate reconciliation.
