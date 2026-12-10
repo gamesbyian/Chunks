@@ -1,0 +1,176 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.random.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * O103 on Android: Local Details' "Rename a file on this device…" renames one complete file of a
+ * stopped, seeded job in its own folder through the engine. The file keeps its inode, the native
+ * stopped check verifies it, an occupied name is refused without replacing anything, and the
+ * SQLite-backed engine restores the new name after a cold reopen and seeds again.
+ */
+@RunWith(AndroidJUnit4::class)
+class InstalledLocalFileRenameTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun identity(file: File): Any? =
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).fileKey()
+
+    /**
+     * The hosted runtime receipt keeps only exception classes and code locations, never
+     * messages. Each fixed outcome therefore fails on its own line, so the failure location
+     * alone says which outcome arrived.
+     */
+    private fun expectOutcome(expected: String, actual: String) {
+        if (actual.startsWith(expected)) return
+        when {
+            "could not be saved first" in actual -> fail(actual)
+            "The transfer changed since review" in actual -> fail(actual)
+            "The file changed since review" in actual -> fail(actual)
+            "folder changed since review" in actual -> fail(actual)
+            "Stop the transfer" in actual -> fail(actual)
+            "let it check its files once" in actual -> fail(actual)
+            "Only a complete, verified file" in actual -> fail(actual)
+            "folder cannot be confirmed" in actual -> fail(actual)
+            "unavailable or has shared backing" in actual -> fail(actual)
+            "already exists" in actual -> fail(actual)
+            "cannot rename a file without risk" in actual -> fail(actual)
+            "could not be recorded first" in actual -> fail(actual)
+            "changed while it was reserved" in actual -> fail(actual)
+            "Finish checking or restore" in actual -> fail(actual)
+            "Another change" in actual -> fail(actual)
+            "The new name could not be confirmed" in actual -> fail(actual)
+            "The renamed file could not be confirmed" in actual -> fail(actual)
+            "restart the app's engine" in actual -> fail(actual)
+            "was not admitted" in actual -> fail(actual)
+            "could not be read back" in actual -> fail(actual)
+            "saved transfer state cannot carry" in actual -> fail(actual)
+            "saved transfer state is too large" in actual -> fail(actual)
+            "saved transfer state is unavailable" in actual -> fail(actual)
+            "Saved engine state is unavailable" in actual -> fail(actual)
+            "piece check could not be queued" in actual -> fail(actual)
+            "backing paths cannot be confirmed" in actual -> fail(actual)
+            "still reserves this destination" in actual -> fail(actual)
+            "selected file changed since it was checked" in actual -> fail(actual)
+            "That file cannot be renamed" in actual -> fail(actual)
+            "Torrent metadata" in actual || "Torrent file layout" in actual -> fail(actual)
+            "original file names is not available" in actual -> fail(actual)
+            "The transfer is no longer listed" in actual -> fail(actual)
+            actual.startsWith("The rename could not be confirmed") -> fail(actual)
+            actual.startsWith("Renamed, but the check did not verify") -> fail(actual)
+            actual.startsWith("Renamed. The check is still running") -> fail(actual)
+            actual.startsWith("Not renamed:") -> fail(actual)
+            else -> fail(actual)
+        }
+    }
+
+    @Test fun confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val place = Files.createTempDirectory(context.filesDir.toPath(), "rename-place-").toFile()
+        val state = Files.createTempDirectory(context.cacheDir.toPath(), "rename-state-").toFile()
+        val bytes = Random(78).nextBytes(150_001)
+        val declared = File(place, "Show.S01E03.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
+        val renamed = File(place, "Show - S01E03 - Third.720p.x264-GRP.mkv")
+        val occupant = File(place, "occupied.mkv").apply { writeBytes(ByteArray(5) { 4 }) }
+        val definition = TorrentBuilder().path(declared).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = state)).also { it.start() }
+        fun seeding(device: LocalTorrentEngine, hash: String) {
+            val end = System.currentTimeMillis() + 30_000
+            while (device.status(hash)?.state != LocalTransferState.SEEDING) {
+                assertTrue("seeding", System.currentTimeMillis() < end)
+                Thread.sleep(100)
+            }
+        }
+        var first: LocalTorrentEngine? = engine()
+        var second: LocalTorrentEngine? = null
+        try {
+            val device = requireNotNull(first)
+            val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
+            seeding(device, hash)
+            assertEquals(LocalCommandOutcome.VERIFIED, device.pause(hash).outcome)
+            val inode = identity(declared)
+            rule.setContent { ChunksTheme { Column { LocalFileRename(hash, engine = { EngineLocalDetailsPort(device) }) } } }
+            fun outcome(): String? = rule.onAllNodesWithTag("local.fileRename.message").fetchSemanticsNodes()
+                .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
+                ?.takeUnless { it.startsWith("Renaming") }
+            fun attempt(name: String): String {
+                // The screen's next confirmed list observation releases the readback latch.
+                rule.runOnIdle {
+                    LocalMutationFence.revision.acceptObservation(LocalMutationFence.revision.snapshot(), emptyList<Unit>())
+                }
+                rule.onNodeWithTag("local.fileRename.begin").performClick()
+                rule.waitUntil(20_000) { rule.onAllNodesWithTag("local.fileRename.name").fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithTag("local.fileRename.name").performTextReplacement(name)
+                rule.onNodeWithTag("local.fileRename.review").performClick()
+                rule.onNodeWithTag("local.fileRename.confirm").performClick()
+                rule.waitUntil(150_000) { outcome() != null }
+                return requireNotNull(outcome())
+            }
+            // An occupied name is refused and nothing is replaced.
+            val refused = attempt(occupant.name)
+            expectOutcome("Not renamed: A file with the new name already exists", refused)
+            assertArrayEquals(ByteArray(5) { 4 }, occupant.readBytes())
+            assertArrayEquals(bytes, declared.readBytes())
+
+            // The engine's own probe must read the free name as absent on this device.
+            assertTrue("the new name reads as absent", LocalExclusiveRename.absent(renamed.toPath()))
+            assertFalse("the occupied name reads as present", LocalExclusiveRename.absent(occupant.toPath()))
+            val done = attempt(renamed.name)
+            expectOutcome("Renamed. Every piece", done)
+            assertFalse(declared.exists())
+            assertEquals("the same file, renamed in place", inode, identity(renamed))
+            assertArrayEquals(bytes, renamed.readBytes())
+            assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
+            assertEquals(1_000_000, device.status(hash)?.progressPpm)
+            assertTrue(device.status(hash)!!.stopped)
+
+            device.close()
+            first = null
+            val reopened = engine().also { second = it }
+            assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
+            assertEquals(listOf(renamed.name), reopened.files(hash)?.map { it.path })
+            assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
+            seeding(reopened, hash)
+            assertArrayEquals(bytes, renamed.readBytes())
+            assertEquals(setOf(renamed.name, occupant.name), place.list()!!.toSet())
+        } finally {
+            // The last rename leaves the process-wide fence awaiting a screen readback; release
+            // it so later cases in the same instrumentation process see an unlocked Details.
+            LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Unit>()) }
+            first?.close()
+            second?.close()
+            place.deleteRecursively()
+            state.deleteRecursively()
+        }
+    }
+}
