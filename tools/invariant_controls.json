@@ -2619,6 +2619,22 @@
       "old": "                    if (total != entry.size || crc.value != entry.crc)\n",
       "new": "                    if (total != entry.size)\n",
       "tests": ["*LocalSingleZipStreamedMemberTest"]
+    },
+    {
+      "id": "copy-removal-ignores-ancestor-save-folder",
+      "invariant": "A Downloads copy is never removable while a Local transfer saves into a folder above it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt",
+      "old": "save == exact || exact.startsWith(save.trimEnd('/') + \"/\") ||",
+      "new": "save == exact ||",
+      "tests": ["*OwnedMediaStoreCopyRemovalTest"]
+    },
+    {
+      "id": "copy-removal-answer-without-durable-request",
+      "invariant": "A removal record claims a provider answer only after its durable request line",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt",
+      "old": "                state == AttemptState.REQUESTED && parts.size == 3 && parts[0] == VERSION &&",
+      "new": "                parts.size == 3 && parts[0] == VERSION &&",
+      "tests": ["*OwnedMediaStoreCopyRemovalTest"]
     }
   ]
 }
