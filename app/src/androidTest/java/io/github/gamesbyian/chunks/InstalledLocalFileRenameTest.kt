@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
@@ -141,6 +142,9 @@ class InstalledLocalFileRenameTest {
             assertArrayEquals(ByteArray(5) { 4 }, occupant.readBytes())
             assertArrayEquals(bytes, declared.readBytes())
 
+            // The engine's own probe must read the free name as absent on this device.
+            assertTrue("the new name reads as absent", LocalExclusiveRename.absent(renamed.toPath()))
+            assertFalse("the occupied name reads as present", LocalExclusiveRename.absent(occupant.toPath()))
             val done = attempt(renamed.name)
             expectOutcome("Renamed. Every piece", done)
             assertFalse(declared.exists())

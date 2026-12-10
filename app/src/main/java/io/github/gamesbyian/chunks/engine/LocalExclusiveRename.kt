@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import android.os.Build
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.IOException
@@ -85,10 +86,22 @@ internal object LocalExclusiveRename {
     }
 
     /** True only on a positive "no such file" answer; an unreadable name is not absent. */
-    fun absent(path: Path): Boolean = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        false
-    } catch (_: NoSuchFileException) { true } catch (_: Exception) { false }
+    fun absent(path: Path): Boolean {
+        // Shipping Android asks the kernel directly, as [folder] and LocalBackingIdentity do:
+        // only lstat's ENOENT is absence; every other answer keeps the name as present.
+        if (Build.VERSION.SDK_INT != 0) {
+            try {
+                Os.lstat(path.toString())
+                return false
+            } catch (failure: ErrnoException) {
+                return failure.errno == OsConstants.ENOENT
+            } catch (_: Throwable) { /* fall through to the JDK view of lstat */ }
+        }
+        return try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            false
+        } catch (_: NoSuchFileException) { true } catch (_: Exception) { false }
+    }
 
     /** The hidden quarantine folder name for one journaled operation. */
     fun quarantineName(key: String, index: Int) = ".chunks-rename-${key.take(16)}-$index"
