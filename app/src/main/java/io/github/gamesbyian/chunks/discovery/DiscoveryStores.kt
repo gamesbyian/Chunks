@@ -419,6 +419,9 @@ class DiscoverySavedFilterStore internal constructor(
         }.getOrDefault(emptyList())
     }
 
+    /** Background access requires a saved value that can be reopened securely. */
+    @Synchronized fun confirmed(): List<String> = if (volatileOnly == null) list() else emptyList()
+
     sealed class Saved {
         object Persisted : Saved()
         object MemoryOnly : Saved()

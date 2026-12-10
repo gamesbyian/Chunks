@@ -24,14 +24,15 @@ import java.security.MessageDigest
  * nothing here promises continuous scanning. A first check of a feed only records what is
  * already there (no backlog). Later new items that match the saved filters (or any new item when
  * none are saved), and that were not already reviewed, are counted for one count-only
- * notification. Nothing is ever added or started. RSS/Atom feeds only: indexers are searched
- * only when the person searches.
+ * notification. An explicitly reviewed saved search may also be observed on one exact
+ * indexer. Nothing is ever added or started.
  */
 internal object DiscoveryWatchPolicy {
     val INTERVALS_MINUTES = listOf(30, 60, 180, 720)
     const val DEFAULT_INTERVAL_MINUTES = 60
     const val MAX_BACKOFF_MS = 24L * 60 * 60 * 1000
     const val MAX_KNOWN = 1000
+    const val MAX_SEARCH_WATCHES = 4
 
     /** A null digest list means no successful check. An empty list is a valid baseline. */
     data class FeedState(val nextDueMillis: Long, val failures: Int, val known: List<String>?, val fullTopics: Boolean = false)
@@ -62,15 +63,16 @@ internal object DiscoveryWatchPolicy {
         isSeen: (String) -> Boolean,
         fetch: (FeedSubscription) -> FeedFetch,
         onFetched: (FeedSubscription, FeedFetch.Fetched) -> Unit = { _, _ -> },
-        alertFilters: Map<String, String> = emptyMap()
+        alertFilters: Map<String, String> = emptyMap(),
+        watchedIndexers: Set<String> = emptySet()
     ): Outcome {
-        val feeds = subs.filter { it.kind == FeedSubscription.Kind.FEED }
+        val targets = subs.filter { it.kind == FeedSubscription.Kind.FEED || it.id in watchedIndexers }
         // Removed feeds leave no state behind.
-        val states = previous.filterKeys { id -> feeds.any { it.id == id } }.toMutableMap()
+        val states = previous.filterKeys { id -> targets.any { it.id == id } }.toMutableMap()
         val parsedFilters = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
         val fresh = mutableSetOf<String>()
         var checked = 0
-        for (sub in feeds) {
+        for (sub in targets) {
             val state = states[sub.id]
             if (state != null && now < state.nextDueMillis) continue
             when (val result = fetch(sub)) {
@@ -119,14 +121,15 @@ internal object DiscoveryWatchPolicy {
 internal class DiscoveryWatchStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private enum class WatchEdit { SCHEDULE, ALERTS, SOURCES, FILTERS }
+    private enum class WatchEdit { SCHEDULE, ALERTS, SOURCES, FILTERS, SEARCHES }
 
     data class Settings(val enabled: Boolean = false, val intervalMinutes: Int = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
         /** Existing users who opted into background alerts keep that choice on upgrade. */
         val notifyNewItems: Boolean = true,
         /** Null preserves the original all-feeds selection until the person configures individual sources. */
         val selectedSources: Set<String>? = null,
-        val alertFilters: Map<String, String> = emptyMap()) {
+        val alertFilters: Map<String, String> = emptyMap(),
+        val searches: Map<String, String> = emptyMap()) {
         fun watches(id: String): Boolean = selectedSources?.contains(id) ?: true
     }
 
@@ -141,7 +144,8 @@ internal class DiscoveryWatchStore(context: Context) {
                 prefs.getInt(K_INTERVAL, DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES)
                     .takeIf { it in DiscoveryWatchPolicy.INTERVALS_MINUTES } ?: DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES,
                 !unconfirmedNotifications.containsKey(prefs) && prefs.getBoolean(K_NOTIFY, true),
-                selected, unconfirmedAlertFilters[prefs] ?: decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")))
+                selected, unconfirmedAlertFilters[prefs] ?: decodeAlertFilters(prefs.getString(K_ALERT_FILTERS, "{}")),
+                if (prefs in unconfirmedSearches) emptyMap() else decodeSearches())
         } catch (_: RuntimeException) { Settings(notifyNewItems = false, selectedSources = emptySet()) }
         catch (_: org.json.JSONException) { Settings(notifyNewItems = false, selectedSources = emptySet()) }
     }
@@ -154,6 +158,7 @@ internal class DiscoveryWatchStore(context: Context) {
             if (settings.selectedSources == null) remove(K_SELECTED)
             else putStringSet(K_SELECTED, settings.selectedSources)
             putString(K_ALERT_FILTERS, JSONObject(settings.alertFilters).toString())
+            putString(K_SEARCHES, JSONObject(settings.searches).toString())
         }
     }
 
@@ -196,6 +201,7 @@ internal class DiscoveryWatchStore(context: Context) {
         if (reviewed != WatchEdit.FILTERS) unconfirmedAlertFilters[prefs]?.let {
             writer.putString(K_ALERT_FILTERS, JSONObject(it).toString())
         }
+        if (reviewed != WatchEdit.SEARCHES && prefs in unconfirmedSearches) writer.putString(K_SEARCHES, "{}")
         writer.commit()
     } catch (_: RuntimeException) { false }
 
@@ -252,6 +258,56 @@ internal class DiscoveryWatchStore(context: Context) {
         return rules
     }
 
+    /** The saved query text stays in the sealed search list. Switching queries discards this source's baseline. */
+    fun setSearchWatch(id: String, queryId: String?, current: () -> Boolean): Boolean = synchronized(settingsLock) {
+        if (!validSelection(setOf(id)) || (queryId != null && !validQueryId(queryId)) || !current()) return false
+        val previous = settings().searches
+        if (previous[id] == queryId && prefs !in unconfirmedSearches) return true
+        val updated = if (queryId == null) previous - id else previous + (id to queryId)
+        if (updated.size > DiscoveryWatchPolicy.MAX_SEARCH_WATCHES) return false
+        replaceSearches(updated, setOf(id))
+    }
+
+    fun retireSearch(queryId: String): Boolean = synchronized(settingsLock) {
+        val previous = settings().searches
+        val removed = previous.filterValues { it == queryId }.keys
+        if (removed.isEmpty()) return true
+        replaceSearches(previous - removed, removed)
+    }
+
+    fun retireSearchSources(ids: Set<String>): Boolean = synchronized(settingsLock) {
+        val previous = settings().searches
+        val removed = previous.keys.intersect(ids)
+        if (removed.isEmpty()) return true
+        replaceSearches(previous - removed, removed)
+    }
+
+    private fun replaceSearches(updated: Map<String, String>, changed: Set<String>): Boolean {
+        generation = Any()
+        val saved = try {
+            commitWatch(WatchEdit.SEARCHES) {
+                putString(K_SEARCHES, JSONObject(updated).toString())
+                putString(K_STATES, encodeStates(states() - changed))
+            } && decodeSearches() == updated && changed.none { it in states() }
+        } catch (_: Exception) { false }
+        if (saved) unconfirmedSearches.remove(prefs)
+        else {
+            unconfirmedSearches[prefs] = true
+            commitWatch()
+        }
+        return saved
+    }
+
+    private fun decodeSearches(): Map<String, String> {
+        val raw = prefs.getString(K_SEARCHES, "{}") ?: return emptyMap()
+        require(raw.length <= 1_024)
+        val json = JSONObject(raw)
+        require(json.length() <= DiscoveryWatchPolicy.MAX_SEARCH_WATCHES)
+        return json.keys().asSequence().associateWith { json.get(it) as String }.also {
+            require(validSelection(it.keys) && it.values.all(::validQueryId))
+        }
+    }
+
     fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }
 
     fun currentWatch(ticket: Any): Boolean = generation === ticket
@@ -300,18 +356,20 @@ internal class DiscoveryWatchStore(context: Context) {
         private val unconfirmedNotifications = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
         private val unconfirmedSelections = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
         private val unconfirmedAlertFilters = java.util.WeakHashMap<android.content.SharedPreferences, Map<String, String>>()
+        private val unconfirmedSearches = java.util.WeakHashMap<android.content.SharedPreferences, Boolean>()
 
         const val PREFS = "chunks_discovery_watch_v1"
         const val K_ENABLED = "enabled"; const val K_INTERVAL = "interval_minutes"
         const val K_NOTIFY = "notify_new_feed_items"
         private const val K_SELECTED = "selected_feed_ids"
         private const val K_ALERT_FILTERS = "alert_filter_ids"
+        private const val K_SEARCHES = "watched_search_ids"
         const val K_STATES = "states"; const val K_LAST = "last_check"
 
         private fun validSelection(ids: Set<String>) = ids.size <= 50 &&
             ids.all { it.length in 1..64 && it.all { char -> char.isLetterOrDigit() || char == '-' } }
-        private fun validAlertFilter(key: String) = key == DiscoveryWatchPolicy.ANY_NEW_ITEM ||
-            (key.length == 64 && key.all { it in '0'..'9' || it in 'a'..'f' })
+        private fun validAlertFilter(key: String) = key == DiscoveryWatchPolicy.ANY_NEW_ITEM || validQueryId(key)
+        private fun validQueryId(key: String) = key.length == 64 && key.all { it in '0'..'9' || it in 'a'..'f' }
     }
 }
 
@@ -332,7 +390,7 @@ internal object DiscoveryWatch {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         val gate = DiscoveryRuntime.gate(context)
         val settings = DiscoveryWatchStore(context).settings()
-        if (!gate.enabled || !settings.enabled || settings.selectedSources?.isEmpty() == true) {
+        if (!gate.enabled || !settings.enabled || (settings.selectedSources?.isEmpty() == true && settings.searches.isEmpty())) {
             scheduler.cancel(JOB_ID)
             return false
         }
@@ -353,15 +411,19 @@ internal object DiscoveryWatch {
         savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
         notifier: (Int) -> Unit = { notify(context, it) },
         publishRows: (() -> Unit) -> Unit = { it() },
-        sourceStore: FeedSubscriptionStore = DiscoveryRuntime.sources(context)): Int {
+        sourceStore: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
+        savedSearches: () -> List<String> = { DiscoverySavedFilterStore.searches(context).confirmed() }): Int {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
         val (watchTicket, settings) = store.beginWatch()
         val ticket = gate.begin() ?: return 0
         fun watchActive() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
         if (!settings.enabled || !watchActive()) return 0
-        val feeds = (subscriptions?.invoke() ?: sourceStore.list())
-            .filter { it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id) }
+        val roster = subscriptions?.invoke() ?: sourceStore.list()
+        val queries = if (settings.searches.isEmpty()) emptyMap() else savedSearches().associateBy(DiscoveryWatchPolicy::filterIdentity)
+        val watchedQueries = roster.filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
+            .mapNotNull { sub -> settings.searches[sub.id]?.let(queries::get)?.let { sub.id to it } }.toMap()
+        val feeds = roster.filter { (it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id)) || it.id in watchedQueries }
         val sourceTickets = if (subscriptions == null) {
             feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
         } else emptyMap()
@@ -377,11 +439,20 @@ internal object DiscoveryWatch {
             intervalMs = settings.intervalMinutes * 60_000L,
             now = now,
             isSeen = seen::isSeen,
-            fetch = { sub -> f.refresh(sub.url, ticket, sub, ::active) },
+            fetch = { sub ->
+                val query = watchedQueries[sub.id]
+                if (query == null) f.refresh(sub.url, ticket, sub, ::active)
+                else {
+                    val url = sub.searchUrl(query)
+                    if (url == null) FeedFetch.Stopped
+                    else f.refresh(url, ticket, sub) { active() && query in savedSearches() }
+                }
+            },
             onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
-                sourceTickets[sub.id]) }, alertFilters = settings.alertFilters)
-        if (outcome.stopped || !active()) return 0
+                sourceTickets[sub.id]) }, alertFilters = settings.alertFilters, watchedIndexers = watchedQueries.keys)
+        if (outcome.stopped || !active() || (watchedQueries.isNotEmpty() && !savedSearches().containsAll(watchedQueries.values)))
+            return 0
 
         var publishedCount = 0
         var committed = false
@@ -414,7 +485,15 @@ internal object DiscoveryWatch {
                     }
                 }
                 val source = sourceTickets[id]
-                if (source != null) source.publish(publishRow) else publishRow()
+                val publish: () -> Unit = if (id in watchedQueries) {
+                    {
+                        val queryId = settings.searches.getValue(id)
+                        val last = DiscoveryResults.watchedSearches[id]
+                        if (last == null || last.queryId != queryId || last.update.atMillis < update.atMillis)
+                            DiscoveryResults.watchedSearches[id] = DiscoveryResults.WatchedSearch(queryId, update)
+                    }
+                } else publishRow
+                if (source != null) source.publish(publish) else publish()
             }
         }
         return publishedCount
@@ -423,15 +502,17 @@ internal object DiscoveryWatch {
     private fun notify(context: Context, count: Int) {
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
+            val includesSearches = DiscoveryWatchStore(context).settings().searches.isNotEmpty()
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Discovery",
-                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "New items in feeds you chose to check" })
+                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "New items in sources you chose to check" })
             val open = PendingIntent.getActivity(context, 0,
                 Intent(context, io.github.gamesbyian.chunks.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
-                .setContentTitle(TITLE)
-                .setContentText(notice(count))
+                .setContentTitle(if (includesSearches) "New items in Discover" else TITLE)
+                .setContentText(if (includesSearches) "$count new ${if (count == 1) "item" else "items"} to review in Discover. Nothing was added."
+                    else notice(count))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(open)

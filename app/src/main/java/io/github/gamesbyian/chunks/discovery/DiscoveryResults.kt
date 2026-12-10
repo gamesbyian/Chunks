@@ -359,6 +359,8 @@ internal object DiscoveryResults {
     /** Indexer id → result of the current search ([searchQuery]); cleared with the search. */
     val searchStates = mutableStateMapOf<String, FeedRefreshState>()
     val searchQuery = androidx.compose.runtime.mutableStateOf<String?>(null)
+    data class WatchedSearch(val queryId: String, val update: FeedRefreshState.Updated)
+    val watchedSearches = mutableStateMapOf<String, WatchedSearch>()
 
     // Results outlive a composition, so its in-flight ownership must be shared as well.
     internal val changingEnabled = androidx.compose.runtime.mutableStateOf(false)
@@ -369,6 +371,7 @@ internal object DiscoveryResults {
         foregroundJobs.clear()
         activeJobs.forEach { it.cancel() }
         states.clear()
+        watchedSearches.clear()
         clearSearch()
     }
     fun clearSearch() { searchStates.clear(); searchQuery.value = null }

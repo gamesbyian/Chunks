@@ -232,6 +232,70 @@ class DiscoveryWatchTest {
         assertEquals("indexers are never read in the background", setOf("feeds.example"), requests.map { it.host }.toSet())
     }
 
+    @Test fun scheduledSearchUsesOnlyTheReviewedIndexerAndRetainsAnIndependentBaseline() {
+        val choice = "Linux desktop"
+        val queryId = DiscoveryWatchPolicy.filterIdentity(choice)
+        val unrelated = indexer.copy(id = "i2", label = "Unselected", url = "https://other-indexer.example/api", apiKey = "other")
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val requests = mutableListOf<URI>()
+        val notices = mutableListOf<Int>()
+        var saved = listOf(choice)
+        var body = rss("Stable first result")
+        var removeDuringRequest = false
+        var removeDuringLookup = false
+        var hostLookups = 0
+        val store = DiscoveryWatchStore(context)
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, {
+                hostLookups++
+                if (removeDuringLookup) saved = emptyList()
+                listOf(ip)
+            }, transport({ body }, requests) {
+                if (removeDuringRequest) saved = emptyList()
+            }, { now }) },
+            subscriptions = { listOf(indexer, unrelated) }, notifier = { notices += it },
+            savedFilters = { listOf("stable") }, savedSearches = { saved })
+
+        assertTrue(store.setSearchWatch(indexer.id, queryId) { true })
+        assertTrue(store.setSettings(store.settings().copy(enabled = true, selectedSources = emptySet())))
+        assertEquals(0, pass(0))
+        assertTrue(requests.isEmpty())
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        assertTrue(DiscoveryWatch.sync(context))
+        DiscoveryResults.searchQuery.value = "An unrelated manual search"
+        DiscoveryResults.searchStates[unrelated.id] = FeedRefreshState.Refreshing
+        assertEquals(0, pass(0))
+        assertEquals("t=search&q=Linux%20desktop&apikey=K", requests.single().rawQuery)
+        assertEquals("idx.example", requests.single().host)
+        assertEquals(queryId, DiscoveryResults.watchedSearches.getValue(indexer.id).queryId)
+        assertTrue(notices.isEmpty())
+        assertEquals("An unrelated manual search", DiscoveryResults.searchQuery.value)
+        assertEquals(FeedRefreshState.Refreshing, DiscoveryResults.searchStates[unrelated.id])
+
+        body = rss("Stable first result", "Stable new result", "Unmatched release")
+        assertEquals(1, pass(hour))
+        assertEquals(listOf(1), notices)
+        assertEquals(0, pass(2 * hour))
+        assertEquals(listOf(1), notices)
+        val previousRequests = requests.size
+        removeDuringLookup = true
+        assertEquals(0, pass(3 * hour))
+        assertEquals(previousRequests, requests.size)
+        removeDuringLookup = false
+        saved = listOf(choice)
+        removeDuringRequest = true
+        body = rss("Stable result after removal")
+        assertEquals(0, pass(3 * hour))
+        assertEquals(2 * hour, DiscoveryResults.watchedSearches.getValue(indexer.id).update.atMillis)
+        val count = requests.size
+        val lookups = hostLookups
+        assertEquals(0, pass(4 * hour))
+        assertEquals(count, requests.size)
+        assertEquals(lookups, hostLookups)
+        assertTrue(store.retireSearch(queryId))
+        assertEquals(emptyMap<String, String>(), store.settings().searches)
+    }
+
     @Test fun scheduledReadUsesOnlyTheFeedGrantAndHoldsAfterRevocation() {
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         val requests = mutableListOf<Pair<String, Map<String, String>>>()

@@ -111,6 +111,7 @@ internal fun DiscoverScreen(
     var savedSearches by remember { mutableStateOf<List<String>>(emptyList()) }
     var watch by remember { mutableStateOf<DiscoveryWatchStore.Settings?>(null) }
     var watchSourceChanging by remember { mutableStateOf(false) }
+    var searchWatchReview by remember(enabled) { mutableStateOf<Pair<FeedSubscription, String>?>(null) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
     val jobs = DiscoveryResults.foregroundJobs
 
@@ -191,19 +192,62 @@ internal fun DiscoverScreen(
         }
     }
 
+    fun clearWatchedSearch(id: String) {
+        val checked = DiscoveryResults.watchedSearches.remove(id) ?: return
+        if (DiscoveryResults.searchStates[id] === checked.update) {
+            DiscoveryResults.clearSearch()
+        }
+    }
+
     fun changeSavedSearch(add: Boolean, text: String) {
         val s = searchStore ?: return
         scope.launch {
-            val message = withContext(Dispatchers.IO) {
-                if (add) when (val saved = s.add(text)) {
+            val (status, settings) = withContext(Dispatchers.IO) {
+                val watchStore = DiscoveryWatchStore(context)
+                val message = if (add) when (val saved = s.add(text)) {
                     DiscoverySavedFilterStore.Saved.Persisted -> null
                     DiscoverySavedFilterStore.Saved.MemoryOnly ->
                         "This search could not be saved securely, so it is kept only until Chunks closes."
                     is DiscoverySavedFilterStore.Saved.Refused -> saved.message
-                } else if (s.remove(text)) null else "The saved search could not be removed."
+                } else {
+                    val retired = watchStore.retireSearch(DiscoveryWatchPolicy.filterIdentity(text))
+                    if (s.remove(text) && retired) null else "The saved search or its background check could not be removed."
+                }
+                if (!add) syncWatch(context)
+                message to watchStore.settings()
             }
             savedSearches = withContext(Dispatchers.IO) { s.list() }
-            notice = message
+            watch = settings
+            if (!add) {
+                val queryId = DiscoveryWatchPolicy.filterIdentity(text)
+                DiscoveryResults.watchedSearches.filterValues { it.queryId == queryId }.keys.forEach(::clearWatchedSearch)
+            }
+            notice = status
+        }
+    }
+
+    fun changeSearchWatch(sub: FeedSubscription, query: String?) {
+        if (watchSourceChanging) return
+        val g = gate ?: return
+        val permission = g.begin() ?: return
+        val source = store?.ticket(sub) ?: return
+        val savedOwner = searchStore ?: return
+        watchSourceChanging = true
+        scope.launch {
+            try {
+                val (saved, settings) = withContext(Dispatchers.IO) {
+                    val watchStore = DiscoveryWatchStore(context)
+                    val saved = watchStore.setSearchWatch(sub.id, query?.let(DiscoveryWatchPolicy::filterIdentity)) {
+                        source.current && g.stillAllowed(permission) && (query == null || query in savedOwner.confirmed())
+                    }
+                    syncWatch(context)
+                    saved to watchStore.settings()
+                }
+                watch = settings
+                clearWatchedSearch(sub.id)
+                searchWatchReview = null
+                notice = if (saved) null else "The saved search check could not be confirmed."
+            } finally { watchSourceChanging = false }
         }
     }
 
@@ -345,15 +389,23 @@ internal fun DiscoverScreen(
                 val s = store ?: return@FeedsSection
                 jobs.remove(sub.id)?.cancel()
                 jobs.remove(SEARCH + sub.id)?.cancel()
+                clearWatchedSearch(sub.id)
                 DiscoveryResults.states.remove(sub.id)
                 DiscoveryResults.searchStates.remove(sub.id)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     withContext(NonCancellable) {
-                        val (removed, current) = withContext(Dispatchers.IO) { s.remove(sub.id) to s.list() }
+                        val (removed, current, settings) = withContext(Dispatchers.IO) {
+                            val watchStore = DiscoveryWatchStore(context)
+                            val removal = s.remove(sub.id)
+                            val retired = watchStore.retireSearchSources(setOf(sub.id))
+                            syncWatch(context)
+                            Triple(removal && retired, s.list(), watchStore.settings())
+                        }
                         DiscoveryResults.states.remove(sub.id)
                         DiscoveryResults.searchStates.remove(sub.id)
                         subscriptions = current
-                        notice = if (removed) null else "The feed’s removal could not be confirmed on disk."
+                        watch = settings
+                        notice = if (removed) null else "The source or its scheduled search could not be removed."
                     }
                 }
             }, onAdd = { label, url, kind, apiKey, signIn, done ->
@@ -435,19 +487,29 @@ internal fun DiscoverScreen(
                 }, disconnect = revoke@{ review ->
                     val s = store ?: return@revoke FeedSubscriptionStore.DisconnectResult.UNCONFIRMED
                     withContext(NonCancellable) {
-                        val (result, current) = withContext(Dispatchers.IO) { s.disconnectProwlarr(review) to s.list() }
+                        val (result, current, settings) = withContext(Dispatchers.IO) {
+                            val watchStore = DiscoveryWatchStore(context)
+                            val revoked = s.disconnectProwlarr(review)
+                            val retired = revoked == FeedSubscriptionStore.DisconnectResult.CHANGED ||
+                                watchStore.retireSearchSources(review.sources.map { it.id }.toSet())
+                            syncWatch(context)
+                            Triple(if (retired) revoked else FeedSubscriptionStore.DisconnectResult.UNCONFIRMED,
+                                s.list(), watchStore.settings())
+                        }
                         if (result != FeedSubscriptionStore.DisconnectResult.CHANGED) review.sources.forEach { source ->
                             jobs.remove(SEARCH + source.id)?.cancel()
+                            clearWatchedSearch(source.id)
                             DiscoveryResults.searchStates.remove(source.id)
                         }
                         subscriptions = current
+                        watch = settings
                         result
                     }
                 })
         }
         if (!enabled) return@LazyColumn
         val currentWatch = watch
-        if (currentWatch != null && subs.any { it.kind == FeedSubscription.Kind.FEED }) item(key = "section:watch") {
+        if (currentWatch != null && (subs.any { it.kind == FeedSubscription.Kind.FEED } || indexers.isNotEmpty())) item(key = "section:watch") {
             BackgroundChecksSection(currentWatch, lastWatchCheck, ::saveWatch)
         }
         if (indexers.isNotEmpty()) item(key = "section:indexers") {
@@ -481,7 +543,7 @@ internal fun DiscoverScreen(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.remove_search")) { Text("Remove saved search") }
                 }
                 if (savedSearches.isNotEmpty()) {
-                    Text("Saved searches run only when you tap one.", style = MaterialTheme.typography.bodySmall)
+                    Text("Tap a saved search to run it. Background checks need a separate review.", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         savedSearches.forEach { saved ->
                             androidx.compose.material3.FilterChip(selected = activeQuery == saved,
@@ -489,6 +551,48 @@ internal fun DiscoverScreen(
                                 enabled = selectedIndexers.isNotEmpty(),
                                 label = { Text("Search: $saved") },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_search"))
+                        }
+                    }
+                }
+                if (currentWatch != null) {
+                    val typed = DiscoverySavedFilterStore.normalize(queryText)?.takeIf { it in savedSearches }
+                    for (sub in indexers) {
+                        val queryId = currentWatch.searches[sub.id]
+                        val scheduled = savedSearches.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == queryId }
+                        if (scheduled != null) {
+                            Text("Saved check on ${sub.label}: $scheduled", style = MaterialTheme.typography.bodySmall)
+                            val checked = DiscoveryResults.watchedSearches[sub.id]
+                            if (checked != null && checked.queryId == queryId && checked.update.authority?.current != false)
+                                OutlinedButton(onClick = {
+                                    if (gate?.enabled == true && DiscoveryResults.watchedSearches[sub.id] === checked &&
+                                        checked.update.authority?.current != false) {
+                                        clearSearch()
+                                        queryText = scheduled
+                                        DiscoveryResults.searchQuery.value = scheduled
+                                        DiscoveryResults.searchStates[sub.id] = checked.update
+                                    }
+                                }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("View checked results from ${sub.label}")
+                                }
+                        }
+                        if (queryId != null) OutlinedButton(onClick = { changeSearchWatch(sub, null) },
+                            enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Stop scheduled search on ${sub.label}")
+                        }
+                        if (typed != null && typed != scheduled && sub in selectedIndexers) OutlinedButton(
+                            onClick = { searchWatchReview = sub to typed }, enabled = !watchSourceChanging,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review scheduling on ${sub.label}") }
+                    }
+                    searchWatchReview?.let { (sub, search) ->
+                        Text("Check for ‘$search’ on ${sub.label} at ${sub.host}. The first check records a baseline. Later checks find new items matching your saved filters.",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (!currentWatch.enabled) Text("Enable background checks separately to start this schedule.",
+                            style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { changeSearchWatch(sub, search) }, enabled = !watchSourceChanging,
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Schedule this saved search") }
+                            OutlinedButton(onClick = { searchWatchReview = null }, enabled = !watchSourceChanging,
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                         }
                     }
                 }
@@ -629,16 +733,16 @@ private fun BackgroundChecksSection(
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
             value = settings.enabled, role = Role.Switch, onValueChange = { onChange(settings.copy(enabled = it)) }
         ).testTag("chunks.discover.watch"), verticalAlignment = Alignment.CenterVertically) {
-            Text("Check my feeds in the background", Modifier.weight(1f))
+            Text(if (settings.searches.isEmpty()) "Check my feeds in the background" else "Check my feeds and saved searches in the background",
+                Modifier.weight(1f))
             Switch(checked = settings.enabled, onCheckedChange = null)
         }
-        Text("Chunks asks Android to read your RSS/Atom feeds about this often, when a network is available. Android " +
+        Text("Chunks asks Android to check your chosen feeds and scheduled searches when a network is available. Android " +
             "decides the exact time and may delay checks to save battery; after the phone restarts, checks resume once " +
-            "you open Discover. The first check of a feed only notes what is already there. Later, new items that " +
+            "you open Discover. The first check of a source only notes what is already there. Later, new items that " +
             "match your saved filters (or any new item if you have none) are available to review. " +
-            (if (settings.notifyNewItems) "Feed alerts can post one count-only notification after a check. " else "Feed alerts are off. ") +
-            "Options → Notifications controls feed alerts. Nothing is " +
-            "added or started, and indexers are searched only when you search. Turning Discovery off stops all checks.",
+            (if (settings.notifyNewItems) "Alerts can post one count-only notification after a check. " else "Alerts are off. ") +
+            "Adjust alerts in Options → Notifications. Turning Discovery off stops all checks.",
             style = MaterialTheme.typography.bodySmall)
         Text(if (settings.selectedSources == null) "Background checks include saved RSS and Atom feeds. Choose individual feeds in Sources."
             else "Background checks use the feeds you select in Sources. New feeds need your selection.",
