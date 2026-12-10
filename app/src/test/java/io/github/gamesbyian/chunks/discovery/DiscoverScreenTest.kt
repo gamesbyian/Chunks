@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -246,7 +245,7 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.select_text").assertHeightIsAtLeast(48.dp).performClick()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithTag("chunks.discover.review_add").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Copy full title for Distro 1.0").performClick()
+        LazyComposeActions.activateOnce(rule, hasContentDescription("Copy full title for Distro 1.0") and hasClickAction())
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         assertEquals("Distro 1.0", clipboard.primaryClip?.getItemAt(0)?.text.toString())
         assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
