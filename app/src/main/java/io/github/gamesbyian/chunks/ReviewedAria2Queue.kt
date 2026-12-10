@@ -86,13 +86,14 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                                 check(current() && receipts.possibleWrite(ticket))
                             }) { client.moveInPausedQueue(currentReview, row, move) }
                         }
-                        receipts.complete(ticket, outcome)
-                        status = when (outcome) {
+                        val settled = receipts.complete(ticket, outcome)
+                        val summary = when (outcome) {
                             is ClientOperationOutcome.Verified -> "New aria2 queue order confirmed."
                             is ClientOperationOutcome.Refused -> outcome.reason
                             is ClientOperationOutcome.Uncertain, is ClientOperationOutcome.Pending ->
                                 "The aria2 queue move could not be confirmed. Read the current order before choosing another move."
                         }
+                        status = if (settled) summary else "$summary $PROTOCOL_RECEIPT_SETTLEMENT_PENDING"
                     } catch (_: TimeoutCancellationException) {
                         status = "aria2 did not confirm the result. Read the current order before choosing another move."
                     } finally { receipts.cancel(ticket) }
@@ -114,11 +115,13 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                 if (reconcile) {
                     val inventory = client.inspect()
                     if (!current()) return@launch
-                    receipts.checkable(client.queueScope).forEach { record ->
+                    val checks = receipts.checkable(client.queueScope).map { record ->
                         val present = inventory.torrents.any { it.infoHash == record.ticket.key.hash }
                         receipts.reconcile(record.ticket, present)
                     }
-                    status = "Current waiting order read. The earlier move remains unverified. No request was repeated."
+                    status = if (ProtocolOperationReceiptOwner.Reconciliation.SAVE_FAILED in checks)
+                        PROTOCOL_RECEIPT_SAVE_FAILED
+                    else "Current waiting order read. The earlier move remains unverified. No request was repeated."
                 }
                 review = updated
             } catch (_: java.io.IOException) {
@@ -130,6 +133,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     }
 
     status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    ProtocolReceiptJournalRecovery(receipts)
     if (unresolved) Text("An earlier move still needs a read-only check of this waiting queue.")
     if (busy) Text("Checking the aria2 queue…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val checked = review
@@ -180,7 +184,8 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
             } else {
                 Text("Move this torrent from position $position to ${roster.target(position, move)}. " +
                     "All other waiting jobs keep their relative order.")
-                OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved, modifier = touch) {
+                OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved && !receipts.journalNeedsRead,
+                    modifier = touch) {
                     Text("Confirm aria2 queue move")
                 }
             }

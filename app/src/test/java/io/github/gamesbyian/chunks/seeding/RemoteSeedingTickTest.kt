@@ -380,7 +380,7 @@ class RemoteSeedingTickTest {
         assertEquals(policy, orders.get(new))
         assertNull(PreferencesAssignmentStore(context, environment).get(new)?.stopAttemptedReason)
 
-        assertTrue(owner.reconcile(command, present = true))
+        assertEquals(ProtocolOperationReceiptOwner.Reconciliation.RELEASED, owner.reconcile(command, present = true))
         tickProtocolRemotePolicies(context, profile, FinishInOrderStore.scheduledPolicies(context),
             ownerCurrent = { true }, receipts = owner) { ops }
         assertEquals(1, client.stops)

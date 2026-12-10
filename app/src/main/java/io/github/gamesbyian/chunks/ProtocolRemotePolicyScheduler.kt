@@ -18,6 +18,7 @@ internal suspend fun tickProtocolRemotePolicies(
     operations: () -> ClientOperations
 ) = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent)) {
     ProtocolOperationReceipts.install(context)
+    if (receipts.journalNeedsRead) return@withContext
     val scope = FinishInOrderScopes.protocol(profileId)
     val finishInOrder = policies.mayHaveWork(scope)
     val smartSeeding = RemoteSeeding.EnforcementSwitch(context)

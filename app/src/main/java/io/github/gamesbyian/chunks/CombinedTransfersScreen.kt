@@ -2117,6 +2117,9 @@ internal fun CombinedTransfersScreen(
                 }
             }
         }
+        if (protocolProfiles.isNotEmpty() && ProtocolOperationReceipts.owner.journalNeedsRead) {
+            item(key = "protocol-receipt-journal-recovery") { ProtocolReceiptJournalRecovery() }
+        }
         combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow)
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,

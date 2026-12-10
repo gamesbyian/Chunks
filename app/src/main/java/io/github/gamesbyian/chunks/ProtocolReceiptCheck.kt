@@ -7,7 +7,13 @@ import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import kotlinx.coroutines.CancellationException
 
 /** Result of one explicit read-only check of a retained typed-client receipt. */
-internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, OWNER_CHANGED, NOT_CHECKABLE }
+internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, SAVE_FAILED, OWNER_CHANGED, NOT_CHECKABLE }
+
+internal const val PROTOCOL_RECEIPT_SAVE_FAILED =
+    "The transfer was checked, but its receipt could not be saved. The previous request still blocks changes."
+
+internal const val PROTOCOL_RECEIPT_SETTLEMENT_PENDING =
+    "The receipt could not be saved. Check the previous request before making another change."
 
 /**
  * The ONE read-only reconciliation of a retained receipt (#2026), shared by
@@ -44,6 +50,9 @@ internal suspend fun checkRetainedProtocolReceipt(
     if (!isOwnerCurrent() || !RemoteCredentialLock.current(credentialEpoch) ||
         policyEpoch != TransferPrivacyPolicyStore.revision ||
         lifecycleEpoch != TransferPrivacyRuntime.lifecycleRevision) return ProtocolReceiptCheck.OWNER_CHANGED
-    return if (owner.reconcile(receipt.ticket, present)) ProtocolReceiptCheck.RELEASED
-        else ProtocolReceiptCheck.NOT_CHECKABLE
+    return when (owner.reconcile(receipt.ticket, present)) {
+        ProtocolOperationReceiptOwner.Reconciliation.RELEASED -> ProtocolReceiptCheck.RELEASED
+        ProtocolOperationReceiptOwner.Reconciliation.SAVE_FAILED -> ProtocolReceiptCheck.SAVE_FAILED
+        ProtocolOperationReceiptOwner.Reconciliation.NOT_CHECKABLE -> ProtocolReceiptCheck.NOT_CHECKABLE
+    }
 }

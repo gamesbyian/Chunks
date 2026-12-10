@@ -104,13 +104,14 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
             val fresh = withTimeout(40_000L) { target.reviewQueue() }
             if (!open.get()) return@run
             if (reconcile) {
-                val unresolved = receipts.checkable(target.queueScope)
-                unresolved.forEach { record ->
+                val checks = receipts.checkable(target.queueScope).map { record ->
                     receipts.reconcile(record.ticket, fresh.roster.rows.any {
                         it.hash.equals(record.ticket.key.hash, ignoreCase = true)
                     })
                 }
-                notice = "Current order read. The earlier move remains unverified. No request was repeated."
+                notice = if (ProtocolOperationReceiptOwner.Reconciliation.SAVE_FAILED in checks)
+                    PROTOCOL_RECEIPT_SAVE_FAILED
+                else "Current order read. The earlier move remains unverified. No request was repeated."
             }
             client = target
             review = fresh
@@ -142,13 +143,14 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
                         check(receipts.possibleWrite(ticket))
                     }) { target.moveInStoppedQueue(current, row, move) }
                 }
-                receipts.complete(ticket, outcome)
-                notice = when (outcome) {
+                val settled = receipts.complete(ticket, outcome)
+                val summary = when (outcome) {
                     is ClientOperationOutcome.Verified -> "New BiglyBT queue order confirmed."
                     is ClientOperationOutcome.Refused -> outcome.reason
                     is ClientOperationOutcome.Uncertain, is ClientOperationOutcome.Pending ->
                         "The queue move could not be confirmed. Check the current order before choosing another move."
                 }
+                notice = if (settled) summary else "$summary $PROTOCOL_RECEIPT_SETTLEMENT_PENDING"
             } catch (_: TimeoutCancellationException) {
                 notice = "BiglyBT did not confirm the result. Read the current order before choosing another move."
             } finally {
@@ -185,6 +187,7 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
             }
             if (active) Text("Checking the BiglyBT queue…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            ProtocolReceiptJournalRecovery(receipts)
             if (unresolved) Text("An earlier queue request still needs a read-only check.",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             if (target != null && current != null && roster != null && !active) {
@@ -230,7 +233,7 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
                         Text("Move this job from position $position to ${roster.targetPosition(position, move)}. " +
                             "Other jobs keep their relative order.")
                         OutlinedButton(onClick = { apply(target, current, row, move) }, modifier = touch,
-                            enabled = !unresolved) { Text("Confirm BiglyBT queue move") }
+                            enabled = !unresolved && !receipts.journalNeedsRead) { Text("Confirm BiglyBT queue move") }
                     }
                     OutlinedButton(onClick = { selected = null; planned = null }, modifier = touch) { Text("Cancel queue move") }
                 }

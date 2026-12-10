@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -19,6 +20,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -167,6 +169,51 @@ class ProtocolAbsentReceiptsCardTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed)
             .assertTextContains("remains unresolved", substring = true)
         assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, owner.receipt(key)?.phase)
+        assertEquals(0, probe.writes)
+    }
+
+    @Test fun restoredJournalAndFailedReceiptSaveKeepTheExactCommandFenced() {
+        val key = ProtocolOperationReceiptOwner.Key(profile, removed)
+        val pending = ProtocolOperationReceiptOwner.Persisted(profile, removed, "REMOVE", "POSSIBLE_WRITE")
+        var stored = listOf(pending)
+        val unreadable = java.util.concurrent.atomic.AtomicBoolean(true)
+        var saveAllowed = false
+        val journal = object : ProtocolOperationReceiptOwner.Journal {
+            override fun load(): List<ProtocolOperationReceiptOwner.Persisted> {
+                if (unreadable.get()) throw java.io.IOException("Unavailable")
+                return stored
+            }
+            override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>): Boolean {
+                if (!saveAllowed) return false
+                stored = entries
+                return true
+            }
+        }
+        val owner = ProtocolOperationReceiptOwner(requireJournal = true).also { it.attach(journal) }
+        val probe = Probe()
+        val check = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + removed
+        val result = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed
+        rule.setContent {
+            ChunksTheme {
+                ProtocolReceiptJournalRecovery(owner)
+                ProtocolAbsentReceiptsCard(listOf(source(probe, emptySet())), owner)
+            }
+        }
+        rule.onNodeWithTag(check).assertDoesNotExist()
+        assertNull(owner.begin(key, "g2", ProtocolOperationKind.REMOVE))
+        unreadable.set(false)
+        rule.onNodeWithText("Read earlier requests again").performClick()
+        rule.waitUntil(5_000) { owner.receipt(key)?.phase == ProtocolOperationReceiptOwner.Phase.UNKNOWN }
+
+        rule.onNodeWithTag(check).performClick()
+        rule.onNodeWithTag(result).assertTextContains("receipt could not be saved", substring = true)
+        assertNull(owner.begin(key, "g2", ProtocolOperationKind.REMOVE))
+        assertEquals(listOf(pending), stored)
+        rule.runOnIdle { saveAllowed = true }
+        rule.onNodeWithTag(check).performClick()
+        rule.onNodeWithTag(result).assertTextContains("not registered", substring = true)
+        assertTrue(stored.isEmpty())
+        assertEquals(listOf(removed, removed), probe.reads)
         assertEquals(0, probe.writes)
     }
 

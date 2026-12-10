@@ -1677,8 +1677,9 @@ class ProtocolClientInstalledJourneyTest {
         val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == appUrl }.id
 
         relay.requireOneStopAndNoReplay()
+        val persistedPhaseBeforeReopen = retainedStopEntry(hash)?.optString("s")
         assertTrue("The retained receipt survived process death",
-            retainedStopEntry(hash)?.optString("s") in setOf("POSSIBLE_WRITE", "UNKNOWN"))
+            persistedPhaseBeforeReopen in setOf("POSSIBLE_WRITE", "UNKNOWN"))
         stage("stop-receipt-survived-process-death")
 
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -1703,7 +1704,8 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("retained UNKNOWN Stop is shown", 60_000) {
                 visible("Its result is unknown") && visible("Commands are paused until a read-only check.")
             }
-            assertEquals("UNKNOWN", retainedStopEntry(hash)?.optString("s"))
+            assertEquals("Opening Details does not rewrite the retained receipt",
+                persistedPhaseBeforeReopen, retainedStopEntry(hash)?.optString("s"))
             scrollToNode(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP))
             rule.onNode(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP), useUnmergedTree = true).assertIsNotEnabled()
             relay.requireOneStopAndNoReplay()
@@ -1808,8 +1810,9 @@ class ProtocolClientInstalledJourneyTest {
 
         relay.requireOneRemoveAndNoReplay()
         assertNull("The job is really gone from the daemon", runBlocking { direct.client.torrent(hash) })
+        val persistedPhaseBeforeReopen = retainedEntry(hash, "REMOVE")?.optString("s")
         assertTrue("The retained Remove receipt survived process death",
-            retainedEntry(hash, "REMOVE")?.optString("s") in setOf("POSSIBLE_WRITE", "UNKNOWN"))
+            persistedPhaseBeforeReopen in setOf("POSSIBLE_WRITE", "UNKNOWN"))
         stage("remove-receipt-survived-process-death")
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -1844,7 +1847,8 @@ class ProtocolClientInstalledJourneyTest {
             }
             assertTrue("The removed job has no row to open", !visible(name))
             assertTrue(visible("Remove: the previous request may have reached this client"))
-            assertEquals("UNKNOWN", retainedEntry(hash, "REMOVE")?.optString("s"))
+            assertEquals("Opening Transfers does not rewrite the retained receipt",
+                persistedPhaseBeforeReopen, retainedEntry(hash, "REMOVE")?.optString("s"))
             relay.requireOneRemoveAndNoReplay()
             stage("remove-unknown-reachable-without-a-row-no-replay")
 

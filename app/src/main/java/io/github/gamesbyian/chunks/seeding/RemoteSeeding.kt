@@ -253,7 +253,7 @@ internal object RemoteSeeding {
         nowMs: Long = System.currentTimeMillis(),
         inventory: List<ClientTorrent>? = null,
         ownerCurrent: () -> Boolean = { true },
-        receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
+        receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.install(context)
     ): Tick = run(context, protocolEnvironment(profileId), nowMs) { baseline, enabled ->
         ProtocolSeedingPort(operations, baseline, inventory, { ownerCurrent() && enabled() },
             reservePolicy = { hash -> receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING) }

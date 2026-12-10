@@ -175,7 +175,7 @@ internal fun ProtocolClientOperationsPanel(
     var localQueueNotice by remember(hash, sourceClientId, sourceGeneration, localQueueGeneration) {
         mutableStateOf<String?>(null)
     }
-    val latched = retained?.blocksWrites == true
+    val latched = retained?.blocksWrites == true || receiptOwner.journalNeedsRead
     var removeReview by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<ProtocolRemoveReview?>(null) }
     var deleteData by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     var files by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<List<ClientFile>?>(null) }
@@ -288,8 +288,9 @@ internal fun ProtocolClientOperationsPanel(
                     }) { block() }
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
-                receiptOwner.complete(ticket, outcome)
-                showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
+                val settled = receiptOwner.complete(ticket, outcome)
+                val summary = ProtocolOperationText.describe(action, outcome, clientLabel)
+                showResult(if (settled) summary else "$summary $PROTOCOL_RECEIPT_SETTLEMENT_PENDING")
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -316,6 +317,7 @@ internal fun ProtocolClientOperationsPanel(
                     }
                     ProtocolReceiptCheck.READ_FAILED ->
                         notice = "Could not read this transfer. The previous request remains unresolved."
+                    ProtocolReceiptCheck.SAVE_FAILED -> notice = PROTOCOL_RECEIPT_SAVE_FAILED
                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE -> Unit
                 }
             } finally {
@@ -348,7 +350,11 @@ internal fun ProtocolClientOperationsPanel(
                 if (!ownerCurrent()) return@launch
                 if (row != null && !row.hash.equals(hash, ignoreCase = true))
                     throw java.io.IOException("Wrong transfer identity")
-                if (receiptOwner.reconcile(receipt.ticket, row != null)) onChanged()
+                when (receiptOwner.reconcile(receipt.ticket, row != null)) {
+                    ProtocolOperationReceiptOwner.Reconciliation.RELEASED -> onChanged()
+                    ProtocolOperationReceiptOwner.Reconciliation.SAVE_FAILED -> notice = PROTOCOL_RECEIPT_SAVE_FAILED
+                    ProtocolOperationReceiptOwner.Reconciliation.NOT_CHECKABLE -> Unit
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -367,6 +373,7 @@ internal fun ProtocolClientOperationsPanel(
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
         Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
             style = MaterialTheme.typography.titleSmall)
+        ProtocolReceiptJournalRecovery(receiptOwner)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
         if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
             style = MaterialTheme.typography.bodySmall)
@@ -544,15 +551,15 @@ internal fun ProtocolClientOperationsPanel(
                                 is ClientJobTransfer.CopyResult.NotCopied -> result.outcome
                                 is ClientJobTransfer.CopyResult.Refused -> ClientOperationOutcome.Refused(hash, result.reason)
                             }
-                            receiptOwner.complete(ticket, outcome)
+                            val settled = receiptOwner.complete(ticket, outcome)
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
-                                    copied = VerifiedMoveCopy(target, requireNotNull(transfer), result)
+                                    if (settled) copied = VerifiedMoveCopy(target, requireNotNull(transfer), result)
                                     notice = "Job copied to ${target.label} (confirmed). Its files download there separately."
                                     // Carry the device-local name only for the still-current pair.
                                     val from = sourceAliasScope
                                     val to = target.aliasScope
-                                    if (from != null && to != null) {
+                                    if (settled && from != null && to != null) {
                                         val carried = withContext(Dispatchers.IO) {
                                             if (!ownerCurrent()) return@withContext TransferAliasStore.MoveAliasCarry.FAILED
                                             runCatching { TransferAliasStore(context).carryVerifiedMoveAlias(from, to, hash) }
@@ -564,6 +571,7 @@ internal fun ProtocolClientOperationsPanel(
                                 }
                                 else -> notice = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
                             }
+                            if (!settled) notice = "$notice $PROTOCOL_RECEIPT_SETTLEMENT_PENDING"
                             if (ownerCurrent()) onChanged()
                         } finally {
                             receiptOwner.cancel(ticket)

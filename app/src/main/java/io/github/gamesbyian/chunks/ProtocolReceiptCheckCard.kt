@@ -12,9 +12,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -26,6 +28,35 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun ProtocolReceiptJournalRecovery(owner: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner) {
+    if (!owner.journalNeedsRead) return
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var readFailed by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Earlier client requests could not be read. Transfer controls that rely on these receipts are paused.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = {
+            checking = true
+            scope.launch {
+                try {
+                    readFailed = !withContext(Dispatchers.IO) { owner.retryJournalRead() }
+                } finally {
+                    checking = false
+                }
+            }
+        }, enabled = !checking, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (checking) "Reading earlier requests…" else "Read earlier requests again")
+        }
+        if (readFailed) Text("The receipt journal is still unreadable. Those controls remain paused.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
 
 /** One typed profile whose complete live inventory was just read. */
 internal class ProtocolReceiptCheckSource(
@@ -114,6 +145,7 @@ internal fun ProtocolAbsentReceiptsCard(
                                         owner.receipt(key)?.description() ?: "Checked."
                                     ProtocolReceiptCheck.READ_FAILED ->
                                         "Could not read this transfer. The previous request remains unresolved."
+                                    ProtocolReceiptCheck.SAVE_FAILED -> PROTOCOL_RECEIPT_SAVE_FAILED
                                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE ->
                                         "The connection changed. Nothing was checked; try again."
                                 }

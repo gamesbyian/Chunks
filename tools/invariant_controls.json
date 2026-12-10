@@ -2422,6 +2422,27 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "typed-receipts-admit-writes-before-prior-history",
+      "invariant": "An unreadable existing typed-client journal cannot authorize an exact command or a policy lease",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt",
+      "old": "if (journalNeedsRead) return null\n        if (entries[key]?.blocksWrites == true)",
+      "new": "if (entries[key]?.blocksWrites == true)",
+      "tests": [
+        "*ProtocolOperationReceiptOwnerTest.coldUnreadableJournalCannotBeOverwrittenBeforeItsOriginalReceiptsAreRestored"
+      ]
+    },
+    {
+      "id": "typed-receipt-reconciliation-releases-after-failed-save",
+      "invariant": "An exact read-only check cannot release a retained typed-client receipt unless the journal confirms the release",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt",
+      "old": "if (!saveJournal(ticket.key, replacement = null)) return Reconciliation.SAVE_FAILED",
+      "new": "saveJournal(ticket.key, replacement = null)",
+      "tests": [
+        "*ProtocolOperationReceiptOwnerTest.failedSettlementKeepsTheFenceUntilAReadOnlyCheckCanSave",
+        "*ProtocolAbsentReceiptsCardTest.restoredJournalAndFailedReceiptSaveKeepTheExactCommandFenced"
+      ]
     }
   ]
 }
