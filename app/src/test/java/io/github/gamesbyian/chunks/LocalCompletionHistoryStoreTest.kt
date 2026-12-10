@@ -104,6 +104,41 @@ class LocalCompletionHistoryStoreTest {
         assertEquals(listOf(item), store.read(now))
     }
 
+    @Test fun interruptedSubmissionIsReadableAndItsAcknowledgementReplacesOnlyThatReceipt() {
+        val now = 1_800_000_000_000L
+        val store = LocalCompletionHistoryStore(context)
+        assertTrue(store.clear())
+        val completed = receipt(1L, now, LocalCompletionWatches.Outcome.DELIVERED)
+        val interrupted = receipt(2L, now, LocalCompletionWatches.Outcome.SUBMISSION_UNVERIFIED)
+        assertTrue(store.append(listOf(completed, interrupted), now))
+        val reopened = LocalCompletionHistoryStore(context)
+        assertEquals(listOf(completed, interrupted), reopened.read(now))
+        val acknowledged = interrupted.copy(recordedAt = now + 1, outcome = LocalCompletionWatches.Outcome.DELIVERED)
+        assertTrue(reopened.append(listOf(acknowledged), now + 1))
+        assertFalse(reopened.append(listOf(interrupted), now + 1))
+        assertEquals(listOf(acknowledged, completed), reopened.read(now + 1))
+    }
+
+    @Test fun savedTemplateRetainsConditionsAndCarriesNoActiveWatchAcrossReload() {
+        val store = LocalCompletionHistoryStore(context)
+        val rule = LocalCompletionWatches.Rule("Charging or Wi-Fi", requireCharging = true, requireWifi = true,
+            match = LocalCompletionWatches.Rule.Match.ANY, minimumBatteryPercent = 30, offerAndroidApp = true)
+        assertTrue(store.saveTemplate(rule))
+        assertTrue(store.saveTemplate(rule))
+        val reopened = LocalCompletionHistoryStore(context)
+        val template = reopened.templates().single()
+        assertEquals(rule, template.rule)
+        assertTrue(LocalCompletionWatches().centre.value.isEmpty())
+        val raw = context.getSharedPreferences("chunks_local_completion_history_v1", Context.MODE_PRIVATE)
+            .getString("templates", null).orEmpty()
+        assertFalse(listOf("path", "nativeReviewToken", "infoHash", "WATCHING").any { it in raw })
+        assertTrue(reopened.clear())
+        assertEquals(listOf(template), reopened.templates())
+        assertTrue(reopened.deleteTemplate(template))
+        assertFalse(reopened.deleteTemplate(template))
+        assertTrue(LocalCompletionHistoryStore(context).templates().isEmpty())
+    }
+
     private fun receipt(id: Long, time: Long, outcome: LocalCompletionWatches.Outcome) =
         LocalCompletionHistoryStore.Receipt("00000000-0000-0000-0000-000000000000.$id", time, outcome)
 }

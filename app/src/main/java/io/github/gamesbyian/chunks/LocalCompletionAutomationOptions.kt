@@ -40,7 +40,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         Text("Completion rules and their activity are hidden by the device transfer privacy setting.")
         return
     }
-    Text("Choose a running device download in Transfers to preview and enable a completion rule.")
+    Text("Choose a running device download in Transfers to preview a completion or engine error rule.")
     openTransfers?.let {
         OutlinedButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Choose a download for a new rule")
@@ -50,6 +50,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
     val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
     val revision by LocalCompletionNotices.historyRevision.collectAsState()
+    val templateRevision by LocalCompletionNotices.templatesRevision.collectAsState()
     val scope = rememberCoroutineScope()
     val dates = remember(context) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var history by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Receipt>?>(null) }
@@ -57,15 +58,66 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     var clearing by remember(context) { mutableStateOf(false) }
     var error by remember(context) { mutableStateOf<String?>(null) }
     var ruleReview by remember { mutableStateOf<LocalCompletionWatches.ActiveReview?>(null) }
+    var templates by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Template>?>(null) }
+    var loadingTemplates by remember(context) { mutableStateOf(true) }
+    var deletingTemplate by remember { mutableStateOf(false) }
+    var confirmDeleteTemplate by remember { mutableStateOf<LocalCompletionHistoryStore.Template?>(null) }
     LaunchedEffect(context, revision) {
         history = withContext(Dispatchers.IO) { LocalCompletionNotices.readHistory(context) }
         reading = false
     }
+    LaunchedEffect(context, templateRevision) {
+        templates = withContext(Dispatchers.IO) { LocalCompletionNotices.readTemplates(context) }
+        loadingTemplates = false
+    }
+
+    Text("Saved rule templates", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    when {
+        loadingTemplates -> Text("Reading saved templates…")
+        templates == null -> Text("Saved templates are unavailable.")
+        templates.orEmpty().isEmpty() -> Text("Save a template from the rule preview in Transfer details.")
+        else -> {
+            Text("Apply a template in a download’s rule preview and confirm the selected files to enable it.")
+            templates.orEmpty().forEach { template ->
+                Text(template.rule.name, style = MaterialTheme.typography.titleSmall)
+                Text(buildList {
+                    add(template.rule.event.label)
+                    add(template.rule.conditionSummary())
+                    add("Post one Android notification")
+                    if (template.rule.offerWebhook) add("Prepare a webhook for review")
+                    if (template.rule.offerAndroidApp) add("Prepare an Android app handoff")
+                    if (template.rule.offerPlexScan) add("Offer a Plex library scan")
+                }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled = !deletingTemplate, onClick = { confirmDeleteTemplate = template },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete template") }
+            }
+        }
+    }
+    confirmDeleteTemplate?.let { template ->
+        AlertDialog(onDismissRequest = { confirmDeleteTemplate = null },
+            title = { Text("Delete ${template.rule.name}?") },
+            text = { Text("This removes the template from future completion reviews.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDeleteTemplate = null
+                deletingTemplate = true
+                error = null
+                scope.launch {
+                    try {
+                        if (!withContext(Dispatchers.IO) { LocalCompletionNotices.deleteTemplate(context, template) })
+                            error = "The saved template could not be deleted."
+                    } finally {
+                        deletingTemplate = false
+                    }
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDeleteTemplate = null }) { Text("Cancel") } })
+    }
 
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (active.isEmpty()) Text("No active completion rules.")
+    if (active.isEmpty()) Text("No active download rules.")
     active.forEach { rule ->
-        Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
+        Text("${rule.activeName ?: "Download rule"} (rule ${rule.id}). ${rule.event.label}.")
         OutlinedButton(onClick = {
             if (LocalCompletionNotices.activityVisible(context)) {
                 ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
@@ -93,6 +145,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }) { ruleReview = null }
     }
 
+    CompletionWebhookOptions()
+    CompletionAndroidAppOptions()
+    CompletionPlexOptions()
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     val receipts = history
     when {
@@ -138,7 +193,8 @@ private fun ActiveCompletionRuleDetails(
         buildList {
             add(rule.name)
             add("Scope · This device, current download session")
-            add("When · The selected files are verified complete")
+            add(if (rule.event == LocalCompletionWatches.Event.COMPLETION) "When · The selected files are verified complete"
+                else "When · A fresh engine read confirms a download error")
             add("Selection · ${reviewed.selectedFiles} files · ${reviewed.selectedBytes} bytes")
             if (conditions.isEmpty()) add("Only if · No extra conditions")
             else {
@@ -146,12 +202,15 @@ private fun ActiveCompletionRuleDetails(
                 addAll(conditions)
             }
             add("Then · Post one Android notification")
+            if (rule.offerWebhook) add("Then · Prepare a webhook for review")
+            if (rule.offerAndroidApp) add("Then · Prepare an Android app handoff")
+            if (rule.offerPlexScan) add("Then · Offer a Plex library scan")
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Active completion rule") },
+        title = { Text("Active download rule") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectableInformation(clipboard) { Text(report) } } },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Copy active rule")

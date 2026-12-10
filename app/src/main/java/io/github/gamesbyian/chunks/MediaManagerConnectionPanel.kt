@@ -54,6 +54,7 @@ internal fun MediaManagerConnectionPanel() {
                 Text("Ask ${kind.title} to import a completed download")
             }
         }
+        PlexLibraryConnectionControl()
     }
     manager?.let { MediaManagerCheckDialog(it) { manager = null } }
     importer?.let { MediaManagerImportDialog(it, initialPath = "", infoHash = null) { importer = null } }

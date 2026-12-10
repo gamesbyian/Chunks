@@ -59,6 +59,7 @@ internal class MediaManagerImport(
     class Receipts(private val directory: java.io.File? = null) {
         /** Keyed by the record digest, so an unreadable record still blocks its own key. */
         private val sent = HashMap<String, Long?>()
+        private val activeObservations = HashSet<String>()
         private var loaded = directory == null
 
         @Synchronized fun claim(key: String): Boolean {
@@ -66,7 +67,10 @@ internal class MediaManagerImport(
             val record = digest(key)
             if (record in sent) return false
             // An unrecorded claim must not be sent: refuse rather than risk an unguarded write.
-            if (directory != null && !createRecord(claimFile(record), key)) return false
+            if (directory != null) {
+                val marker = activityFile(record)
+                if ((marker.exists() && !marker.delete()) || !createRecord(claimFile(record), key)) return false
+            }
             sent[record] = null
             return true
         }
@@ -81,6 +85,38 @@ internal class MediaManagerImport(
             load()
             val record = digest(key)
             return (record in sent) to sent[record]
+        }
+
+        /** A separate authenticated read observed the exact requested scope in progress. */
+        @Synchronized fun observeActivity(key: String) {
+            load()
+            val record = digest(key)
+            if (record !in sent || activityObserved(key)) return
+            if (directory == null) activeObservations.add(record)
+            else createRecord(activityFile(record), "observed")
+        }
+
+        @Synchronized fun activityObserved(key: String): Boolean {
+            load()
+            val record = digest(key)
+            return record in sent && if (directory == null) record in activeObservations
+            else try { activityFile(record).readText() == "observed" } catch (_: IOException) { false }
+        }
+        /** A fresh, explicit review may replace a claim only after its caller corroborates a later scanner state. */
+        @Synchronized fun claimAfterObserved(key: String, expectedId: Long): Boolean {
+            load()
+            val record = digest(key)
+            if (sent[record] != expectedId) return false
+            if (directory != null) {
+                val id = idFile(record)
+                val claim = claimFile(record)
+                val marker = activityFile(record)
+                if ((marker.exists() && !marker.delete()) || (id.exists() && !id.delete()) ||
+                    (claim.exists() && !claim.delete())) return false
+            }
+            activeObservations.remove(record)
+            sent.remove(record)
+            return claim(key)
         }
         /** Only when the request definitely was not queued (not sent, or refused before acceptance). */
         @Synchronized fun releaseUnsent(key: String) {
@@ -127,13 +163,16 @@ internal class MediaManagerImport(
         } catch (_: Exception) { false }
 
         private fun forget(record: String) {
+            activeObservations.remove(record)
             if (directory == null) return
+            activityFile(record).delete()
             idFile(record).delete()
             claimFile(record).delete()
         }
 
         private fun claimFile(record: String) = java.io.File(checkNotNull(directory), record + CLAIM)
         private fun idFile(record: String) = java.io.File(checkNotNull(directory), record + ID)
+        private fun activityFile(record: String) = java.io.File(checkNotNull(directory), "$record.activity")
 
         companion object {
             private const val CLAIM = ".claim"

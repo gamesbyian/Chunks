@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -50,7 +51,7 @@ class LocalCompletionAutomationTest {
                     }
                 }
             }
-            compose.onNodeWithText("Notify when selected files finish").performClick()
+            compose.onNodeWithText("Review a download notification rule").performClick()
             awaitText("Preview only. No notice was scheduled.")
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
             assertEquals(0, manager.activeNotifications.size)
@@ -60,7 +61,7 @@ class LocalCompletionAutomationTest {
             awaitText("The selected files changed. Review the download again.")
             assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
 
-            compose.onNodeWithText("Notify when selected files finish").performClick()
+            compose.onNodeWithText("Review a download notification rule").performClick()
             awaitText("Preview only. No notice was scheduled.")
             compose.onNode(hasText("Rule name") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("Evening completion")
@@ -81,6 +82,16 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Current check", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
+            compose.onNodeWithText("Save rule template").performScrollTo().performClick()
+            awaitText("Rule template saved for future reviews.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
+            assertEquals(0, manager.activeNotifications.size)
+            compose.onNodeWithText("Close rule preview").performScrollTo().performClick()
+            compose.onNodeWithText("Review a download notification rule").performScrollTo().performClick()
+            awaitText("Use a saved rule template")
+            compose.onNodeWithText("Evening completion").performScrollTo().performClick()
+            awaitText("Template loaded. Review the current download before enabling the rule.")
+            assertEquals(null, LocalCompletionNotices.watches.outcomes.value[key])
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
@@ -89,6 +100,8 @@ class LocalCompletionAutomationTest {
         } finally {
             LocalCompletionNotices.watches.cancel(key)
             LocalCompletionNotices.watches.clearHistory()
+            LocalCompletionNotices.readTemplates(context).orEmpty().filter { it.rule.name == "Evening completion" }
+                .forEach { LocalCompletionNotices.deleteTemplate(context, it) }
         }
     }
 
@@ -107,6 +120,54 @@ class LocalCompletionAutomationTest {
         assertTrue(none.permits { bothFalse })
         assertFalse(any.permits { bothFalse })
         assertFalse(all.permits { bothFalse })
+    }
+
+    @Test fun previewingAndSavingAnErrorTemplateCannotNotifyUntilTheExactRuleIsEnabled() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val status = row("engine error preview")
+        val key = LocalCompletionWatches.key(status)
+        val files = listOf(0)
+        val failed = status.copy(stopped = true, error = "private provider message", retryableError = true)
+        fun observeFailure() = LocalCompletionNotices.observe(context, listOf(failed), readFailure = { exact ->
+            assertEquals(key, exact)
+            LocalCompletionObservation(failed, files, false)
+        }) { error("An engine error cannot prove completion") }
+        try {
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalCompletionNoticePanel(status, current = true) { LocalCompletionObservation(status, files, false) }
+                }
+            }
+            compose.onNodeWithText("Review a download notification rule").performClick()
+            awaitText("Preview only. No notice was scheduled.")
+            compose.onNodeWithText(LocalCompletionWatches.Event.NATIVE_FAILURE.label).performScrollTo().performClick()
+            compose.onNodeWithText("Prepare a webhook for review").assertDoesNotExist()
+            compose.onNodeWithText("Offer a Plex library scan").assertDoesNotExist()
+            compose.onNodeWithText("Save rule template").performScrollTo().performClick()
+            awaitText("Rule template saved for future reviews.")
+            assertEquals(LocalCompletionWatches.Event.NATIVE_FAILURE,
+                LocalCompletionHistoryStore(context).templates().single().rule.event)
+            observeFailure()
+            assertTrue(manager.activeNotifications.isEmpty())
+
+            compose.onNodeWithText("Enable download error rule").performScrollTo().performClick()
+            awaitText("Watching this download while its current engine session runs.")
+            repeat(2) { observeFailure() }
+            val notification = manager.activeNotifications.single().notification
+            assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
+            assertEquals("A watched download reported an engine error.", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertFalse(notification.extras.toString().contains(requireNotNull(failed.error)))
+            val receipts = LocalCompletionHistoryStore(context).read()
+            assertEquals(listOf(LocalCompletionWatches.Outcome.FAILURE_DELIVERED), receipts.map { it.outcome })
+        } finally {
+            LocalCompletionNotices.watches.cancel(key)
+            LocalCompletionNotices.clearHistory(context)
+            LocalCompletionNotices.readTemplates(context).orEmpty().forEach { LocalCompletionNotices.deleteTemplate(context, it) }
+            manager.cancelAll()
+        }
     }
 
     @Test fun batteryThresholdUsesAnExactAndroidReadingAndNeverAssumesAnUnknownValue() {
@@ -182,6 +243,21 @@ class LocalCompletionAutomationTest {
         watches.observe(listOf(verifiedNew), { LocalCompletionObservation(verifiedNew, selected, true) },
             readConditions = { DeviceTransferConditions(null, true, true, null) }) { sent += it; true }
         assertEquals(2, sent)
+    }
+
+    @Test fun aPostWithoutConfirmedDurableIntentIsHeldAndDoesNotReplay() {
+        val watches = LocalCompletionWatches()
+        val active = row("journal")
+        assertTrue(watches.watch(active, listOf(0)))
+        val id = watches.centre.value.single().id
+        val complete = active.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+        watches.observe(listOf(complete),
+            readCompletion = { LocalCompletionObservation(complete, listOf(0), verifiedFilesComplete = true) },
+            beforeDelivery = { assertEquals(listOf(id), it); false },
+            deliver = { error("Android must not receive a post after the journal failed") })
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERY_BLOCKED, watches.centre.value.single().outcome)
+        watches.observe(listOf(complete), readCompletion = { error("A held notice cannot replay") },
+            deliver = { error("A held notice cannot post on the next poll") })
     }
 
     private fun awaitText(text: String, substring: Boolean = false) {
