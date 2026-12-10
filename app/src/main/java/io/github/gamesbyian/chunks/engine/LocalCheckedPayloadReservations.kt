@@ -67,6 +67,45 @@ internal class LocalCheckedPayloadReservations {
     @Synchronized
     fun isRebinding(owner: String): Boolean = rebindTargets.containsKey(owner)
 
+    /**
+     * Narrow a confirmed claim to a subset of its own paths, releasing the rest. Refused while
+     * a rebind is unconfirmed or when [relativePaths] are not all already claimed by [owner].
+     */
+    @Synchronized
+    fun narrowTo(owner: String, root: File, relativePaths: List<String>): Boolean {
+        if (rebindTargets.containsKey(owner)) return false
+        val previous = byOwner[owner] ?: return false
+        val realRoot = try { root.toPath().toAbsolutePath().toRealPath() } catch (_: Exception) { return false }
+        if (realRoot != previous.realRoot || relativePaths.isEmpty()) return false
+        val paths = LinkedHashSet<String>()
+        for (relative in relativePaths) {
+            if (ambiguous(relative)) return false
+            if (!paths.add(fold(realRoot.resolve(relative).toString().replace(File.separatorChar, '/')))) return false
+        }
+        if (!previous.foldedPaths.containsAll(paths)) return false
+        byOwner[owner] = Reservation(realRoot, paths)
+        previous.foldedPaths.forEach { path -> if (path !in paths && byPath[path] == owner) byPath.remove(path) }
+        return true
+    }
+
+    private fun ambiguous(relative: String): Boolean =
+        relative.isBlank() || relative.length > 4096 ||
+            relative.startsWith('/') || relative.contains('\\') ||
+            relative.any { it.code < 32 || it.code == 127 } ||
+            relative.split('/').any { it.isBlank() || it == "." || it == ".." }
+
+    /** Drop an unconfirmed target, keeping the owner's confirmed reservation. */
+    @Synchronized
+    fun abandonRebind(owner: String) {
+        val target = rebindTargets.remove(owner) ?: return
+        val kept = byOwner[owner]?.foldedPaths.orEmpty()
+        target.foldedPaths.forEach { path -> if (path !in kept && byPath[path] == owner) byPath.remove(path) }
+    }
+
+    /** True when any of [foldedPaths] is reserved by any job. */
+    @Synchronized
+    fun claimedByAnyone(foldedPaths: Set<String>): Boolean = foldedPaths.any { conflictsWithReserved(it) }
+
     @Synchronized
     fun overlapsPendingRebind(owner: String, foldedPaths: Set<String>): Boolean =
         rebindTargets.isNotEmpty() &&
@@ -94,11 +133,7 @@ internal class LocalCheckedPayloadReservations {
         }
         val paths = LinkedHashSet<String>()
         for (relative in relativePaths) {
-            if (relative.isBlank() || relative.length > 4096 ||
-                relative.startsWith('/') || relative.contains('\\') ||
-                relative.any { it.code < 32 || it.code == 127 } ||
-                relative.split('/').any { it.isBlank() || it == "." || it == ".." })
-                return Result.Refused("Torrent contains an ambiguous payload path")
+            if (ambiguous(relative)) return Result.Refused("Torrent contains an ambiguous payload path")
             val full = fold(realRoot.resolve(relative).toString().replace(File.separatorChar, '/'))
             if (!paths.add(full))
                 return Result.Refused("Torrent declares aliased backing paths")

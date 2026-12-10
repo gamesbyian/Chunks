@@ -4,6 +4,8 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.TestHttpProxyServer
 import io.github.gamesbyian.chunks.engine.TestSocks5Server
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
@@ -147,6 +150,62 @@ class LocalPeerProxySettingsTest {
         assertTrue(gone, gone.contains("Could not reach"))
     }
 
+    @Test fun theKindIsSavedAndAnOlderOrUnknownRecordIsReadSafely() {
+        val keys = Keys()
+        val store = LocalPeerProxyStore(context, keys)
+        val http = LocalPeerProxy("proxy.example", 3128, "me", "secret-pass", LocalPeerProxy.Kind.HTTP)
+        assertTrue(store.write(http))
+        assertEquals(SavedPeerProxy.Usable(http), LocalPeerProxyStore(context, keys).read())
+        assertEquals("Set: HTTP proxy proxy.example:3128 with sign-in. UDP trackers are skipped.",
+            LocalPeerProxySettings.describe(store.read()))
+        assertTrue(store.write(proxy))
+        assertEquals(LocalPeerProxy.Kind.SOCKS5, (store.read() as SavedPeerProxy.Usable).proxy.kind)
+
+        val prefs = context.getSharedPreferences("chunks_local_peer_proxy_v1", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("host", "127.0.0.5").putInt("port", 1080).commit()
+        assertEquals("a record saved before kinds existed is SOCKS5",
+            SavedPeerProxy.Usable(LocalPeerProxy("127.0.0.5", 1080)), store.read())
+        prefs.edit().putString("kind", "socks4").commit()
+        assertEquals(SavedPeerProxy.Unreadable("127.0.0.5", 1080), store.read())
+        assertEquals("an unknown kind starts on an endpoint nothing answers, never direct",
+            LocalPeerProxy.UNREACHABLE, LocalPeerProxySettings.startProxy(store))
+    }
+
+    @Test fun testHttpProxyOnlyAsksAboutItself() {
+        TestHttpProxyServer("127.0.0.1", "127.0.0.1", "me", "secret-pass").use { relay ->
+            fun probe(user: String?, password: String?) = LocalPeerProxyProbe.test(
+                LocalPeerProxy("127.0.0.1", relay.port, user, password, LocalPeerProxy.Kind.HTTP))
+            val ok = probe("me", "secret-pass")
+            assertTrue(ok, ok.contains("The proxy answered.") && ok.contains("No connection was made through it."))
+            val bad = probe("me", "wrong")
+            assertTrue(bad, bad.contains("did not accept this username"))
+            val none = probe(null, null)
+            assertTrue(none, none.contains("requires a sign-in"))
+            assertTrue("Test proxy never asks the proxy to connect anywhere", relay.connects.isEmpty())
+            assertTrue(relay.requests.all { it == "OPTIONS *" })
+        }
+        TestSocks5Server("127.0.0.1", "127.0.0.1").use { socks ->
+            val wrongKind = LocalPeerProxyProbe.test(LocalPeerProxy("127.0.0.1", socks.port, kind = LocalPeerProxy.Kind.HTTP), 1_000)
+            assertFalse(wrongKind, wrongKind.contains("answered without"))
+            assertTrue(socks.connects.isEmpty())
+        }
+    }
+
+    @Test fun thePanelOffersOnlyQualifiedKindsAndAppliesTheChosenOne() {
+        val port = Port(Engine(), Journal())
+        rule.setContent { LocalPeerProxyOptions(portFactory = { port }) }
+        waitText("Not offered: SOCKS4, proxies reached over HTTPS, and Tor or I2P.")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.kind.socks5").assertHeightIsAtLeast(48.dp).assertIsSelected()
+        rule.onNodeWithTag("$PEER_PROXY_TAG.kind.http").assertHeightIsAtLeast(48.dp).assertIsNotSelected().performClick()
+        rule.onNodeWithTag("$PEER_PROXY_TAG.kind.http").assertIsSelected()
+        rule.onNodeWithTag("$PEER_PROXY_TAG.host").performTextInput("127.0.0.5")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.port").performTextInput("3128")
+        rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
+        waitText("Peers and trackers now go only through 127.0.0.5:3128, as the engine reports. UDP trackers are skipped.")
+        assertEquals(LocalPeerProxy("127.0.0.5", 3128, kind = LocalPeerProxy.Kind.HTTP), port.engine.proxy)
+        waitText("Set: HTTP proxy 127.0.0.5:3128.")
+    }
+
     private class Port(val engine: Engine, val journal: Journal, var dht: Boolean = false) : LocalPeerProxyPort {
         override fun saved() = journal.read()
         override fun use(proxy: LocalPeerProxy) = LocalPeerProxySettings.use(engine, journal, proxy, dht)
@@ -177,7 +236,7 @@ class LocalPeerProxySettingsTest {
         port.dht = false
         rule.onNodeWithTag("$PEER_PROXY_TAG.use").performClick()
         waitText("Peers and trackers now go only through 127.0.0.5:1080")
-        waitText("Set: 127.0.0.5:1080 with sign-in.")
+        waitText("Set: SOCKS5 proxy 127.0.0.5:1080 with sign-in.")
         assertEquals(proxy, port.engine.proxy)
         rule.onNodeWithTag("$PEER_PROXY_TAG.stop").assertHeightIsAtLeast(48.dp).performClick()
         waitText("Connections now go direct")

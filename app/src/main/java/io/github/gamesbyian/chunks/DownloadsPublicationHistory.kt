@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.LocalPrivacyControls
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
@@ -68,6 +71,18 @@ internal object DownloadsPublicationHistory {
         }
     }
 
+    /**
+     * Every Local transfer's save folder, or null unless the engine is running and
+     * its exact identity inventory and listing agree. Removal reviews need it.
+     */
+    fun localSavePaths(): List<String>? = try {
+        val engine = LocalEngineHolder.current()
+        val keys = engine?.completeIdentityInventory()
+        val listed = engine?.list()
+        if (keys == null || listed == null || listed.map { it.infoHash }.toSet() != keys.toSet() ||
+            listed.size != keys.size) null else listed.map { it.savePath }
+    } catch (_: Exception) { null }
+
     fun checkedText(row: Row, checked: OwnedMediaStorePublicationJournal.Assessment): String? {
         val evidence = row.recorded ?: return null
         if (row.operationId != checked.operationId || evidence.operationId != row.operationId) return null
@@ -76,6 +91,15 @@ internal object DownloadsPublicationHistory {
             "Recorded SHA-256: ${evidence.expectedSha256}", "Current check: " + statusText(checked.verdict))
             .joinToString("\n")
     }
+
+    fun removalReviewText(target: OwnedMediaStoreCopyRemoval.Reviewed): String =
+        "Remove ${target.name} (${target.sizeBytes} bytes) from Downloads/" +
+            "${io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER}? " +
+            "This is a separate copy Chunks made. No transfer on this device saves into that folder, so " +
+            "sharing isn't affected and your transfer's own files stay. " +
+            (target.allocatedBytes?.let { "Android reports $it bytes of storage allocated to it; the space freed can differ. " }
+                ?: "Android doesn't report how much storage it uses. ") +
+            "Chunks can't undo this."
 
     fun statusText(verdict: OwnedMediaStorePublicationJournal.Verdict): String = when (verdict) {
         OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ->
@@ -111,6 +135,11 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
     var checked by remember(revision, lifecycle, visibility) { mutableStateOf<OwnedMediaStorePublicationJournal.Assessment?>(null) }
     var verifying by remember(revision, lifecycle, visibility) { mutableStateOf(false) }
     var loaded by remember(revision, lifecycle, visibility) { mutableStateOf(false) }
+    // O104: removal review, explicit confirmation and outcome for one exact receipt at a time.
+    var removalReview by remember(revision, lifecycle, visibility) {
+        mutableStateOf<Pair<String, OwnedMediaStoreCopyRemoval.Review>?>(null) }
+    var removalResult by remember(revision, lifecycle, visibility) {
+        mutableStateOf<Pair<String, OwnedMediaStoreCopyRemoval.Result>?>(null) }
     LaunchedEffect(open, revision, lifecycle, visibility) {
         if (open && canShow()) {
             loaded = false
@@ -127,6 +156,8 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
         open = !open
         inventory = null
         checked = null
+        removalReview = null
+        removalResult = null
         loaded = false
     }, enabled = !verifying, modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(if (open) "Hide Downloads export receipts" else "Review Downloads export receipts")
@@ -152,12 +183,18 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                         if (!owner.current() || verifying) return@OutlinedButton
                         verifying = true
                         checked = null
+                        removalReview = null
+                        removalResult = null
                         scope.launch {
                             try {
-                                val status = withContext(Dispatchers.IO) {
-                                    OwnedMediaStorePublicationJournal.assess(context, row.operationId)
+                                val (status, removal) = withContext(Dispatchers.IO) {
+                                    OwnedMediaStorePublicationJournal.assess(context, row.operationId) to
+                                        OwnedMediaStoreCopyRemoval.status(context, row.operationId)
                                 }
-                                if (owner.current()) checked = status
+                                if (owner.current()) {
+                                    checked = status
+                                    removalResult = removal?.let { row.operationId to it }
+                                }
                             } finally {
                                 verifying = false
                             }
@@ -183,6 +220,68 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                             }
                             CopyDetailValue(checkedOwner, "Copy checked export receipt", receipt)
+                        }
+                    }
+                    removalResult?.takeIf { it.first == row.operationId }?.let { (_, result) ->
+                        Text(result.message, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    if (status?.verdict == OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED &&
+                        removalResult?.first != row.operationId) {
+                        val review = removalReview?.takeIf { it.first == row.operationId }?.second
+                        if (review == null) {
+                            OutlinedButton(onClick = {
+                                if (!owner.current() || verifying) return@OutlinedButton
+                                verifying = true
+                                scope.launch {
+                                    try {
+                                        val reviewed = withContext(Dispatchers.IO) {
+                                            OwnedMediaStoreCopyRemoval.review(context, row.operationId,
+                                                DownloadsPublicationHistory.localSavePaths())
+                                        }
+                                        if (owner.current() && checked === status) removalReview = row.operationId to reviewed
+                                    } finally {
+                                        verifying = false
+                                    }
+                                }
+                            }, enabled = !verifying, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text("Review removing this Downloads copy")
+                            }
+                        } else when (review) {
+                            is OwnedMediaStoreCopyRemoval.Review.Blocked ->
+                                Text(review.reason, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            is OwnedMediaStoreCopyRemoval.Review.Ready -> {
+                                val target = review.target
+                                Text(DownloadsPublicationHistory.removalReviewText(target),
+                                    style = MaterialTheme.typography.bodyMedium)
+                                Button(onClick = {
+                                    if (!owner.current() || verifying) return@Button
+                                    verifying = true
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                OwnedMediaStoreCopyRemoval.remove(context, target,
+                                                    DownloadsPublicationHistory.localSavePaths())
+                                            }
+                                            removalReview = null
+                                            if (owner.current()) removalResult = row.operationId to result
+                                        } finally {
+                                            verifying = false
+                                        }
+                                    }
+                                }, enabled = !verifying,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Text("Remove this copy from Downloads")
+                                }
+                                OutlinedButton(onClick = { removalReview = null }, enabled = !verifying,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Text("Keep this copy")
+                                }
+                            }
                         }
                     }
                 }

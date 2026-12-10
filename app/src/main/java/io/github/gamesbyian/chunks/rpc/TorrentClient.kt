@@ -41,6 +41,14 @@ internal interface TorrentClient {
         throw ClientRefusedException("This client cannot change its bandwidth limits")
     }
 
+    /**
+     * ONE exact write of whether the client is on its alternative limits now. Called only by
+     * [ClientSpeedModeEditor] after a fresh read equal to [reviewed]; never a toggle, never replayed.
+     */
+    suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
+        throw ClientRefusedException("This client cannot switch to its alternative limits here")
+    }
+
     /** The alternative-speed schedule, or null when this client has none here or it cannot be confirmed. */
     suspend fun nativeSchedule(): NativeSchedule? = null
 

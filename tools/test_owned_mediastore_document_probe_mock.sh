@@ -74,7 +74,11 @@ case "$1" in
           tornAndFifoSubstitutedPrivateBatchJournalNeverClaimsCompletion \
           seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary \
           cancelledFlatBatchKeepsFirstVerifiedCopyAndReportsUnpublishedRemainder \
-          nestedOrUnsupportedBatchRefusesBeforeAnyProviderRowOrBatchIntent; do
+          nestedOrUnsupportedBatchRefusesBeforeAnyProviderRowOrBatchIntent \
+          removesOnlyTheReviewedCopyAndReportsItAbsentFromAFreshRead \
+          aCopyWhoseBytesChangedAfterReviewIsKept \
+          anUnreadTransferInventoryOrASaveFolderAboveTheCopyKeepsIt \
+          aRemovalThatCannotBeRecordedFirstIsNeverSent; do
           [[ "${MOCK_MISSING_CASE:-0}" != 1 || "$name" != pathnameSwapDuringPinnedLibraryReadRefusesBeforeDestinationCreation ]] || continue
           [[ "${MOCK_MISSING_FIFO:-0}" != 1 || "$name" != pinnedLibraryReadRefusesSwappedFifoPromptlyAndLeavesForeignBytesUntouched ]] || continue
           [[ "${MOCK_MISSING_BATCH:-0}" != 1 || "$name" != cancelledFlatBatchKeepsFirstVerifiedCopyAndReportsUnpublishedRemainder ]] || continue
@@ -85,8 +89,8 @@ case "$1" in
           [[ "${MOCK_DUPLICATE_FIFO:-0}" != 1 || "$name" != pinnedLibraryReadRefusesSwappedFifoPromptlyAndLeavesForeignBytesUntouched ]] || echo "INSTRUMENTATION_STATUS: test=$name"
           [[ "${MOCK_DUPLICATE_BATCH:-0}" != 1 || "$name" != seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary ]] || echo "INSTRUMENTATION_STATUS: test=$name"
         done
-        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (27 tests)'; else echo 'OK (28 tests)'; fi
-        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (28 tests)'
+        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (31 tests)'; else echo 'OK (32 tests)'; fi
+        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (32 tests)'
         [[ "${MOCK_SKIP:-0}" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
         [[ "${MOCK_TEST_FAILURE:-0}" != 1 ]] || echo 'FAILURES!!!'
         [[ "${MOCK_MISSING_FINAL:-0}" == 1 ]] || echo 'INSTRUMENTATION_CODE: -1'

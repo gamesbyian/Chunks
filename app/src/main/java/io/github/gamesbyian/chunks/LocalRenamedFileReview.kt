@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -302,6 +303,9 @@ internal fun LocalRenamedFileReview(infoHash: String,
     var checking by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var receipt by remember(copyOwner?.generation) { mutableStateOf<Pair<Long, String>?>(null) }
+    // A matching check offers an explicit in-place reattachment of those exact documents.
+    var matched by remember { mutableStateOf<Pair<LocalRenamedFileCheck.Review, List<Uri>>?>(null) }
+    var confirmReattach by remember { mutableStateOf(false) }
     val fence = LocalMutationFence.revision
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
@@ -332,6 +336,8 @@ internal fun LocalRenamedFileReview(infoHash: String,
                                 selected, { currentEngine() }, chosen.drop(1)) { !operation.isActive }
                         }
                         message = selected.message(checked)
+                        matched = if (checked == LocalRenamedFileCheck.Result.MATCH && fence.isCurrent(sampledAt))
+                            selected to chosen else null
                         val owner = currentCopyOwner
                         if (owner != null && owner.generation == copyOwner?.generation && owner.current() &&
                             fence.isCurrent(sampledAt)) {
@@ -363,10 +369,35 @@ internal fun LocalRenamedFileReview(infoHash: String,
         review = file
         openPicker()
     }
+    fun reattach() {
+        val (selected, chosen) = matched ?: return
+        confirmReattach = false
+        matched = null
+        busy = true
+        message = "Reattaching and checking the file…"
+        val sampledAt = fence.snapshot()
+        checking = scope.launch {
+            try {
+                message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
+                    "Another change to this device's transfers is in progress. Nothing was changed."
+                else try {
+                    withContext(Dispatchers.IO) {
+                        val operation = currentCoroutineContext()
+                        LocalFileReattachment.reattach(context.contentResolver, selected, chosen,
+                            { currentEngine() }) { !operation.isActive }
+                    }.message
+                } finally { fence.settledMutation() }
+            } finally {
+                checking = null
+                busy = false
+            }
+        }
+    }
     fun begin(withSibling: Boolean) {
         busy = true
         message = null
         receipt = null
+        matched = null
         scope.launch {
             val files = withContext(Dispatchers.IO) {
                 LocalRenamedFileCheck.capture(currentEngine(), infoHash, withSibling)
@@ -439,7 +470,27 @@ internal fun LocalRenamedFileReview(infoHash: String,
     }
     message?.let {
         Text(it, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(RENAMED_FILE_MESSAGE_TAG))
+    }
+    matched?.let { (selected, _) ->
+        if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Use this file for the transfer…")
+        }
+        if (confirmReattach) AlertDialog(
+            onDismissRequest = { confirmReattach = false },
+            title = { Text("Use the renamed file?") },
+            text = {
+                Text("The transfer will read ${selected.window.path} from the file you selected, under its current " +
+                    "name. No file is moved, renamed or deleted, and a file now at the original name is left alone. " +
+                    "The transfer stays stopped while Chunks rechecks it, and Start stays refused unless every piece verifies.")
+            },
+            confirmButton = {
+                TextButton(onClick = ::reattach, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use this file") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReattach = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        )
     }
     val display = receipt
     if (display != null && copyOwner != null && !fence.blockingState.value && fence.isCurrent(display.first)) {
@@ -473,3 +524,5 @@ private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checke
         window.siblings.forEach { add("Shared piece bytes supplied for · ${reviewedPath(it.path)}") }
     }.joinToString("\n")
 }
+
+internal const val RENAMED_FILE_MESSAGE_TAG = "local.renamedFile.message"

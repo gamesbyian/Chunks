@@ -82,7 +82,7 @@ trap 'rm -f "$out" "$proof_dir/installed.apk"; rmdir "$proof_dir"' EXIT
 timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" "$app" "$device_path" "$proof_dir/installed.apk"
 set +e
 timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
-  -e class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublicationInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleLibraryMediaStoreCopyInstrumentedTest,io.github.gamesbyian.chunks.LocalMultiZipMediaStoreExportInstrumentedTest \
+  -e class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublicationInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleLibraryMediaStoreCopyInstrumentedTest,io.github.gamesbyian.chunks.LocalMultiZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemovalInstrumentedTest \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner >"$out" 2>&1
 status=$?
 set -e
@@ -91,8 +91,8 @@ cat "$out"
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (28 tests)' "$out" || true)" == 1 ]] || {
-  echo 'CHUNKS_OWNED_DOCS: exact twenty-eight tests not confirmed' >&2
+[[ "$(grep -Fxc 'OK (32 tests)' "$out" || true)" == 1 ]] || {
+  echo 'CHUNKS_OWNED_DOCS: exact thirty-two tests not confirmed' >&2
   exit 1
 }
 if [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$out" || true)" != 1 ]] ||
@@ -128,7 +128,11 @@ for case_name in \
   tornAndFifoSubstitutedPrivateBatchJournalNeverClaimsCompletion \
   seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary \
   cancelledFlatBatchKeepsFirstVerifiedCopyAndReportsUnpublishedRemainder \
-  nestedOrUnsupportedBatchRefusesBeforeAnyProviderRowOrBatchIntent; do
+  nestedOrUnsupportedBatchRefusesBeforeAnyProviderRowOrBatchIntent \
+  removesOnlyTheReviewedCopyAndReportsItAbsentFromAFreshRead \
+  aCopyWhoseBytesChangedAfterReviewIsKept \
+  anUnreadTransferInventoryOrASaveFolderAboveTheCopyKeepsIt \
+  aRemovalThatCannotBeRecordedFirstIsNeverSent; do
   # Android emits test=name at both start (status 1) and completion (status 0).
   # One genuinely executed test therefore has exactly TWO named statuses.
   [[ "$(grep -Fxc "INSTRUMENTATION_STATUS: test=$case_name" "$out" || true)" == 2 ]] || {

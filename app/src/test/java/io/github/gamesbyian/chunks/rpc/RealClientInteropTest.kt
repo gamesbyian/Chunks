@@ -318,6 +318,70 @@ class RealClientInteropTest {
         stage("schedule_edit=verified_switch_window_and_days_with_exact_restore")
     }
 
+    /**
+     * O037, disposable loopback daemons only: the daemon itself switches to its alternative limits inside a reviewed
+     * window and back outside it, as its own speed mode reports, then the schedule is restored exactly. The daemons
+     * run on this machine, so "now" is read in this JVM's time zone. Windows are chosen at least an hour from now.
+     */
+    private suspend fun scheduleEffectJourney(client: TorrentClient) {
+        if (kind != RemoteBackendKind.TRANSMISSION && kind != RemoteBackendKind.QBITTORRENT) return
+        val reviewed = requireNotNull(client.nativeSchedule())
+        suspend fun alternateOn() = requireNotNull(requireNotNull(client.nativeBandwidth()).alternate).enabled
+        val modeEditor = ClientSpeedModeEditor(client)
+        suspend fun switchMode(on: Boolean): SettingEditOutcome<NativeBandwidth> =
+            modeEditor.apply(requireNotNull(client.nativeBandwidth()), on)
+        // The exact mode switch, both ways: an exact set, so a repeat is Unchanged rather than a flip.
+        val originalMode = alternateOn()
+        assertTrue(switchMode(!originalMode) is SettingEditOutcome.Verified)
+        assertEquals(!originalMode, alternateOn())
+        assertTrue(switchMode(!originalMode) is SettingEditOutcome.Unchanged)
+        assertTrue(switchMode(false).let { it is SettingEditOutcome.Verified || it is SettingEditOutcome.Unchanged })
+        assertFalse(alternateOn())
+        stage("speed_mode=verified_exact_switch_both_ways_repeat_unchanged")
+        val editor = ClientScheduleEditor(client)
+        var current = reviewed
+        suspend fun set(field: ScheduleField, target: ScheduleTarget) {
+            val outcome = editor.apply(current, field, target)
+            current = when (outcome) {
+                is SettingEditOutcome.Verified -> outcome.observed
+                is SettingEditOutcome.Unchanged -> outcome.observed
+                else -> error("schedule $field $target: $outcome")
+            }
+        }
+        suspend fun awaitMode(on: Boolean, what: String): Long {
+            val started = System.nanoTime()
+            val deadline = started + 120_000_000_000L
+            while (alternateOn() != on) {
+                check(System.nanoTime() < deadline) { "the daemon did not switch alternative limits ${if (on) "on" else "off"} $what " +
+                    "(zone ${java.time.ZoneId.systemDefault()}, schedule ${client.nativeSchedule()})" }
+                kotlinx.coroutines.delay(1_000)
+            }
+            return (System.nanoTime() - started) / 1_000_000_000L
+        }
+        var now = java.time.LocalTime.now(java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
+        if (now >= 1380 || now < 60) { kotlinx.coroutines.delay((61 - now % 60) * 60_000L); now = 60 }
+        // Inside: from an hour before now to the end of the day, every day.
+        set(ScheduleField.DAYS, ScheduleTarget.Days(NativeSchedule.Days.EveryDay))
+        set(ScheduleField.START, ScheduleTarget.Minute(now - 60))
+        set(ScheduleField.END, ScheduleTarget.Minute(1439))
+        set(ScheduleField.ENABLED, ScheduleTarget.Switch(true))
+        val onSeconds = awaitMode(true, "inside the window")
+        // Outside: a window that ended before now.
+        set(ScheduleField.END, ScheduleTarget.Minute(now - 30))
+        set(ScheduleField.START, ScheduleTarget.Minute(0))
+        val offSeconds = awaitMode(false, "outside the window")
+        // Restore the reviewed schedule exactly; the daemon stays on its normal limits.
+        set(ScheduleField.ENABLED, ScheduleTarget.Switch(reviewed.enabled))
+        set(ScheduleField.START, ScheduleTarget.Minute(reviewed.fromMinute))
+        set(ScheduleField.END, ScheduleTarget.Minute(reviewed.toMinute))
+        set(ScheduleField.DAYS, ScheduleTarget.Days(reviewed.days))
+        assertEquals(reviewed, requireNotNull(client.nativeSchedule()))
+        // The mode the journey found, restored exactly through the same reviewed switch.
+        if (originalMode) assertTrue(switchMode(true) is SettingEditOutcome.Verified)
+        assertEquals(originalMode, alternateOn())
+        stage("schedule_effect=daemon_switched_on_inside_window_after_${onSeconds}s_and_off_outside_after_${offSeconds}s_exact_restore")
+    }
+
     @Test fun transmission() = journey(RemoteBackendKind.TRANSMISSION)
     @Test fun qbittorrent() = journey(RemoteBackendKind.QBITTORRENT)
     @Test fun deluge() = journey(RemoteBackendKind.DELUGE)
@@ -398,6 +462,7 @@ class RealClientInteropTest {
         if (disposableLoopback) diskCacheEditJourney(client, ::stage)
         if (disposableLoopback) downloadsEditJourney(client)
         if (disposableLoopback) scheduleEditJourney(client)
+        if (disposableLoopback) scheduleEffectJourney(client)
         val directory: String = if (payloadRoot != null) {
             val dir = File(payloadRoot, "chunks-interop-" + hash.take(12)).apply { mkdirs() }
             val top = File(dir, fx.name).apply { mkdirs() }

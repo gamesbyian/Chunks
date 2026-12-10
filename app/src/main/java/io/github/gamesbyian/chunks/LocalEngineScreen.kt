@@ -2984,7 +2984,8 @@ internal fun LocalEngineScreen(
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.listenPortRequester.bringIntoView()
                     }
-                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
+                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.VPN_REQUIRED,
+                    LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
                     }
                     LocalOptionsShortcut.DOWNLOAD_LOCATION -> {
@@ -3132,6 +3133,7 @@ internal fun LocalEngineScreen(
             LocalPeerBlocklistOptions()
             LocalPeerFilterOverrides()
             LocalPeerProxyOptions()
+            LocalVpnRequiredOptions()
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
             DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }

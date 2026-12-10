@@ -1,8 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.BandwidthField
@@ -10,6 +14,7 @@ import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientBandwidthEditor
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientSpeedModeEditor
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
@@ -46,6 +51,11 @@ class NativeBandwidthEditTest {
                 else -> error("unused")
             }
         }
+        val modeWrites = mutableListOf<Boolean>()
+        override suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
+            modeWrites += active
+            value = value.copy(alternate = value.alternate!!.copy(enabled = active))
+        }
         override suspend fun session() = error("unused")
         override suspend fun torrents() = error("unused")
         override suspend fun torrent(hash: String) = error("unused")
@@ -63,9 +73,10 @@ class NativeBandwidthEditTest {
 
     private fun render(daemon: Daemon, restartNote: String? = null) {
         val editor = ClientBandwidthEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
+        val modeEditor = ClientSpeedModeEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
         rule.setContent {
             ChunksTheme {
-                NativeBandwidthSettings("Studio", "qBittorrent", null, editor, restartNote) {
+                NativeBandwidthSettings("Studio", "qBittorrent", null, editor, restartNote, modeEditor = modeEditor) {
                     BandwidthReading.Configured(daemon.nativeBandwidth())
                 }
             }
@@ -90,6 +101,24 @@ class NativeBandwidthEditTest {
         waitForText("Changed: the client now reports the new upload limit.")
         waitForText("Upload limit · 64.0 KiB/s")
         assertEquals(listOf(BandwidthField.UPLOAD to BandwidthTarget.Limit(65_536)), daemon.writes)
+    }
+
+    /** O037/O043: switching back to normal limits is reviewed, sent once and shown from a fresh read. */
+    @Test fun switchingTheModeIsReviewedSentOnceAndExplained() {
+        val daemon = Daemon(initial.copy(alternate = initial.alternate!!.copy(enabled = true)))
+        render(daemon)
+        waitForText("Alternative limits active")
+        rule.onNodeWithTag("chunks.native_bandwidth.mode").assertHeightIsAtLeast(48.dp).assertTextEquals("Switch to normal limits now").performClick()
+        assertTrue(daemon.modeWrites.isEmpty())
+        rule.onNodeWithText("turning the schedule off does not switch back by itself", substring = true).assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        assertTrue("cancel sends nothing", daemon.modeWrites.isEmpty())
+        rule.onNodeWithTag("chunks.native_bandwidth.mode").performClick()
+        rule.onNodeWithTag("chunks.native_bandwidth.mode.apply").assertHeightIsAtLeast(48.dp).performClick()
+        waitForText("Switched: the client now reports its normal limits active.")
+        waitForText("Alternative limits inactive")
+        assertEquals(listOf(false), daemon.modeWrites)
+        rule.onNodeWithTag("chunks.native_bandwidth.mode").assertTextEquals("Switch to alternative limits now")
     }
 
     @Test fun cancellingAReviewSendsNothing() {
