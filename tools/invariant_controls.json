@@ -258,6 +258,30 @@
       "tests": ["*LocalFileRelinkEngineTest.unsafeOrStaleRelinksChangeNothing"]
     },
     {
+      "id": "file-rename-replaces-existing-name",
+      "invariant": "An engine-backed file rename claims its new name by exclusive creation and never replaces an existing file",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "            Files.createFile(to)\n",
+      "new": "            Files.deleteIfExists(to); Files.createFile(to)\n",
+      "tests": ["*LocalExclusiveRenameTest.neverReplacesAnExistingNameAndLeavesNoPlaceholder"]
+    },
+    {
+      "id": "file-rename-reconciles-against-journal-not-snapshot",
+      "invariant": "An interrupted rename is reconciled to the name in the durable snapshot, not to the journaled intent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "val desired = record?.map?.get(entry.index) ?: declared",
+      "new": "val desired = entry.to",
+      "tests": ["*LocalFileRenameEngineTest.anInterruptedRenameIsReconciledFromTheDurableSnapshot"]
+    },
+    {
+      "id": "file-rename-start-ignores-unresolved-intent",
+      "invariant": "Start stays refused while a rename intent is unresolved",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            if (renameJournal?.present(key) == true) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
+      "new": "            if (false) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
+      "tests": ["*LocalFileRenameEngineTest.anInterruptedRenameIsReconciledFromTheDurableSnapshot"]
+    },
+    {
       "id": "reattachment-binds-replaced-path",
       "invariant": "Reattachment commits only the exact file identity observed at the last descriptor check, never a path replaced since",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
