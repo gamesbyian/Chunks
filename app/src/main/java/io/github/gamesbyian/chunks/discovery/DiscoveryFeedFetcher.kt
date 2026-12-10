@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkHop
@@ -27,8 +28,8 @@ sealed class FeedFetch {
  * The [DiscoveryGate] ticket is checked before resolving, before every hop and again
  * after the body is read, so turning Discovery off stops a refresh at its next step and
  * a late reply is discarded. It reuses the Add link policy: HTTPS only on every hop,
- * per-hop DNS answers pinned and refused for this device or private networks, no
- * cookies, login, proxy fallback or automatic retry. Messages never contain the
+ * per-hop DNS answers pinned and refused for this device or private networks. An
+ * explicitly saved feed sign-in stays on its HTTPS origin. Messages never contain the
  * feed address or its query (which may hold a passkey).
  */
 class DiscoveryFeedFetcher internal constructor(
@@ -48,21 +49,30 @@ class DiscoveryFeedFetcher internal constructor(
     }
 
     internal fun refresh(
-        feedUrl: String, ticket: DiscoveryGate.Ticket, active: () -> Boolean = { true }
+        feedUrl: String, ticket: DiscoveryGate.Ticket, source: FeedSubscription? = null,
+        active: () -> Boolean = { true }
     ): FeedFetch {
-        if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+        fun current() = active() && gate.stillAllowed(ticket)
+        if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
             is TorrentLinkCheck.Fetchable -> check.uri
             is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))
             TorrentLinkCheck.NotALink -> return FeedFetch.Refused(NOT_HTTPS)
         }
+        val signIn = source?.signIn
+        if ((source?.requiresSignIn == true && signIn == null) ||
+            (signIn != null && signIn.origin != DownloadSignIn.origin(start)))
+            return FeedFetch.Refused(SIGN_IN_REQUIRED)
+        val headers = signIn?.let { mapOf(it.header()) }.orEmpty()
+        fun expired() = signIn?.expiresAt?.let { clock() >= it } == true
         var uri: URI = start
         // F06.08: an address with a query may carry a passkey or an indexer key, and a server's redirect often
         // keeps the query. Such a source is followed only within its own origin, never to another site.
-        val keyed = start.rawQuery != null
+        val keyed = start.rawQuery != null || signIn != null
         val origin = origin(start)
         repeat(maxRedirects + 1) {
-            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+            if (!current()) return FeedFetch.Stopped
+            if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             if (!uri.scheme.equals("https", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)
             val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
@@ -76,9 +86,10 @@ class DiscoveryFeedFetcher internal constructor(
             } catch (_: SecurityException) { return FeedFetch.Refused(OFFLINE) }
             if (addresses.isEmpty()) return FeedFetch.Refused(NO_HOST)
             if (!addresses.all(TorrentLinkAddressPolicy::allowed)) return FeedFetch.Refused(LOCAL_NETWORK)
-            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+            if (!current()) return FeedFetch.Stopped
+            if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             try {
-                transport.get(uri, addresses, timeoutMs).use { response ->
+                transport.getSigned(uri, addresses, timeoutMs, headers) { current() && !expired() }.use { response ->
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location") ?: return FeedFetch.Refused(UNEXPECTED)
@@ -88,12 +99,12 @@ class DiscoveryFeedFetcher internal constructor(
                             if (keyed && origin(uri) != origin) return FeedFetch.Refused(CROSS_SITE)
                             return@use
                         }
-                        401, 403 -> return FeedFetch.Refused(REFUSED)
+                        401, 403 -> return FeedFetch.Refused(if (signIn == null) REFUSED else SIGN_IN_REFUSED)
                         404, 410 -> return FeedFetch.Refused(NOT_FOUND)
                         429, in 500..599 -> return FeedFetch.Refused(BUSY)
                         200 -> {
                             val bytes = read(response) ?: return FeedFetch.Refused(FeedParser.TOO_LARGE)
-                            if (!active() || !gate.stillAllowed(ticket)) return FeedFetch.Stopped
+                            if (!current()) return FeedFetch.Stopped
                             return when (val parsed = FeedParser.parse(bytes)) {
                                 is FeedParse.Parsed -> FeedFetch.Fetched(parsed, clock())
                                 is FeedParse.Refused -> FeedFetch.Refused(parsed.message)
@@ -103,6 +114,8 @@ class DiscoveryFeedFetcher internal constructor(
                     }
                 }
             } catch (refused: TorrentLinkTransportRefusal) {
+                if (!current()) return FeedFetch.Stopped
+                if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
                 return FeedFetch.Refused(when (refused.reason) {
                     TorrentLinkResult.LOCAL_NETWORK -> LOCAL_NETWORK
                     TorrentLinkResult.PROXY -> PROXY
@@ -152,8 +165,7 @@ class DiscoveryFeedFetcher internal constructor(
         const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
         const val CREDENTIALS = "This feed address contains a username or password. Chunks does not send those."
         const val UNSUPPORTED = "This feed address cannot be used. Check that it is a complete https:// address."
-        const val CROSS_SITE = "This source redirected to a different site. Its address can hold a passkey or key, " +
-            "so Chunks does not send it anywhere else and stopped."
+        const val CROSS_SITE = "This source redirected to a different site. Chunks stopped to keep its address and sign-in private."
         const val DOWNGRADE = "The feed redirected to an insecure http:// address, so Chunks stopped."
         const val LOCAL_NETWORK = "This feed points to this device or a private network. Chunks only reads public HTTPS feeds."
         const val PROXY = "Chunks cannot verify the destination behind this network proxy, so the feed was not read."
@@ -162,6 +174,9 @@ class DiscoveryFeedFetcher internal constructor(
         const val OFFLINE = "The feed could not be read. Check your connection and try again."
         const val TOO_MANY_REDIRECTS = "The feed redirected too many times."
         const val REFUSED = "The site refused this feed. Its key may have expired or been revoked."
+        const val SIGN_IN_REQUIRED = "This feed requires its own sign-in. Save a sign-in for this source before reading it."
+        const val SIGN_IN_EXPIRED = "This feed’s saved sign-in expired. Replace it before reading this source."
+        const val SIGN_IN_REFUSED = "The feed refused this sign-in. Check its permission or replace it for this source."
         const val NOT_FOUND = "The site says this feed no longer exists."
         const val BUSY = "The feed's site is busy or limiting requests. Try again later."
         const val UNEXPECTED = "The feed's site returned an unexpected response."
