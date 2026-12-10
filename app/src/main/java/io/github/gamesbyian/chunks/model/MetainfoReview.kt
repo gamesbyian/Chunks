@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.security.MessageDigest
 
 /**
  * F08.13 metainfo review: what this transfer's .torrent definition holds, shown with tracker HOST NAMES only. A
@@ -9,7 +10,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
  * The review is read once, on request; it shares, saves and changes nothing.
  */
 sealed interface MetainfoReview {
-    data class Reviewed(val preview: TorrentMetainfoPreview) : MetainfoReview
+    data class Reviewed(val preview: TorrentMetainfoPreview, val completeDefinitionSha256: String) : MetainfoReview
     /** The engine holds no complete metadata yet (a magnet still fetching), or the transfer is gone. */
     data object NotAvailable : MetainfoReview
     /** The definition exists but this reviewer does not parse it (e.g. BitTorrent v2/hybrid). */
@@ -23,7 +24,8 @@ sealed interface MetainfoReview {
         fun of(bytes: ByteArray?, expectedInfoHash: String): MetainfoReview {
             if (bytes == null) return NotAvailable
             val preview = try { TorrentMetainfoReader.preview(bytes) } catch (_: Exception) { return Unsupported }
-            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) Reviewed(preview)
+            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) Reviewed(preview,
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) })
                 else IdentityMismatch
         }
     }
@@ -53,6 +55,7 @@ fun metainfoReviewLines(review: MetainfoReview): List<String> = when (review) {
                 "${p.trackerHosts.size} ${if (p.trackerHosts.size == 1) "host" else "hosts"}: " +
                 shown.joinToString(", ") + (if (more > 0) ", and $more more" else "") + ".")
         }
+        add(webSeedReviewLine(p))
         add("Only host names are shown. A shared .torrent file holds the full tracker addresses, which for a " +
             "private tracker can include your personal passkey.")
         add("This review shared, saved and changed nothing.")
@@ -83,13 +86,22 @@ sealed interface MetainfoShareCopy {
             // Re-read the copy itself: the same identity, and no tracker left in it.
             val preview = try { TorrentMetainfoReader.preview(copy.bytes) } catch (_: Exception) { return Unsupported }
             if (!preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) return IdentityMismatch
-            if (preview.trackerCount != 0 || preview.trackerHosts.isNotEmpty()) return Unsupported
+            if (preview.trackerCount != 0 || preview.trackerHosts.isNotEmpty() || preview.webSeedFieldsPresent) return Unsupported
             return Ready(copy.bytes, preview, copy.droppedKeys, copy.namesSource)
         }
 
         /** Plain ASCII, from the info hash: the owned export provider accepts no other characters. */
         fun filename(preview: TorrentMetainfoPreview): String = "chunks-${preview.infoHashV1.lowercase()}-no-trackers.torrent"
     }
+}
+
+internal fun webSeedReviewLine(preview: TorrentMetainfoPreview): String {
+    if (!preview.webSeedFieldsPresent) return "Web Seeds: none in the definition."
+    if (preview.webSeedCount == 0) return "Web Seed fields are present. Their address hosts could not be confirmed."
+    val shown = preview.webSeedHosts.take(MetainfoReview.MAX_HOSTS_SHOWN)
+    val hidden = preview.webSeedHosts.size - shown.size
+    return "Web Seeds: ${preview.webSeedCount} recognized ${if (preview.webSeedCount == 1) "address" else "addresses"} on " +
+        shown.joinToString(", ") + (if (hidden > 0) ", and $hidden more." else ".")
 }
 
 /** What the share copy holds and leaves out, said before and after it is prepared. */

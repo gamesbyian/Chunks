@@ -4,8 +4,10 @@ import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.LocalCrossSeedComparison
 import io.github.gamesbyian.chunks.LocalDetailsPort
 import io.github.gamesbyian.chunks.SharedTorrentDocument
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.MetainfoReview
 import io.github.gamesbyian.chunks.model.MetainfoShareCopy
+import io.github.gamesbyian.chunks.model.SelectiveMagnet
 import io.github.gamesbyian.chunks.model.metainfoShareCopyLines
 import io.github.gamesbyian.chunks.model.metainfoReviewLines
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -25,12 +27,15 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.Entry
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.Vectors
 
@@ -45,6 +50,22 @@ class LocalMetainfoReviewTest {
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { it.close() } }
+
+    @Test fun theTaggedNativeParserUnderstandsSparseBep53IndicesWithPadding() {
+        val bytes = ByteArray(500)
+        val source = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Release", listOf("a.bin", "b.bin", "c.bin").map { name ->
+            TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }
+        }, pieceLength = 16 * 1024, alignFiles = true))
+        val preview = TorrentMetainfoReader.preview(source.torrent)
+        assertEquals(listOf(0, 2, 4), SelectiveMagnet.files(preview).map(SelectiveMagnet.File::index))
+        assertNull(SelectiveMagnet.prepare(preview, setOf(0, 1)))
+        assertNull(SelectiveMagnet.prepare(preview.copy(isPrivate = true), setOf(0, 4)))
+        assertNull(SelectiveMagnet.prepare(preview, setOf(0, 2, 4)))
+        val link = requireNotNull(SelectiveMagnet.prepare(preview, setOf(0, 4)))
+        assertEquals("magnet:?xt=urn:btih:${preview.infoHashV1.lowercase(java.util.Locale.ROOT)}&so=0,4", link)
+        val priorities = AddTorrentParams.parseMagnetUri(link).filePriorities()
+        assertEquals(listOf(0, 4), priorities.indices.filter { priorities[it] != Priority.IGNORE })
+    }
 
     private val passkey = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
