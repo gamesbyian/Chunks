@@ -37,6 +37,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
                     LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionWatches.Outcome.WEBHOOK_NOT_SENT)
                 LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
                     LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED, LocalCompletionWatches.Outcome.ANDROID_APP_NOT_STARTED)
+                LocalCompletionWatches.Outcome.PLEX_SCAN_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.PLEX_SCAN_ACKNOWLEDGED, LocalCompletionWatches.Outcome.PLEX_SCAN_NOT_SENT)
                 else -> false
             }
             if (previous == null || settlesPending) {
@@ -68,11 +70,12 @@ internal class LocalCompletionHistoryStore(context: Context) {
                 ?: throw IOException("Invalid completion template battery value") else null
             val webhook = if (row.has("webhook")) requireNotNull(row.opt("webhook") as? Boolean) else null
             val android = if (row.has("androidApp")) requireNotNull(row.opt("androidApp") as? Boolean) else null
-            require(row.length() == 6 + listOfNotNull(battery, webhook, android).size)
+            val plex = if (row.has("plexScan")) requireNotNull(row.opt("plexScan") as? Boolean) else null
+            require(row.length() == 6 + listOfNotNull(battery, webhook, android, plex).size)
             Template(id, LocalCompletionWatches.Rule(requireNotNull(row.opt("name") as? String),
                 requireNotNull(row.opt("charging") as? Boolean), requireNotNull(row.opt("unmetered") as? Boolean),
                 requireNotNull(row.opt("wifi") as? Boolean), LocalCompletionWatches.Rule.Match.valueOf(row.getString("match")),
-                battery, offerWebhook = webhook == true, offerAndroidApp = android == true))
+                battery, offerWebhook = webhook == true, offerAndroidApp = android == true, offerPlexScan = plex == true))
         }
     }
 
@@ -99,6 +102,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
                         rule.minimumBatteryPercent?.let { put("battery", it) }
                         if (rule.offerWebhook) put("webhook", true)
                         if (rule.offerAndroidApp) put("androidApp", true)
+                        if (rule.offerPlexScan) put("plexScan", true)
                     })
             }
         }).toString()

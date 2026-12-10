@@ -94,14 +94,15 @@ class LocalCompletionWatchesTest {
         watches.observe(listOf(complete), ::readCompletion, offerHandoffs = { requested += it }) { true }
         assertTrue(requested.isEmpty())
         assertTrue(watches.watch(downloading, selected,
-            LocalCompletionWatches.Rule.DEFAULT.copy(offerWebhook = true, offerAndroidApp = true)))
+            LocalCompletionWatches.Rule.DEFAULT.copy(offerWebhook = true, offerAndroidApp = true, offerPlexScan = true)))
         watches.observe(listOf(complete), { readCompletion(it).copy(verifiedFilesComplete = false) },
             offerHandoffs = { requested += it }) { true }
         assertTrue(requested.isEmpty())
         repeat(2) {
             watches.observe(listOf(complete), ::readCompletion, offerHandoffs = { requested += it }) { true }
         }
-        assertEquals(listOf(CompletionHandoffKind.WEBHOOK, CompletionHandoffKind.ANDROID_APP), requested.map { it.second })
+        assertEquals(listOf(CompletionHandoffKind.WEBHOOK, CompletionHandoffKind.ANDROID_APP, CompletionHandoffKind.PLEX_SCAN),
+            requested.map { it.second })
         assertEquals(1, requested.map { it.first }.distinct().size)
     }
 }

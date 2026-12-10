@@ -21,7 +21,8 @@ internal data class CompletionHandoffOffer(
 
 internal enum class CompletionHandoffKind(val unverified: LocalCompletionWatches.Outcome) {
     WEBHOOK(LocalCompletionWatches.Outcome.WEBHOOK_SUBMISSION_UNVERIFIED),
-    ANDROID_APP(LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED)
+    ANDROID_APP(LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED),
+    PLEX_SCAN(LocalCompletionWatches.Outcome.PLEX_SCAN_SUBMISSION_UNVERIFIED)
 }
 
 internal object CompletionWebhook {

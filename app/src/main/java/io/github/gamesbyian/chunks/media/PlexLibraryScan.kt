@@ -37,7 +37,7 @@ internal class PlexLibraryScan(
         snapshot(endpoint, headers)
     }
 
-    suspend fun request(reviewed: Snapshot, library: Library, token: String,
+    suspend fun request(reviewed: Snapshot, library: Library, token: String, beforeDispatch: () -> Boolean = { true },
                         authorized: () -> Boolean): RequestStatus = runInterruptible(Dispatchers.IO) {
         val headers = headers(token) ?: return@runInterruptible RequestStatus.NOT_SENT
         val baseline = library.scannedAtSeconds ?: 0L
@@ -52,7 +52,7 @@ internal class PlexLibraryScan(
         if (previouslyRequested && (previousObservation == null ||
                 (!receipts.activityObserved(receipt) && (previousObservation == 0L || baseline <= previousObservation))))
             return@runInterruptible RequestStatus.ALREADY_RECORDED
-        if (!authorized()) return@runInterruptible RequestStatus.NOT_SENT
+        if (!authorized() || !beforeDispatch()) return@runInterruptible RequestStatus.NOT_SENT
         val claimed = if (previouslyRequested) receipts.claimAfterObserved(receipt, requireNotNull(previousObservation))
             else receipts.claim(receipt)
         if (!claimed) return@runInterruptible RequestStatus.NOT_SENT

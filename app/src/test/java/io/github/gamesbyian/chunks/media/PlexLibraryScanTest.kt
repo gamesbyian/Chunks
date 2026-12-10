@@ -1,6 +1,14 @@
 package io.github.gamesbyian.chunks.media
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.CompletionHandoffKind
+import io.github.gamesbyian.chunks.LocalCompletionNotices
+import io.github.gamesbyian.chunks.LocalCompletionObservation
+import io.github.gamesbyian.chunks.LocalCompletionWatches
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.IOException
 import java.net.URI
 import kotlinx.coroutines.runBlocking
@@ -90,6 +98,56 @@ class PlexLibraryScanTest {
         assertNull(scanner.read(address, token))
         fixture.sectionOverride = "<MediaContainer size='2'><Directory key='1' uuid='library-one' title='First' type='movie'/></MediaContainer>"
         assertNull(scanner.read(address, token))
+    }
+
+    @Test fun verifiedSelectedFilesPermitOneSeparatelyReviewedPlexRequest() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = PlexFixture()
+        val directory = temporary.newFolder()
+        val scanner = PlexLibraryScan(MediaManagerImport.Receipts(directory), fixture)
+        val status = LocalTransferStatus(
+            infoHash = "5".repeat(40), name = "local fixture", state = LocalTransferState.DOWNLOADING,
+            stopped = false, progressPpm = 100_000, wantedBytes = 100, doneBytes = 10,
+            payloadDownloadedBytes = 10, payloadUploadedBytes = 0, peers = 1, savePath = "/local-fixture",
+            error = null, nativeReviewToken = "native-plex-event"
+        )
+        val finished = status.copy(state = LocalTransferState.SEEDING, doneBytes = 100, progressPpm = 1_000_000)
+        val files = listOf(0)
+        assertTrue(LocalCompletionNotices.clearHistory(context))
+        try {
+            assertTrue(LocalCompletionNotices.watches.watch(status, files,
+                LocalCompletionWatches.Rule.DEFAULT.copy(offerPlexScan = true)))
+            LocalCompletionNotices.observe(context, listOf(finished)) { LocalCompletionObservation(finished, files, false) }
+            assertTrue(LocalCompletionNotices.pendingHandoffs.value.isEmpty())
+            LocalCompletionNotices.observe(context, listOf(finished)) { LocalCompletionObservation(finished, files, true) }
+            val event = LocalCompletionNotices.pendingHandoffs.value.single()
+            assertEquals(CompletionHandoffKind.PLEX_SCAN, event.kind)
+            assertTrue(fixture.writes.isEmpty())
+            val reviewed = requireNotNull(scanner.read(address, token))
+            fixture.serverId = "replaced-server"
+            fun claim() = LocalCompletionNotices.claimHandoff(context, event)
+            assertEquals(PlexLibraryScan.RequestStatus.NOT_SENT,
+                scanner.request(reviewed, reviewed.libraries.single(), token, beforeDispatch = ::claim) { true })
+            assertEquals(listOf(event), LocalCompletionNotices.pendingHandoffs.value)
+
+            fixture.serverId = reviewed.serverId
+            fixture.loseResponse = true
+            assertEquals(PlexLibraryScan.RequestStatus.DELIVERY_UNCERTAIN,
+                scanner.request(reviewed, reviewed.libraries.single(), token, beforeDispatch = ::claim) { true })
+            assertTrue(LocalCompletionNotices.pendingHandoffs.value.isEmpty())
+            fixture.libraryUUID = "other-library"
+            val reopened = PlexLibraryScan(MediaManagerImport.Receipts(directory), fixture)
+            val different = requireNotNull(reopened.read(address, token))
+            assertEquals(PlexLibraryScan.RequestStatus.NOT_SENT,
+                reopened.request(different, different.libraries.single(), token, beforeDispatch = ::claim) { true })
+            assertEquals(listOf("/library/sections/4/refresh"), fixture.writes)
+            assertTrue(LocalCompletionNotices.readHistory(context).orEmpty().any {
+                it.key == "${event.id}.1" && it.outcome == LocalCompletionWatches.Outcome.PLEX_SCAN_SUBMISSION_UNVERIFIED
+            })
+        } finally {
+            LocalCompletionNotices.observe(context, emptyList()) { null }
+            LocalCompletionNotices.clearHistory(context)
+        }
     }
 
     private inner class PlexFixture : ServiceHttp {

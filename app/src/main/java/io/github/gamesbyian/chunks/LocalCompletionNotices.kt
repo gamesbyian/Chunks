@@ -64,7 +64,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, SUBMISSION_UNVERIFIED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
         TARGET_LOST, CANCELLED, WEBHOOK_SUBMISSION_UNVERIFIED, WEBHOOK_ACKNOWLEDGED, WEBHOOK_NOT_SENT,
-        ANDROID_APP_SUBMISSION_UNVERIFIED, ANDROID_APP_SUBMITTED, ANDROID_APP_NOT_STARTED
+        ANDROID_APP_SUBMISSION_UNVERIFIED, ANDROID_APP_SUBMITTED, ANDROID_APP_NOT_STARTED,
+        PLEX_SCAN_SUBMISSION_UNVERIFIED, PLEX_SCAN_ACKNOWLEDGED, PLEX_SCAN_NOT_SENT
     }
 
     data class Rule(
@@ -75,7 +76,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val match: Match = Match.ALL,
         val minimumBatteryPercent: Int? = null,
         val offerWebhook: Boolean = false,
-        val offerAndroidApp: Boolean = false
+        val offerAndroidApp: Boolean = false,
+        val offerPlexScan: Boolean = false
     ) {
         init {
             require(validName(name) && (match == Match.ALL || hasConditions) &&
@@ -86,6 +88,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         fun handoffs(): List<CompletionHandoffKind> = buildList {
             if (offerWebhook) add(CompletionHandoffKind.WEBHOOK)
             if (offerAndroidApp) add(CompletionHandoffKind.ANDROID_APP)
+            if (offerPlexScan) add(CompletionHandoffKind.PLEX_SCAN)
         }
         private val hasConditions get() = requireCharging || requireUnmetered || requireWifi ||
             minimumBatteryPercent != null
@@ -489,6 +492,7 @@ internal fun LocalCompletionNoticePanel(
     var requireWifi by remember(view) { mutableStateOf(false) }
     var offerWebhook by remember(view) { mutableStateOf(false) }
     var offerAndroidApp by remember(view) { mutableStateOf(false) }
+    var offerPlexScan by remember(view) { mutableStateOf(false) }
     var batteryText by remember(view) { mutableStateOf("") }
     val battery = batteryText.toIntOrNull()?.takeIf { it in 1..100 }
     val batteryValid = batteryText.isEmpty() || battery != null
@@ -610,6 +614,7 @@ internal fun LocalCompletionNoticePanel(
                                     requireWifi = rule.requireWifi
                                     offerWebhook = rule.offerWebhook
                                     offerAndroidApp = rule.offerAndroidApp
+                                    offerPlexScan = rule.offerPlexScan
                                     batteryText = rule.minimumBatteryPercent?.toString().orEmpty()
                                     match = rule.match
                                     notice = "Template loaded. Review the current download before enabling the rule."
@@ -665,11 +670,13 @@ internal fun LocalCompletionNoticePanel(
                     modifier = Modifier.heightIn(min = 48.dp), label = { Text("Prepare a webhook for review") })
                 FilterChip(selected = offerAndroidApp, onClick = { offerAndroidApp = !offerAndroidApp }, enabled = !pending,
                     modifier = Modifier.heightIn(min = 48.dp), label = { Text("Prepare an Android app handoff") })
-                if (offerWebhook || offerAndroidApp) Text("Review the destination and event in Options → Automation after completion before anything is sent.",
+                FilterChip(selected = offerPlexScan, onClick = { offerPlexScan = !offerPlexScan }, enabled = !pending,
+                    modifier = Modifier.heightIn(min = 48.dp), label = { Text("Offer a Plex library scan") })
+                if (offerWebhook || offerAndroidApp || offerPlexScan) Text("Review the destination and event in Options → Automation after completion before anything is sent.",
                     style = MaterialTheme.typography.bodySmall)
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
-                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerWebhook, offerAndroidApp)
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerWebhook, offerAndroidApp, offerPlexScan)
                 val validDraft = batteryValid && LocalCompletionWatches.Rule.validName(label)
                 OutlinedButton(enabled = !pending && validDraft, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     if (pending || !validDraft || latestView !== view) return@OutlinedButton
@@ -734,6 +741,9 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.ANDROID_APP_SUBMISSION_UNVERIFIED -> "Android app handoff outcome is unknown. It will not be repeated."
     LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED -> "Android accepted the app handoff request. The receiving app controls what happens next."
     LocalCompletionWatches.Outcome.ANDROID_APP_NOT_STARTED -> "Android did not start the chosen app for this handoff."
+    LocalCompletionWatches.Outcome.PLEX_SCAN_SUBMISSION_UNVERIFIED -> "Plex may have received the scan request. Check the same library before requesting another scan."
+    LocalCompletionWatches.Outcome.PLEX_SCAN_ACKNOWLEDGED -> "Plex acknowledged the scan request. Check Plex for individual files."
+    LocalCompletionWatches.Outcome.PLEX_SCAN_NOT_SENT -> "No Plex scan request was sent for this completion."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. The selected device condition group was unmet or unavailable."
     LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."

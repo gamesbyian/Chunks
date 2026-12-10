@@ -86,6 +86,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
                     add("Post one Android notification")
                     if (template.rule.offerWebhook) add("Prepare a webhook for review")
                     if (template.rule.offerAndroidApp) add("Prepare an Android app handoff")
+                    if (template.rule.offerPlexScan) add("Offer a Plex library scan")
                 }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled = !deletingTemplate, onClick = { confirmDeleteTemplate = template },
@@ -146,6 +147,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
 
     CompletionWebhookOptions()
     CompletionAndroidAppOptions()
+    CompletionPlexOptions()
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     val receipts = history
     when {
@@ -201,6 +203,7 @@ private fun ActiveCompletionRuleDetails(
             add("Then · Post one Android notification")
             if (rule.offerWebhook) add("Then · Prepare a webhook for review")
             if (rule.offerAndroidApp) add("Then · Prepare an Android app handoff")
+            if (rule.offerPlexScan) add("Then · Offer a Plex library scan")
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
