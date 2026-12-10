@@ -10,26 +10,38 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.Random
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
 
 @RunWith(AndroidJUnit4::class)
 class CompletionAndroidAppInstrumentedTest {
@@ -89,6 +101,96 @@ class CompletionAndroidAppInstrumentedTest {
         } finally {
             LocalCompletionNotices.observe(context, emptyList()) { null }
             LocalCompletionNotices.clearHistory(context)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun reviewedCollectionActionMatchesOnlyTheExactInstalledNativeCompletion() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val context = instrument.targetContext.applicationContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        instrument.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val workspace = File(context.cacheDir, "completion-collection-${UUID.randomUUID()}").apply { check(mkdir()) }
+        val collection = "Finished fixture Collection"
+        val membership = TransferCollectionStore(context)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val otherScope = "https://unused.example/\u0000other-collection-fixture"
+        val payload = ByteArray(128 * 1024).also { Random(2723).nextBytes(it) }
+        val source = File(workspace, "source").apply { check(mkdir()) }
+        val destination = File(workspace, "destination").apply { check(mkdir()) }
+        val file = File(source, "private-original.bin").apply { writeBytes(payload) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16 * 1024).setPrivate(true)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+        assertTrue(LocalCompletionNotices.clearHistory(context))
+        try {
+            LocalTorrentEngine(config).use { seed ->
+                seed.start()
+                val seeded = (seed.addStopped(torrent, source) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(seeded.infoHash).outcome)
+                rule.waitUntil(60_000) { seed.status(seeded.infoHash)?.state == LocalTransferState.SEEDING }
+                LocalTorrentEngine(config).use { download ->
+                    download.start()
+                    val hash = (download.addStopped(torrent, destination) as LocalAddResult.AddedStopped).status.infoHash
+                    assertEquals(seeded.infoHash, hash)
+                    assertEquals(LocalCommandOutcome.VERIFIED, download.resume(hash).outcome)
+                    rule.waitUntil(60_000) { download.status(hash)?.let { LocalCompletionWatches.canWatch(it) } == true }
+                    val running = requireNotNull(download.status(hash))
+                    val key = LocalCompletionWatches.key(running)
+                    fun observe() = LocalCompletionNotices.observe(context, download.list()) { exact ->
+                        assertEquals(key, exact)
+                        download.observeCompletion(exact.hash, exact.generation)
+                    }
+                    try {
+                        rule.setContent {
+                            ChunksTheme {
+                                Column(Modifier.verticalScroll(rememberScrollState())) {
+                                    LocalCompletionNoticePanel(running, current = true) {
+                                        download.observeCompletion(key.hash, key.generation)
+                                    }
+                                }
+                            }
+                        }
+                        fun press(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+                        press("Review a download notification rule")
+                        rule.onNode(hasText("Also add to Collection") and hasSetTextAction())
+                            .performScrollTo().performTextReplacement(collection)
+                        observe()
+                        assertTrue(membership.readForEdit(scope, hash).isEmpty())
+                        press("Enable completion rule")
+                        rule.waitUntil(10_000) {
+                            LocalCompletionNotices.watches.outcomes.value[key] == LocalCompletionWatches.Outcome.WATCHING
+                        }
+                        assertEquals(collection, LocalCompletionNotices.watches.centre.value.single { it.outcome.active }
+                            .let { LocalCompletionNotices.watches.reviewRule(it.id)?.collectionName })
+                        assertTrue(download.connectPeer(hash, InetSocketAddress("127.0.0.1", seed.listenPort())))
+                        rule.waitUntil(90_000) {
+                            observe()
+                            membership.readForEdit(scope, hash).contains(collection)
+                        }
+                        assertTrue(download.flushCompletedForLibraryRead(hash, 20_000L))
+                        assertArrayEquals(payload, File(destination, file.name).readBytes())
+                        assertEquals(listOf(collection), TransferCollectionStore(context).readForEdit(scope, hash))
+                        assertTrue(membership.readForEdit(otherScope, hash).isEmpty())
+                        repeat(2) { observe() }
+                        val records = LocalCompletionHistoryStore(context).read()
+                        assertEquals(1, records.count { it.outcome == LocalCompletionWatches.Outcome.COLLECTION_MEMBERSHIP_CONFIRMED })
+                        assertFalse(records.toString().contains(collection))
+                        assertFalse(records.toString().contains(hash))
+                    } finally {
+                        LocalCompletionNotices.watches.cancel(key)
+                        membership.remove(scope, hash, collection)
+                    }
+                }
+            }
+        } finally {
+            LocalCompletionNotices.clearHistory(context)
+            manager.activeNotifications.filter { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) ==
+                "Chunks download finished" }.forEach { manager.cancel(it.id) }
+            workspace.deleteRecursively()
         }
     }
 

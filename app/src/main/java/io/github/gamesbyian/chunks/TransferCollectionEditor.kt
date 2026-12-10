@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,6 +99,7 @@ private fun ScopedCollectionEditor(
     var readFailed by remember { mutableStateOf(false) }
     var writeUnverified by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    val membershipRevision by TransferCollectionStore.membershipRevision.collectAsState()
     var saving by remember { mutableStateOf(false) }
     val coroutines = rememberCoroutineScope()
 
@@ -109,7 +111,7 @@ private fun ScopedCollectionEditor(
         }
     }
 
-    LaunchedEffect(reload, store) {
+    LaunchedEffect(reload, store, membershipRevision) {
         readFailed = false
         writeUnverified = false
         memberships = null

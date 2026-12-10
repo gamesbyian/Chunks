@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,6 +121,48 @@ class LocalCompletionAutomationTest {
         assertTrue(none.permits { bothFalse })
         assertFalse(any.permits { bothFalse })
         assertFalse(all.permits { bothFalse })
+    }
+
+    @Test fun cancellingAfterCollectionIntentButBeforeTheExactReadbackRefusesTheMembershipAndHandoffs() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val status = row("collection intent")
+        val key = LocalCompletionWatches.key(status)
+        val files = listOf(0)
+        val complete = status.copy(state = LocalTransferState.SEEDING, doneBytes = status.wantedBytes,
+            progressPpm = 1_000_000)
+        val collection = "No late Collection"
+        val store = TransferCollectionStore(context)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        var reads = 0
+        var sawDurableIntent = false
+        assertTrue(LocalCompletionNotices.clearHistory(context))
+        try {
+            assertTrue(LocalCompletionNotices.watches.watch(status, files,
+                LocalCompletionWatches.Rule.DEFAULT.copy(offerAndroidApp = true),
+                LocalCompletionWatches.CollectionAction(collection, TransferPrivacyPolicyStore.revision)))
+            val activeId = LocalCompletionNotices.watches.centre.value.single().id
+            LocalCompletionNotices.observe(context, listOf(complete)) { exact ->
+                assertEquals(key, exact)
+                if (++reads == 2) {
+                    sawDurableIntent = LocalCompletionHistoryStore(context).read().any {
+                        it.outcome == LocalCompletionWatches.Outcome.COLLECTION_UPDATE_UNVERIFIED
+                    }
+                    LocalCompletionNotices.watches.cancelRule(activeId)
+                }
+                LocalCompletionObservation(complete, files, true)
+            }
+            LocalCompletionNotices.observe(context, listOf(complete)) { error("A cancelled Collection action must not replay") }
+            assertEquals(2, reads)
+            assertTrue(sawDurableIntent)
+            assertTrue(store.readForEdit(scope, key.hash).isEmpty())
+            assertTrue(LocalCompletionNotices.pendingHandoffs.value.isEmpty())
+            val history = LocalCompletionHistoryStore(context).read()
+            assertTrue(history.any { it.outcome == LocalCompletionWatches.Outcome.COLLECTION_NOT_APPLIED })
+            assertFalse(history.toString().contains(collection))
+        } finally {
+            LocalCompletionNotices.watches.cancel(key)
+            LocalCompletionNotices.clearHistory(context)
+        }
     }
 
     @Test fun previewingAndSavingAnErrorTemplateCannotNotifyUntilTheExactRuleIsEnabled() {

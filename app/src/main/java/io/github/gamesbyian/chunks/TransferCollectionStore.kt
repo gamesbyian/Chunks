@@ -4,6 +4,8 @@ import android.content.Context
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Explicit Collections remain exclusively on this device. The storage key is
@@ -19,6 +21,8 @@ internal class TransferCollectionStore(context: Context) {
         // SharedPreferences commit(false) may already have changed the process cache.
         // A cached membership is not durable evidence until explicitly re-committed.
         private val unverifiedKeys = mutableSetOf<String>()
+        private val membershipChanges = MutableStateFlow(0L)
+        val membershipRevision = membershipChanges.asStateFlow()
 
         /** Separate from every URL+account scope; no engine side effects. */
         const val LOCAL_ENGINE_SCOPE = "\u0001chunks-local-private-v1"
@@ -110,7 +114,10 @@ internal class TransferCollectionStore(context: Context) {
                 else editor.putStringSet(key, members.toHashSet())
             }
             val verified = editor.commit() && updates.all { (key, members) -> read(key) == members }
-            if (verified) unverifiedKeys.removeAll(updates.keys)
+            if (verified) {
+                unverifiedKeys.removeAll(updates.keys)
+                membershipChanges.value++
+            }
             verified
         } catch (_: RuntimeException) {
             false

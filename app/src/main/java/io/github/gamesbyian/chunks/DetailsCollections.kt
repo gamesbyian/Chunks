@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,10 +38,11 @@ internal fun DetailsCollections(
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
+    val membershipRevision by TransferCollectionStore.membershipRevision.collectAsState()
     val registry = remember(context) { CollectionNameRegistry(context) }
     var revision by remember(scope, infoHash) { mutableIntStateOf(0) }
     var known by remember(scope, infoHash) { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(scope, infoHash, revision) {
+    LaunchedEffect(scope, infoHash, revision, membershipRevision) {
         known = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registry.names(scope) + store.forTransfer(scope, infoHash))
         }

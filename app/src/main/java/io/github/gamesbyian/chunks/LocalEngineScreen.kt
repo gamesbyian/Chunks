@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -397,9 +398,10 @@ internal fun LocalEngineScreen(
         ManualCollectionPager.slice(displayedTransfers, transferPage, size = 20)
     }
     var collectionRevision by remember { mutableStateOf(0) }
+    val membershipRevision by TransferCollectionStore.membershipRevision.collectAsState()
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
     val localHashes = remember(transfers) { transfers.map { it.infoHash } }
-    LaunchedEffect(localHashes, collectionRevision, registeredNames) {
+    LaunchedEffect(localHashes, collectionRevision, registeredNames, membershipRevision) {
         knownLocalCollections = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
                 .flatMap {

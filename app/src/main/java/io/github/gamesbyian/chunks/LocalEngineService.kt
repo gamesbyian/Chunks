@@ -258,11 +258,12 @@ class LocalEngineService : Service() {
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null) {
-            fun failureOwnerCurrent() = liveEngine != null && LocalEngineHolder.current() === liveEngine && !stopping
+            fun completionOwnerCurrent() = liveEngine != null && LocalEngineHolder.current() === liveEngine && !stopping
             LocalCompletionNotices.observe(this, observed,
-                readFailure = { key -> liveEngine?.observeDownloadFailure(key.hash, key.generation)?.takeIf { failureOwnerCurrent() } },
-                failureAuthority = ::failureOwnerCurrent) { key ->
-                liveEngine?.observeCompletion(key.hash, key.generation)
+                readFailure = { key -> liveEngine?.observeDownloadFailure(key.hash, key.generation)?.takeIf { completionOwnerCurrent() } },
+                failureAuthority = ::completionOwnerCurrent,
+                completionAuthority = ::completionOwnerCurrent) { key ->
+                liveEngine?.observeCompletion(key.hash, key.generation)?.takeIf { completionOwnerCurrent() }
             }
             LocalEngineHolder.current()?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }

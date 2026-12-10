@@ -48,7 +48,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
     Text("Each rule can post one notification during the current app process. History shows recent anonymous results.")
     val entries by LocalCompletionNotices.watches.centre.collectAsState()
-    val active = entries.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }
+    val active = entries.filter { it.outcome.active }
     val revision by LocalCompletionNotices.historyRevision.collectAsState()
     val templateRevision by LocalCompletionNotices.templatesRevision.collectAsState()
     val scope = rememberCoroutineScope()
@@ -202,6 +202,7 @@ private fun ActiveCompletionRuleDetails(
                 addAll(conditions)
             }
             add("Then · Post one Android notification")
+            reviewed.collectionName?.let { add("Then · Add to Collection $it on this device") }
             if (rule.offerWebhook) add("Then · Prepare a webhook for review")
             if (rule.offerAndroidApp) add("Then · Prepare an Android app handoff")
             if (rule.offerPlexScan) add("Then · Offer a Plex library scan")

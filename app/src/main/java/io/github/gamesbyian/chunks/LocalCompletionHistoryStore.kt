@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal class LocalCompletionHistoryStore(context: Context) {
     data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome) {
         init {
-            require(ID.matches(key) && recordedAt > 0 && outcome != LocalCompletionWatches.Outcome.WATCHING)
+            require(ID.matches(key) && recordedAt > 0 && !outcome.active)
         }
     }
 
@@ -41,6 +41,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
                     LocalCompletionWatches.Outcome.ANDROID_APP_SUBMITTED, LocalCompletionWatches.Outcome.ANDROID_APP_NOT_STARTED)
                 LocalCompletionWatches.Outcome.PLEX_SCAN_SUBMISSION_UNVERIFIED -> receipt.outcome in setOf(
                     LocalCompletionWatches.Outcome.PLEX_SCAN_ACKNOWLEDGED, LocalCompletionWatches.Outcome.PLEX_SCAN_NOT_SENT)
+                LocalCompletionWatches.Outcome.COLLECTION_UPDATE_UNVERIFIED -> receipt.outcome in setOf(
+                    LocalCompletionWatches.Outcome.COLLECTION_MEMBERSHIP_CONFIRMED, LocalCompletionWatches.Outcome.COLLECTION_NOT_APPLIED)
                 else -> false
             }
             if (previous == null || settlesPending) {
@@ -129,7 +131,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
             val time = exactWireInteger(row.opt("time"))?.takeIf { it > 0 }
                 ?: throw IOException("Invalid completion receipt time")
             val outcome = LocalCompletionWatches.Outcome.entries.firstOrNull {
-                it != LocalCompletionWatches.Outcome.WATCHING && it.name == row.opt("result")
+                !it.active && it.name == row.opt("result")
             } ?: throw IOException("Unknown completion receipt result")
             if (row.length() != 3) throw IOException("Unsupported completion receipt fields")
             Receipt(key, time, outcome)

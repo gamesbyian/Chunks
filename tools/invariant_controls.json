@@ -2422,6 +2422,16 @@
       "tests": [
         "*LocalSharedPiecesTest"
       ]
+    },
+    {
+      "id": "completion-collection-ignores-cancel-after-readback",
+      "invariant": "An exact completion read cannot admit a Collection edit after the person cancels the rule",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalCompletionNotices.kt",
+      "old": "CompletionReview.from(current) == CompletionReview.from(witnessed) && authorized()",
+      "new": "CompletionReview.from(current) == CompletionReview.from(witnessed)",
+      "tests": [
+        "*LocalCompletionAutomationTest.cancellingAfterCollectionIntentButBeforeTheExactReadbackRefusesTheMembershipAndHandoffs"
+      ]
     }
   ]
 }

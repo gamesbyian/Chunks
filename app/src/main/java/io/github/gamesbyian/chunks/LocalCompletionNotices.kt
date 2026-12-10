@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.CancellationException
@@ -80,7 +81,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         ANDROID_APP_SUBMISSION_UNVERIFIED, ANDROID_APP_SUBMITTED, ANDROID_APP_NOT_STARTED,
         PLEX_SCAN_SUBMISSION_UNVERIFIED, PLEX_SCAN_ACKNOWLEDGED, PLEX_SCAN_NOT_SENT,
         FAILURE_UNVERIFIED, FAILURE_SUBMISSION_UNVERIFIED, FAILURE_DELIVERED, FAILURE_DELIVERY_BLOCKED,
-        FINISHED_WITHOUT_FAILURE
+        FINISHED_WITHOUT_FAILURE, APPLYING_COLLECTION, COLLECTION_UPDATE_UNVERIFIED,
+        COLLECTION_MEMBERSHIP_CONFIRMED, COLLECTION_NOT_APPLIED;
+
+        val active get() = this == WATCHING || this == APPLYING_COLLECTION
     }
 
     enum class Event(val label: String) {
@@ -160,12 +164,18 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
                      val event: Event = Event.COMPLETION)
-    data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long)
+    data class CollectionAction(val name: String, val privacyRevision: Long) {
+        init { require(CollectionMembershipRules.cleanName(name) == name) }
+    }
+
+    data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long,
+                            val collectionName: String? = null)
 
     private data class Watch(
-        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule
+        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule,
+        val collection: CollectionAction?
     ) {
-        fun entry() = Entry(id, outcome, activeName = rule.name.takeIf { outcome == Outcome.WATCHING }, event = rule.event)
+        fun entry() = Entry(id, outcome, activeName = rule.name.takeIf { outcome.active }, event = rule.event)
     }
 
     private var nextId = 1L
@@ -178,19 +188,20 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     val outcomes = state.asStateFlow()
 
     @Synchronized fun watch(
-        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT
+        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT, collection: CollectionAction? = null
     ): Boolean {
-        if (!canWatch(status) || files.isEmpty()) return false
+        if (!canWatch(status) || files.isEmpty() || (collection != null && rule.event != Event.COMPLETION)) return false
         val key = key(status)
         val existing = watches[key]
-        if (existing?.outcome == Outcome.WATCHING) {
-            return existing.rule == rule && existing.files == files && existing.wantedBytes == status.wantedBytes
+        if (existing?.outcome?.active == true) {
+            return existing.rule == rule && existing.files == files && existing.wantedBytes == status.wantedBytes &&
+                existing.collection == collection
         }
         if (key !in watches && watches.size >= capacity) {
-            val finished = watches.entries.firstOrNull { it.value.outcome != Outcome.WATCHING }?.key ?: return false
+            val finished = watches.entries.firstOrNull { !it.value.outcome.active }?.key ?: return false
             watches.remove(finished)
         }
-        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule)
+        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule, collection)
         publish()
         return true
     }
@@ -202,13 +213,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     @Synchronized fun cancelRule(id: Long) {
-        val current = watches.entries.firstOrNull { it.value.id == id && it.value.outcome == Outcome.WATCHING }
+        val current = watches.entries.firstOrNull { it.value.id == id && it.value.outcome.active }
         if (current != null) cancel(current.key)
     }
 
     @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
-        .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
-        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
+        .firstOrNull { it.id == id && it.outcome.active }
+        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection?.name) }
 
     @Synchronized fun clearHistory(clearPersisted: () -> Boolean = { true }): Boolean {
         if (!clearPersisted()) return false
@@ -226,6 +237,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         readFailure: (Key) -> LocalCompletionObservation? = { null },
         beforeFailureDelivery: (List<Long>) -> Boolean = { false },
         deliverFailure: (Int) -> Boolean = { false },
+        applyCollection: (Key, LocalCompletionObservation, CollectionAction, () -> Boolean) -> Boolean = { _, _, _, _ -> false },
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -265,7 +277,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 if (watch.rule.event == Event.NATIVE_FAILURE) readFailure(key) else readCompletion(key)
             } catch (_: Exception) { null }
         }
-        synchronized(this) {
+        data class Placement(val key: Key, val applying: Watch, val finished: Watch, val observed: LocalCompletionObservation)
+        val placements = synchronized(this) {
             val ready = LinkedHashMap<Key, Watch>()
             for ((key, watch) in candidates) {
                 if (watches[key] !== watch) continue
@@ -294,18 +307,42 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             val (completion, failure) = ready.values.partition { it.rule.event == Event.COMPLETION }
             val sent = completion.isNotEmpty() && beforeDelivery(completion.map { it.id }) && deliver(completion.size)
             val sentFailure = failure.isNotEmpty() && beforeFailureDelivery(failure.map { it.id }) && deliverFailure(failure.size)
-            val requestedHandoffs = completion.flatMap { watch -> watch.rule.handoffs().map { watch.id to it } }
+            val requestedHandoffs = completion.filter { it.collection == null }.flatMap { watch ->
+                watch.rule.handoffs().map { watch.id to it }
+            }
             if (requestedHandoffs.isNotEmpty()) offerHandoffs(requestedHandoffs)
+            val pending = ArrayList<Placement>()
             for ((key, awaitingDelivery) in ready) {
                 val finished = when {
                     awaitingDelivery.rule.event == Event.COMPLETION && sent -> awaitingDelivery.copy(outcome = Outcome.DELIVERED)
                     awaitingDelivery.rule.event == Event.NATIVE_FAILURE && sentFailure -> awaitingDelivery.copy(outcome = Outcome.FAILURE_DELIVERED)
                     else -> awaitingDelivery
                 }
-                watches[key] = finished
                 rememberOutcome(finished)
+                if (finished.collection != null) {
+                    val applying = finished.copy(outcome = Outcome.APPLYING_COLLECTION)
+                    watches[key] = applying
+                    pending += Placement(key, applying, finished, requireNotNull(evidence[key]))
+                } else watches[key] = finished
             }
             publish()
+            pending
+        }
+        // Journal I/O and exact native rechecks for a Collection happen after releasing the watch lock.
+        // Cancelling this rule invalidates its specific placement before the membership owner commits.
+        for ((key, applying, finished, observed) in placements) {
+            fun stillCurrent() = synchronized(this) { watches[key] === applying }
+            val confirmed = applyCollection(key, observed, requireNotNull(applying.collection), ::stillCurrent)
+            synchronized(this) {
+                if (watches[key] === applying) {
+                    watches[key] = finished
+                    if (confirmed) {
+                        val requests = finished.rule.handoffs().map { finished.id to it }
+                        if (requests.isNotEmpty()) offerHandoffs(requests)
+                    }
+                    publish()
+                }
+            }
         }
     }
 
@@ -316,7 +353,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     private fun publish() {
         state.value = watches.mapValues { it.value.outcome }
-        centreState.value = watches.values.filter { it.outcome == Outcome.WATCHING }.map { it.entry() } + terminal
+        centreState.value = watches.values.filter { it.outcome.active }.map { it.entry() } + terminal
     }
 
     companion object {
@@ -327,7 +364,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 status.state == LocalTransferState.DOWNLOADING && !status.stopped && !status.stopsAfterCheck &&
                 status.error == null && status.wantedBytes > 0 && status.doneBytes in 0 until status.wantedBytes
 
-        private fun completed(status: LocalTransferStatus): Boolean =
+        fun completed(status: LocalTransferStatus): Boolean =
             status.metadataKnown && !status.stopsAfterCheck && status.error == null &&
                 (status.state == LocalTransferState.FINISHED || status.state == LocalTransferState.SEEDING) &&
                 status.wantedBytes > 0 && status.doneBytes == status.wantedBytes && status.progressPpm == 1_000_000
@@ -458,6 +495,52 @@ internal object LocalCompletionNotices {
         } catch (_: Exception) { false }
     }
 
+    private fun applyCollection(
+        context: Context,
+        key: LocalCompletionWatches.Key,
+        witnessed: LocalCompletionObservation,
+        selection: LocalCompletionWatches.CollectionAction,
+        ownerCurrent: () -> Boolean,
+        readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
+    ): Boolean {
+        val journalGeneration = synchronized(historyLock) { historyGeneration }
+        fun authorized() = ownerCurrent() && selection.privacyRevision == TransferPrivacyPolicyStore.revision &&
+            activityVisible(context) && synchronized(historyLock) { historyGeneration == journalGeneration }
+        val receipt = "${UUID.randomUUID()}.1"
+        fun record(outcome: LocalCompletionWatches.Outcome): Boolean = synchronized(historyLock) {
+            if (historyGeneration != journalGeneration) return@synchronized false
+            try {
+                val now = System.currentTimeMillis()
+                LocalCompletionHistoryStore(context).append(listOf(LocalCompletionHistoryStore.Receipt(receipt, now, outcome)), now)
+                    .also { if (it) historyChanges.value++ }
+            } catch (_: Exception) { false }
+        }
+        if (!authorized()) {
+            record(LocalCompletionWatches.Outcome.COLLECTION_NOT_APPLIED)
+            return false
+        }
+        if (!record(LocalCompletionWatches.Outcome.COLLECTION_UPDATE_UNVERIFIED)) return false
+
+        var allowedToSet = false
+        val applied = try {
+            TransferCollectionStore(context).add(TransferCollectionStore.LOCAL_ENGINE_SCOPE, key.hash, selection.name) {
+                val current = if (authorized()) readCompletion(key) else null
+                allowedToSet = current != null && LocalCompletionWatches.key(current.status) == key && !current.status.stopped &&
+                    LocalCompletionWatches.completed(current.status) && current.verifiedFilesComplete &&
+                    CompletionReview.from(current) == CompletionReview.from(witnessed) && authorized()
+                allowedToSet
+            }
+        } catch (_: Exception) { false }
+        return when {
+            applied -> record(LocalCompletionWatches.Outcome.COLLECTION_MEMBERSHIP_CONFIRMED) && authorized()
+            !allowedToSet -> {
+                record(LocalCompletionWatches.Outcome.COLLECTION_NOT_APPLIED)
+                false
+            }
+            else -> false
+        }
+    }
+
     fun allowed(context: Context): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
@@ -479,6 +562,7 @@ internal object LocalCompletionNotices {
         rows: List<LocalTransferStatus>,
         readFailure: (LocalCompletionWatches.Key) -> LocalCompletionObservation? = { null },
         failureAuthority: () -> Boolean = { true },
+        completionAuthority: () -> Boolean = { true },
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
         fun notify(count: Int, failure: Boolean): Boolean {
@@ -508,7 +592,10 @@ internal object LocalCompletionNotices {
             readFailure = readFailure,
             beforeFailureDelivery = { ids -> failureAuthority() &&
                 recordSubmission(context, ids, LocalCompletionWatches.Outcome.FAILURE_SUBMISSION_UNVERIFIED) },
-            deliverFailure = { count -> failureAuthority() && notify(count, failure = true) }) { count -> notify(count, failure = false) }
+            deliverFailure = { count -> failureAuthority() && notify(count, failure = true) },
+            applyCollection = { key, witnessed, collection, ruleCurrent ->
+                applyCollection(context, key, witnessed, collection, { ruleCurrent() && completionAuthority() }, readCompletion)
+            }) { count -> notify(count, failure = false) }
         publishHistory(context)
     }
 }
@@ -548,6 +635,7 @@ internal fun LocalCompletionNoticePanel(
     var offerWebhook by remember(view) { mutableStateOf(false) }
     var offerAndroidApp by remember(view) { mutableStateOf(false) }
     var offerPlexScan by remember(view) { mutableStateOf(false) }
+    var collectionName by remember(view) { mutableStateOf("") }
     var event by remember(view) { mutableStateOf(LocalCompletionWatches.Event.COMPLETION) }
     var batteryText by remember(view) { mutableStateOf("") }
     val battery = batteryText.toIntOrNull()?.takeIf { it in 1..100 }
@@ -562,8 +650,9 @@ internal fun LocalCompletionNoticePanel(
     val outcome = outcomes[key]
     if (outcome == null && !canWatch) return
 
-    if (outcome == LocalCompletionWatches.Outcome.WATCHING) {
-        Text("Watching this download while its current engine session runs.",
+    if (outcome?.active == true) {
+        Text(if (outcome == LocalCompletionWatches.Outcome.APPLYING_COLLECTION) "Checking the reviewed Collection action."
+            else "Watching this download while its current engine session runs.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = {
             LocalCompletionNotices.watches.cancel(key)
@@ -574,7 +663,8 @@ internal fun LocalCompletionNoticePanel(
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
         if (canWatch) {
             fun checkSelection(
-                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false
+                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false,
+                collection: LocalCompletionWatches.CollectionAction? = null
             ) {
                 if (pending) return
                 pending = true
@@ -629,7 +719,7 @@ internal fun LocalCompletionNoticePanel(
                                 null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
-                                selection.status, selection.selectedFiles, rule) -> {
+                                selection.status, selection.selectedFiles, rule, collection) -> {
                                 review = null
                                 null
                             }
@@ -671,6 +761,7 @@ internal fun LocalCompletionNoticePanel(
                                     offerWebhook = rule.offerWebhook
                                     offerAndroidApp = rule.offerAndroidApp
                                     offerPlexScan = rule.offerPlexScan
+                                    collectionName = ""
                                     event = rule.event
                                     batteryText = rule.minimumBatteryPercent?.toString().orEmpty()
                                     match = rule.match
@@ -698,6 +789,7 @@ internal fun LocalCompletionNoticePanel(
                                 offerWebhook = false
                                 offerAndroidApp = false
                                 offerPlexScan = false
+                                collectionName = ""
                                 if (name in setOf(LocalCompletionWatches.Rule.SUGGESTED_NAME, "Download engine error"))
                                     name = if (choice == LocalCompletionWatches.Event.NATIVE_FAILURE) "Download engine error"
                                         else LocalCompletionWatches.Rule.SUGGESTED_NAME
@@ -743,7 +835,15 @@ internal fun LocalCompletionNoticePanel(
                     })
                 }
                 Text("Then post one Android notification during this download session")
+                val cleanedCollection = CollectionMembershipRules.cleanName(collectionName)
+                val collectionValid = collectionName.isEmpty() || cleanedCollection != null
                 if (completion) {
+                    OutlinedTextField(value = collectionName, onValueChange = {
+                        if (it.length <= CollectionMembershipRules.MAX_CODE_POINTS * 2) collectionName = it
+                    }, enabled = !pending, singleLine = true, isError = !collectionValid,
+                        label = { Text("Also add to Collection") },
+                        supportingText = { Text(if (collectionValid) "Optional. Applies only to this download on this device."
+                            else "Enter a valid Collection name or leave it blank.") })
                     FilterChip(selected = offerWebhook, onClick = { offerWebhook = !offerWebhook }, enabled = !pending,
                         modifier = Modifier.heightIn(min = 48.dp), label = { Text("Prepare a webhook for review") })
                     FilterChip(selected = offerAndroidApp, onClick = { offerAndroidApp = !offerAndroidApp }, enabled = !pending,
@@ -757,9 +857,10 @@ internal fun LocalCompletionNoticePanel(
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery,
                     completion && offerWebhook, completion && offerAndroidApp, completion && offerPlexScan, event)
-                val validDraft = batteryValid && LocalCompletionWatches.Rule.validName(label)
-                OutlinedButton(enabled = !pending && validDraft, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                    if (pending || !validDraft || latestView !== view) return@OutlinedButton
+                val validTemplate = batteryValid && LocalCompletionWatches.Rule.validName(label)
+                val validDraft = validTemplate && collectionValid
+                OutlinedButton(enabled = !pending && validTemplate, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    if (pending || !validTemplate || latestView !== view) return@OutlinedButton
                     val template = ruleWithName(label)
                     pending = true
                     scope.launch {
@@ -768,7 +869,9 @@ internal fun LocalCompletionNoticePanel(
                                 TransferPrivacyPolicyStore.revision == privacyRevision &&
                                     LocalCompletionNotices.saveTemplate(context, template)
                             }
-                            notice = if (savedTemplate) "Rule template saved for future reviews."
+                            notice = if (savedTemplate && cleanedCollection != null)
+                                "Rule template saved for future reviews. Review a Collection separately for each download."
+                                else if (savedTemplate) "Rule template saved for future reviews."
                                 else "The rule template could not be saved."
                         } finally {
                             pending = false
@@ -788,7 +891,9 @@ internal fun LocalCompletionNoticePanel(
                 OutlinedButton(enabled = !pending && validDraft,
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
-                        checkSelection(openReview, ruleWithName(label))
+                        val action = cleanedCollection?.takeIf { completion }
+                            ?.let { LocalCompletionWatches.CollectionAction(it, privacyRevision) }
+                        checkSelection(openReview, ruleWithName(label), collection = action)
                     }) {
                     Text(if (completion) "Enable completion rule" else "Enable download error rule")
                 }
@@ -802,6 +907,7 @@ internal fun LocalCompletionNoticePanel(
                         offerWebhook = false
                         offerAndroidApp = false
                         offerPlexScan = false
+                        collectionName = ""
                         event = LocalCompletionWatches.Event.COMPLETION
                         batteryText = ""
                         match = LocalCompletionWatches.Rule.Match.ALL
@@ -832,6 +938,10 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.FAILURE_DELIVERED -> "Download error notice submitted to Android."
     LocalCompletionWatches.Outcome.FAILURE_DELIVERY_BLOCKED -> "The confirmed download error could not be posted to Android."
     LocalCompletionWatches.Outcome.FINISHED_WITHOUT_FAILURE -> "The watched download finished before an engine error was confirmed."
+    LocalCompletionWatches.Outcome.APPLYING_COLLECTION -> "Checking the reviewed Collection action."
+    LocalCompletionWatches.Outcome.COLLECTION_UPDATE_UNVERIFIED -> "Collection membership could not be confirmed. Review it in transfer Details."
+    LocalCompletionWatches.Outcome.COLLECTION_MEMBERSHIP_CONFIRMED -> "Collection membership confirmed on this device."
+    LocalCompletionWatches.Outcome.COLLECTION_NOT_APPLIED -> "The Collection action ended before changing membership."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "The selected device condition group was unmet or unavailable when the event occurred."
     LocalCompletionWatches.Outcome.FILES_CHANGED -> "The selected files changed. Review the download before watching again."
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
