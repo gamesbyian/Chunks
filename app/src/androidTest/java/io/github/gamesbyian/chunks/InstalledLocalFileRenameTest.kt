@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.system.Os
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -136,6 +137,13 @@ class InstalledLocalFileRenameTest {
                 rule.waitUntil(150_000) { outcome() != null }
                 return requireNotNull(outcome())
             }
+            // App storage must accept the kernel's hard link that the rename is built on.
+            val probe = File(place.parentFile, "rename-link-probe-${System.nanoTime()}").apply { writeBytes(byteArrayOf(1)) }
+            val probeLink = File(probe.path + ".link")
+            try {
+                Os.link(probe.path, probeLink.path)
+                assertEquals("the probe has two names", 2L, Os.lstat(probe.path).st_nlink)
+            } finally { probeLink.delete(); probe.delete() }
             // An occupied name is refused and nothing is replaced.
             val refused = attempt(occupant.name)
             expectOutcome("Not renamed: A file with the new name already exists", refused)

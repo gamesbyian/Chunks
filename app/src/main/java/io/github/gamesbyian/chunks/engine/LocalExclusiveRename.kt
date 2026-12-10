@@ -124,7 +124,7 @@ internal object LocalExclusiveRename {
         if (!absent(parent.resolve(quarantine)))
             return Result.Refused("An earlier rename left review files in this folder; nothing was renamed")
         try {
-            Files.createLink(target, source)
+            link(target, source)
         } catch (_: FileAlreadyExistsException) {
             return Result.Refused("A file with the new name already exists; nothing was renamed")
         } catch (_: Exception) {
@@ -155,13 +155,13 @@ internal object LocalExclusiveRename {
             if (!absent(target)) return false
             val found = (listOf(elsewhere) + slots.values).firstOrNull { observe(it)?.identity == identity }
                 ?: return false
-            try { Files.createLink(target, found) } catch (_: Exception) { return false }
+            try { link(target, found) } catch (_: Exception) { return false }
             if (observe(target)?.identity != identity) return false
         }
         if (observe(elsewhere)?.identity == identity) {
             val slot = slots.getValue(other)
             if (!quarantineFolder(hold) || !absent(slot)) return false
-            try { Files.move(elsewhere, slot, StandardCopyOption.ATOMIC_MOVE) } catch (_: Exception) { return false }
+            try { move(elsewhere, slot) } catch (_: Exception) { return false }
         }
         if (folder(hold) != null) {
             for ((name, slot) in slots) {
@@ -174,10 +174,10 @@ internal object LocalExclusiveRename {
                 }
                 // Only a confirmed quarantined link to the same file, inside the folder this
                 // operation created, is removed; the file itself remains at [desired].
-                try { Files.delete(slot) } catch (_: Exception) { return false }
+                try { delete(slot) } catch (_: Exception) { return false }
             }
             // Removes the folder only when empty; never its contents.
-            try { Files.delete(hold) } catch (_: Exception) { return false }
+            try { delete(hold) } catch (_: Exception) { return false }
         }
         return observe(target) == Observed(identity, 1) && absent(hold)
     }
@@ -186,7 +186,7 @@ internal object LocalExclusiveRename {
         .digest(name.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
 
     private fun quarantineFolder(hold: Path): Boolean = try {
-        Files.createDirectory(hold)
+        createDirectory(hold)
         true
     } catch (_: FileAlreadyExistsException) {
         // Only an earlier attempt of this same journaled operation creates this name.
@@ -195,9 +195,45 @@ internal object LocalExclusiveRename {
 
     private fun restore(slot: Path, name: Path) {
         try {
-            Files.createLink(name, slot)
-            if (observe(name)?.identity == observe(slot)?.identity) Files.delete(slot)
+            link(name, slot)
+            if (observe(name)?.identity == observe(slot)?.identity) delete(slot)
         } catch (_: Exception) { /* left in quarantine for review, never deleted */ }
+    }
+
+    /*
+     * Shipping Android performs each change with the kernel call itself (link, rename, mkdir,
+     * remove through android.system.Os), as [folder] and [absent] read with lstat; JVM tests
+     * (SDK_INT == 0) use the JDK. An existing name is always FileAlreadyExistsException, so
+     * the exclusive refusal is the same on both; any other failure is an IOException.
+     */
+    private fun kernel(path: Path, call: () -> Unit): Boolean {
+        if (Build.VERSION.SDK_INT == 0) return false
+        try { call() } catch (failure: ErrnoException) {
+            if (failure.errno == OsConstants.EEXIST) throw FileAlreadyExistsException(path.toString())
+            if (failure.errno == OsConstants.ENOENT) throw NoSuchFileException(path.toString())
+            throw IOException(path.toString(), failure)
+        }
+        return true
+    }
+
+    /** Exclusive hard link: [name] is created for [existing] and never replaces an occupant. */
+    private fun link(name: Path, existing: Path) {
+        if (!kernel(name) { Os.link(existing.toString(), name.toString()) }) Files.createLink(name, existing)
+    }
+
+    /** Callers prove [to] absent first, inside a folder this operation created. */
+    private fun move(from: Path, to: Path) {
+        if (!kernel(to) { Os.rename(from.toString(), to.toString()) })
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    /** Removes one name, or an empty folder; never a folder's contents. */
+    private fun delete(path: Path) {
+        if (!kernel(path) { Os.remove(path.toString()) }) Files.delete(path)
+    }
+
+    private fun createDirectory(path: Path) {
+        if (!kernel(path) { Os.mkdir(path.toString(), 0b111_000_000) }) Files.createDirectory(path)
     }
 
     private fun plainName(name: String) =
