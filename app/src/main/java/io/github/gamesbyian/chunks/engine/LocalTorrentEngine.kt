@@ -123,10 +123,17 @@ data class LocalEngineConfig(
      * Largest resume snapshot written to the resume store; never above the store's own limit.
      * Tests lower it to exercise oversized v2 Merkle-tree resume data (libtorrent#8012).
      */
-    val resumeSnapshotLimitBytes: Int = LocalResumeDatabase.MAX_PAYLOAD_BYTES
+    val resumeSnapshotLimitBytes: Int = LocalResumeDatabase.MAX_PAYLOAD_BYTES,
+    /**
+     * O074 / F13.03: when set, the session starts bound to exactly these VPN addresses (or held, with nothing
+     * listening and no peer socket able to leave), so it never runs on another network even for a moment.
+     */
+    val requiredRoute: LocalRequiredRoute? = null
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
+        // The first slice does not compose a VPN-required route with a peer proxy: refuse rather than guess.
+        require(requiredRoute == null || peerProxy == null) { "required route with a peer proxy" }
     }
 }
 
@@ -854,6 +861,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
+        config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         config.minReconnectSeconds?.let {
@@ -875,6 +883,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.swig().set_peer_class_filter(filter)
         }
         started = true
+        config.requiredRoute?.let { wanted ->
+            if (wanted.held) session.pause()
+            appliedRoute = wanted
+            if (!routeReadsBack(wanted, 3_000)) holdRoute()
+        }
         config.peerProxy?.let { wanted ->
             appliedPeerProxy = wanted
             if (!proxyReadsBack(wanted)) {
@@ -1084,6 +1097,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
         check(started) { "Engine not started" }
         if (proxy != null && list().any { !it.stopped }) return false
+        // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
+        if (proxy != null && appliedRoute != null) return false
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
             val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
@@ -1094,6 +1109,81 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
         return proxyReadsBack(proxy)
+    }
+
+    /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
+    @Volatile private var appliedRoute: LocalRequiredRoute? = null
+
+    fun requiredRoute(): LocalRequiredRoute? = appliedRoute
+
+    private fun routePack(pack: SettingsPack, route: LocalRequiredRoute?): SettingsPack {
+        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
+        pack.setString(settings_pack.string_types.listen_interfaces.swigValue(),
+            route?.listenInterfaces(port) ?: config.listenInterfaces)
+        pack.setString(settings_pack.string_types.outgoing_interfaces.swigValue(), route?.outgoingInterfaces ?: "")
+        // Local discovery multicasts on, and port mapping talks to, the physical network directly.
+        pack.setEnableLsd(route == null && config.enableLsd)
+        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), route == null && config.enablePortMapping)
+        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), route == null && config.enablePortMapping)
+        return pack
+    }
+
+    /** Every route setting reads back; a held route is paused with nothing listening, a bound one listens. */
+    private fun routeReadsBack(route: LocalRequiredRoute, timeoutMs: Long): Boolean {
+        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        while (true) {
+            val s = session.settings()
+            val ok = s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == route.listenInterfaces(port) &&
+                s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == route.outgoingInterfaces &&
+                !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
+                !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
+                session.isPaused == route.held &&
+                (if (route.held) listenPort() == 0 else listenPort() > 0)
+            if (ok) return true
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+    }
+
+    /** Fail closed: pause first, then leave no listening socket and no address an outgoing socket can use. */
+    private fun holdRoute() {
+        session.pause()
+        session.applySettings(routePack(SettingsPack(), LocalRequiredRoute.HELD))
+        appliedRoute = LocalRequiredRoute.HELD
+    }
+
+    /**
+     * O074 / F13.03: require this route (bind to its VPN addresses, or hold when it has none), or clear the
+     * requirement with null. The session is paused before any change, so connections made from a previous
+     * address end, and it resumes only once a bound route reads back. A route that does not read back (for
+     * example an address the device no longer owns) leaves the engine held and returns false. Refused (false,
+     * nothing changed) while a peer proxy is set.
+     */
+    @Synchronized
+    fun setRequiredRoute(route: LocalRequiredRoute?, readbackTimeoutMs: Long = 5_000): Boolean {
+        check(started) { "Engine not started" }
+        if (appliedPeerProxy != null) return false
+        session.pause()
+        session.applySettings(routePack(SettingsPack(), route))
+        if (route == null) {
+            val s = session.settings()
+            val cleared = s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == "" &&
+                s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == config.listenInterfaces
+            if (!cleared) { holdRoute(); return false }
+            appliedRoute = null
+            session.resume()
+            return true
+        }
+        appliedRoute = route
+        if (!route.held) {
+            // Resume only to verify listening, and pause again at once if the route does not read back.
+            session.resume()
+        }
+        if (routeReadsBack(route, readbackTimeoutMs)) return true
+        holdRoute()
+        return false
     }
 
     /** The bound TCP listen port, or 0 if the session is not listening. */

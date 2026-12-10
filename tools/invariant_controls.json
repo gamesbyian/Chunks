@@ -2430,6 +2430,38 @@
       "old": "                    if (total != entry.size || crc.value != entry.crc)\n",
       "new": "                    if (total != entry.size)\n",
       "tests": ["*LocalSingleZipStreamedMemberTest"]
+    },
+    {
+      "id": "required-route-rotation-without-pause",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "Changing the VPN-required route pauses the session first, so connections from the previous address end",
+      "old": "        if (appliedPeerProxy != null) return false\n        session.pause()\n",
+      "new": "        if (appliedPeerProxy != null) return false\n",
+      "tests": ["*LocalRequiredRouteEngineTest"]
+    },
+    {
+      "id": "required-route-unowned-address-not-held",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "A required route whose address the device does not own fails closed to held at start",
+      "old": "            if (!routeReadsBack(wanted, 3_000)) holdRoute()\n",
+      "new": "            routeReadsBack(wanted, 3_000)\n",
+      "tests": ["*LocalRequiredRouteEngineTest"]
+    },
+    {
+      "id": "required-route-listens-everywhere",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "A required route listens only on its own addresses (nothing listens while held)",
+      "old": "            route?.listenInterfaces(port) ?: config.listenInterfaces)\n",
+      "new": "            config.listenInterfaces)\n",
+      "tests": ["*LocalRequiredRouteEngineTest"]
+    },
+    {
+      "id": "required-route-with-proxy",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "invariant": "A peer proxy is refused while a VPN-required route is set",
+      "old": "        if (proxy != null && appliedRoute != null) return false\n",
+      "new": "",
+      "tests": ["*LocalRequiredRouteEngineTest"]
     }
   ]
 }
