@@ -156,6 +156,15 @@ class LocalPayloadRelocationEngineTest {
         assertTrue(device.removeOriginalFiles(copy) is LocalOriginalRemoval.Refused)
         assertTrue(device.switchToCopy(copy) is LocalMovedFolderRebind.Rebound)
 
+        // A copy that verified once but no longer checks out keeps every original.
+        assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
+        val copied = File(f.other, "Show/notes.txt")
+        copied.writeBytes(ByteArray(f.extra.size) { (f.extra[it] + 1).toByte() })
+        val damaged = device.removeOriginalFiles(copy)
+        assertTrue("$damaged", damaged is LocalOriginalRemoval.Refused)
+        assertArrayEquals(f.extra, File(f.original, "Show/notes.txt").readBytes())
+        copied.writeBytes(f.extra)
+
         // A same-bytes replacement at an original's name is a different file.
         val notes = File(f.original, "Show/notes.txt")
         val replaced = File(f.original, "Show/notes.replacement").apply { writeBytes(f.extra) }
@@ -210,6 +219,21 @@ class LocalPayloadRelocationEngineTest {
         assertArrayEquals(ByteArray(3) { 9 }, File(to, "Show/a.bin").readBytes())
         assertFalse(File(to, "Show/b.bin").exists())
         assertArrayEquals(ByteArray(10) { 1 }, File(from, "Show/a.bin").readBytes())
+    }
+
+    // Owner control: a file that appears at a name during the copy is never written over.
+    @Test fun aFileThatAppearsDuringTheCopyIsNeverOverwritten() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        File(from, "Show").mkdirs()
+        File(from, "Show/a.bin").writeBytes(ByteArray(10) { 1 })
+        File(from, "Show/b.bin").writeBytes(ByteArray(10) { 2 })
+        val result = LocalPayloadCopy.copy(from, to, listOf("Show/a.bin", "Show/b.bin"), listOf(10L, 10L),
+            usableSpace = { Long.MAX_VALUE },
+            afterFile = { index -> if (index == 0) File(to, "Show/b.bin").writeBytes(ByteArray(4) { 5 }) })
+        assertTrue("$result", result is LocalPayloadCopy.Result.Stopped && !result.cleaned)
+        assertArrayEquals(ByteArray(4) { 5 }, File(to, "Show/b.bin").readBytes())
+        assertFalse("its own copy was cleaned up", File(to, "Show/a.bin").exists())
     }
 
     @Test fun aSourceThatChangesDuringTheCopyStopsItAndLeavesNothing() {
