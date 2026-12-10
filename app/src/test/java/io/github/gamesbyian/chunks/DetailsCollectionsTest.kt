@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -121,6 +122,57 @@ class DetailsCollectionsTest {
         rule.onNodeWithText("Add to collection").performScrollTo().performClick()
         waitText("Membership saved on this device. Sharing is unchanged.")
         assertEquals(listOf("Series watchlist"), store.readForEdit(serverScope, hash))
+    }
+
+    @Test
+    fun losingTheExactOwnerWithTheSameHashAndScopeDiscardsThePrefilledDraft() {
+        val store = TransferCollectionStore(context)
+        val registry = CollectionNameRegistry(context)
+        val name = "Series watchlist"
+        assertTrue(registry.create(serverScope, name))
+        assertTrue(registry.saveNameRule(serverScope, "Show S01", name) { true })
+        val selected = mutableStateOf(detail(EnvironmentAvailability.LIVE))
+        val originalOwner = DetailCopyOwner("authorized fixture") { true }
+        val owner = mutableStateOf<DetailCopyOwner?>(originalOwner)
+        rule.setContent {
+            ChunksTheme {
+                Surface {
+                    UnifiedTransferDetailPanel(selected.value, "Test client", onBack = {},
+                        privateOwnerScope = serverScope, copyOwner = owner.value)
+                }
+            }
+        }
+        fun useSuggestion() {
+            rule.onNodeWithText("Review collection suggestions").performScrollTo().performClick()
+            waitText("Use $name in the editor")
+            rule.onNodeWithText("Use $name in the editor").performScrollTo().performClick()
+            rule.onNodeWithTag("collection-name-input").performScrollTo()
+            rule.onNodeWithText("Add to collection").performScrollTo().assertIsEnabled()
+        }
+        useSuggestion()
+        assertTrue(store.readForEdit(serverScope, hash).isEmpty())
+
+        rule.runOnIdle {
+            selected.value = detail(EnvironmentAvailability.STALE)
+            owner.value = null
+        }
+        waitText("No manual collections")
+        rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
+        rule.onNodeWithText("Add to collection").assertDoesNotExist()
+        rule.onNodeWithText("Edit collections").assertIsNotEnabled()
+        assertTrue(store.readForEdit(serverScope, hash).isEmpty())
+
+        rule.runOnIdle {
+            selected.value = detail(EnvironmentAvailability.LIVE)
+            owner.value = originalOwner
+        }
+        waitText("No manual collections")
+        rule.onNodeWithTag("collection-name-input").assertDoesNotExist()
+        useSuggestion()
+        rule.onNodeWithText("Add to collection").performScrollTo().performClick()
+        waitText("Membership saved on this device. Sharing is unchanged.")
+        assertEquals(listOf(name), store.readForEdit(serverScope, hash))
+        assertTrue(store.readForEdit(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash).isEmpty())
     }
 
     @Test

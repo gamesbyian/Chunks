@@ -167,8 +167,8 @@ private fun ScopedCollectionEditor(
         val cleaned = CollectionMembershipRules.cleanName(name) ?: return
         performEdit(
             action = {
-                if (adding) store.add(scope, infoHash, cleaned)
-                else store.remove(scope, infoHash, cleaned)
+                if (adding) store.add(scope, infoHash, cleaned, canEdit)
+                else store.remove(scope, infoHash, cleaned, canEdit)
             },
             matches = { names -> names.any { it.equals(cleaned, ignoreCase = true) } == adding },
             success = if (adding) "Membership saved on this device. Sharing is unchanged."
@@ -185,6 +185,7 @@ private fun ScopedCollectionEditor(
             Text(title, fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.bodyLarge)
             val current = memberships
+            val editable = canEdit()
             Text(
                 when {
                     readFailed -> "Collection memberships unavailable"
@@ -210,12 +211,12 @@ private fun ScopedCollectionEditor(
                 OutlinedButton(
                     onClick = {
                         performEdit(
-                            action = { store.confirmObserved(scope, infoHash, current) },
+                            action = { store.confirmObserved(scope, infoHash, current, canEdit) },
                             matches = { it == current },
                             success = "Collection memberships confirmed saved."
                         )
                     },
-                    enabled = !saving,
+                    enabled = !saving && editable,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Confirm save observed memberships") }
                 OutlinedButton(onClick = { reload++ }, enabled = !saving,
@@ -223,12 +224,12 @@ private fun ScopedCollectionEditor(
             }
             OutlinedButton(
                 onClick = { expanded = !expanded },
-                enabled = !saving,
+                enabled = !saving && editable,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(if (expanded) "Close collection editor" else "Edit collections")
             }
-            if (expanded) {
+            if (expanded && editable) {
                 Text(
                     "A transfer can belong to several collections. These names stay on this device; no folders or torrent data change.",
                     style = MaterialTheme.typography.bodySmall
