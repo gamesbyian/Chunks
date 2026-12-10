@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,13 +39,24 @@ internal class ProtocolCommandHistory(
     }
 
     fun completed(result: ClientOperationOutcome) {
-        val requested = id ?: return
         val outcome = if (!result.hash.equals(hash, true)) TransferObservationHistoryStore.CommandOutcome.UNCERTAIN else when (result) {
             is ClientOperationOutcome.Verified -> TransferObservationHistoryStore.CommandOutcome.VERIFIED
             is ClientOperationOutcome.Refused -> TransferObservationHistoryStore.CommandOutcome.REFUSED
             is ClientOperationOutcome.Pending -> TransferObservationHistoryStore.CommandOutcome.ACKNOWLEDGED
             is ClientOperationOutcome.Uncertain -> TransferObservationHistoryStore.CommandOutcome.UNCERTAIN
         }
+        completed(outcome)
+    }
+
+    fun completed(result: LifecycleReply) = completed(when (result) {
+        LifecycleReply.VERIFIED -> TransferObservationHistoryStore.CommandOutcome.VERIFIED
+        LifecycleReply.REFUSED, LifecycleReply.NOT_FOUND -> TransferObservationHistoryStore.CommandOutcome.REFUSED
+        LifecycleReply.ACKNOWLEDGED -> TransferObservationHistoryStore.CommandOutcome.ACKNOWLEDGED
+        LifecycleReply.UNCERTAIN -> TransferObservationHistoryStore.CommandOutcome.UNCERTAIN
+    })
+
+    private fun completed(outcome: TransferObservationHistoryStore.CommandOutcome) {
+        val requested = id ?: return
         try { store.recordCommandOutcome(scope, hash, requested, outcome, current) }
         catch (_: IllegalStateException) { }
         catch (_: org.json.JSONException) { }

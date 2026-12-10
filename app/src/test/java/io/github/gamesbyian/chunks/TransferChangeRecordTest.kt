@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.model.ObservedTransferState
 import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
@@ -210,6 +211,33 @@ class TransferChangeRecordTest {
         val after = reopened.observe(scope, hash, null, emptyList())
         assertNull(after?.commands)
         assertEquals(listOf("Started"), after?.changes?.map { it.text })
+    }
+
+    @Test fun commonLifecycleReportsRemainSeparateAcrossScopesAndRetiredOwners() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = TransferObservationHistoryStore(context)
+        val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val remote = "scoped-rtorrent-connection"
+        val hash = "d3".repeat(20)
+        val wanted = ProtocolOperationKind.START
+        store.editCommands(local, hash, null, enable = true) { true }
+        var current = true
+        val device = ProtocolCommandHistory(context, local, hash, wanted) { current }
+        val server = ProtocolCommandHistory(context, remote, hash, wanted) { true }
+        device.requested()
+        server.requested()
+        current = false
+        device.completed(LifecycleReply.VERIFIED)
+        server.completed(LifecycleReply.VERIFIED)
+        assertNull(store.observe(local, hash, null, emptyList())?.commands?.receipts?.single()?.outcome)
+        assertNull(store.observe(remote, hash, null, emptyList()))
+
+        current = true
+        val stopped = ProtocolCommandHistory(context, local, hash, ProtocolOperationKind.STOP) { current }
+        stopped.requested()
+        stopped.completed(LifecycleReply.ACKNOWLEDGED)
+        val reopened = TransferObservationHistoryStore(context).observe(local, hash, null, emptyList())?.commands
+        assertEquals(listOf(null, TransferObservationHistoryStore.CommandOutcome.ACKNOWLEDGED), reopened?.receipts?.map { it.outcome })
     }
 
     @Test fun pruningExpiresUnopenedHistoriesAndMakesRoomWithoutDroppingARecentAccount() {

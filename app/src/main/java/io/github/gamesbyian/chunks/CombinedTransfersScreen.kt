@@ -1364,6 +1364,17 @@ internal fun CombinedTransfersScreen(
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
                         copyOwner = copyOwner)
+                    val localScope = aliasScopes[focusedKey.environment]
+                    if (current && !localFrame.stale && copyOwner != null && localScope != null && localSource != null) {
+                        val verified by androidx.compose.runtime.produceState(false, focusedKey, copyOwner.generation, localSource) {
+                            value = withContext(Dispatchers.IO) {
+                                localSource.readVerifiedInfohashes(focusedKey.infoHash)?.identity?.let {
+                                    it.v1 == focusedKey.infoHash && it.v2 == null
+                                } == true
+                            }
+                        }
+                        if (verified) ProtocolCommandHistorySection(localScope, focusedKey.infoHash, copyOwner)
+                    }
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
@@ -1409,6 +1420,9 @@ internal fun CombinedTransfersScreen(
                         ?.canClaimCompleteLiveInventory != true
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (canShowExactRemoval && boundRow != null) {
+                        if (!operationsStale && copyOwner != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+                            ProtocolCommandHistorySection(owner.aliasScope, focusedKey.infoHash, copyOwner)
+                        }
                         RemoteHashRecheckControl(
                             remote = boundRemote, transfer = boundRow,
                             aliasScope = owner.aliasScope,
@@ -1614,7 +1628,7 @@ internal fun CombinedTransfersScreen(
                             val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
                                 runCombinedLifecycle(setOf(key), start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
-                                    reviewStillCurrent = { latestBatchIdentity.value == owner })
+                                    reviewStillCurrent = { latestBatchIdentity.value == owner }, commandHistoryContext = context)
                             }
                             if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to report)
                         } finally {
@@ -1999,7 +2013,7 @@ internal fun CombinedTransfersScreen(
                                 runCombinedLifecycle(chosen, start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
-                                    onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ })
+                                    onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ }, commandHistoryContext = context)
                             }
                             // A late completion is evidence about the OLD owner only.
                             if (latestBatchIdentity.value == owner) {

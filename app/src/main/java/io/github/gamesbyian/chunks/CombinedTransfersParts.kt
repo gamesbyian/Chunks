@@ -433,7 +433,8 @@ internal suspend fun runCombinedLifecycle(
     /** Old session, privacy or saved-profile review cannot authorize another mutation. */
     reviewStillCurrent: () -> Boolean = { true },
     /** Local Stop can be verified while its independent recovery save is still uncertain. */
-    onLocalStopCheckpointUnconfirmed: (String) -> Unit = {}
+    onLocalStopCheckpointUnconfirmed: (String) -> Unit = {},
+    commandHistoryContext: android.content.Context? = null
 ): UnifiedBatchLifecycle.Report {
     // Confirmation can arrive between clock ticks, after the displayed source
     // expired. Re-evaluate it before acquiring any command lane.
@@ -461,6 +462,7 @@ internal suspend fun runCombinedLifecycle(
     // Start this monotonic budget with the FIRST completed local Stop, not
     // before slow remote capability checks or unrelated account operations.
     var localStopBudget: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget? = null
+    val historyKind = if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP
     val expiredReview = "Reviewed session, privacy or profile scope changed; select transfers again"
     try {
         // An unavailable, incomplete or unobserved inventory cannot authorize
@@ -484,7 +486,20 @@ internal suspend fun runCombinedLifecycle(
                         localLeased = true
                         adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
                             withContext(Dispatchers.IO) {
+                                if (!reviewStillCurrent() || localEngine() !== engine) return@withContext LifecycleReply.REFUSED
+                                val identity = commandHistoryContext?.let { engine.readVerifiedInfohashes(hash) }
+                                    ?.takeIf { it.identity.v1 == hash && it.identity.v2 == null }
+                                val receipt = identity?.let { verified ->
+                                    ProtocolCommandHistory(requireNotNull(commandHistoryContext), TransferCollectionStore.LOCAL_ENGINE_SCOPE,
+                                        hash, historyKind) {
+                                        reviewStillCurrent() && localEngine() === engine && engine.readVerifiedInfohashes(hash) == verified
+                                    }
+                                }
+                                receipt?.requested()
+                                if (!reviewStillCurrent() || localEngine() !== engine) return@withContext LifecycleReply.REFUSED
                                 val outcome = (if (on) engine.resume(hash) else engine.pause(hash)).outcome
+                                val reply = outcome.toLifecycleReply()
+                                receipt?.completed(reply)
                                 if (!on && outcome == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) {
                                     val budget = localStopBudget
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
@@ -494,7 +509,7 @@ internal suspend fun runCombinedLifecycle(
                                 }
                                 // Failed persistence never changes a VERIFIED Stop into an
                                 // unknown command or invites replay of that command.
-                                outcome.toLifecycleReply()
+                                reply
                             }
                         }
                     }
@@ -538,8 +553,17 @@ internal suspend fun runCombinedLifecycle(
                         // letting a local validation failure read as an uncertain mutation.
                         if (!hash.matches(Regex("[0-9a-f]{40}")) ||
                             !reviewStillCurrent() || !ownerMatches()) LifecycleReply.REFUSED
-                        else (if (bound == null) serverLifecycle.setStarted(hash, on)
-                            else bound.setStarted(hash, on)).toLifecycleReply(on)
+                        else if (bound == null) serverLifecycle.setStarted(hash, on).toLifecycleReply(on)
+                        else withContext(Dispatchers.IO) {
+                            val receipt = commandHistoryContext?.let { context ->
+                                serverSource?.aliasScope?.let { scope -> ProtocolCommandHistory(context, scope, hash, historyKind) {
+                                    reviewStillCurrent() && ownerMatches()
+                                } }
+                            }
+                            receipt?.requested()
+                            if (!reviewStillCurrent() || !ownerMatches()) return@withContext LifecycleReply.REFUSED
+                            bound.setStarted(hash, on).toLifecycleReply(on).also { receipt?.completed(it) }
+                        }
                     }
                 }
             } else refusals[environment] = "only listed here; sign in to this remote client to change it"
