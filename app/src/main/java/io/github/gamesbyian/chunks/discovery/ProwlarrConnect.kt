@@ -12,10 +12,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +62,21 @@ data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, 
 }
 
 sealed class ProwlarrCheck {
-    data class Connected(val version: String, val indexers: List<ProwlarrIndexer>) : ProwlarrCheck()
+    class Connected internal constructor(
+        val version: String, val indexers: List<ProwlarrIndexer>,
+        private val base: String, private val apiKey: String,
+        private val gate: DiscoveryGate, private val ticket: DiscoveryGate.Ticket
+    ) : ProwlarrCheck() {
+        internal fun current(): Boolean = gate.stillAllowed(ticket)
+
+        internal fun saveSelected(store: FeedSubscriptionStore, selected: Set<Int>, now: Long): ProwlarrImport.Outcome? {
+            var saved: ProwlarrImport.Outcome? = null
+            gate.publishIfAllowed(ticket) {
+                saved = ProwlarrImport.saveVerified(store, base, apiKey, indexers.filter { it.id in selected }, now)
+            }
+            return saved
+        }
+    }
     data class Refused(val message: String) : ProwlarrCheck()
     object Stopped : ProwlarrCheck()
 }
@@ -137,6 +153,7 @@ class ProwlarrClient internal constructor(
         if (!FeedSubscription.validApiKey(key)) return ProwlarrCheck.Refused(FeedSubscriptionStore.API_KEY)
         val headers = mapOf("X-Api-Key" to key, "Accept" to "application/json")
         val ticket = gate.begin() ?: return ProwlarrCheck.Stopped
+        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
         val status = call(URI("$root/api/v1/system/status"), headers)
         if (status is ProwlarrCheck.Refused) return status
         val identity = (status as Reply).json as? JSONObject ?: return ProwlarrCheck.Refused(NOT_PROWLARR)
@@ -144,6 +161,7 @@ class ProwlarrClient internal constructor(
         // The Discovery switch is checked again when the second request is sent.
         if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
         val listed = call(URI("$root/api/v1/indexer"), headers)
+        if (!gate.stillAllowed(ticket)) return ProwlarrCheck.Stopped
         if (listed is ProwlarrCheck.Refused) return listed
         val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
         val indexers = (0 until minOf(array.length(), MAX_INDEXERS)).mapNotNull { i ->
@@ -152,7 +170,8 @@ class ProwlarrClient internal constructor(
             ProwlarrIndexer(id, o.optString("name").filterNot { it.isISOControl() }.take(80).ifEmpty { "Indexer $id" },
                 o.optString("protocol").lowercase(Locale.ROOT), o.optBoolean("enable", false), o.optString("privacy"))
         }
-        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers)
+        if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
+        return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket)
     }
 
     private class Reply(val json: Any?)
@@ -205,7 +224,7 @@ class ProwlarrClient internal constructor(
 internal object ProwlarrImport {
     data class Outcome(val added: List<String>, val alreadyThere: List<String>, val failed: List<String>, val memoryOnly: Boolean)
 
-    fun add(store: FeedSubscriptionStore, base: String, apiKey: String, chosen: List<ProwlarrIndexer>, now: Long): Outcome {
+    fun saveVerified(store: FeedSubscriptionStore, base: String, apiKey: String, chosen: List<ProwlarrIndexer>, now: Long): Outcome {
         val added = ArrayList<String>(); val there = ArrayList<String>(); val failed = ArrayList<String>(); var memory = false
         val existing = store.list().map { it.url }.toSet()
         chosen.filter { it.unsupported == null }.forEach { ix ->
@@ -235,9 +254,10 @@ internal const val PROWLARR_TAG = "chunks.discover.prowlarr"
 internal fun ProwlarrConnectSection(
     enabled: Boolean,
     check: (String, String) -> ProwlarrCheck,
-    import: (String, String, List<ProwlarrIndexer>) -> String
+    import: (ProwlarrCheck.Connected, Set<Int>) -> String
 ) {
     val scope = rememberCoroutineScope()
+    val stillEnabled by rememberUpdatedState(enabled)
     // The address and key are private: in memory only, never in saved state.
     var base by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
@@ -245,35 +265,47 @@ internal fun ProwlarrConnectSection(
     var result by remember { mutableStateOf<ProwlarrCheck?>(null) }
     var chosen by remember { mutableStateOf(setOf<Int>()) }
     var message by remember { mutableStateOf<String?>(null) }
+    fun discardReview() {
+        result = null
+        chosen = emptySet()
+        message = null
+    }
+    LaunchedEffect(enabled) { if (!enabled) discardReview() }
     Column(Modifier.fillMaxWidth().testTag(PROWLARR_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Connect Prowlarr", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text("Optional, if you already run Prowlarr. Chunks reads its indexer list with your API key, sent only to that " +
             "address, and never changes anything in Prowlarr. You choose which torrent indexers to add.",
             style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(base, { base = it.take(300) }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
+        OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
-        OutlinedTextField(key, { key = it.take(200) }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
+        OutlinedTextField(key, { key = it.take(200); discardReview() }, label = { Text("Prowlarr API key") }, singleLine = true, enabled = !busy,
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
         Button(onClick = {
-            busy = true; message = null; result = null; chosen = emptySet()
+            if (!stillEnabled || busy) return@Button
+            val submittedBase = base
+            val submittedKey = key
+            busy = true
+            discardReview()
             scope.launch {
                 val read = withContext(Dispatchers.IO) {
-                    try { check(base, key) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    try { check(submittedBase, submittedKey) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED) } }
+                busy = false
+                if (!stillEnabled || submittedBase != base || submittedKey != key ||
+                    (read is ProwlarrCheck.Connected && !read.current())) return@launch
                 result = read
                 message = when (read) {
                     is ProwlarrCheck.Refused -> read.message
                     ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
                     is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} has no indexers yet." else null
                 }
-                busy = false
             }
         }, enabled = enabled && !busy && base.isNotBlank() && key.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.check")) {
             Text(if (busy) "Checking…" else "Show Prowlarr's indexers")
         }
         if (!enabled) Text("Turn on Discovery to connect.", style = MaterialTheme.typography.bodySmall)
-        (result as? ProwlarrCheck.Connected)?.takeIf { it.indexers.isNotEmpty() }?.let { connected ->
+        (result as? ProwlarrCheck.Connected)?.takeIf { enabled && it.current() && it.indexers.isNotEmpty() }?.let { connected ->
             Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
                 style = MaterialTheme.typography.bodyMedium)
             connected.indexers.forEach { ix ->
@@ -290,11 +322,12 @@ internal fun ProwlarrConnectSection(
                 }
             }
             Button(onClick = {
-                val picked = connected.indexers.filter { it.id in chosen }
+                if (busy || !stillEnabled || result !== connected || !connected.current()) return@Button
+                val picked = chosen
                 busy = true
                 scope.launch {
                     message = withContext(Dispatchers.IO) {
-                        try { import(base, key, picked) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        try { import(connected, picked) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                         catch (_: Exception) { "The indexers could not be added." } }
                     if (picked.isNotEmpty()) { result = null; chosen = emptySet(); key = "" }
                     busy = false

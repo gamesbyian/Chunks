@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.SealingKeys
@@ -130,12 +131,12 @@ class ProwlarrConnectTest {
     @Test fun onlyTickedTorrentIndexersAreAddedAndNeverTwice() {
         val store = FeedSubscriptionStore(context, Keys())
         val connected = ProwlarrClient(DiscoveryGate(Gate()), prowlarr()).check("https://prowlarr.example/base", key) as ProwlarrCheck.Connected
-        val first = ProwlarrImport.add(store, "https://prowlarr.example/base", key, connected.indexers, 5L)
+        val first = requireNotNull(connected.saveSelected(store, connected.indexers.map { it.id }.toSet(), 5L))
         assertEquals(listOf("Public One", "Private Four"), first.added)
         val saved = store.list()
         assertEquals(listOf("https://prowlarr.example/base/1/api", "https://prowlarr.example/base/4/api"), saved.map { it.url })
         assertTrue(saved.all { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey == key })
-        val again = ProwlarrImport.add(store, "https://prowlarr.example/base", key, connected.indexers.take(1), 6L)
+        val again = requireNotNull(connected.saveSelected(store, setOf(1), 6L))
         assertEquals(listOf("Public One"), again.alreadyThere)
         assertEquals(2, store.list().size)
         assertEquals("https://prowlarr.example/base/1/api?t=search&q=distro&apikey=$key", saved.first().searchUrl("distro"))
@@ -150,7 +151,7 @@ class ProwlarrConnectTest {
         val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
         rule.setContent {
             ProwlarrConnectSection(enabled = true, check = { b, k -> client.check(b, k) },
-                import = { _, _, picked -> imported += picked.map { it.id }; "Added ${picked.size}." })
+                import = { _, picked -> imported += picked.toList(); "Added ${picked.size}." })
         }
         rule.onNodeWithTag("$PROWLARR_TAG.base").performTextInput("https://prowlarr.example/base")
         rule.onNodeWithTag("$PROWLARR_TAG.key").performTextInput(key)
@@ -165,10 +166,59 @@ class ProwlarrConnectTest {
     }
 
     @Test fun withDiscoveryOffThePanelCannotConnect() {
-        rule.setContent { ProwlarrConnectSection(enabled = false, check = { _, _ -> error("no") }, import = { _, _, _ -> error("no") }) }
+        rule.setContent { ProwlarrConnectSection(enabled = false, check = { _, _ -> error("no") }, import = { _, _ -> error("no") }) }
         rule.onNodeWithTag("$PROWLARR_TAG.base").performTextInput("https://prowlarr.example")
         rule.onNodeWithTag("$PROWLARR_TAG.key").performTextInput(key)
         rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
         waitText("Turn on Discovery to connect.")
+    }
+
+    @Test fun changingTheAddressOrKeyRetiresTheIndexersBeforeAnyImport() {
+        val client = ProwlarrClient(DiscoveryGate(Gate()), prowlarr())
+        val store = FeedSubscriptionStore(context, Keys())
+        val root = "https://prowlarr.example/base"
+        rule.setContent {
+            ProwlarrConnectSection(enabled = true, check = client::check,
+                import = { verified, selected -> ProwlarrImport.describe(requireNotNull(verified.saveSelected(store, selected, 5L))) })
+        }
+        val base = rule.onNodeWithTag("$PROWLARR_TAG.base")
+        val credential = rule.onNodeWithTag("$PROWLARR_TAG.key")
+        base.performTextInput(root)
+        credential.performTextInput(key)
+        fun review() {
+            rule.onNodeWithTag("$PROWLARR_TAG.check").performClick()
+            waitText("Public One")
+            rule.onNodeWithTag("$PROWLARR_TAG.indexer.1").performClick()
+        }
+        review()
+        base.performTextReplacement("https://other.example/alternate")
+        rule.onNodeWithTag("$PROWLARR_TAG.add").assertDoesNotExist()
+        assertTrue(store.list().isEmpty())
+        base.performTextReplacement(root)
+        review()
+        val newKey = "changed-key-after-review"
+        credential.performTextReplacement(newKey)
+        rule.onNodeWithTag("$PROWLARR_TAG.add").assertDoesNotExist()
+        assertTrue(store.list().isEmpty())
+        review()
+        rule.onNodeWithTag("$PROWLARR_TAG.add").performClick()
+        waitText("Added 1: Public One.")
+        val saved = store.list().single()
+        assertEquals("$root/1/api", saved.url)
+        assertEquals(newKey, saved.apiKey)
+    }
+
+    @Test fun switchingDiscoveryOffAndOnDoesNotReauthorizeThePreviousReview() {
+        val gate = DiscoveryGate(Gate())
+        val client = ProwlarrClient(gate, prowlarr())
+        val store = FeedSubscriptionStore(context, Keys())
+        val root = "https://prowlarr.example/base"
+        val earlier = client.check(root, key) as ProwlarrCheck.Connected
+        assertTrue(gate.setEnabled(false))
+        assertTrue(gate.setEnabled(true))
+        assertNull(earlier.saveSelected(store, setOf(1), 5L))
+        assertTrue(store.list().isEmpty())
+        val current = client.check(root, key) as ProwlarrCheck.Connected
+        assertEquals(listOf("Public One"), current.saveSelected(store, setOf(1), 6L)?.added)
     }
 }

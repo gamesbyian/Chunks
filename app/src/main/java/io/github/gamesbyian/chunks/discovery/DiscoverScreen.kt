@@ -326,10 +326,10 @@ internal fun DiscoverScreen(
         item {
             ProwlarrConnectSection(enabled = enabled && !changingEnabled,
                 check = { base, key -> gate?.let { prowlarrFactory(it).check(base, key) } ?: ProwlarrCheck.Stopped },
-                import = { base, key, picked ->
+                import = { verified, picked ->
                     val s = store ?: return@ProwlarrConnectSection "The indexers could not be added."
-                    val root = ProwlarrClient.normalBase(base) ?: return@ProwlarrConnectSection ProwlarrClient.NOT_HTTPS
-                    val outcome = ProwlarrImport.add(s, root, key.trim(), picked, clock())
+                    val outcome = verified.saveSelected(s, picked, clock())
+                        ?: return@ProwlarrConnectSection "Discovery changed. Read the indexers again before adding them."
                     scope.launch { subscriptions = withContext(Dispatchers.IO) { s.list() } }
                     ProwlarrImport.describe(outcome)
                 })
