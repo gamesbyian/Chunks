@@ -409,6 +409,8 @@ class TransferRowArtworkTest {
         val wrongSeason = banner.copy(url = "https://static.tvmaze.com/other-season.jpg", season = 23)
         c.choose(key, match.copy(artwork = listOf(poster, banner, wrongSeason)))
         c.choosePoster(key, poster)
+        assertEquals(listOf(poster, banner, wrongSeason), flow.value.match?.artwork)
+        assertTrue(c.presentation.value.showArtwork)
         val other = c.observe(MediaTransferKey.of(server), name)
         val before = http.requests.size
 
@@ -421,6 +423,7 @@ class TransferRowArtworkTest {
                 } }
             }
         }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Show banners").fetchSemanticsNodes().size == 1 }
         rule.onNodeWithText("Show banners").performScrollTo().assertIsDisplayed()
         assertEquals("Opening the picker does not fetch a banner", before, http.requests.size)
         rule.onNodeWithText("Show banners").performClick()
