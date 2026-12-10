@@ -154,8 +154,35 @@ internal object OwnedMediaStoreDocumentPublication {
             if (expectedSize != null && actual.size != expectedSize) add("provider-size")
         }
         if (mismatches.isNotEmpty())
-            throw IOException("MediaStore rejected " + mismatches.joinToString(",") +
-                "; no unknown document was modified or deleted")
+            throw RowMismatch(mismatches, expectedSize?.let { lengthCategory(it, actual.size) })
+    }
+
+    /**
+     * Fixed publication phases, reported to an owner before each one starts.
+     * [CREATE_REQUESTED] is the last notice before any provider write request.
+     */
+    enum class Stage(val token: String) {
+        CREATE_REQUESTED("create"),
+        PENDING_IDENTITY("pending-identity"),
+        PENDING_WRITE("pending-write"),
+        PENDING_READBACK("pending-readback"),
+        PUBLICATION_REQUESTED("publication"),
+        FINAL_IDENTITY("final-identity"),
+        FINAL_READBACK("final-readback")
+    }
+
+    /** An exact-row refusal naming only allowlisted field tokens, never row values. */
+    class RowMismatch(val fields: List<String>, val sizeCategory: String?) : IOException(
+        "MediaStore rejected " + fields.joinToString(",") +
+            "; no unknown document was modified or deleted") {
+        val category: String = fields.joinToString(",") + (sizeCategory?.let { ":$it" } ?: "")
+    }
+
+    private fun lengthCategory(expected: Long, observed: Long): String = when {
+        observed == expected -> "observed-equal"
+        observed == 0L -> "observed-zero"
+        observed < expected -> "observed-short"
+        else -> "observed-long"
     }
 
     private fun readIndependent(
@@ -213,7 +240,8 @@ internal object OwnedMediaStoreDocumentPublication {
     fun publishVerified(
         context: Context, requestedName: String, mime: String, input: InputStream,
         expectedSize: Long, expectedSha256: String, exactOperationId: String? = null,
-        cancelled: () -> Boolean = { false }
+        cancelled: () -> Boolean = { false },
+        stage: (Stage) -> Unit = {}
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(validPublication(requestedName, mime, publishedName = false) &&
@@ -243,6 +271,7 @@ internal object OwnedMediaStoreDocumentPublication {
             // Do not ever delete an uncertain row on an exception.
             // Do not treat an arbitrary returned content URI as an exclusive row.
             if (cancelled()) throw IOException("Export cancelled before sending the create request")
+            stage(Stage.CREATE_REQUESTED)
             val returned = resolver.insert(root, values)
                 ?: throw IOException("MediaStore refused fresh Downloads creation")
             val id = try { ContentUris.parseId(returned) }
@@ -250,7 +279,9 @@ internal object OwnedMediaStoreDocumentPublication {
             if (id <= 0 || returned != ContentUris.withAppendedId(root, id))
                 throw IOException("MediaStore returned an unexpected document target")
             journal.rowReceived(returned)
+            stage(Stage.PENDING_IDENTITY)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1, 0)
+            stage(Stage.PENDING_WRITE)
             val descriptor = resolver.openFileDescriptor(returned, "rw")
                 ?: throw IOException("New pending row has no writable descriptor")
             descriptor.use { out ->
@@ -280,19 +311,23 @@ internal object OwnedMediaStoreDocumentPublication {
             // metadata lag ONLY after checking all other exact-row fields.
             // Immediately require physical length and source-independent digest
             // through a freshly opened FD, before any unpend mutation.
+            stage(Stage.PENDING_READBACK)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1)
             readIndependent(resolver, returned, expectedSize, expectedSha256)
             journal.bytesSynced()
             if (cancelled()) throw IOException("Export cancelled; verified row left pending")
             journal.publicationRequested()
+            stage(Stage.PUBLICATION_REQUESTED)
             val published = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
             if (cancelled()) throw IOException("Export cancelled before sending the publication request")
             if (resolver.update(returned, published, null, null) != 1)
                 throw IOException("MediaStore publication was not acknowledged exactly once")
+            stage(Stage.FINAL_IDENTITY)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 0,
                 expectedSize)
+            stage(Stage.FINAL_READBACK)
             readIndependent(resolver, returned, expectedSize, expectedSha256)
             journal.publicationVerified()
             return@use Receipt(journal.operationId, returned, unique, expectedSize, expectedSha256)

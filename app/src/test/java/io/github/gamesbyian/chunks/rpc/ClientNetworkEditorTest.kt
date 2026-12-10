@@ -32,4 +32,17 @@ class ClientNetworkEditorTest {
         assertFalse(ClientNetworkEditor.unchangedExcept(transmission,
             after.copy(encryption = NativeNetwork.Encryption.REQUIRED), NetworkField.DHT))
     }
+
+    @Test fun uploadSlotsArePresentOnlyWhereTheClientReportsThemAndKeepTheirOwnWording() {
+        assertFalse(ClientNetworkEditor.present(transmission, NetworkField.UPLOAD_SLOTS_GLOBAL))
+        assertNotNull(ClientNetworkEditor.representable(transmission, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkTarget.Count(4)))
+        val deluge = qbittorrent.copy(uploadSlotsGlobal = NativeNetwork.Limit(true, 8),
+            uploadSlotsPerTorrent = NativeNetwork.Limit(false, -1))
+        assertNull(ClientNetworkEditor.representable(deluge, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkTarget.Count(4)))
+        assertNull(ClientNetworkEditor.representable(deluge, NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkTarget.Unlimited))
+        assertEquals("Choose between 1 and 65535 upload slots",
+            ClientNetworkEditor.representable(deluge, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkTarget.Count(0)))
+        assertFalse("a peer-limit change is not an upload-slot verification", ClientNetworkEditor.unchangedExcept(
+            deluge, deluge.copy(uploadSlotsGlobal = NativeNetwork.Limit(true, 9)), NetworkField.PEERS_GLOBAL))
+    }
 }

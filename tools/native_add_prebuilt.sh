@@ -72,6 +72,9 @@ safe_focus_diagnostics() {
     grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
   printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG foreground-focus stage=(clipboard-uri-read|files-manifest-copy|nested-zip-review-copy|nested-zip-publish-copy|zip-keyboard-return|seeding-keyboard-return|create-hash-readback|discovery-action) focus=(unavailable|anr-dialog|crash-dialog|none|chunks|ime|documents-ui|permission-controller|launcher|system-ui|other) anrVisible=(true|false|unavailable) activityFocused=(true|false|unavailable)$' |
+    tail -n 8 || true
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)$' |
     tail -n 7 || true
   printf '%s\n' "$raw" |

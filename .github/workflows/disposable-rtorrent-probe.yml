@@ -182,8 +182,8 @@ jobs:
           gradle --no-daemon :app:testDebugUnitTest \
             --tests 'io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest'
           report=app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest.xml
-          grep -q 'tests="2" skipped="0" failures="0" errors="0"' "$report"
-          echo "CHUNKS_RTORRENT_SETTINGS_REAL: legacy engine throttles, peer limits and network switches verified and restored" >> "$GITHUB_STEP_SUMMARY"
+          grep -q 'tests="3" skipped="0" failures="0" errors="0"' "$report"
+          echo "CHUNKS_RTORRENT_SETTINGS_REAL: legacy engine throttles, peer limits and network switches, piece memory and open-file limits verified and restored" >> "$GITHUB_STEP_SUMMARY"
       - name: SHA-256 Digest real engine authenticated Add and session-only Remove
         env:
           CHUNKS_DISPOSABLE_RT_URL: http://127.0.0.1:18080/RPC2
@@ -563,7 +563,7 @@ jobs:
             gradle --no-daemon :app:testDebugUnitTest \
               --tests 'io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest' || status=1
           preserve_results
-          grep -q 'tests="2" skipped="0" failures="0" errors="0"' \
+          grep -q 'tests="3" skipped="0" failures="0" errors="0"' \
             app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RTorrentDisposableClientSettingsTest.xml || status=1
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
