@@ -9,6 +9,8 @@ import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -30,27 +32,62 @@ internal object LocalSingleZipMediaStoreExport {
         name.substringAfterLast('.', "").takeIf { supports("file.$it") }
 
     fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
-        if (entry.isDirectory || entry.size !in 0L..MAX_MEMBER_BYTES.toLong() ||
-            entry.crc < 0) throw IOException("Unexpected ZIP member")
+        if (entry.size !in 0L..MAX_MEMBER_BYTES.toLong()) throw IOException("Unexpected ZIP member")
         val output = ByteArrayOutputStream(entry.size.toInt())
-        val buffer = ByteArray(32 * 1024)
-        val crc = CRC32()
-        var countTotal = 0L
-        zip.getInputStream(entry).use { input ->
-            while (true) {
+        checkedStream(zip, entry, MAX_MEMBER_BYTES.toLong(), cancelled).use { it.copyTo(output, 32 * 1024) }
+        return output.toByteArray()
+    }
+
+    /** A single member is streamed, never held in memory, up to the owned publisher's ceiling. */
+    const val MAX_STREAMED_BYTES: Long = OwnedMediaStoreDocumentPublication.MAX_BYTES.toLong()
+
+    /**
+     * The member's bytes exactly as its central directory declares them. Reading past the
+     * declared size, ending early or a CRC mismatch at the end throws, so a consumer that reads
+     * to the end only ever completes on verified bytes.
+     */
+    fun checkedStream(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): InputStream {
+        if (entry.isDirectory || entry.size !in 0L..limit || entry.crc < 0) throw IOException("Unexpected ZIP member")
+        val input = zip.getInputStream(entry)
+        return object : InputStream() {
+            private val crc = CRC32()
+            private var total = 0L
+            private var ended = false
+            private val one = ByteArray(1)
+            override fun read(): Int = if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
                 if (cancelled()) throw IOException("Cancelled")
+                if (ended) return -1
+                val count = input.read(buffer, offset, length)
+                if (count < 0) {
+                    if (total != entry.size || crc.value != entry.crc)
+                        throw IOException("ZIP bytes changed after verification")
+                    ended = true
+                    return -1
+                }
+                if (count == 0 || count.toLong() > entry.size - total)
+                    throw IOException("ZIP expanded beyond its verified size")
+                crc.update(buffer, offset, count)
+                total += count
+                return count
+            }
+            override fun close() = input.close()
+        }
+    }
+
+    /** SHA-256 of a member's verified bytes, streamed. */
+    fun sha256Checked(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(32 * 1024)
+        checkedStream(zip, entry, limit, cancelled).use { input ->
+            while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                if (count == 0 || count.toLong() > entry.size - countTotal)
-                    throw IOException("ZIP expanded beyond its verified size")
-                output.write(buffer, 0, count)
-                crc.update(buffer, 0, count)
-                countTotal += count
+                digest.update(buffer, 0, count)
             }
         }
-        if (countTotal != entry.size || crc.value != entry.crc)
-            throw IOException("ZIP bytes changed after verification")
-        return output.toByteArray()
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     enum class State { EXPORTED, BLOCKED, NEEDS_ATTENTION }
@@ -58,7 +95,9 @@ internal object LocalSingleZipMediaStoreExport {
         val state: State,
         val message: String,
         val publishedName: String? = null,
-        val publishedUri: Uri? = null
+        val publishedUri: Uri? = null,
+        /** Forensic, never shown: which publisher check refused, without names or paths. */
+        val cause: String? = null
     )
 
     /**
@@ -104,7 +143,7 @@ internal object LocalSingleZipMediaStoreExport {
             review.inventory.status != ZipPreflightStatus.BLOCKED &&
             review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY &&
             review.verification.verifiedFiles == 1 &&
-            (review.verification.actualOutputBytes ?: -1L) in 0L..MAX_MEMBER_BYTES.toLong() &&
+            (review.verification.actualOutputBytes ?: -1L) in 0L..MAX_STREAMED_BYTES &&
             review.inventory.names.size == 1 &&
             supports(review.inventory.names.single())
 
@@ -115,51 +154,68 @@ internal object LocalSingleZipMediaStoreExport {
     ): Result {
         if (source.scheme != "content" || cancelled())
             return Result(State.BLOCKED, "No export was started.")
-        val staged = LocalZipDocumentInspector.stage(context, source)
+        val staged = LocalZipDocumentInspector.stage(context, source, cancelled = cancelled)
         return staged.use { owned ->
             val file = owned.file
                 ?: return@use Result(State.BLOCKED,
-                    owned.failure ?: "The ZIP could not be opened for extraction.")
+                    if (cancelled()) "Cancelled before destination creation." else owned.failure ?: "The ZIP could not be opened for extraction.")
             // Reinspect the actual newly staged bytes, not the earlier UI review.
             val inventory = ZipArchiveInventory.inspect(file)
-            val verified = ZipPayloadVerifier.verify(file)
+            val verified = ZipPayloadVerifier.verify(file, cancelled = cancelled)
+            if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != 1 ||
-                (verified.actualOutputBytes ?: -1L) !in 0L..MAX_MEMBER_BYTES.toLong() ||
+                (verified.actualOutputBytes ?: -1L) !in 0L..MAX_STREAMED_BYTES ||
                 inventory.names.size != 1 ||
                 !supports(inventory.names.single()))
                 return@use Result(State.BLOCKED,
-                    "Save one verified flat file up to 8 MiB. Supported types are .txt, .json, .bin, .torrent, .chunksnap, .mp4, .mkv, .srt and .vtt. Nothing was published.")
+                    "Save one verified flat file up to 64 MiB. Supported types are .txt, .json, .bin, .torrent, .chunksnap, .mp4, .mkv, .srt and .vtt. Nothing was published.")
 
             val name = inventory.names.single()
             val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
-            // Check size and CRC before any user-visible destination row is created.
-            val payload = try {
+            // Set only by the publisher immediately before its provider create request.
+            var reached: OwnedMediaStoreDocumentPublication.Stage? = null
+            try {
                 ZipFile(file).use { zip ->
                     val entries = zip.entries()
                     if (!entries.hasMoreElements()) throw IOException("Missing member")
                     val entry = entries.nextElement()
                     if (entries.hasMoreElements() || entry.name != name) throw IOException("Unexpected ZIP structure")
-                    readChecked(zip, entry, cancelled)
+                    // First pass: size, CRC and digest of the private staged copy, before any
+                    // user-visible destination row is created.
+                    val sha256 = try { sha256Checked(zip, entry, MAX_STREAMED_BYTES, cancelled) }
+                        catch (_: Exception) {
+                            return@use Result(State.BLOCKED,
+                                "Extraction was cancelled or the verified ZIP changed. No destination was created.")
+                        }
+                    if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
+                    // Second pass streams the same checked bytes; the publisher independently
+                    // rereads the new row against the first pass's digest before publishing it.
+                    val receipt = checkedStream(zip, entry, MAX_STREAMED_BYTES, cancelled).use { input ->
+                        OwnedMediaStoreDocumentPublication.publishVerified(
+                            context, name, mime, input, entry.size, sha256, cancelled = cancelled,
+                            stage = { reached = it })
+                    }
+                    Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
+                        receipt.publishedName, receipt.uri)
                 }
-            } catch (_: Exception) {
-                return@use Result(State.BLOCKED,
+            } catch (error: Exception) {
+                val stage = reached ?: return@use Result(State.BLOCKED,
                     "Extraction was cancelled or the verified ZIP changed. No destination was created.")
-            }
-            if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
-            try {
-                val receipt = OwnedMediaStoreDocumentPublication.publish(
-                    context, name, mime, payload, cancelled)
-                Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
-                    receipt.publishedName, receipt.uri)
-            } catch (_: Exception) {
                 // An interrupted insert/write/update may leave a pending row.
                 // Keep the exact-row forensic journal; never guess a path for
                 // deletion or claim that no destination was modified.
                 Result(State.NEEDS_ATTENTION,
-                    "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.")
+                    "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.",
+                    cause = forensicCause(stage, error))
             }
         }
     }
+
+    // Only an enumerated phase and allowlisted exact-row tokens: provider and
+    // descriptor exception text can carry a URI or pathname, so it is never kept.
+    internal fun forensicCause(stage: OwnedMediaStoreDocumentPublication.Stage, error: Exception): String =
+        "stage=${stage.token}; category=" +
+            ((error as? OwnedMediaStoreDocumentPublication.RowMismatch)?.category ?: "unclassified")
 }
