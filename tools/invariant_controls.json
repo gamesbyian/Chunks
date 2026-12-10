@@ -227,18 +227,82 @@
       "id": "cold-resume-admits-native-file-map",
       "invariant": "A cold resume with effective backing names outside the declared roster must stay out of the native session",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "if (!usesDeclaredLayout) {",
-      "new": "if (false) {",
+      "old": "if (native.isEmpty() && !LocalRetainedFileMap.present(bytes)) Result.success(null)",
+      "new": "if (true) Result.success(null)",
       "tests": [
         "*LocalTorrentEngineTest.mappedResumeIsRetainedWithoutRegisteringItsNativeHandle"
       ]
     },
     {
+      "id": "cold-resume-replays-lossy-native-file-map",
+      "invariant": "A reviewed per-file layout is restored from Chunks' exact retained record, never from the native export that drops the torrent folder",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "record?.let { params.swig().set_renamed_files(",
+      "new": "record?.takeIf { false }?.let { params.swig().set_renamed_files(",
+      "tests": ["*LocalFileRelinkEngineTest.aRenamedFileIsReattachedVerifiedRestoredColdAndServedToARealPeer"]
+    },
+    {
+      "id": "unverified-reattachment-starts",
+      "invariant": "A reattached file layout cannot Start until a complete stopped check verifies every mapped file",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (record.prior != null) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
+      "new": "                if (false) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
+      "tests": ["*LocalFileRelinkEngineTest.wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart"]
+    },
+    {
+      "id": "reattachment-accepts-shared-backing",
+      "invariant": "Reattachment binds only an existing single-link regular file of the declared length",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalEffectivePayloadRoster.kt",
+      "old": "require(PayloadLinkCount.of(target) == 1) {",
+      "new": "require((PayloadLinkCount.of(target) ?: 0) >= 1) {",
+      "tests": ["*LocalFileRelinkEngineTest.unsafeOrStaleRelinksChangeNothing"]
+    },
+    {
+      "id": "reattachment-binds-replaced-path",
+      "invariant": "Reattachment commits only the exact file identity observed at the last descriptor check, never a path replaced since",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]",
+      "new": "LocalBackingIdentity.of(root.toPath().resolve(path)) == null",
+      "tests": ["*LocalFileRelinkEngineTest.aPathReplacedAfterItsCheckIsRefusedAndNothingChanges"]
+    },
+    {
+      "id": "indeterminate-relink-commit-releases-target",
+      "invariant": "A relink commit that throws keeps both layout claims until the durable record is reopened",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "admits whichever layout it holds.\n                indeterminateLayouts += key\n",
+      "new": "admits whichever layout it holds.\n                indeterminateLayouts += key; checkedPayloadReservations.abandonRebind(key)\n",
+      "tests": ["*LocalFileRelinkEngineTest.aCommitThatThrowsKeepsBothLayoutsFencedUntilTheRecordIsReopened"]
+    },
+    {
+      "id": "pending-layout-admits-replaced-backing",
+      "invariant": "Live and cold admission of a pending layout require the reviewed device, inode and length, not just a same-byte file at the name",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "new": "            if (record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "tests": ["*LocalFileRelinkEngineTest.aSameBytesReplacementAfterTheCommitStaysUnresolvedThroughColdReopenUntilRestored"]
+    },
+    {
+      "id": "pending-layout-promotes-replaced-backing",
+      "invariant": "A complete stopped check promotes a pending layout only while its files are still the reviewed ones",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (!backingMatches(root, record)) {\n                    unresolvedBacking += key",
+      "new": "                if (false) {\n                    unresolvedBacking += key",
+      "tests": ["*LocalFileRelinkEngineTest.aReplacementBetweenAdmissionAndCheckIsNeverPromoted"]
+    },
+    {
+      "id": "pending-layout-releases-prior-claim",
+      "invariant": "A pending reattachment keeps the prior layout claimed until its check confirms it",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "val pendingClaim = (oldPaths + newPaths).distinct()",
+      "new": "val pendingClaim = newPaths",
+      "tests": ["*LocalFileRelinkEngineTest.aPendingReattachmentKeepsThePriorLayoutClaimedUntilItsCheckConfirmsIt"]
+    },
+    {
       "id": "reservation-allows-path-escape",
       "invariant": "A torrent path containing .. can never be reserved (no path escape)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalCheckedPayloadReservations.kt",
-      "old": "relative.split('/').any { it.isBlank() || it == \".\" || it == \"..\" })",
-      "new": "relative.split('/').any { it.isBlank() || it == \".\" })",
+      "old": "relative.split('/').any { it.isBlank() || it == \".\" || it == \"..\" }\n",
+      "new": "relative.split('/').any { it.isBlank() || it == \".\" }\n",
       "tests": [
         "*LocalCheckedPayloadReservationsTest"
       ]
@@ -2421,6 +2485,75 @@
       "new": "",
       "tests": [
         "*LocalSharedPiecesTest"
+      ]
+    },
+    {
+      "id": "promotion-releases-claim-before-durable-record",
+      "invariant": "A confirmed check releases the prior claim and reports verified only after the promoted record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        return saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }",
+      "new": "        return true || saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }",
+      "tests": ["*LocalFileRelinkEngineTest.aFinalSaveThatFailsLeavesTheLayoutUnverifiedWithBothClaimsUntilReopened"]
+    },
+    {
+      "id": "promoting-registration-can-be-removed",
+      "invariant": "A registration whose promoted record is not yet durable cannot be removed or retired",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED",
+      "new": "        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED",
+      "tests": ["*LocalFileRelinkEngineTest.aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable"]
+    },
+    {
+      "id": "promotion-confirms-replaced-backing",
+      "invariant": "A durably saved promotion is confirmed only if the exact reviewed files still hold the names",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (root == null || !backingMatches(root, candidate)) {",
+      "new": "                if (root == null) {",
+      "tests": ["*LocalFileRelinkEngineTest.aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold"]
+    },
+    {
+      "id": "cold-admission-trusts-verified-binding",
+      "invariant": "Cold admission binds a verified layout, promoted or confirmed, to its exact reviewed files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "new": "            if (!record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "tests": ["*LocalFileRelinkEngineTest.aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold", "*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
+    },
+    {
+      "id": "start-ignores-reviewed-binding",
+      "invariant": "Start of a reviewed layout requires its exact reviewed files",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {",
+      "new": "                    false) {",
+      "tests": ["*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
+    },
+    {
+      "id": "prior-claim-released-before-confirmed-record-is-durable",
+      "invariant": "A reattachment's prior name is released only after its confirmed record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, confirmed)\n",
+      "new": "",
+      "tests": ["*LocalFileRelinkEngineTest.thePriorNameIsReleasedOnlyAfterTheConfirmedRecordIsDurable"]
+    },
+    {
+      "id": "cold-confirmation-releases-prior-before-durable",
+      "invariant": "A cold reopen releases a reattachment's prior name only after its confirmed record is saved and read back",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (declared == null || !confirmedOnRestore(store, key, restored, bytes, confirmed)) {\n",
+      "new": "                if (declared == null) {\n",
+      "tests": [
+        "*LocalFileRelinkEngineTest.aColdConfirmationIsDurableBeforeAnotherAddMayTakeThePriorName",
+        "*LocalFileRelinkEngineTest.aColdConfirmationThatCannotBeSavedKeepsBothNamesAndStartRefused"
+      ]
+    },
+    {
+      "id": "cold-confirmation-skips-binding-after-save",
+      "invariant": "A cold confirmation re-observes the exact backing files after its record is durable and before narrowing",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                } else if (!backingMatches(root, confirmed)) {\n",
+      "new": "                } else if (false) {\n",
+      "tests": [
+        "*LocalFileRelinkEngineTest.aReplacementDuringTheColdConfirmationSaveStaysUnresolvedAndKeepsBothNames"
       ]
     },
     {
