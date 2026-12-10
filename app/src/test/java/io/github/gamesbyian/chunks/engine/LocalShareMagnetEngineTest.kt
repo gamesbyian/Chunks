@@ -37,6 +37,14 @@ class LocalShareMagnetEngineTest {
         throw AssertionError("Timed out")
     }
 
+    @Test fun selectiveMagnetKeepsTheSparseSelectionThroughAStoppedMetadataReview() {
+        verifySelectiveMagnetTransfer(temp.newFolder("selective-magnet"), ::engine, { condition ->
+            wait(60_000, condition)
+        }) { file, bytes ->
+            wait(30_000) { file.isFile && file.readBytes().contentEquals(bytes) }
+        }
+    }
+
     @Test fun theSharedMagnetHasNoTrackerAndAnotherEngineFetchesTheExactTransferFromIt() {
         val root = File(temp.newFolder("seed"), "Share Film").apply { mkdirs() }
         val payload = ByteArray(300 * 1024).also { Random(5).nextBytes(it) }
