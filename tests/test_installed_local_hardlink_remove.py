@@ -26,10 +26,18 @@ ADB = textwrap.dedent("""\
                 (state / "observed-offline").touch()
                 sys.exit(1)
             print("2000" if os.environ["ADB_MOCK_RESTORE"] == "yes" else "0")
+        elif (state / "starting-root").exists():
+            (state / "starting-root").unlink()
+            (state / "observed-root-offline").touch()
+            sys.exit(1)
         else:
             print("0" if (state / "rooted").exists() else "2000")
     elif args == ["root"]:
         (state / "rooted").touch()
+        if os.environ["ADB_MOCK_ROOT_INTERRUPTED"] == "yes":
+            (state / "starting-root").touch()
+            print("adb: unable to connect for root: closed", file=sys.stderr)
+            sys.exit(1)
     elif args == ["unroot"]:
         (state / "restarting").touch()
         print("adb: unable to connect for root: closed", file=sys.stderr)
@@ -57,7 +65,7 @@ ADB = textwrap.dedent("""\
 
 
 class HardlinkAdbRestorationTests(unittest.TestCase):
-    def run_harness(self, recover):
+    def run_harness(self, recover, root_interrupted=False):
         with tempfile.TemporaryDirectory() as raw_path:
             directory = Path(raw_path)
             mock = directory / "adb"
@@ -71,6 +79,7 @@ class HardlinkAdbRestorationTests(unittest.TestCase):
                 "GITHUB_RUN_ID": "1",
                 "GITHUB_RUN_ATTEMPT": "1",
                 "ADB_MOCK_RESTORE": "yes" if recover else "no",
+                "ADB_MOCK_ROOT_INTERRUPTED": "yes" if root_interrupted else "no",
             }
             report = directory / "TEST.xml"
             result = subprocess.run(["bash", "tools/installed_local_hardlink_remove.sh", str(report)],
@@ -78,7 +87,14 @@ class HardlinkAdbRestorationTests(unittest.TestCase):
             self.assertTrue(report.is_file(), result.stdout + result.stderr)
             self.assertIn("physical_link=1 adb=0 receipt=0", result.stdout)
             self.assertTrue((directory / "observed-offline").exists())
+            if root_interrupted:
+                self.assertTrue((directory / "observed-root-offline").exists())
             return result
+
+    def test_interrupted_root_uses_observed_root_identity_before_instrumentation(self):
+        result = self.run_harness(recover=True, root_interrupted=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("observed root ADB identity after transport interruption", result.stdout)
 
     def test_interrupted_unroot_uses_observed_restored_identity(self):
         result = self.run_harness(recover=True)
