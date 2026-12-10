@@ -30,6 +30,23 @@ internal class RTorrentClientAdapter(
     override val reportsSwarmHealth: Boolean get() = true
     override suspend fun swarmHealth(hash: String) = remote.readSwarmHealth(hash)
 
+    override suspend fun nativeDiskCache() = remote.nativeDiskCache()
+
+    /** One piece-memory or open-file limit write; a fault is a processed refusal. */
+    override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        val value = (target as? DiskCacheTarget.Value)?.value ?: throw ClientRefusedException("Choose a number")
+        val (memory, files) = when (field) {
+            DiskCacheField.MEMORY_LIMIT -> value to null
+            DiskCacheField.FILE_POOL -> null to value
+            else -> throw ClientRefusedException("rTorrent cannot change that disk setting here")
+        }
+        try {
+            remote.setDiskValue(memory, files)
+        } catch (fault: RpcFault) {
+            throw ClientRefusedException("rTorrent refused the disk setting change")
+        }
+    }
+
     /** One peer-exchange or per-transfer peer-limit write; a fault is a processed refusal. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
         val (pex, peers) = when {

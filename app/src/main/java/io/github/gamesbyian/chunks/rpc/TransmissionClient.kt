@@ -156,6 +156,20 @@ internal class TransmissionClient(
         call("session-set", args, mutating = true)
     }
 
+    /** Transmission's only RPC disk setting: `cache-size-mb` (MiB, 0 = off). */
+    override suspend fun nativeDiskCache(): NativeDiskCache? {
+        val args = call("session-get", JSONObject().put("fields", JSONArray(listOf("cache-size-mb"))), mutating = false)
+        val mib = exactWireInteger(args.opt("cache-size-mb"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+        return NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to mib * 1024), sizeStepKiB = 1024)
+    }
+
+    /** One `session-set` of `cache-size-mb`. */
+    override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        val kib = (target as? DiskCacheTarget.Value)?.value?.takeIf { field == DiskCacheField.CACHE_SIZE }
+            ?: throw ClientRefusedException("Transmission has only a cache size")
+        call("session-set", JSONObject().put("cache-size-mb", kib / 1024), mutating = true)
+    }
+
     /** Network settings from one projected `session-get`; Transmission peer limits are always numbers. */
     override suspend fun nativeNetwork(): NativeNetwork? {
         val fields = JSONArray(listOf("peer-port", "peer-port-random-on-start",
@@ -188,6 +202,8 @@ internal class TransmissionClient(
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
+            NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->
+                throw ClientRefusedException("Transmission has no upload-slot setting over RPC")
         }
         val args = JSONObject()
         when (target) {
@@ -263,6 +279,7 @@ internal class TransmissionClient(
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
             QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
             QueueField.QUEUEING -> throw ClientRefusedException("Transmission has no single queueing switch")
+            QueueField.CHECKING -> throw ClientRefusedException("Transmission has no checking limit")
         }
         val args = JSONObject()
         when (target) {
