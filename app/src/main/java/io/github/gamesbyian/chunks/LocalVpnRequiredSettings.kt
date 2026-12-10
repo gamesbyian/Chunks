@@ -197,8 +197,9 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
         Text("Optional. While on, this device's peer, tracker and web seed connections use only the address of the VPN " +
             "Android reports as Chunks' network. When there is none, or Chunks is excluded from it, every transfer here " +
             "waits instead of using another network. Incoming peers are accepted only on the VPN's address, and local " +
-            "discovery and port mapping stay off. Chunks cannot check the VPN's own route beyond this device, and other " +
-            "traffic (adding links, Discover, artwork, remote clients) is not covered.", style = MaterialTheme.typography.bodySmall)
+            "discovery and port mapping stay off. Chunks cannot check the VPN's own route beyond this device. Not covered: " +
+            "downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups, remote clients " +
+            "and media managers.", style = MaterialTheme.typography.bodySmall)
         if (loaded) {
             Text(LocalVpnRequiredSettings.describeSaved(saved), style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("$VPN_REQUIRED_TAG.saved"))

@@ -2510,6 +2510,22 @@
       "old": "            else -> return SavedPeerProxy.Unreadable(host, port)\n",
       "new": "            else -> LocalPeerProxy.Kind.SOCKS5\n",
       "tests": ["*LocalPeerProxySettingsTest"]
+    },
+    {
+      "id": "network-census-panel-omits-media-managers",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
+      "invariant": "The peer proxy panel names every traffic class it does not cover",
+      "old": "\"remote clients and media managers. A proxy is not anonymity on its own.\"",
+      "new": "\"remote clients. A proxy is not anonymity on its own.\"",
+      "tests": ["*NetworkTrafficCensusTest"]
+    },
+    {
+      "id": "network-census-unclassified-path",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/OfflineHelp.kt",
+      "invariant": "A new network path fails the census until it is classified",
+      "old": "internal object OfflineHelp {\n",
+      "new": "internal fun censusLeak(): java.io.InputStream = java.net.URL(\"https://example.invalid\").openStream()\n\ninternal object OfflineHelp {\n",
+      "tests": ["*NetworkTrafficCensusTest"]
     }
   ]
 }

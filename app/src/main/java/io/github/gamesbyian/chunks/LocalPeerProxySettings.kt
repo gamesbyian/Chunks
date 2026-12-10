@@ -331,8 +331,8 @@ internal fun LocalPeerProxyOptions(portFactory: (Context) -> LocalPeerProxyPort 
         Text("Peer proxy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Optional. Covers this device's peer connections and tracker announces only. While it is set nothing goes " +
             "direct: if the proxy stops, transfers wait. Incoming peers, DHT, local discovery and port mapping stay off. " +
-            "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups and " +
-            "remote clients. A proxy is not anonymity on its own.", style = MaterialTheme.typography.bodySmall)
+            "Not covered: downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups, " +
+            "remote clients and media managers. A proxy is not anonymity on its own.", style = MaterialTheme.typography.bodySmall)
         Text("SOCKS5 carries peers and every tracker. HTTP carries peers and web trackers through CONNECT; it cannot " +
             "carry UDP trackers, so they are skipped. A sign-in is sent to the proxy unencrypted. Not offered: SOCKS4, " +
             "proxies reached over HTTPS, and Tor or I2P.", style = MaterialTheme.typography.bodySmall,
