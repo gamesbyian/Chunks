@@ -77,6 +77,28 @@ class DiscoverScreenTest {
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
     }
 
+    @Test fun choosingAFeedAlertFilterUsesTheSavedFilterOwnerAndSendsNothing() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val saved = DiscoverySavedFilterStore(context, Keys())
+        assertEquals(DiscoverySavedFilterStore.Saved.Persisted, saved.add("distro -beta"))
+        val feed = (sources.add("Release fixture", "https://feeds.example/rss") as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("An alert setting cannot open Add") },
+                fetcherFactory = { error("An alert setting cannot read a source") }, storeFactory = { sources },
+                filterStoreFactory = { saved },
+                searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") },
+                syncWatch = {})
+        }
+        LazyComposeActions.activateOnce(rule, hasText("Filter alerts for Release fixture…") and hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasText("Use filter · distro -beta") and hasClickAction(), scrollToTarget = false)
+        val watch = DiscoveryWatchStore(context)
+        rule.waitUntil(5_000) { watch.settings().alertFilters[feed.id] == DiscoveryWatchPolicy.filterIdentity("distro -beta") }
+        assertTrue(!watch.settings().enabled)
+        assertTrue(saved.remove("distro -beta"))
+        assertEquals(DiscoveryWatchPolicy.filterIdentity("distro -beta"), watch.settings().alertFilters[feed.id])
+    }
+
     @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
         val sources = FeedSubscriptionStore(context, Keys())
         assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))

@@ -62,6 +62,35 @@ class DiscoveryWatchTest {
         assertEquals("an item is counted once", 0, again.newMatches)
     }
 
+    @Test fun eachFeedUsesItsOwnAlertFilterAndADisappearedFilterHoldsOnlyThatFeed() {
+        val store = DiscoveryWatchStore(context)
+        val feeds = listOf(feed, other)
+        val filter = DiscoveryWatchPolicy.filterIdentity("distro")
+        val chosen = setOf(feed.id, other.id)
+        val initial = feeds.associate { it.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList()) }
+        assertTrue(store.write(initial, null))
+        assertTrue(store.setSourceAlertFilter(feed.id, chosen, filter) { true })
+        assertNull(store.states()[feed.id])
+        assertEquals(initial[other.id], store.states()[other.id])
+        assertTrue(store.setSourceAlertFilter(other.id, chosen, DiscoveryWatchPolicy.ANY_NEW_ITEM) { true })
+        val rules = DiscoveryWatchStore(context).settings().alertFilters
+        assertEquals(mapOf(feed.id to filter, other.id to DiscoveryWatchPolicy.ANY_NEW_ITEM), rules)
+
+        val baseline = DiscoveryWatchPolicy.run(feeds, store.states(), listOf("distro", "sports"), hour, 0,
+            { false }, { fetched(entry("old", "Old distro")) }, alertFilters = rules)
+        assertEquals(0, baseline.newMatches)
+        val polled = DiscoveryWatchPolicy.run(feeds, baseline.states, listOf("distro", "sports"), hour, hour,
+            { false }, { sub -> if (sub.id == feed.id) fetched(entry("sports", "New sports"), entry("distro", "New distro"))
+                else fetched(entry("any", "New book")) }, alertFilters = rules)
+        assertEquals("only distro from the first feed, any title from the second", 2, polled.newMatches)
+
+        val removed = DiscoveryWatchPolicy.run(feeds, polled.states, listOf("sports"), hour, 2 * hour,
+            { false }, { fetched(entry("missing", "Another sports item")) }, alertFilters = rules)
+        assertEquals("losing the first filter does not switch that feed to the other rule", 1, removed.newMatches)
+        assertTrue("held alert items still become part of the baseline", DiscoveryWatchPolicy.digest("missing") in
+            requireNotNull(removed.states.getValue(feed.id).known))
+    }
+
     @Test fun failuresBackOffKeepHistoryIndexersAreNeverReadAndRemovedFeedsArePruned() {
         val base = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false }, { fetched(entry("a", "x")) })
         val fetchedUrls = mutableListOf<String>()
