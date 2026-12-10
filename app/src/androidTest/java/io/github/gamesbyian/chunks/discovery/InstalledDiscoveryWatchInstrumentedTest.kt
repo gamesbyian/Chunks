@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.view.KeyEvent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -132,10 +133,12 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         rule.onAllNodes(discovery).fetchSemanticsNodes().size == 1
                 }
                 route("before")
-                assertTrue(device.pressBack())
                 try {
+                    // Back stays inside the same Activity window. Observe the screen after one real key event.
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     rule.waitUntil(15_000) {
-                        rule.onAllNodes(discovery).fetchSemanticsNodes().isEmpty() &&
+                        scenario.state == Lifecycle.State.RESUMED && device.currentPackageName == context.packageName &&
+                            rule.onAllNodes(discovery).fetchSemanticsNodes().isEmpty() &&
                             rule.onAllNodes(add).fetchSemanticsNodes().size == 1
                     }
                 } finally { route("after") }
