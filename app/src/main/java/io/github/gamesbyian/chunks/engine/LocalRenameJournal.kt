@@ -12,20 +12,31 @@ import java.util.Base64
  * Durable intent for one in-flight Local file rename, kept in app-private engine state.
  *
  * Written before the physical rename and removed only after the saved snapshot and the
- * file name agree. On the next admission of the same transfer, the saved snapshot decides
- * which of the two names is correct and the file is moved there with the same
- * non-replacing rename; anything ambiguous keeps the journal and refuses Start.
+ * file name agree. It carries the file's exact identity (device, inode, length, modification
+ * time), its folder's identity and the quarantine folder name, so recovery acts only on that
+ * exact file in that exact folder. On the next admission of the same transfer, the saved
+ * snapshot decides which name is correct and [LocalExclusiveRename.settle] leaves the file
+ * there; anything ambiguous keeps the journal, changes nothing and refuses Start.
  */
 internal class LocalRenameJournal(private val directory: File) {
-    data class Entry(val index: Int, val from: String, val to: String, val size: Long, val modified: Long)
+    data class Entry(
+        val index: Int, val from: String, val to: String,
+        val identity: LocalExclusiveRename.Identity,
+        val folder: LocalExclusiveRename.Folder,
+        val quarantine: String
+    )
 
     fun present(key: String): Boolean = file(key).exists()
 
     fun read(key: String): Entry? = try {
         val lines = file(key).readText(Charsets.UTF_8).split('\n')
-        require(lines.size == 7 && lines[0] == VERSION && lines[6].isEmpty())
-        Entry(lines[1].toInt(), decode(lines[2]), decode(lines[3]), lines[4].toLong(), lines[5].toLong())
-            .takeIf { it.index >= 0 && it.size >= 0 && it.from != it.to }
+        require(lines.size == 12 && lines[0] == VERSION && lines[11].isEmpty())
+        Entry(lines[1].toInt(), decode(lines[2]), decode(lines[3]),
+            LocalExclusiveRename.Identity(
+                LocalBackingIdentity(lines[4].toLong(), lines[5].toLong(), lines[6].toLong()), lines[7].toLong()),
+            LocalExclusiveRename.Folder(lines[8].toLong(), lines[9].toLong()),
+            decode(lines[10]))
+            .takeIf { it.index >= 0 && it.identity.backing.size >= 0 && it.from != it.to && it.quarantine.isNotEmpty() }
     } catch (_: Exception) { null }
 
     /** False when the intent cannot be made durable or another intent is pending. */
@@ -37,8 +48,11 @@ internal class LocalRenameJournal(private val directory: File) {
             directory.mkdirs()
             staged.delete()
             FileOutputStream(staged).use { out ->
+                val backing = entry.identity.backing
                 out.write(listOf(VERSION, entry.index.toString(), encode(entry.from), encode(entry.to),
-                    entry.size.toString(), entry.modified.toString(), "").joinToString("\n").toByteArray(Charsets.UTF_8))
+                    backing.device.toString(), backing.inode.toString(), backing.size.toString(),
+                    entry.identity.modified.toString(), entry.folder.device.toString(), entry.folder.inode.toString(),
+                    encode(entry.quarantine), "").joinToString("\n").toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
             Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -66,7 +80,7 @@ internal class LocalRenameJournal(private val directory: File) {
     }
 
     private companion object {
-        const val VERSION = "chunks-file-rename-v1"
+        const val VERSION = "chunks-file-rename-v2"
         val KEY = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
         fun encode(value: String) = Base64.getUrlEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
         fun decode(value: String) = String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)

@@ -196,7 +196,7 @@ class LocalFileRenameEngineTest {
         device.close(); engines.remove(device)
         val episode = File(f.place, declared)
         val journal = LocalRenameJournal(File(state, "file-renames"))
-        val entry = LocalRenameJournal.Entry(index, declared, renamed, episode.length(), episode.lastModified())
+        val entry = journaled(f, index, hash)
 
         // Interrupted after the physical rename, before the snapshot naming it was committed.
         assertTrue(journal.write(hash, entry))
@@ -212,21 +212,85 @@ class LocalFileRenameEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, reopened.pause(hash).outcome)
         reopened.close(); engines.remove(reopened)
 
-        // Both names occupied: nothing is moved or replaced, and Start stays refused.
+        // An unrelated file under the other name is not the journaled file: it is never touched,
+        // and the journaled file already alone at the snapshot's name resolves the intent.
         val stranger = File(f.place, renamed).apply { writeBytes(ByteArray(f.episode.size) { 3 }) }
-        assertTrue(journal.write(hash, entry))
+        assertTrue(journal.write(hash, journaled(f, index, hash)))
         val before = snapshot(f.place)
-        val held = engine(state)
-        wait(20_000) { held.status(hash) != null }
-        assertTrue(journal.present(hash))
+        val settled = engine(state)
+        wait(20_000) { settled.status(hash) != null }
+        assertFalse(journal.present(hash))
         assertEquals(before, snapshot(f.place))
-        assertEquals(LocalCommandOutcome.REFUSED, held.resume(hash).outcome)
-        assertTrue(held.status(hash)!!.error!!.contains("rename"))
-        val review = held.status(hash)!!
-        assertTrue(held.renameFile(hash, review.nativeReviewToken, review.savePath, entry.index, "x.mkv")
-            is LocalFileRelink.Refused)
         assertTrue(stranger.readBytes().all { it == 3.toByte() })
+        assertEquals(LocalCommandOutcome.VERIFIED, settled.resume(hash).outcome)
+    }
+
+    private fun journaled(f: Fixture, index: Int, hash: String): LocalRenameJournal.Entry {
+        val episode = File(f.place, declared)
+        val identity = requireNotNull(LocalExclusiveRename.observe(episode.toPath())).identity
+        val folder = requireNotNull(LocalExclusiveRename.folder(episode.parentFile.toPath()))
+        return LocalRenameJournal.Entry(index, declared, renamed, identity, folder,
+            LocalExclusiveRename.quarantineName(hash, index))
+    }
+
+    // Owner control on 960a174d: the reviewed original kept intact outside both journaled names,
+    // and an unrelated single-link file with the same length and mtime under the other name.
+    @Test fun aColdIntentNeverMovesAnUnrelatedFileWithTheJournaledLengthAndTime() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = seededAndStopped(device, f)
+        val index = episodeIndex(device, hash)
+        device.close(); engines.remove(device)
+        val journal = LocalRenameJournal(File(state, "file-renames"))
+        val entry = journaled(f, index, hash)
+        assertTrue(journal.write(hash, entry))
+        val episode = File(f.place, declared)
+        val kept = File(f.place, "Show/Season 1/kept-original.bin")
+        Files.move(episode.toPath(), kept.toPath())
+        val unrelated = File(f.place, renamed).apply { writeBytes(ByteArray(f.episode.size) { 8 }) }
+        unrelated.setLastModified(kept.lastModified())
+        assertEquals(entry.identity.backing.size, unrelated.length())
+        assertEquals(entry.identity.modified, unrelated.lastModified())
+        val before = snapshot(f.place)
+        val reopened = engine(state)
+        wait(20_000) { reopened.status(hash) != null }
+        assertTrue("the intent is kept", journal.present(hash))
+        assertEquals("nothing moved, created or removed", before, snapshot(f.place))
+        assertFalse(episode.exists())
+        assertTrue(unrelated.readBytes().all { it == 8.toByte() })
+        assertArrayEquals(f.episode, kept.readBytes())
+        assertEquals(LocalCommandOutcome.REFUSED, reopened.resume(hash).outcome)
+        assertTrue(reopened.status(hash)!!.error!!.contains("rename"))
+        val review = reopened.status(hash)!!
+        assertTrue(reopened.renameFile(hash, review.nativeReviewToken, review.savePath, index, "x.mkv")
+            is LocalFileRelink.Refused)
         assertEquals(before, snapshot(f.place))
+    }
+
+    @Test fun aColdIntentBehindASymbolicLinkAncestorChangesNothing() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = seededAndStopped(device, f)
+        val index = episodeIndex(device, hash)
+        device.close(); engines.remove(device)
+        val journal = LocalRenameJournal(File(state, "file-renames"))
+        val entry = journaled(f, index, hash)
+        // Interrupted after the physical rename; then the season folder is swapped for a link.
+        assertTrue(journal.write(hash, entry))
+        Files.move(File(f.place, declared).toPath(), File(f.place, renamed).toPath())
+        val season = File(f.place, "Show/Season 1")
+        val outside = File(temp.newFolder("outside"), "Season 1")
+        Files.move(season.toPath(), outside.toPath())
+        Files.createSymbolicLink(season.toPath(), outside.toPath())
+        val before = snapshot(outside)
+        val reopened = engine(state)
+        wait(20_000) { reopened.status(hash) != null }
+        assertTrue(journal.present(hash))
+        assertEquals(before, snapshot(outside))
+        assertTrue(Files.isSymbolicLink(season.toPath()))
+        assertEquals(LocalCommandOutcome.REFUSED, reopened.resume(hash).outcome)
     }
 
 }

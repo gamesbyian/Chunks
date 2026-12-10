@@ -2264,12 +2264,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val from = prior?.map?.get(index) ?: entry.path
                 val to = from.substringBeforeLast('/', "").let { if (it.isEmpty()) name else "$it/$name" }
                 if (to == from) return LocalFileRelink.Refused("The new name is the current name")
-                val observed = LocalExclusiveRename.observe(root.toPath().resolve(from))
-                    ?.takeIf { it.size == entry.size }
+                // The exact folder, reached through real directories only, and its identity.
+                val dir = from.substringBeforeLast('/', "")
+                val parent = LocalExclusiveRename.exactFolder(root.toPath(), dir)
+                    ?: return LocalFileRelink.Refused("The file's folder cannot be confirmed; nothing was renamed")
+                val folder = LocalExclusiveRename.folder(parent)
+                    ?: return LocalFileRelink.Refused("The file's folder cannot be confirmed; nothing was renamed")
+                val observed = LocalExclusiveRename.observe(parent.resolve(from.substringAfterLast('/')))
+                    ?.takeIf { it.links == 1 && it.identity.backing.size == entry.size }
                     ?: return LocalFileRelink.Refused("The file is unavailable or has shared backing")
-                if (!LocalExclusiveRename.absent(root.toPath().resolve(to)))
+                if (!LocalExclusiveRename.absent(parent.resolve(name)))
                     return LocalFileRelink.Refused("A file with the new name already exists; nothing was renamed")
-                LocalRenameJournal.Entry(index, from, to, observed.size, observed.modified) to observed
+                LocalRenameJournal.Entry(index, from, to, observed.identity, folder,
+                    LocalExclusiveRename.quarantineName(key, index)) to observed
             }
             val proposed = if (move == null) requested else mapOf(move.first.index to move.first.to)
             val merged = (prior?.map.orEmpty() + proposed).filter { (index, path) -> declared.getOrNull(index)?.path != path }
@@ -2516,9 +2523,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return null to LocalFileRelink.Uncertain(restart)
             }
         }
-        val from = root.toPath().resolve(entry.from)
-        val to = root.toPath().resolve(entry.to)
-        when (val physical = LocalExclusiveRename.rename(from, to, observed)) {
+        val parent = LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
+        val physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
+            else LocalExclusiveRename.rename(parent, entry.folder, entry.from.substringAfterLast('/'),
+                entry.to.substringAfterLast('/'), observed.identity, entry.quarantine)
+        when (physical) {
             LocalExclusiveRename.Result.Renamed -> Unit
             is LocalExclusiveRename.Result.Refused -> {
                 checkedPayloadReservations.abandonRebind(key)
@@ -2547,9 +2556,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /**
      * Bring an interrupted rename of [key] into agreement with the snapshot being admitted:
-     * the snapshot's effective path for the journaled file is correct, and the file is moved
-     * there only when it is found, unchanged and alone, under the other journaled name. Null
-     * when no rename is pending or it was reconciled; otherwise the journal is kept.
+     * the snapshot's effective path for the journaled file is correct, and the journaled file
+     * (exact identity, exact folder) is left there alone by [LocalExclusiveRename.settle]. Null
+     * when no rename is pending or it was reconciled; otherwise nothing changes and the journal
+     * is kept.
      */
     private fun reconcileRename(key: String, params: AddTorrentParams, record: LocalRetainedFileMap.Record?): String? {
         val journal = renameJournal ?: return null
@@ -2570,17 +2580,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val root = try { File(params.savePath).toPath() } catch (_: Exception) { null }
             ?.takeIf { it.isAbsolute } ?: return UNRESOLVED_RENAME
-        val here = root.resolve(desired)
-        val there = root.resolve(other)
-        fun journaled(found: LocalExclusiveRename.Observed?) =
-            found != null && found.size == entry.size && found.modified == entry.modified
-        if (journaled(LocalExclusiveRename.observe(here)) && LocalExclusiveRename.absent(there))
-            return if (journal.delete(key)) null else UNRESOLVED_RENAME
-        val misplaced = LocalExclusiveRename.observe(there)
-        if (misplaced != null && journaled(misplaced) && LocalExclusiveRename.absent(here) &&
-            LocalExclusiveRename.rename(there, here, misplaced) == LocalExclusiveRename.Result.Renamed)
-            return if (journal.delete(key)) null else UNRESOLVED_RENAME
-        return UNRESOLVED_RENAME
+        // The exact journaled folder, reached through real directories only. A changed or
+        // symbolic-link ancestor leaves both names and the journal untouched.
+        val parent = LocalExclusiveRename.exactFolder(root, entry.from.substringBeforeLast('/', ""), entry.folder)
+            ?: return UNRESOLVED_RENAME
+        // Only the journaled file itself (device, inode, length, modification time) is ever
+        // moved; a different file at either name is never touched.
+        return if (LocalExclusiveRename.settle(parent, desired.substringAfterLast('/'), other.substringAfterLast('/'),
+                entry.identity, entry.quarantine) && journal.delete(key)) null
+            else UNRESOLVED_RENAME
     }
 
     /**

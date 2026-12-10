@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -8,35 +11,78 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
 
 /**
  * Non-replacing rename of one regular, single-link payload file within its own folder
  * (TRANSFER-FILE-RECOVERY, Local engine-backed file rename).
  *
- * Android exposes neither renameat2(RENAME_NOREPLACE) nor link() on shared storage, so the
- * new name is first claimed by exclusive creation of an empty placeholder. The atomic rename
- * then replaces only that placeholder, re-observed immediately before. A collision, including
- * a case-only rename on a case-insensitive filesystem, is refused and nothing changes. No
- * file other than the placeholder Chunks itself created is ever removed.
+ * The new name is created with the kernel's exclusive `link()`, which never replaces an
+ * occupant: an existing name, including a case variant on a case-insensitive filesystem, is
+ * refused with nothing changed. A filesystem without hard links (Android shared storage) is
+ * reported as unavailable, also with nothing changed; no weaker fallback is attempted.
+ *
+ * The old name is never unlinked where it stands. It is moved into a hidden quarantine folder
+ * this operation creates exclusively, its exact identity is confirmed there, and only then is
+ * that quarantined link removed. A different file found there (an occupant that appeared at
+ * the old name) is linked back to its name and kept. The same [settle] routine completes or
+ * reverses an interrupted rename on recovery.
  */
 internal object LocalExclusiveRename {
     sealed interface Result {
         data object Renamed : Result
-        /** Nothing changed: the source keeps its name and no placeholder remains. */
-        data class Refused(val reason: String) : Result
-        /** The outcome could not be proven; leave both names for reconciliation. */
+        /** Nothing changed: the source keeps its name and the new name was not created. */
+        data class Refused(val reason: String, val unavailable: Boolean = false) : Result
+        /** The outcome could not be proven; both names are left for reconciliation. */
         data class Uncertain(val reason: String) : Result
     }
 
-    /** Identity of one regular single-link file. A rename keeps every field. */
-    data class Observed(val identity: Any, val size: Long, val modified: Long)
+    /** Identity of one regular file: device, inode, length and modification time. */
+    data class Identity(val backing: LocalBackingIdentity, val modified: Long)
+
+    data class Observed(val identity: Identity, val links: Int)
+
+    /** Device and inode of a real (not symbolic-link) directory. */
+    data class Folder(val device: Long, val inode: Long)
+
+    const val UNAVAILABLE =
+        "This storage cannot rename a file without risk of replacing another one; nothing was renamed"
 
     fun observe(path: Path): Observed? = try {
+        val backing = LocalBackingIdentity.of(path)
         val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        val identity = attributes.fileKey()
-        if (!attributes.isRegularFile || identity == null || PayloadLinkCount.of(path) != 1) null
-        else Observed(identity, attributes.size(), attributes.lastModifiedTime().toMillis())
+        val links = PayloadLinkCount.of(path)
+        if (backing == null || links == null || !attributes.isRegularFile || attributes.size() != backing.size) null
+        else Observed(Identity(backing, attributes.lastModifiedTime().toMillis()), links)
     } catch (_: IOException) { null } catch (_: SecurityException) { null }
+
+    fun folder(path: Path): Folder? {
+        if (Build.VERSION.SDK_INT != 0) try {
+            val stat = Os.lstat(path.toString())
+            return if (OsConstants.S_ISDIR(stat.st_mode)) Folder(stat.st_dev, stat.st_ino) else null
+        } catch (_: Throwable) { /* fall through to the JDK view of lstat */ }
+        return try {
+            val attributes = Files.readAttributes(path, "unix:dev,ino,mode", LinkOption.NOFOLLOW_LINKS)
+            if ((attributes["mode"] as Number).toInt() and 0xF000 != 0x4000) null
+            else Folder((attributes["dev"] as Number).toLong(), (attributes["ino"] as Number).toLong())
+        } catch (_: Throwable) { null }
+    }
+
+    /**
+     * The folder [relative] under [root], only when every component below [root] is a real
+     * directory (no symbolic link anywhere on the way) and, when given, the result still has
+     * identity [expected]. Null otherwise; callers then change nothing.
+     */
+    fun exactFolder(root: Path, relative: String, expected: Folder? = null): Path? {
+        if (!root.isAbsolute || folder(root) == null) return null
+        var current = root
+        for (part in relative.split('/').filter { it.isNotEmpty() }) {
+            if (part == "." || part == "..") return null
+            current = current.resolve(part)
+            if (folder(current) == null) return null
+        }
+        return current.takeIf { expected == null || folder(it) == expected }
+    }
 
     /** True only on a positive "no such file" answer; an unreadable name is not absent. */
     fun absent(path: Path): Boolean = try {
@@ -44,37 +90,103 @@ internal object LocalExclusiveRename {
         false
     } catch (_: NoSuchFileException) { true } catch (_: Exception) { false }
 
-    fun rename(from: Path, to: Path, expected: Observed): Result {
-        require(from.isAbsolute && to.isAbsolute && from.parent == to.parent && from.fileName != to.fileName)
-        if (observe(from) != expected) return Result.Refused("The file changed since review; nothing was renamed")
+    /** The hidden quarantine folder name for one journaled operation. */
+    fun quarantineName(key: String, index: Int) = ".chunks-rename-${key.take(16)}-$index"
+
+    /**
+     * Rename [from] to [to] in [parent], whose identity must still be [parentIdentity].
+     * [expected] is the reviewed single-link source; [quarantine] is journaled first.
+     */
+    fun rename(
+        parent: Path, parentIdentity: Folder, from: String, to: String,
+        expected: Identity, quarantine: String
+    ): Result {
+        require(parent.isAbsolute && from != to && listOf(from, to, quarantine).all(::plainName))
+        if (folder(parent) != parentIdentity)
+            return Result.Refused("The file's folder changed since review; nothing was renamed")
+        val source = parent.resolve(from)
+        val target = parent.resolve(to)
+        if (observe(source) != Observed(expected, 1))
+            return Result.Refused("The file changed since review; nothing was renamed")
+        if (!absent(parent.resolve(quarantine)))
+            return Result.Refused("An earlier rename left review files in this folder; nothing was renamed")
         try {
-            Files.createFile(to)
+            Files.createLink(target, source)
         } catch (_: FileAlreadyExistsException) {
             return Result.Refused("A file with the new name already exists; nothing was renamed")
         } catch (_: Exception) {
-            return Result.Refused("The new name could not be reserved; nothing was renamed")
+            // A failed link() creates nothing; prove that before saying so.
+            return if (absent(target) && observe(source) == Observed(expected, 1))
+                Result.Refused(UNAVAILABLE, unavailable = true)
+            else Result.Uncertain("The new name could not be confirmed")
         }
-        val placeholder = observePlaceholder(to)
-            ?: return Result.Uncertain("The reserved new name could not be confirmed")
-        fun release(reason: String): Result =
-            if (observePlaceholder(to) == placeholder && runCatching { Files.delete(to) }.isSuccess) Result.Refused(reason)
-            else Result.Uncertain("$reason, and the reserved new name could not be released")
-        if (observe(from) != expected) return release("The file changed since review; nothing was renamed")
-        // Replace only the empty placeholder this call created, observed just now.
-        if (observePlaceholder(to) != placeholder)
-            return Result.Uncertain("The reserved new name changed before the rename")
-        try {
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: Exception) {
-            return if (observe(from) == expected) release("The rename failed; nothing was renamed")
-                else Result.Uncertain("The rename did not confirm")
-        }
-        return if (observe(to) == expected && absent(from)) Result.Renamed
+        return if (settle(parent, to, from, expected, quarantine)) Result.Renamed
             else Result.Uncertain("The renamed file could not be confirmed")
     }
 
-    private fun observePlaceholder(path: Path): Any? = try {
-        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        attributes.fileKey()?.takeIf { attributes.isRegularFile && attributes.size() == 0L }
-    } catch (_: Exception) { null }
+    /**
+     * Leave exactly one link to [identity], at [desired] in [parent], with [other] the second
+     * name of the same operation. When [desired] does not hold [identity] it must be absent,
+     * and is created by exclusive link from wherever [identity] is found. A link to [identity]
+     * at [other] is moved into [quarantine], confirmed there and only then removed. A file with
+     * any other identity is never removed: one found in quarantine is linked back to its name.
+     * True only when [desired] is then the single link to [identity] and quarantine is gone.
+     */
+    fun settle(parent: Path, desired: String, other: String, identity: Identity, quarantine: String): Boolean {
+        require(parent.isAbsolute && desired != other && listOf(desired, other, quarantine).all(::plainName))
+        val hold = parent.resolve(quarantine)
+        val slots = listOf(desired, other).associateWith { hold.resolve(slot(it)) }
+        val target = parent.resolve(desired)
+        val elsewhere = parent.resolve(other)
+        if (observe(target)?.identity != identity) {
+            if (!absent(target)) return false
+            val found = (listOf(elsewhere) + slots.values).firstOrNull { observe(it)?.identity == identity }
+                ?: return false
+            try { Files.createLink(target, found) } catch (_: Exception) { return false }
+            if (observe(target)?.identity != identity) return false
+        }
+        if (observe(elsewhere)?.identity == identity) {
+            val slot = slots.getValue(other)
+            if (!quarantineFolder(hold) || !absent(slot)) return false
+            try { Files.move(elsewhere, slot, StandardCopyOption.ATOMIC_MOVE) } catch (_: Exception) { return false }
+        }
+        if (folder(hold) != null) {
+            for ((name, slot) in slots) {
+                if (absent(slot)) continue
+                val moved = observe(slot)
+                if (moved?.identity != identity) {
+                    // Something else was at that name when it was moved: give it its name back.
+                    restore(slot, parent.resolve(name))
+                    return false
+                }
+                // Only a confirmed quarantined link to the same file, inside the folder this
+                // operation created, is removed; the file itself remains at [desired].
+                try { Files.delete(slot) } catch (_: Exception) { return false }
+            }
+            // Removes the folder only when empty; never its contents.
+            try { Files.delete(hold) } catch (_: Exception) { return false }
+        }
+        return observe(target) == Observed(identity, 1) && absent(hold)
+    }
+
+    private fun slot(name: String) = "link-" + MessageDigest.getInstance("SHA-256")
+        .digest(name.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
+
+    private fun quarantineFolder(hold: Path): Boolean = try {
+        Files.createDirectory(hold)
+        true
+    } catch (_: FileAlreadyExistsException) {
+        // Only an earlier attempt of this same journaled operation creates this name.
+        folder(hold) != null
+    } catch (_: Exception) { false }
+
+    private fun restore(slot: Path, name: Path) {
+        try {
+            Files.createLink(name, slot)
+            if (observe(name)?.identity == observe(slot)?.identity) Files.delete(slot)
+        } catch (_: Exception) { /* left in quarantine for review, never deleted */ }
+    }
+
+    private fun plainName(name: String) =
+        name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\u0000' !in name
 }
