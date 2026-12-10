@@ -102,6 +102,10 @@ internal class LocalCheckedPayloadReservations {
         target.foldedPaths.forEach { path -> if (path !in kept && byPath[path] == owner) byPath.remove(path) }
     }
 
+    /** True when any of [foldedPaths] is reserved by any job. */
+    @Synchronized
+    fun claimedByAnyone(foldedPaths: Set<String>): Boolean = foldedPaths.any { conflictsWithReserved(it) }
+
     @Synchronized
     fun overlapsPendingRebind(owner: String, foldedPaths: Set<String>): Boolean =
         rebindTargets.isNotEmpty() &&

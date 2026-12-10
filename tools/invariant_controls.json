@@ -2747,6 +2747,38 @@
       "old": "                state == AttemptState.REQUESTED && parts.size == 3 && parts[0] == VERSION &&",
       "new": "                parts.size == 3 && parts[0] == VERSION &&",
       "tests": ["*OwnedMediaStoreCopyRemovalTest"]
+    },
+    {
+      "id": "relocation-removes-originals-without-fresh-check",
+      "invariant": "Original files are removed only after a fresh stopped check verifies every piece of the copy",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        val check = recheckStopped(key, checkTimeoutMs)\n        if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)\n",
+      "new": "        val check = LocalCommandResult(LocalCommandOutcome.VERIFIED, status(key))\n        if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)\n",
+      "tests": ["*LocalPayloadRelocationEngineTest.originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck"]
+    },
+    {
+      "id": "relocation-removes-claimed-originals",
+      "invariant": "Original files claimed by any transfer, including a retired one, are never removed",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                if (checkedPayloadReservations.claimedByAnyone(keys))\n                    return LocalOriginalRemoval.Refused(\"A transfer still uses",
+      "new": "                if (false)\n                    return LocalOriginalRemoval.Refused(\"A transfer still uses",
+      "tests": ["*LocalPayloadRelocationEngineTest.originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck"]
+    },
+    {
+      "id": "relocation-cleanup-removes-unconfirmed-file",
+      "invariant": "Cleaning up a stopped copy removes only files still exactly as this copy wrote them",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCopy.kt",
+      "old": "        else item.identity != null && LocalExclusiveRename.observe(path) == LocalExclusiveRename.Observed(item.identity, 1)",
+      "new": "        else true",
+      "tests": ["*LocalPayloadRelocationEngineTest.aFileSubstitutedAtACreatedNameIsNeverRemovedByCleanUp"]
+    },
+    {
+      "id": "relocation-copy-writes-over-existing-name",
+      "invariant": "A relocation copy creates each file exclusively and never writes over a file at that name",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCopy.kt",
+      "old": "FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)",
+      "new": "FileChannel.open(target, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)",
+      "tests": ["*LocalPayloadRelocationEngineTest.aFileThatAppearsDuringTheCopyIsNeverOverwritten"]
     }
   ]
 }
