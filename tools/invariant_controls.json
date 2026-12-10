@@ -2779,6 +2779,22 @@
       "old": "FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)",
       "new": "FileChannel.open(target, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)",
       "tests": ["*LocalPayloadRelocationEngineTest.aFileThatAppearsDuringTheCopyIsNeverOverwritten"]
+    },
+    {
+      "id": "archive-cleanup-deletes-wanted-file",
+      "invariant": "Archive cleanup deletes only files the stopped transfer skips, never a file it still wants",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    if (file.wanted || file.priority != 0)\n",
+      "new": "                    if (false)\n",
+      "tests": ["*LocalSkippedFileRemovalEngineTest.onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart"]
+    },
+    {
+      "id": "archive-cleanup-deletes-changed-volume",
+      "invariant": "Archive cleanup refuses before deleting anything when a volume is not the exact file that was checked",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                        return LocalOriginalRemoval.Refused(\"\\\"${file.path}\\\" changed since it was checked; nothing was deleted\")\n",
+      "new": "                        Unit\n",
+      "tests": ["*LocalSkippedFileRemovalEngineTest.onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart"]
     }
   ]
 }

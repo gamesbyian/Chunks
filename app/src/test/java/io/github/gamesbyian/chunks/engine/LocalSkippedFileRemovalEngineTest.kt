@@ -69,7 +69,7 @@ class LocalSkippedFileRemovalEngineTest {
         return review
     }
 
-    @Test fun onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestKeepsSeedingAfterRestart() {
+    @Test fun onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart() {
         val f = fixture()
         val state = temp.newFolder("state")
         val device = engine(state)
