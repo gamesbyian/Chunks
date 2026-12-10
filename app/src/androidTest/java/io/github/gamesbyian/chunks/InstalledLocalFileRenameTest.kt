@@ -164,6 +164,9 @@ class InstalledLocalFileRenameTest {
             assertArrayEquals(bytes, renamed.readBytes())
             assertEquals(setOf(renamed.name, occupant.name), place.list()!!.toSet())
         } finally {
+            // The last rename leaves the process-wide fence awaiting a screen readback; release
+            // it so later cases in the same instrumentation process see an unlocked Details.
+            LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Unit>()) }
             first?.close()
             second?.close()
             place.deleteRecursively()
