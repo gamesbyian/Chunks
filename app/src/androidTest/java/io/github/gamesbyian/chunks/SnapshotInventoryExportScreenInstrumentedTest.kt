@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.snapshots.SnapshotInventoryCaptureV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotInventoryExportScreen
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +34,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 SnapshotInventoryExportScreen(
-                    transfers = inventory, view = "main",
+                    rows = SnapshotInventoryCaptureV1.remoteRows(inventory), view = "main",
                     snapshotRevision = 3, stale = false, loading = false,
                     onBack = {}
                 )
@@ -47,7 +48,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
             "Include old remote directories (may reveal private paths)"
         ).assertExists()
         compose.onNodeWithText(
-            "Observed: 1 transfers in 'main'. Recorded: 1. Omitted: 0. Recoverable before optional Source reads: 0."
+            "Observed: 1 transfers in 'main'. Recorded: 1. Omitted: 0. Recoverable before checking original definitions: 0."
         ).assertExists()
     }
 
@@ -56,7 +57,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 SnapshotInventoryExportScreen(
-                    transfers = inventory, view = "main",
+                    rows = SnapshotInventoryCaptureV1.remoteRows(inventory), view = "main",
                     snapshotRevision = 3, stale = false, loading = false,
                     readOriginalMetainfo = { null },
                     sourceSessionIdentity = session.value,
@@ -81,7 +82,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
             val connected = session.value
             MaterialTheme {
                 SnapshotInventoryExportScreen(
-                    transfers = inventory, view = "main",
+                    rows = SnapshotInventoryCaptureV1.remoteRows(inventory), view = "main",
                     snapshotRevision = 3, stale = false, loading = false,
                     readOriginalMetainfo = {
                         sourceRead.complete(Unit)
@@ -114,7 +115,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 SnapshotInventoryExportScreen(
-                    transfers = inventory, view = "incomplete",
+                    rows = SnapshotInventoryCaptureV1.remoteRows(inventory), view = "incomplete",
                     snapshotRevision = 4, stale = true, loading = false,
                     onBack = {}
                 )

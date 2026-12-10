@@ -28,7 +28,8 @@ internal object SnapshotManifestV1 {
     private const val MAX_MAGNET = 8192
 
     enum class Source(val wire: String) {
-        LOCAL("local"), RTORRENT("rtorrent")
+        LOCAL("local"), RTORRENT("rtorrent"), TRANSMISSION("transmission"),
+        QBITTORRENT("qbittorrent"), DELUGE("deluge")
     }
 
     enum class Recovery(val wire: String) {
@@ -244,6 +245,9 @@ internal object SnapshotManifestV1 {
                     require(item.recovery == Recovery.METAINFO &&
                         priorities.size in 1..SnapshotFilePriorities.MAX_FILES) {
                         "File priorities require a bounded verified metainfo layout"
+                    }
+                    require(manifest.source == Source.LOCAL || manifest.source == Source.RTORRENT) {
+                        "This snapshot source cannot attest to file priorities"
                     }
                     require(manifest.source != Source.RTORRENT ||
                         SnapshotFilePriorities.Level.LOW !in priorities) {

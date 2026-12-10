@@ -45,6 +45,30 @@ class SnapshotRemoteMetainfoCaptureV1Test {
         assertTrue(verified.manifest.items.all { it.sourceDirectoryHint == null })
     }
 
+    @Test fun typedRemoteSnapshotsRetainExactSourceAndOnlyEmbedReviewedOriginals() = runBlocking {
+        val rows = SnapshotInventoryCaptureV1.remoteRows(listOf(row(hash, "test.txt")))
+        val time = Instant.parse("2026-11-17T12:00:00Z")
+        for (source in listOf(SnapshotManifestV1.Source.QBITTORRENT,
+            SnapshotManifestV1.Source.TRANSMISSION, SnapshotManifestV1.Source.DELUGE)) {
+            val captured = SnapshotInventoryCaptureV1.remoteObserved(source, rows, time, false)
+            val inventoryOnly = SnapshotManifestV1.decode(captured.toArchive())
+            assertEquals(source, inventoryOnly.manifest.source)
+            assertEquals(1, inventoryOnly.inventoryOnlyCount)
+            assertEquals(hash, inventoryOnly.manifest.items.single().infoHashV1)
+            assertNull(inventoryOnly.manifest.items.single().sourceDirectoryHint)
+            if (source != SnapshotManifestV1.Source.QBITTORRENT) continue
+            val result = SnapshotRemoteMetainfoCaptureV1.collect(captured, { exact ->
+                assertEquals(hash, exact)
+                original
+            })
+            val verified = SnapshotManifestV1.decode(result.archive)
+            assertEquals(source, verified.manifest.source)
+            assertEquals(1, verified.restorableCount)
+            assertArrayEquals(original, verified.verifiedMetainfo(hash))
+            assertTrue(verified.requiresSensitiveExportWarning)
+        }
+    }
+
     @Test fun rejectsWrongHashWrongNameAndCorruptResponseWithoutInventingSource() = runBlocking {
         val changedName = original.toString(Charsets.UTF_8).replace("8:test.txt", "8:other.tx")
             .toByteArray(Charsets.UTF_8)

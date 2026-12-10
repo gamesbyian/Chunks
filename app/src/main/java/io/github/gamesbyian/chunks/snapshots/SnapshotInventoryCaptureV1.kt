@@ -36,12 +36,17 @@ internal object SnapshotInventoryCaptureV1 {
         transfers: List<RemoteTransfer>,
         createdAt: Instant,
         includeHistoricalDirectories: Boolean = false
-    ): Capture = capture(
-        source = SnapshotManifestV1.Source.RTORRENT,
-        entries = transfers.map { Row(it.hash, it.name, it.directory) },
-        createdAt = createdAt,
-        includeHistoricalDirectories = includeHistoricalDirectories
-    )
+    ): Capture = remoteObserved(SnapshotManifestV1.Source.RTORRENT, remoteRows(transfers), createdAt,
+        includeHistoricalDirectories)
+
+    fun remoteRows(transfers: List<RemoteTransfer>): List<Row> =
+        transfers.map { Row(it.hash, it.name, it.directory) }
+
+    fun remoteObserved(source: SnapshotManifestV1.Source, entries: List<Row>, createdAt: Instant,
+                       includeHistoricalDirectories: Boolean): Capture {
+        require(source != SnapshotManifestV1.Source.LOCAL)
+        return capture(source, entries, createdAt, includeHistoricalDirectories)
+    }
 
     /** Local status metadata alone also does not prove raw metainfo recoverability. */
     fun local(
@@ -55,7 +60,7 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories = includeHistoricalDirectories
     )
 
-    private data class Row(val hash: String, val name: String, val directory: String)
+    data class Row(val hash: String, val name: String, val directory: String)
 
     private fun capture(
         source: SnapshotManifestV1.Source,

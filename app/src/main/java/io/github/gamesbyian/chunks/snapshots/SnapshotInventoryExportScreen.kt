@@ -28,34 +28,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import java.io.IOException
 import java.time.Instant
 import java.util.Locale
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * First user-facing, non-destructive snapshot slice. Covers precisely the
- * current rTorrent view only. The default remains inventory-only; separate
- * explicit consent permits independently verified original v1 .torrent
- * definitions from a scoped read-only ruTorrent Source plugin. Never
- * modifies a server session or copies payload bytes.
+ * A reviewed export of the exact remote inventory supplied by its active
+ * connection. Separate consent permits original v1 .torrent definitions
+ * only through that connection's read-only capability.
  */
 @Composable
 internal fun SnapshotInventoryExportScreen(
-    transfers: List<RemoteTransfer>,
+    rows: List<SnapshotInventoryCaptureV1.Row>,
     view: String,
     snapshotRevision: Long,
     stale: Boolean,
     loading: Boolean,
     onBack: () -> Unit,
-    /** Optional exact-account, read-only Source-plugin lookup. */
+    /** Optional exact-account, read-only original-definition lookup. */
     readOriginalMetainfo: (suspend (String) -> ByteArray?)? = null,
     /** Opt-in to sensitive source data must be re-affirmed after a connection change. */
     sourceSessionIdentity: Any? = null,
@@ -63,11 +62,12 @@ internal fun SnapshotInventoryExportScreen(
     accountStillCurrent: () -> Boolean = { true },
     /** Optional read-only comparison/restore-review panel for this server. */
     restorePanel: (@Composable () -> Unit)? = null,
-    settingsCapture: SnapshotSettingsCapture? = null
+    settingsCapture: SnapshotSettingsCapture? = null,
+    source: SnapshotManifestV1.Source = SnapshotManifestV1.Source.RTORRENT
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var includeHistoricalDirectories by remember { mutableStateOf(false) }
+    var includeHistoricalDirectories by remember(sourceSessionIdentity) { mutableStateOf(false) }
     var includeOriginalDefinitions by remember(sourceSessionIdentity) { mutableStateOf(false) }
     var includeSettings by remember(sourceSessionIdentity) { mutableStateOf(false) }
     var recoveredProgress by remember { mutableIntStateOf(0) }
@@ -75,7 +75,7 @@ internal fun SnapshotInventoryExportScreen(
     // Snapshot revision advances on every ordinary remote poll, including
     // speed-only updates. A long Source export must be invalidated by a
     // different job/name/Place or target, not by irrelevant traffic counters.
-    val observedRows = transfers.map {
+    val observedRows = rows.map {
         Triple(it.hash.lowercase(Locale.ROOT), it.name, it.directory)
     }.sortedBy { it.first }
     val currentRows by rememberUpdatedState(observedRows)
@@ -87,10 +87,11 @@ internal fun SnapshotInventoryExportScreen(
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var resultIsVerified by remember { mutableStateOf(false) }
-    val captureResult = remember(transfers, view, snapshotRevision, includeHistoricalDirectories) {
+    val captureResult = remember(source, rows, view, snapshotRevision, includeHistoricalDirectories) {
         runCatching {
-            SnapshotInventoryCaptureV1.remote(
-                transfers = transfers,
+            SnapshotInventoryCaptureV1.remoteObserved(
+                source = source,
+                entries = rows,
                 createdAt = Instant.now(),
                 includeHistoricalDirectories = includeHistoricalDirectories
             )
@@ -126,7 +127,7 @@ internal fun SnapshotInventoryExportScreen(
                 "Observed: ${captured.sourceCount} transfers in '$view'. " +
                     "Recorded: ${captured.inventoriedCount}. " +
                     "Omitted: ${captured.omitted.size}. " +
-                    "Recoverable before optional Source reads: 0.",
+                    "Recoverable before checking original definitions: 0.",
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
@@ -246,6 +247,7 @@ internal fun SnapshotInventoryExportScreen(
                 val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
                     .withZone(ZoneOffset.UTC).format(Instant.now())
                 scope.launch {
+                    var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
                     try {
                         check(stillCurrent()) { "The connected remote inventory changed." }
                         val enriched = if (originals && reader != null)
@@ -260,17 +262,19 @@ internal fun SnapshotInventoryExportScreen(
                             capture.toArchive()
                         }
                         check(stillCurrent()) { "The connected remote inventory changed." }
-                        val uri = withContext(Dispatchers.IO) {
-                            OwnedDiagnosticExportProvider.publish(context,
+                        withContext(Dispatchers.IO) {
+                            prepared = OwnedDiagnosticExportProvider.prepare(context,
                                 "chunks-snapshot-${stamp}.chunksnap", bytes)
                         }
                         check(stillCurrent()) { "The connected remote inventory changed." }
-                        OwnedDiagnosticShare.openChooser(context, uri,
+                        val export = requireNotNull(prepared)
+                        OwnedDiagnosticShare.openChooser(context, export.uri,
                             "application/octet-stream", "transfer snapshot")
+                        export.handoff()
                         result = if (enriched != null)
                             "A verified, read-only snapshot is ready to share for queue revision " +
                                 revision + ". Verified original definitions: " + enriched.recovered +
-                                "; inventory-only after Source lookup: " +
+                                "; inventory-only after checking original definitions: " +
                                 (enriched.unavailable + enriched.sizeLimited) +
                                 " (unavailable: " + enriched.unavailable +
                                 "; size-limited: " + enriched.sizeLimited +
@@ -293,6 +297,13 @@ internal fun SnapshotInventoryExportScreen(
                         result = "Could not verify and share this snapshot. Refresh the exact " +
                             "remote inventory and review the request again. No remote transfer was changed."
                     } finally {
+                        prepared?.let { export ->
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                try { export.close() } catch (_: IOException) {
+                                    android.util.Log.w("ChunksSnapshot", "Pending export cleanup could not be confirmed")
+                                }
+                            }
+                        }
                         busy = false
                     }
                 }

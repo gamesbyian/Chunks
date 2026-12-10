@@ -101,6 +101,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
 import io.github.gamesbyian.chunks.rpc.RemoteFile
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteQueueActivityContext
+import io.github.gamesbyian.chunks.snapshots.SnapshotInventoryCaptureV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotInventoryExportScreen
 import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
 import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
@@ -2962,7 +2963,8 @@ internal fun ChunksApp(
                     }
                 }
                 SnapshotInventoryExportScreen(
-                    transfers = transfers, view = currentView,
+                    rows = SnapshotInventoryCaptureV1.remoteRows(transfers),
+                    view = currentView,
                     snapshotRevision = snapshotRevision,
                     stale = stale, loading = loading,
                     onBack = { section = Section.TRANSFERS },

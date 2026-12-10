@@ -1304,6 +1304,12 @@ internal fun CombinedTransfersScreen(
                     remoteFolderPicker = mappingFolderPicker,
                     copyOwner = copyOwner
                 )
+                val observed = details.observation
+                val observedAt = details.observedAtEpochMillis
+                if (copyOwner != null && observed != null && observedAt != null &&
+                    focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
+                    ScopedClientSnapshotExport(profile, observed, observedAt, copyOwner)
+                }
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
                     ProtocolSeedingExplanation(focusedKey.infoHash, profile.label) {
