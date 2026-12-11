@@ -87,6 +87,8 @@ internal interface LocalDetailsPort {
     /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
     fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
         io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
+    /** O221: fresh native byte counters; null when unknown. */
+    fun transferCounters(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferCounters? = null
     /** O219: redacted per-tracker readback; null when unknown. */
     fun trackerEntries(infoHash: String): List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = null
     /** O219: the person's own announce request; keeps each tracker's minimum interval. */
@@ -178,6 +180,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = engine.setDiscovery(infoHash, dht, pex)
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
+    override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun dhtEnabled() = engine.isDhtEnabled()
@@ -325,6 +328,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
+            LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
             if (!locked) androidx.compose.runtime.key(infoHash) {

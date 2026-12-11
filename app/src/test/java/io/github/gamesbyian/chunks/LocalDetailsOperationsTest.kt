@@ -91,6 +91,10 @@ class LocalDetailsOperationsTest {
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
                 io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
+        var counterReads = 0
+        var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
+            io.github.gamesbyian.chunks.engine.LocalTransferCounters(3_145_728, 2_097_152, 2048, 0, 32_768, 0, 2_097_152, 1024)
+        override fun transferCounters(infoHash: String) = counters.also { counterReads++ }
         override fun trackerEntries(infoHash: String) = trackers
         override fun requestReannounce(infoHash: String) = trackerOutcome.also { calls += "announce:$infoHash" }
         override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
@@ -491,5 +495,26 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertIsNotEnabled()
         assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun transferStatisticsAreReadOnlyOnRequestAndSeparateOverheadFromFileData() {
+        val port = FakePort(status)
+        show(port)
+        rule.waitForIdle()
+        assertEquals("nothing is read while collapsed", 0, port.counterReads)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("received 3.0 MiB (2.0 MiB file data, 1.0 MiB protocol overhead)")
+        waitText("Discarded after failing a piece check: 32.0 KiB.")
+        assertEquals(1, port.counterReads)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { port.counterReads == 2 }
+        assertTrue("reading statistics changes nothing", port.calls.isEmpty())
+    }
+
+    @Test fun unreadableStatisticsSayWhy() {
+        val port = FakePort(status).apply { counters = null }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).performClick()
+        waitText("Statistics could not be read.")
     }
 }

@@ -251,6 +251,27 @@ data class LocalTrackerEntry(
     val announceRequested: Boolean = false
 )
 
+/**
+ * O221: one transfer's native byte counters, read on request. The `since*` counters are libtorrent's
+ * per-run totals (they restart when the transfer is stopped and started, or the engine restarts) and
+ * count peer traffic only: tracker, DHT and other apps' traffic are not included. Payload is file
+ * data; the rest of the received/sent bytes is peer-protocol overhead. Failed bytes were discarded
+ * after failing a piece check; redundant bytes were received again after already arriving.
+ */
+data class LocalTransferCounters(
+    val sinceReceived: Long,
+    val sincePayloadReceived: Long,
+    val sinceSent: Long,
+    val sincePayloadSent: Long,
+    val failedBytes: Long,
+    val redundantBytes: Long,
+    val allTimePayloadReceived: Long,
+    val allTimePayloadSent: Long
+) {
+    val sinceReceivedOverhead: Long get() = (sinceReceived - sincePayloadReceived).coerceAtLeast(0)
+    val sinceSentOverhead: Long get() = (sinceSent - sincePayloadSent).coerceAtLeast(0)
+}
+
 /** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
 enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
 
@@ -3310,6 +3331,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalTrackerRepairOutcome.VERIFIED
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
+
+    /** O221: fresh native counters for one exact transfer; null when it cannot be read. */
+    internal fun transferCounters(infoHash: String): LocalTransferCounters? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            val status = handle.status()
+            LocalTransferCounters(
+                sinceReceived = status.totalDownload().coerceAtLeast(0),
+                sincePayloadReceived = status.totalPayloadDownload().coerceAtLeast(0),
+                sinceSent = status.totalUpload().coerceAtLeast(0),
+                sincePayloadSent = status.totalPayloadUpload().coerceAtLeast(0),
+                failedBytes = status.totalFailedBytes().coerceAtLeast(0),
+                redundantBytes = status.totalRedundantBytes().coerceAtLeast(0),
+                allTimePayloadReceived = status.allTimeDownload().coerceAtLeast(0),
+                allTimePayloadSent = status.allTimeUpload().coerceAtLeast(0))
+        }
+    } catch (_: Exception) { null }
 
     /** O219: last manual tracker request per transfer and kind, so a person cannot flood trackers. */
     private val manualTrackerRequests = java.util.concurrent.ConcurrentHashMap<String, Long>()
