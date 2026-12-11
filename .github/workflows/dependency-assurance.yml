@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: "17 9 * * 1"
   workflow_dispatch:
+    inputs:
+      dependency_cache_pilot:
+        description: Prove the read-only Gradle dependency cache with a fresh home
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -22,6 +27,9 @@ on:
       - "tools/dependency_advisory_triage.json"
       - "tests/test_dependency_sbom.py"
       - ".github/workflows/dependency-assurance.yml"
+      - "tools/gradle_readonly_cache_probe.sh"
+      - "tools/gradle_readonly_cache_probe.init.gradle"
+      - "tests/test_gradle_readonly_cache_probe.py"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
 
 permissions:
@@ -78,3 +86,33 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/dependency_sbom.py advisories "$RUNNER_TEMP/sbom/chunks-release-sbom.cdx.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  dependency-cache-pilot:
+    # One independent bounded proof on relevant ready dependency PRs or
+    # explicit manual dispatch. The scheduled SBOM/advisory check is unchanged.
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && inputs.dependency_cache_pilot) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline dependency cache proof controls
+        run: |
+          bash -n tools/gradle_readonly_cache_probe.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_readonly_cache_probe.py
+          python3 tools/check_gradle_toolchain_pins.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned Android compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Prove the exact R8 dependency graph and artifact bytes from an isolated read-only cache
+        run: bash tools/gradle_readonly_cache_probe.sh

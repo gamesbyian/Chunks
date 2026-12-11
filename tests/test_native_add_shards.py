@@ -488,7 +488,7 @@ class ShardedNativeAddTests(unittest.TestCase):
 
 class NativeAddRunnerIsolationTest(unittest.TestCase):
     def run_shard(self, *, clipboard_exit=0, media_exit=0, picker_exit=0, clear_exit=0,
-                  emulator="1", emulator_exit=0):
+                  emulator="1", emulator_exit=0, index=0, reboot_exit=0, stale_boot=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prebuilt = root / "chunks-prebuilt"
@@ -504,7 +504,10 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             tools_dir.mkdir()
             (tools_dir / "installed_second_add_media_consent.sh").write_text(
                 'echo media >> "$TRACE"\nexit "$MEDIA_EXIT"\n')
+            (tools_dir / "installed_local_hardlink_remove.sh").write_text(
+                'echo hardlink >> "$TRACE"\nexit 0\n')
             fake_commands = {
+                "sleep": "exit 0\n",
                 "timeout": 'while [[ "$1" == --kill-after=* ]]; do shift; done\nshift\nexec "$@"\n',
                 "python3": '''case "$*" in
                     *--require-case*InformationClipboardInstrumentedTest*) exit "$CLIPBOARD_EXIT";;
@@ -516,6 +519,19 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         echo emulator >> "$TRACE"
                         echo "$IS_EMULATOR"
                         exit "$EMULATOR_EXIT";;
+                    "get-serialno") echo emulator-5554;;
+                    "shell cat /proc/sys/kernel/random/boot_id")
+                        if [[ -e "$TRACE.rebooted" && "$STALE_BOOT" == 0 ]]; then
+                            echo 22222222-2222-2222-2222-222222222222
+                        else
+                            echo 11111111-1111-1111-1111-111111111111
+                        fi;;
+                    "reboot")
+                        echo reboot >> "$TRACE"
+                        (( REBOOT_EXIT == 0 )) || exit "$REBOOT_EXIT"
+                        touch "$TRACE.rebooted";;
+                    "wait-for-device") echo reconnected >> "$TRACE";;
+                    "shell getprop sys.boot_completed") echo 1;;
                     "shell wm size"*) echo resize >> "$TRACE";;
                     "shell pm list instrumentation")
                         echo 'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)';;
@@ -527,6 +543,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         echo "stop ${!#}" >> "$TRACE";;
                     "shell am instrument"*" -e class "*InformationClipboardInstrumentedTest*)
                         echo clipboard >> "$TRACE";;
+                    "shell am instrument"*" -e class "*LocalPeerListeningPortInstrumentedTest*)
+                        echo fixed-port >> "$TRACE";;
                     "shell am instrument"*" -e class "*)
                         echo picker >> "$TRACE";;
                     "shell am instrument"*" -e numShards "*)
@@ -544,7 +562,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                 ["bash", str(ROOT / "tools/native_add_prebuilt.sh")], cwd=root,
                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": directory,
                      "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2",
-                     "CHUNKS_NATIVE_ADD_SHARD_INDEX": "0", "TRACE": str(trace),
+                     "CHUNKS_NATIVE_ADD_SHARD_INDEX": str(index), "TRACE": str(trace),
+                     "REBOOT_EXIT": str(reboot_exit), "STALE_BOOT": str(int(stale_boot)),
                      "CLIPBOARD_EXIT": str(clipboard_exit), "MEDIA_EXIT": str(media_exit),
                      "PICKER_EXIT": str(picker_exit),
                      "CLEAR_EXIT": str(clear_exit), "IS_EMULATOR": emulator,
@@ -583,6 +602,31 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         self.assertEqual(["emulator", "resize", "clipboard", "clear", "media", "clear", "picker", "clear", "broad"],
                          stages, result.stdout + result.stderr)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_shard_one_requires_fresh_boot_between_independent_invocations(self):
+        result, stages = self.run_shard(index=1)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["emulator", "resize", "picker", "clear", "fixed-port", "clear",
+                          "hardlink", "clear", "diagnostic", "emulator", "reboot",
+                          "reconnected", "emulator", "broad"], stages)
+        self.assertIn("boot_id_changed=true boot_completed=true", result.stdout)
+
+    def test_shard_one_retains_picker_failure_after_successful_isolation(self):
+        result, stages = self.run_shard(index=1, picker_exit=1)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, stages.count("picker"))
+        self.assertEqual(1, stages.count("broad"))
+        self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
+
+    def test_shard_one_refuses_failed_or_stale_boot_without_replaying_cases(self):
+        for args in ({"reboot_exit": 1}, {"stale_boot": True}):
+            with self.subTest(args=args):
+                result, stages = self.run_shard(index=1, **args)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual(1, stages.count("reboot"))
+                self.assertEqual(1, stages.count("picker"))
+                self.assertNotIn("broad", stages)
+                self.assertNotIn("boot_id_changed=true", result.stdout)
 
     def test_physical_or_unverified_device_is_refused_before_any_mutation(self):
         for emulator, emulator_exit in (("0", 0), ("", 0), ("1", 1)):

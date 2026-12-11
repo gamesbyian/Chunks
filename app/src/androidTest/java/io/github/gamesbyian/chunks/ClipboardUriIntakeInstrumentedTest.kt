@@ -103,6 +103,10 @@ class ClipboardUriIntakeInstrumentedTest {
         val torrentLink = "https://example.org/releases/test.torrent"
         val manager = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         var fixture = 0
+        // One additional recovery for the entire read sequence, not one per
+        // fixture. A launcher ANR can steal focus after the initial check.
+        var recoveredReadLauncherAnr = false
+        var nextReadProbeAt = 0L
         fun evaluate(clip: ClipData): Pair<String?, String?> {
             fixture++
             rule.runOnUiThread { manager.setPrimaryClip(clip) }
@@ -112,7 +116,21 @@ class ClipboardUriIntakeInstrumentedTest {
             // The production read itself is invoked exactly once, never polled.
             rule.waitForIdle()
             try {
-                rule.waitUntil(5_000) { rule.activity.hasWindowFocus() }
+                rule.waitUntil(5_000) {
+                    val focused = rule.activity.hasWindowFocus()
+                    val now = SystemClock.elapsedRealtime()
+                    if (!focused && !recoveredReadLauncherAnr && now >= nextReadProbeAt) {
+                        nextReadProbeAt = now + 500L
+                        // Reuse the narrowly scoped system-dialog helper only
+                        // for the exact launcher ANR observed in this journey.
+                        // Neither a clipboard write nor a read is retried.
+                        if (device.findObject(By.res("android", "alertTitle"))?.text ==
+                            "Pixel Launcher isn't responding") {
+                            recoveredReadLauncherAnr = dismissExactUnrelatedSystemAnr(device)
+                        }
+                    }
+                    focused
+                }
             } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
                 // #1699: say which kind of window held focus, never its title,
                 // package or any clipboard content. The 5 s boundary is unchanged.

@@ -109,6 +109,13 @@ class LaneTests(unittest.TestCase):
         protocol = (ROOT / "tools/installed_protocol_client.sh").read_text()
         self.assertIn("phase=" + exact, protocol)
         self.assertIn('--require-case "$phase"', protocol)
+        mapping = protocol.split("run_qbittorrent_mapping() {", 1)[1].split("\nfailed=0", 1)[0]
+        self.assertEqual(1, mapping.count('--require-case "$phase"'))
+        self.assertLess(mapping.index('--require-case "$phase"'),
+                        mapping.index('abort_on_instrument_timeout "$status" "QBITTORRENT-mapping"'))
+        self.assertIn("mapping_receipt_status=$?", mapping)
+        self.assertIn('[ "$mapping_receipt_status" -ne 0 ]', mapping)
+        self.assertIn('! instrumentation_passed "$raw" 1', mapping)
 
 
 if __name__ == "__main__":

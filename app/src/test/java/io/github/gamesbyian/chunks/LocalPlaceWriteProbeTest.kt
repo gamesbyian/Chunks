@@ -66,6 +66,22 @@ class LocalPlaceWriteProbeTest {
         assertTrue(File(folder, "existing.bin").readBytes().contentEquals(byteArrayOf(1, 2, 3)))
     }
 
+    @Test fun typedRefusalsPreserveTheExistingUserFacingReasonsAndExactRoot() {
+        val missing = File(temp.root, "missing")
+        val relative = File("relative")
+        for ((folder, expected) in listOf(missing to LocalPlaceFailure.MISSING_ROOT,
+            relative to LocalPlaceFailure.RELATIVE_ROOT)) {
+            assertEquals(expected, LocalPlaceWriteProbe.verifyFailure(folder))
+            assertEquals(expected.message, LocalPlaceWriteProbe.verify(folder))
+        }
+        val selected = LocalDownloadPlace(LocalPlaceKind.PUBLIC_DOWNLOADS,
+            File(missing, "Chunks Downloads"), "Fixture", "Fixture")
+        val failures = mutableListOf<LocalPlaceFailure>()
+        assertNull(LocalDownloadPlaces.materialize(selected, failures::add))
+        assertEquals(listOf(LocalPlaceFailure.ROOT_UNAVAILABLE), failures)
+        assertFalse("No alternate root may be created", missing.exists())
+    }
+
     @Test fun missingRelativeSymlinkedAndReadOnlyFoldersAreRefused() {
         assertNotNull(verify(File(temp.root, "absent")))
         assertNotNull(verify(File("relative")))

@@ -35,7 +35,7 @@ safe_focus_diagnostics() {
   local raw
   raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' 'ChunksDiscoveryWitness:I' '*:S' 2>/dev/null)" || return 0
   printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row|use-folder|confirm-grant) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG foreground-focus stage=(clipboard-uri-read|files-manifest-copy|nested-zip-review-copy|nested-zip-publish-copy|zip-keyboard-return|seeding-keyboard-return|create-hash-readback|information-clipboard-focus|information-clipboard-read|discovery-action|discovery-add-footer|discovery-open|discovery-back|discovery-reopen|discovery-enable|discovery-query|discovery-search|discovery-compare|discovery-next|discovery-review) focus=(unavailable|anr-dialog|crash-dialog|none|chunks|ime|documents-ui|permission-controller|launcher|system-ui|other) anrVisible=(true|false|unavailable) activityFocused=(true|false|unavailable) anrOwner=(none|launcher|messages|chunks|other|unavailable)$' |
@@ -149,6 +149,42 @@ if (( index == 1 )); then
     echo 'CHUNKS_PREBUILT_INSTRUMENT: isolated physical hardlink case failed'
   fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+  # #2698: a successful isolated picker/app clear has repeatedly left an
+  # unrelated launcher ANR alive throughout the subsequent broad shard.
+  # Test a fresh Android boot at this independent invocation boundary.
+  # Preserve earlier host JUnit and screenshots; never replay any test.
+  safe_focus_diagnostics
+  read_boot_id() { timeout 8s adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r\n'; }
+  valid_boot_id() { [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; }
+  serial="$(timeout 5s adb get-serialno)"
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]]
+  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+  before_boot="$(read_boot_id)"
+  valid_boot_id "$before_boot"
+  timeout --kill-after=5s 20s adb reboot
+  timeout --kill-after=5s 150s adb wait-for-device
+  deadline=$((SECONDS + 180))
+  new_boot=0
+  for ((probe=0; probe<90 && SECONDS<deadline; probe++)); do
+    completed="$(timeout 8s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" || completed=""
+    candidate="$(read_boot_id 2>/dev/null)" || candidate=""
+    if [[ "$completed" == 1 ]] && valid_boot_id "$candidate" && [[ "$candidate" != "$before_boot" ]]; then
+      new_boot=1
+      break
+    fi
+    sleep 2
+  done
+  if (( ! new_boot )); then
+    echo 'CHUNKS_NATIVE_ISOLATION: no fresh completed Android boot' >&2
+    exit 1
+  fi
+  [[ "$(timeout 5s adb get-serialno)" == "$serial" ]]
+  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+  # The exact same installed pair remains in use; only the independent
+  # broad invocation receives a new OS process lifetime.
+  adb shell pm list instrumentation | grep -F \
+    'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
+  echo 'CHUNKS_NATIVE_ISOLATION: shard=1 boot_id_changed=true boot_completed=true'
 fi
 # The exact disposable-daemon mapping method is required by its own protocol lane.
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
