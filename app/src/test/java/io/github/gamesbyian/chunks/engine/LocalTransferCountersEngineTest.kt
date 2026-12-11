@@ -131,6 +131,11 @@ class LocalTransferCountersEngineTest {
         assertTrue(leecher.flushCompletedForLibraryRead(hash, timeoutMs = 20_000L))
         assertArrayEquals(payload, File(target, "Counted/data.bin").readBytes())
 
+        // libtorrent folds each connection's bytes into the transfer's totals on its one-second tick; on
+        // loopback the seed can finish before that tick, so wait (bounded) for the same inequality.
+        waitFor(what = "the received totals to include the seed's blocks") {
+            leecher.transferCounters(hash)!!.let { it.sincePayloadReceived >= size + it.failedBytes }
+        }
         val leech = requireNotNull(leecher.transferCounters(hash))
         assertTrue("received file data counts every accepted block plus the discarded ones: $leech",
             leech.sincePayloadReceived >= size + leech.failedBytes)
