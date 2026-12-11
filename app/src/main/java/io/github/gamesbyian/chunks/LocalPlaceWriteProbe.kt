@@ -14,6 +14,33 @@ import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.Random
 
+/** Fixed diagnostic codes; UI callers still receive the exact existing messages. */
+internal enum class LocalPlaceFailure(val message: String) {
+    ROOT_UNAVAILABLE("Folder could not be materialized"),
+    RELATIVE_ROOT("Folder path is not absolute"),
+    SYMLINK_ROOT("Folder is a symbolic link"),
+    MISSING_ROOT("Folder does not exist"),
+    ROOT_INSPECTION("Folder cannot be inspected"),
+    DESTINATION_OCCUPIED_OR_UNKNOWN("Probe destination is already occupied or cannot be inspected"),
+    EXCLUSIVE_WRITE("Folder does not accept exclusive new files"),
+    SOURCE_IDENTITY_AFTER_WRITE("Probe source identity changed after write"),
+    SOURCE_SIZE_READBACK("Written size did not read back"),
+    SOURCE_BYTES_READBACK("Written bytes did not read back exactly"),
+    SOURCE_READBACK("Written file could not be read back"),
+    SOURCE_IDENTITY_AFTER_READBACK("Probe source identity changed during readback"),
+    SOURCE_IDENTITY_BEFORE_PUBLICATION("Probe source identity changed before publication"),
+    SOURCE_OR_DESTINATION_CHANGED("Probe source or destination changed before publication"),
+    PUBLICATION_IDENTITY("Probe source or destination ownership changed"),
+    PUBLICATION_SIZE_READBACK("Published probe size could not be verified"),
+    PUBLICATION_BYTES_READBACK("Published probe bytes failed readback"),
+    IDENTITY_BEFORE_CLEANUP("Probe ownership changed before cleanup"),
+    EXCLUSIVE_PUBLICATION("Folder does not allow exclusive probe publication"),
+    PUBLISHED_IDENTITY("Published probe ownership cannot be verified"),
+    PUBLISHED_IDENTITY_BEFORE_CLEANUP("Published probe identity changed before cleanup"),
+    OWNED_DELETE("Folder does not allow deleting Chunks' owned probe"),
+    CLEANUP_ABSENCE("Probe cleanup could not be independently verified");
+}
+
 /**
  * Proves that a candidate local download Place accepts the kind of file I/O
  * the native engine performs: a sparse write beyond end-of-file, a write at
@@ -72,13 +99,29 @@ internal object LocalPlaceWriteProbe {
         // Keep this original last parameter for callers that use a trailing
         // lambda to inject races at the pre-publication rename boundary.
         beforeRename: () -> Unit = {}
-    ): String? {
-        if (!folder.isAbsolute) return "Folder path is not absolute"
+    ): String? = verifyFailure(folder, random, openExclusive, afterCreate, beforePublish, beforeRename)?.message
+
+
+    /** Same write/ownership proof, with a fixed refusal identity for diagnostics. */
+    fun verifyFailure(
+        folder: File,
+        random: Random = SecureRandom(),
+        openExclusive: (Path, () -> Unit) -> ExclusiveProbeFile = ::openAndroidExclusive,
+        // Test-only interleaving after exclusive open, before descriptor fstat.
+        afterCreate: () -> Unit = {},
+        // Inject a competing foreign destination AFTER the final pathname
+        // check. Exclusive publication must still refuse without modifying it.
+        beforePublish: () -> Unit = {},
+        // Keep this original last parameter for callers that use a trailing
+        // lambda to inject races at the pre-publication rename boundary.
+        beforeRename: () -> Unit = {}
+    ): LocalPlaceFailure? {
+        if (!folder.isAbsolute) return LocalPlaceFailure.RELATIVE_ROOT
         try {
-            if (Files.isSymbolicLink(folder.toPath())) return "Folder is a symbolic link"
-            if (!folder.isDirectory) return "Folder does not exist"
+            if (Files.isSymbolicLink(folder.toPath())) return LocalPlaceFailure.SYMLINK_ROOT
+            if (!folder.isDirectory) return LocalPlaceFailure.MISSING_ROOT
         } catch (_: Exception) {
-            return "Folder cannot be inspected"
+            return LocalPlaceFailure.ROOT_INSPECTION
         }
         val token = ByteArray(8).also(random::nextBytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -105,7 +148,7 @@ internal object LocalPlaceWriteProbe {
             // A collision with either generated name must NEVER permit the probe
             // to write, rename over, or remove someone else's existing bytes.
             if (!Files.notExists(renamedPath, LinkOption.NOFOLLOW_LINKS))
-                return "Probe destination is already occupied or cannot be inspected"
+                return LocalPlaceFailure.DESTINATION_OCCUPIED_OR_UNKNOWN
             try {
                 val opened = openExclusive(probePath, afterCreate)
                 created = opened
@@ -114,17 +157,17 @@ internal object LocalPlaceWriteProbe {
                 opened.writeAt(0, head)
                 opened.sync()
             } catch (_: Exception) {
-                return "Folder does not accept exclusive new files"
+                return LocalPlaceFailure.EXCLUSIVE_WRITE
             }
             if (!isStillOwned(probePath))
-                return "Probe source identity changed after write"
+                return LocalPlaceFailure.SOURCE_IDENTITY_AFTER_WRITE
             try {
                 // A new read descriptor verifies the persisted bytes, but
                 // never opens the path for writing or follows a planted link.
                 FileChannel.open(probePath, StandardOpenOption.READ,
                     LinkOption.NOFOLLOW_LINKS).use { channel ->
                     if (channel.size() != SPARSE_OFFSET + BLOCK)
-                        return "Written size did not read back"
+                        return LocalPlaceFailure.SOURCE_SIZE_READBACK
                     fun readAt(offset: Long): ByteArray {
                         val buffer = ByteBuffer.allocate(BLOCK)
                         channel.position(offset)
@@ -136,13 +179,13 @@ internal object LocalPlaceWriteProbe {
                     }
                     if (!readAt(0).contentEquals(head) ||
                         !readAt(SPARSE_OFFSET).contentEquals(tail))
-                        return "Written bytes did not read back exactly"
+                        return LocalPlaceFailure.SOURCE_BYTES_READBACK
                 }
             } catch (_: Exception) {
-                return "Written file could not be read back"
+                return LocalPlaceFailure.SOURCE_READBACK
             }
             if (!isStillOwned(probePath))
-                return "Probe source identity changed during readback"
+                return LocalPlaceFailure.SOURCE_IDENTITY_AFTER_READBACK
             // Do not rename over a path checked only at a point in time.
             // Standard Files.move without REPLACE_EXISTING is not uniformly
             // non-replacing on POSIX providers under a concurrent race.
@@ -150,14 +193,14 @@ internal object LocalPlaceWriteProbe {
             // genuine fail-on-existing-name semantics, including on providers
             // where hard links are unsupported (e.g. emulated shared storage).
             if (!Files.notExists(renamedPath, LinkOption.NOFOLLOW_LINKS))
-                return "Probe destination is already occupied or cannot be inspected"
+                return LocalPlaceFailure.DESTINATION_OCCUPIED_OR_UNKNOWN
             try {
                 if (!isStillOwned(probePath))
-                    return "Probe source identity changed before publication"
+                    return LocalPlaceFailure.SOURCE_IDENTITY_BEFORE_PUBLICATION
                 beforeRename()
                 if (!isStillOwned(probePath) ||
                     !Files.notExists(renamedPath, LinkOption.NOFOLLOW_LINKS))
-                    return "Probe source or destination changed before publication"
+                    return LocalPlaceFailure.SOURCE_OR_DESTINATION_CHANGED
                 beforePublish()
                 // If another app creates this name after the last survey,
                 // CREATE_NEW/O_EXCL refuses atomically instead of truncating
@@ -170,13 +213,13 @@ internal object LocalPlaceWriteProbe {
                 destination.writeAt(0, head)
                 destination.sync()
                 if (!isStillPublished(renamedPath) || !isStillOwned(probePath))
-                    return "Probe source or destination ownership changed"
+                    return LocalPlaceFailure.PUBLICATION_IDENTITY
                 // Verify a separately opened read descriptor, not merely the
                 // in-memory bytes or an acknowledgement from writeAt().
                 FileChannel.open(renamedPath, StandardOpenOption.READ,
                     LinkOption.NOFOLLOW_LINKS).use { channel ->
                     if (channel.size() != SPARSE_OFFSET + BLOCK)
-                        return "Published probe size could not be verified"
+                        return LocalPlaceFailure.PUBLICATION_SIZE_READBACK
                     fun readAt(offset: Long): ByteArray {
                         val buffer = ByteBuffer.allocate(BLOCK)
                         channel.position(offset)
@@ -188,24 +231,24 @@ internal object LocalPlaceWriteProbe {
                     }
                     if (!readAt(0).contentEquals(head) ||
                         !readAt(SPARSE_OFFSET).contentEquals(tail))
-                        return "Published probe bytes failed readback"
+                        return LocalPlaceFailure.PUBLICATION_BYTES_READBACK
                 }
                 if (!isStillPublished(renamedPath) || !isStillOwned(probePath))
-                    return "Probe ownership changed before cleanup"
+                    return LocalPlaceFailure.IDENTITY_BEFORE_CLEANUP
                 Files.delete(probePath)
                 ownsProbe = false
             } catch (_: Exception) {
-                return "Folder does not allow exclusive probe publication"
+                return LocalPlaceFailure.EXCLUSIVE_PUBLICATION
             }
             if (!isStillPublished(renamedPath))
-                return "Published probe ownership cannot be verified"
+                return LocalPlaceFailure.PUBLISHED_IDENTITY
             try {
                 if (!isStillPublished(renamedPath))
-                    return "Published probe identity changed before cleanup"
+                    return LocalPlaceFailure.PUBLISHED_IDENTITY_BEFORE_CLEANUP
                 Files.delete(renamedPath)
                 ownsRenamed = false
             } catch (_: Exception) {
-                return "Folder does not allow deleting Chunks' owned probe"
+                return LocalPlaceFailure.OWNED_DELETE
             }
         } finally {
             // A failed CREATE_NEW does not grant ownership; importantly,
@@ -218,7 +261,7 @@ internal object LocalPlaceWriteProbe {
             try { created?.close() } catch (_: Exception) {}
         }
         return if (bothNamesDefinitelyAbsent(probePath, renamedPath)) null
-            else "Probe cleanup could not be independently verified"
+            else LocalPlaceFailure.CLEANUP_ABSENCE
     }
 
     /** JVM fixtures supply a synthetic implementation; Android uses fd identity. */

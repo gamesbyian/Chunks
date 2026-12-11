@@ -37,8 +37,14 @@ gradle.beforeProject { project ->
                     throw new GradleException("Required dependency configuration is not resolvable: " + name)
                 }
                 def records = []
-                // No lenient view: unresolved external artifacts fail the task.
-                configuration.incoming.artifacts.artifacts.each { artifact ->
+                // Filter external components BEFORE artifact selection. AGP's
+                // test classpath also contains the app project, with several
+                // artifact-type variants that this raw-module witness does not consume.
+                // Keep the view strict: unresolved external artifacts still fail.
+                def external = configuration.incoming.artifactView {
+                    componentFilter { id -> id instanceof ModuleComponentIdentifier }
+                }
+                external.artifacts.artifacts.each { artifact ->
                     def id = artifact.id.componentIdentifier
                     if (id instanceof ModuleComponentIdentifier) {
                         File file = artifact.file
