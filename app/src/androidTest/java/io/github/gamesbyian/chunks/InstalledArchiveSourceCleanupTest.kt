@@ -120,7 +120,14 @@ class InstalledArchiveSourceCleanupTest {
                 assertEquals("size ${volume.file.path}", volume.file.sizeBytes, seen.identity.backing.size)
             }
             val eligible = expectEligible(LocalArchiveSourceCleanup.check(context, device, review, group))
-            assertEquals(member, eligible.outputName)
+            // The check names the exact Downloads file that was published: the member's name
+            // made unique by the publication, as its receipt and journal recorded it.
+            val receipt = (published as LocalRarDownloadsExtraction.Outcome.Published).receipt
+            assertEquals(receipt.publishedName, eligible.outputName)
+            assertTrue(eligible.outputName, eligible.outputName.startsWith(member.substringBeforeLast('.') + "-") &&
+                eligible.outputName.endsWith(".txt"))
+            assertEquals(receipt.operationId, eligible.operationId)
+            assertEquals(extracted.size.toLong(), eligible.outputBytes)
             assertEquals(listOf("Release/release.part1.rar", "Release/release.part2.rar"), eligible.volumes.map { it.path })
             assertEquals(listOf(sha256(part1), sha256(part2)), eligible.volumes.map { it.sha256 })
 
