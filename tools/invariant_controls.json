@@ -2811,6 +2811,22 @@
       "old": "        val moves = if (raises) limit.limited && limit.count < value else !limit.limited || limit.count > value\n",
       "new": "        val moves = if (raises) limit.count != value else !limit.limited || limit.count > value\n",
       "tests": ["*ClientConnectionPresetTest"]
+    },
+    {
+      "id": "remote-preset-journal-crosses-clients",
+      "invariant": "Go back is offered only for the exact verified client whose preset it reverses",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier[key]\n",
+      "new": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier.values.lastOrNull()\n",
+      "tests": ["*NativeNetworkEditTest"]
+    },
+    {
+      "id": "remote-preset-go-back-forgotten-on-leaving",
+      "invariant": "Go back survives leaving and reopening the client's settings in the same app process",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/NativeNetworkSettings.kt",
+      "old": "                            presetJournalKey?.let { ConnectionPresetJournal.record(it, beforePreset) }\n",
+      "new": "",
+      "tests": ["*NativeNetworkEditTest"]
     }
   ]
 }
