@@ -28,6 +28,8 @@
 
 **Development efficiency and capability dependencies:** [2026-11-27 review](audits/DEVELOPMENT-EFFICIENCY-2026-11-27.md) maps existing implementation owners to ten reuse opportunities, qualifies dependency/CI strategy and proposes evidence-weighted progress; execution remains in WORK-QUEUE R5, #2176/#10/#687.
 
+**CI reliability hardening (owner 2026-12-11):** [WORK-QUEUE R0 campaign](WORK-QUEUE.md#ci-reliability-hardening-campaign) defines CI-R01–CI-R14, the evidence/experiment exits and finite measurement/closeout contract. [#2716](https://github.com/gamesbyian/Chunks/issues/2716) indexes completion receipts under #9/#687; [CI-POLICY](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test) remains the acceptance authority. No additional product-release gate.
+
 # Chunks documentation index
 
 > **Forensic follow-through (2026-11-23):** [Source-pinned audit](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md) (historical evidence), [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) (active dispositions), #687 (tracking index). **Pass 2 (2026-11-25):** [engineering audit](audits/ENGINEERING-AUDIT-2026-11-25.md), executable as [R0 pass-2 dispositions](WORK-QUEUE.md#r0-audit-pass-2-dispositions-2026-11-25). Domain contracts remain normative; atlas is future scope only.
