@@ -1,0 +1,137 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.Units
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * "Delete archive after extraction" for one reviewed RAR group of a stopped Local transfer
+ * (STORAGE-AND-EXTRACTION, O054). Checking only reads. Deletion is a second, separately
+ * confirmed action that runs the whole check again inside the shared Local mutation fence.
+ */
+@Composable
+internal fun LocalArchiveSourceCleanupAction(
+    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?
+) {
+    val app = LocalContext.current.applicationContext
+    var busy by remember(review, candidate) { mutableStateOf(false) }
+    var stop by remember(review, candidate) { mutableStateOf<AtomicBoolean?>(null) }
+    var eligible by remember(review, candidate) { mutableStateOf<LocalArchiveSourceCleanup.Check.Eligible?>(null) }
+    var confirming by remember(review, candidate) { mutableStateOf(false) }
+    var message by remember(review, candidate) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Delete archive after extraction", style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.semantics { heading() })
+        Text("For a stopped transfer: checks every volume of this group against a verified extraction in " +
+            "Downloads/Chunks Exports. Checking reads the volumes and changes nothing.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(
+            onClick = {
+                val flag = AtomicBoolean(false)
+                stop = flag
+                busy = true
+                eligible = null
+                confirming = false
+                message = null
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { engine()?.checkArchiveCleanup(app, review, candidate) { flag.get() } }
+                        when (result) {
+                            null -> message = "This transfer is no longer on this device."
+                            is LocalArchiveSourceCleanup.Check.NotEligible -> message = result.reason + ". Nothing was deleted."
+                            is LocalArchiveSourceCleanup.Check.Eligible -> eligible = result
+                        }
+                    } finally { busy = false; stop = null }
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK)
+        ) { Text(if (busy && stop != null) "Checking archive volumes…" else "Check for a verified extraction") }
+        stop?.let { flag ->
+            OutlinedButton(onClick = { flag.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Stop checking")
+            }
+        }
+        eligible?.let { found ->
+            val count = found.volumes.size
+            Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports was extracted " +
+                "from exactly these $count volumes and still reads back intact.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text("Deleting the $count archive volumes frees ${Units.bytes(found.bytes)}. This transfer then skips them " +
+                "and can no longer seed them; pieces shared with its other files may download again. The transfer " +
+                "stays stopped and its other files and the extracted file are kept. This cannot be undone.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (!confirming) OutlinedButton(
+                onClick = { confirming = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
+            ) { Text("Delete archive volumes…") }
+            else {
+                Button(
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            message = try {
+                                if (!LocalMutationFence.revision.beginMutation())
+                                    "Another change to this device's transfers is in progress. Nothing was deleted."
+                                else try {
+                                    withContext(Dispatchers.IO) {
+                                        when (val done = engine()?.removeArchiveVolumes(app, found) { false }) {
+                                            null -> "This transfer is no longer on this device. Nothing was deleted."
+                                            is LocalArchiveSourceCleanup.Removal.Refused -> done.reason + "."
+                                            is LocalArchiveSourceCleanup.Removal.Partial -> "${done.removed} of ${done.total} " +
+                                                "archive volumes were deleted, then: ${done.reason}. The rest were kept and stay skipped."
+                                            is LocalArchiveSourceCleanup.Removal.Removed ->
+                                                "Deleted ${done.files} archive volumes (${Units.bytes(done.bytes)}). The transfer skips " +
+                                                    "them and stays stopped; the extracted file is kept."
+                                        }
+                                    }
+                                } finally { LocalMutationFence.revision.settledMutation() }
+                            } finally { busy = false; confirming = false; eligible = null }
+                        }
+                    },
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM)
+                ) { Text(if (busy) "Checking again, then deleting…" else "Delete $count archive volumes") }
+                OutlinedButton(onClick = { confirming = false }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep the archive") }
+            }
+        }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier
+                .testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+                .semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+}

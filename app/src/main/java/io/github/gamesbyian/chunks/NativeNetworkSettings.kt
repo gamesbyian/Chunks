@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientConnectionPreset
 import io.github.gamesbyian.chunks.rpc.ClientConnectionPresetRunner
+import io.github.gamesbyian.chunks.rpc.ConnectionPresetJournal
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.NativeNetwork
 import io.github.gamesbyian.chunks.rpc.NetworkField
@@ -44,6 +45,8 @@ internal fun NativeNetworkSettings(
     label: String, kind: String, editor: ClientNetworkEditor, restartNote: String? = null,
     /** The caller's exact-client authority (selected profile, account), re-checked up to the wire. */
     ownerCurrent: () -> Boolean = { true },
+    /** The exact verified client this screen is bound to; keeps Go back across leaving the screen. */
+    presetJournalKey: String? = null,
     load: suspend () -> NativeNetwork?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
@@ -54,7 +57,9 @@ internal fun NativeNetworkSettings(
     var result by remember(editor) { mutableStateOf<String?>(null) }
     // O042: a preset under review, and the exact values from before the last preset the client confirmed.
     var presetPlan by remember(editor) { mutableStateOf<PresetPlan?>(null) }
-    var beforePreset by remember(editor) { mutableStateOf<NativeNetwork?>(null) }
+    var beforePreset by remember(editor, presetJournalKey) {
+        mutableStateOf(presetJournalKey?.let(ConnectionPresetJournal::earlier))
+    }
     val runner = remember(editor) { ClientConnectionPresetRunner(editor) }
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
@@ -112,6 +117,7 @@ internal fun NativeNetworkSettings(
                                 !plan.reversal && applied.isNotEmpty() -> current
                                 else -> beforePreset
                             }
+                            presetJournalKey?.let { ConnectionPresetJournal.record(it, beforePreset) }
                             presetPlan = null
                             refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
                         },
