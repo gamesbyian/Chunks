@@ -622,5 +622,29 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is the synchronous bounded metainfo review of the frozen bytes; no suspension point inside the try. Any parse failure is a refusal before the engine is entered."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAnonymousModeOptions.kt",
+  "kind": "runCatching",
+  "fingerprint": "c8eaf1a2507dfe7d05aa5d46",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalAnonymousModePort.saved is a non-suspend interface method (EngineLocalAnonymousModePort delegates to plain LocalEngineHolder/LocalTorrentEngine functions); withContext is outside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAnonymousModeOptions.kt",
+  "kind": "runCatching",
+  "fingerprint": "c488974f406c70e2392d4988",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalAnonymousModePort.engine is a non-suspend interface method (EngineLocalAnonymousModePort delegates to plain LocalEngineHolder/LocalTorrentEngine functions); withContext is outside runCatching."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAnonymousModeOptions.kt",
+  "kind": "runCatching",
+  "fingerprint": "6211985c37d33e5db0fbf730",
+  "count": 1,
+  "disposition": "SAFE-NONSUSPEND",
+  "reason": "LocalAnonymousModePort.choose is a non-suspend interface method (EngineLocalAnonymousModePort delegates to plain LocalEngineHolder/LocalTorrentEngine functions); withContext is outside runCatching."
  }
 ]
