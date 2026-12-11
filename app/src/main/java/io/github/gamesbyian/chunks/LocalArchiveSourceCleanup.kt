@@ -66,7 +66,7 @@ internal object LocalArchiveSourceCleanup {
             return Check.NotEligible("Only a complete, unambiguous RAR volume set can be checked")
         val stopped = engine.readStoppedFilePriorities(review.infoHash)
             ?: return Check.NotEligible("Stop the transfer to check its archive")
-        if (stopped.registration != review.nativeToken || stopped.place != review.savePath)
+        if (stopped.registration != review.nativeToken || stopped.place != canonicalPlace(review.savePath))
             return Check.NotEligible("The transfer changed since review")
         val root = File(review.savePath)
         val volumes = candidate.volumes.map { volume ->
@@ -114,6 +114,14 @@ internal object LocalArchiveSourceCleanup {
         return Check.Eligible(review, candidate, volumes, key, evidence.requestedName, evidence.expectedSize)
     }
 
+    /**
+     * The stopped priority review names its Place canonically, while a job's save path keeps the
+     * form it was added with (on Android, app storage under the /data/user/0 link). Compare them
+     * in the same form; an unresolvable path never matches.
+     */
+    private fun canonicalPlace(savePath: String): String? =
+        try { File(savePath).canonicalPath } catch (_: java.io.IOException) { null }
+
     /** The explicitly confirmed deletion: repeats [check], skips the volumes, then deletes them exactly. */
     fun remove(
         context: Context, engine: LocalTorrentEngine, reviewed: Check.Eligible,
@@ -124,7 +132,8 @@ internal object LocalArchiveSourceCleanup {
         if (fresh != reviewed) return Removal.Refused("The archive changed since it was checked; nothing was deleted")
         val priorities = engine.readStoppedFilePriorities(reviewed.review.infoHash)
             ?: return Removal.Refused("Stop the transfer to delete its archive; nothing was deleted")
-        if (priorities.registration != reviewed.review.nativeToken || priorities.place != reviewed.review.savePath)
+        if (priorities.registration != reviewed.review.nativeToken ||
+            priorities.place != canonicalPlace(reviewed.review.savePath))
             return Removal.Refused("The transfer changed since review; nothing was deleted")
         val skipped = reviewed.volumes.map { it.index }.toSet()
         val desired = priorities.files.associate { it.index to if (it.index in skipped) 0 else it.priority }
@@ -137,7 +146,7 @@ internal object LocalArchiveSourceCleanup {
         // Skipping can create libtorrent's part file for shared pieces, after which the priority
         // review is no longer offered; the engine re-checks the same registration itself.
         return when (val done = engine.removeSkippedStoppedFiles(reviewed.review.infoHash, priorities.registration,
-            reviewed.review.savePath, reviewed.volumes.associate { it.index to it.identity })) {
+            priorities.place, reviewed.volumes.associate { it.index to it.identity })) {
             is LocalOriginalRemoval.Removed -> Removal.Removed(done.files, done.bytes)
             is LocalOriginalRemoval.Partial -> Removal.Partial(done.removed, done.total, done.reason)
             is LocalOriginalRemoval.Refused -> Removal.Refused(done.reason)
