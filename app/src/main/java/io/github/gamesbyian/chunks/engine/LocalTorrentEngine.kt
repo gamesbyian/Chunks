@@ -286,8 +286,15 @@ data class LocalWebSeedView(
     val seeds: List<Pair<String, String>>,
     val connected: Int,
     val receivedWhileConnected: Long,
-    val downBytesPerSecond: Int
+    val downBytesPerSecond: Int,
+    /** Per-seed review tokens, parallel to [seeds]; a removal names the exact seed a person reviewed. */
+    val tokens: List<String> = emptyList()
 )
+
+/** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
+enum class LocalWebSeedEditOutcome {
+    APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, CREDENTIALS, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND
+}
 
 /** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
 enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
@@ -3424,17 +3431,99 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED ||
                     it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED
             }
+            val urls = handle.urlSeeds().take(limit.coerceIn(0, 64))
             LocalWebSeedView(
-                seeds = handle.urlSeeds().take(limit.coerceIn(0, 64)).map(::redactedWebSeed),
+                seeds = urls.map(::redactedWebSeed),
                 connected = web.size,
                 receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
-                downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) })
+                downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
+                tokens = urls.map(::webSeedToken))
         }
     } catch (_: Exception) { null }
 
     /** Scheme and host of an http(s) web seed; anything else is named, never echoed. */
     internal fun redactedWebSeed(url: String): Pair<String, String> =
         redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
+
+    private fun webSeedToken(url: String): String = trackerToken(-1, -1, "web-seed\u0000$url")
+
+    /**
+     * O220: an address a person may add as a BEP 19 web seed: http or https with a host, at most 2,048
+     * characters, no spaces or control characters and no fragment. Null when admissible; otherwise the
+     * refusal. An address carrying a user name or password is refused separately: Chunks would keep
+     * and send that credential to the server, and could export it with the transfer.
+     */
+    internal fun webSeedRefusal(url: String): LocalWebSeedEditOutcome? {
+        if (url.isEmpty() || url.length > 2_048 || url.any { it.isWhitespace() || it.isISOControl() })
+            return LocalWebSeedEditOutcome.INVALID
+        val uri = try { java.net.URI(url) } catch (_: Exception) { return LocalWebSeedEditOutcome.INVALID }
+        if (uri.rawUserInfo != null) return LocalWebSeedEditOutcome.CREDENTIALS
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme !in setOf("http", "https") || uri.host.isNullOrEmpty() || uri.rawFragment != null)
+            return LocalWebSeedEditOutcome.INVALID
+        return null
+    }
+
+    /**
+     * O220: add one BEP 19 web seed to one exact transfer whose file information is known. Refused for a
+     * private torrent (its files are fetched only from its own swarm), for an inadmissible address
+     * ([webSeedRefusal]), for a duplicate and past twenty web seeds. Every piece from a web seed is
+     * hash-checked like any peer's. The list is read back exactly and saved with the transfer.
+     */
+    internal fun addWebSeed(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
+        val proposed = url.trim()
+        webSeedRefusal(proposed)?.let { return it }
+        return editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
+            when {
+                proposed in current -> LocalWebSeedEditOutcome.DUPLICATE
+                current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
+                else -> { handle.addUrlSeed(proposed); current + proposed }
+            }
+        }
+    }
+
+    /** O220: remove the exact web seed a person reviewed, by its token; CHANGED if the list moved since. */
+    internal fun removeWebSeed(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
+        editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
+            val url = current.firstOrNull { token.isNotEmpty() && webSeedToken(it) == token }
+            if (url == null) LocalWebSeedEditOutcome.CHANGED
+            else { handle.removeUrlSeed(url); current - url }
+        }
+
+    /** [apply] makes one native change and returns the expected whole list, or a refusal before any change. */
+    private fun editWebSeeds(
+        infoHash: String, readbackTimeoutMs: Long, apply: (Set<String>, TorrentHandle) -> Any
+    ): LocalWebSeedEditOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val expected: Set<String>
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                if (!started) return LocalWebSeedEditOutcome.NOT_FOUND
+                handle = handles[key]?.takeIf { it.isValid } ?: return LocalWebSeedEditOutcome.NOT_FOUND
+                if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalWebSeedEditOutcome.PRIVATE
+                @Suppress("UNCHECKED_CAST")
+                expected = when (val next = apply(handle.urlSeeds().toSet(), handle)) {
+                    is LocalWebSeedEditOutcome -> return next
+                    else -> next as Set<String>
+                }
+            }
+        } catch (_: Exception) { return LocalWebSeedEditOutcome.UNCONFIRMED }
+        // url_seeds() is answered by the network thread after the queued change; poll for the exact set.
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val readback = try {
+                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.urlSeeds()?.toSet() }
+            } catch (_: Exception) { null }
+            if (readback == expected) break
+            if (System.nanoTime() >= deadline) return LocalWebSeedEditOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalWebSeedEditOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalWebSeedEditOutcome.APPLIED
+        else LocalWebSeedEditOutcome.APPLIED_NOT_SAVED
+    }
 
     /** O221: fresh native counters for one exact transfer; null when it cannot be read. */
     internal fun transferCounters(infoHash: String): LocalTransferCounters? = try {
@@ -5843,6 +5932,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
         const val MANUAL_TRACKER_REQUEST_SPACING_MS = 60_000L
+        const val MAX_WEB_SEEDS = 20
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
         const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")

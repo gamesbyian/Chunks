@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -93,7 +94,8 @@ class LocalDetailsOperationsTest {
                 io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0"))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
-            io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048)
+            io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
+                tokens = listOf("w0", "w1"))
         override fun webSeedView(infoHash: String) = webSeeds
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
@@ -105,6 +107,9 @@ class LocalDetailsOperationsTest {
         var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
         override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
         override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
+        var webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.APPLIED
+        override fun addWebSeed(infoHash: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$url" }
+        override fun removeWebSeed(infoHash: String, token: String) = webSeedOutcome.also { calls += "removeWebSeed:$infoHash:$token" }
         var uploadFlag = false
         var uploadChosen = false
         var uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED
@@ -572,6 +577,36 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertHeightIsAtLeast(48.dp).performClick()
         waitText("A private torrent's trackers belong to its tracker site")
         assertEquals(listOf("addTracker:$hash:udp://backup.example:6969/announce"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun removingAWebSeedNeedsAReviewedSecondStepAndNamesTheExactSeed() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
+        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Remove mirror.example.net (HTTP) from this transfer?")
+        assertTrue("the first step changes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("The web seeds for this transfer are changed and saved.")
+        assertEquals(listOf("removeWebSeed:$hash:w1"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun addingAWebSeedSendsTheTypedAddressAndACredentialRefusalIsExplained() {
+        val port = FakePort(status).apply {
+            webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.CREDENTIALS
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        waitText("cdn.example.org (HTTPS).")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS)
+            .performTextInput("https://user:pw@mirror.example.org/file.bin")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("That address contains a user name or password.")
+        assertEquals(listOf("addWebSeed:$hash:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
         settleFence()
     }
 }
