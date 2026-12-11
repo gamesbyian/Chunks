@@ -129,11 +129,14 @@ class LocalPendingMagnetRestartEngineTest {
             leecher.status(hash)?.let { it.metadataKnown && it.wantedBytes > 0 && it.doneBytes == it.wantedBytes } == true
         }
         assertEquals("the so= selection survived the restart",
-            listOf(true, false, true), leecher.files(hash)!!.map { it.wanted })
+            listOf(true, false, true), leecher.files(hash)!!.sortedBy { it.index }.map { it.wanted })
+        // so= names torrent file indices; the builder's file order follows the directory listing, which
+        // differs between file systems, so the expected names come from the torrent's own index order.
+        val selected = leecher.files(hash)!!.filter { it.wanted }.map { it.path.substringAfter("Set/") }
         // As the app's own reads do, flush libtorrent's file writes for exactly the verified selected
         // files before reading them back; native writes are not guaranteed visible on disk before that.
         flushSelected(leecher, hash)
-        for (name in listOf("a.bin", "c.bin"))
+        for (name in selected)
             assertArrayEquals(File(source, name).readBytes(), readDelivered(leecher, hash, destination, name))
 
         // Once a snapshot with metadata is durable, the resume store owns the job.

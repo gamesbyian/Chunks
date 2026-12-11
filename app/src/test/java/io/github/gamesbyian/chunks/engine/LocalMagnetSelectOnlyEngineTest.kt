@@ -148,16 +148,21 @@ class LocalMagnetSelectOnlyEngineTest {
         waitFor(60_000, "the selected files") {
             leecher.status(hash)?.let { it.metadataKnown && it.wantedBytes > 0 && it.doneBytes == it.wantedBytes } == true
         }
-        assertEquals(listOf(true, false, true), leecher.files(hash)!!.map { it.wanted })
-        // (wantedBytes is piece-granular: pieces shared with b.bin count, so it is not the file sum.)
+        val files = requireNotNull(leecher.files(hash)).sortedBy { it.index }
+        assertEquals(listOf(true, false, true), files.map { it.wanted })
+        // (wantedBytes is piece-granular: pieces shared with the skipped file count, so it is not the file sum.)
+        // so= names torrent file indices; the builder's file order follows the directory listing, which
+        // differs between file systems, so the expected names come from the torrent's own index order.
+        val (selected, skippedName) = files.filter { it.wanted }.map { it.path.substringAfter("Set/") } to
+            files.single { !it.wanted }.path.substringAfter("Set/")
         // As the app's own reads do, flush libtorrent's file writes for exactly the verified selected
         // files before reading them back; native writes are not guaranteed visible on disk before that.
         flushSelected(leecher, hash)
-        for (name in listOf("a.bin", "c.bin"))
+        for (name in selected)
             assertArrayEquals(File(source, name).readBytes(), readDelivered(leecher, hash, destination, name))
-        val skipped = File(destination, "Set/b.bin")
+        val skipped = File(destination, "Set/$skippedName")
         assertFalse("the unselected file is not delivered",
-            skipped.isFile && skipped.readBytes().contentEquals(File(source, "b.bin").readBytes()))
+            skipped.isFile && skipped.readBytes().contentEquals(File(source, skippedName).readBytes()))
     }
 
 }
