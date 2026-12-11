@@ -49,6 +49,8 @@
 
 **Unified closure inventory:** [one outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and [contract-range, client-method and branch trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). One current specification and one release gate; all adopted C1/E1–E4 and advanced capabilities included. No independent dispatch queue.
 
+**Remaining-effort measurement (2026-12-11 snapshot):** [Per-outcome implementation and qualification assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md) classifies all registered outcomes, separates scope-weighted implementation estimates from verification and feasibility, and preserves the single closure register. Planning estimate only, not scope or acceptance authority.
+
 **Completion authorities:** [Executable backend-first work queue](WORK-QUEUE.md) → [technical completeness ledger](TECHNICAL-COMPLETENESS-LEDGER.md) → [release acceptance gate](RELEASE-ACCEPTANCE.md). The [November 19 source/branch/issue/CI audit](archive/DAY-ONE-REPO-AUDIT-2026-11-19.md) and [pre-audit queue](WORK-QUEUE-HISTORY-2026-11-19.md) are historical snapshots. [Next dispatch handoff](NEXT-PUSH-HANDOFF-2026-11-08.md) gives orientation and verification commands; [QUALITY-LEDGER](QUALITY-LEDGER.md) indexes evidence; owning PRs/issues record new receipts.
 
 
