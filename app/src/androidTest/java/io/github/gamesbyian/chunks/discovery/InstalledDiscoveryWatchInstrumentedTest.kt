@@ -108,7 +108,26 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
                 assertTrue(requests.isEmpty())
                 at(ForegroundFocusWitness.Stage.DISCOVERY_BACK) {
-                    assertTrue("Android must accept the single Back event", device.pressBack())
+                    // UiDevice.pressBack waits for a window-content accessibility
+                    // event, not an independent acknowledgement that Add returned.
+                    // A missed event can report false after dispatch. Never send a
+                    // second Back: require the actual destination either way.
+                    rule.waitUntil(10_000) {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        focused
+                    }
+                    val reported = device.pressBack()
+                    try {
+                        rule.waitUntil(10_000) {
+                            rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().isEmpty() &&
+                                rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))
+                                    .fetchSemanticsNodes().size == 1
+                        }
+                    } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                        throw AssertionError("Single Back did not return to Add; window-event-reported=$reported", timeout)
+                    }
+                    assertTrue("Back must not fetch a feed", requests.isEmpty())
                 }
                 tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
                 tap("chunks.discover.enabled", ForegroundFocusWitness.Stage.DISCOVERY_ENABLE)
