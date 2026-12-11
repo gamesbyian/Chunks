@@ -2839,6 +2839,38 @@
       "old": "FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)",
       "new": "FileChannel.open(target, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)",
       "tests": ["*LocalPayloadRelocationEngineTest.aFileThatAppearsDuringTheCopyIsNeverOverwritten"]
+    },
+    {
+      "id": "remote-preset-continues-after-unverified-step",
+      "invariant": "A remote connection preset stops at the first step the client does not verify; nothing after it is sent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "                else -> return Run(applied.toList(), field, outcome).also(progress)\n",
+      "new": "                else -> { progress(Run(applied.toList(), field, outcome)); continue }\n",
+      "tests": ["*ClientConnectionPresetTest"]
+    },
+    {
+      "id": "remote-preset-steps-compare-against-first-reading",
+      "invariant": "Each preset step is compared against what the previous step read back, not the first reading",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "            when (val outcome = editor.apply(current, field, target)) {\n",
+      "new": "            when (val outcome = editor.apply(reviewed, field, target)) {\n",
+      "tests": ["*ClientConnectionPresetTest"]
+    },
+    {
+      "id": "remote-preset-go-back-loses-unlimited",
+      "invariant": "Go back restores an earlier unlimited limit as unlimited, not as a count",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "                field to (if (limit.limited) NetworkTarget.Count(limit.count) else NetworkTarget.Unlimited)\n",
+      "new": "                field to NetworkTarget.Count(limit.count.coerceAtLeast(1))\n",
+      "tests": ["*ClientConnectionPresetTest"]
+    },
+    {
+      "id": "remote-preset-more-lowers-or-limits-unlimited",
+      "invariant": "More connections only raises a limit and never turns an unlimited limit into a count",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "        val moves = if (raises) limit.limited && limit.count < value else !limit.limited || limit.count > value\n",
+      "new": "        val moves = if (raises) limit.count != value else !limit.limited || limit.count > value\n",
+      "tests": ["*ClientConnectionPresetTest"]
     }
   ]
 }
