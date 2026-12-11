@@ -112,9 +112,17 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     // event, not an independent acknowledgement that Add returned.
                     // A missed event can report false after dispatch. Never send a
                     // second Back: require the actual destination either way.
+                    var dismissedKnownAnr = false
+                    var nextProbeAt = 0L
                     rule.waitUntil(10_000) {
                         var focused = false
                         scenario.onActivity { focused = it.hasWindowFocus() }
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (!focused && !dismissedKnownAnr && now >= nextProbeAt) {
+                            nextProbeAt = now + 500L
+                            dismissedKnownAnr =
+                                io.github.gamesbyian.chunks.dismissExactUnrelatedSystemAnr(device)
+                        }
                         focused
                     }
                     val reported = device.pressBack()

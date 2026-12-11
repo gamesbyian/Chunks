@@ -57,6 +57,19 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
                 self.assertEqual(status, result.returncode)
                 self.assertEqual(["gradle " + " ".join(TASKS)], calls)
 
+    def test_combined_direct_build_reuses_the_existing_bounded_dependency_policy(self):
+        workflow = (SCRIPT.parents[1] /
+                    ".github/workflows/installed-combined-two-servers.yml").read_text()
+        build = ('      - name: Build app and instrumentation APKs\n'
+                 '        if: ${{ !inputs.same_run_apks && (github.event_name != '
+                 "'workflow_dispatch' || !inputs.apk_run_id) }}\n"
+                 '        run: bash tools/retry_gradle_maven_central_429.sh '
+                 '--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest\n')
+        self.assertEqual(1, workflow.count(build))
+        # A verified shared artifact remains the first choice; never build it again.
+        self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',
+                         workflow)
+
     def test_retries_only_once_and_retains_original_failure(self):
         for final_status in (0, 21):
             with self.subTest(final_status=final_status):
