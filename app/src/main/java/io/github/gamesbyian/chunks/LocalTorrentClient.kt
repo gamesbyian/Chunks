@@ -320,6 +320,8 @@ internal class LocalTorrentClient(
         throw ClientRefusedException("Changing a local transfer's folder is not supported here")
     }
 
+    override val observesRecheckCompletionOnReturn = true
+
     override suspend fun recheck(hash: String) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
