@@ -8,14 +8,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tools" / "apt_install_retry.sh"
-AZURE = "URIs: http://azure.archive.ubuntu.com/ubuntu/\n"
+AZURE = ("URIs: http://azure.archive.ubuntu.com/ubuntu/\n"
+         "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+VENDOR = "URIs: https://packages.microsoft.com/ubuntu/26.04/prod\n"
 
 STUBS = {
     "sudo": '#!/usr/bin/env bash\nexec "$@"\n',
     # Fails while the Azure mirror is configured (or always); records installs unless told to skip.
     "apt-get": r'''#!/usr/bin/env bash
 if [ "${STUB_ALWAYS_FAIL:-0}" = 1 ]; then exit 100; fi
-if [ "${STUB_FAIL_AZURE:-0}" = 1 ] && grep -rq "azure.archive.ubuntu.com" "$APT_SOURCES_DIR" 2>/dev/null; then exit 100; fi
+selected="$APT_SOURCES_DIR"
+if [[ " $* " == *" Dir::Etc::sourceparts=- "* ]]; then
+  for arg in "$@"; do
+    case "$arg" in Dir::Etc::sourcelist=*) selected="${arg#*=}";; esac
+  done
+  [ -f "$selected" ] || exit 100
+  [[ " $* " == *" APT::Update::Error-Mode=any "* ]] || exit 100
+  grep -q '^Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg$' "$selected" || exit 100
+fi
+if [ "${STUB_FAIL_AZURE:-0}" = 1 ] && grep -rq "azure.archive.ubuntu.com" "$selected" 2>/dev/null; then exit 100; fi
+if [ "${STUB_FAIL_VENDOR:-0}" = 1 ] && grep -rq "packages.microsoft.com" "$selected" 2>/dev/null; then exit 100; fi
 case " $* " in
   *" install "*)
     [ "${STUB_SKIP_INSTALL:-0}" = 1 ] && exit 0
@@ -50,13 +62,18 @@ class AptInstallRetryTest(unittest.TestCase):
                 path.chmod(path.stat().st_mode | stat.S_IEXEC)
             sources = tmp / "apt" / "sources.list.d"
             sources.mkdir(parents=True)
-            (sources / "ubuntu.sources").write_text(AZURE)
+            ubuntu_file = sources / "ubuntu.sources"
+            if not env.get("STUB_MISSING_UBUNTU"):
+                ubuntu_file.write_text(AZURE)
+            vendor_file = sources / "vendor.sources"
+            vendor_file.write_text(VENDOR)
             full_env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
                             APT_SOURCES_DIR=str(tmp / "apt"), STUB_INSTALLED=str(tmp / "installed"))
             full_env.update({k: str(v) for k, v in env.items()})
             result = subprocess.run(["bash", str(SCRIPT), *packages], env=full_env,
                                     capture_output=True, text=True, timeout=60)
-            return result, (sources / "ubuntu.sources").read_text()
+            self.assertEqual(VENDOR, vendor_file.read_text(), "vendor source must stay intact")
+            return result, ubuntu_file.read_text() if ubuntu_file.exists() else None
 
     def test_healthy_mirror_installs_without_fallback_or_rewriting_sources(self):
         result, sources = self.run_script("rtorrent", "nginx")
@@ -70,6 +87,30 @@ class AptInstallRetryTest(unittest.TestCase):
         self.assertIn("APT_FALLBACK: default mirror failed", result.stderr)
         self.assertIn("http://archive.ubuntu.com/ubuntu/", sources)
         self.assertNotIn("azure.archive", sources)
+
+    def test_scoped_ubuntu_install_ignores_unrelated_vendor_failure(self):
+        result, sources = self.run_script("--ubuntu-only", "rtorrent", "nginx", STUB_FAIL_VENDOR=1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("APT_SCOPE: Ubuntu image sources only", result.stderr)
+        self.assertNotIn("APT_FALLBACK", result.stderr)
+        self.assertEqual(AZURE, sources)
+        result, _ = self.run_script("rtorrent", STUB_FAIL_VENDOR=1)
+        self.assertEqual(1, result.returncode)
+
+    def test_scoped_fallback_changes_only_the_disposable_copy(self):
+        result, sources = self.run_script("--ubuntu-only", "rtorrent",
+                                          STUB_FAIL_VENDOR=1, STUB_FAIL_AZURE=1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("APT_FALLBACK: installed via archive.ubuntu.com", result.stderr)
+        self.assertEqual(AZURE, sources)
+
+    def test_scoped_missing_sources_or_package_or_dirty_state_fails_closed(self):
+        for condition in ("STUB_MISSING_UBUNTU", "STUB_SKIP_INSTALL", "STUB_AUDIT_DIRTY", "STUB_CHECK_EXIT"):
+            with self.subTest(condition=condition):
+                result, _ = self.run_script("--ubuntu-only", "rtorrent", **{condition: 1})
+                self.assertEqual(1, result.returncode, result.stderr)
+        result, _ = self.run_script("--ubuntu-only")
+        self.assertEqual(2, result.returncode)
 
     def test_total_failure_is_never_reported_as_success(self):
         result, _ = self.run_script("rtorrent", STUB_ALWAYS_FAIL=1)
