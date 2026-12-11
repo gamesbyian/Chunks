@@ -35,7 +35,7 @@ def exact_case(tier, alias):
 
 def verify(tier, alias, paths, exit_status, env=None):
     expected = exact_case(tier, alias)
-    expected_id = hashlib.sha256(expected.replace("#", "\0").encode("utf-8")).hexdigest()
+    expected_id = hashlib.sha256(expected.replace("#", "\\0").encode("utf-8")).hexdigest()
     digest = make_digest(paths, "success" if exit_status == 0 else "failure",
                          "exact-case-diagnostic-" + tier, env)
     observed = digest["test_cases"]
