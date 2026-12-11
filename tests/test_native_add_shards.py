@@ -562,7 +562,13 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         ):
             with self.subTest(clipboard_exit=clipboard_exit, media_exit=media_exit, picker_exit=picker_exit):
                 result, stages = self.run_shard(clipboard_exit=clipboard_exit, media_exit=media_exit, picker_exit=picker_exit)
-                self.assertEqual(["emulator", "resize", "clipboard", "clear", *expected], stages,
+                # A failing isolated clipboard case now emits its bounded
+                # diagnostic before the reset; its original failure still
+                # controls the final shard exit and the broad cases still run.
+                prefix = ["emulator", "resize", "clipboard"]
+                if clipboard_exit:
+                    prefix.append("diagnostic")
+                self.assertEqual([*prefix, "clear", *expected], stages,
                                  result.stdout + result.stderr)
                 self.assertEqual(1, result.returncode)
                 self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
