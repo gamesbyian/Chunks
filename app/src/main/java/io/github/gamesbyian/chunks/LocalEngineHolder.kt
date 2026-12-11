@@ -52,7 +52,9 @@ internal object LocalEngineHolder {
                 requiredRoute = if (route != null && savedProxy != null) LocalRequiredRoute.HELD else route,
                 listenInterfaces = LocalPeerListenPortStore.interfaces(listenPort),
                 allowListenPortFallback = listenPort == 0,
-                startHold = { localConditionStartHold(context.applicationContext) }
+                startHold = { localConditionStartHold(context.applicationContext) },
+                // O224: in force from the first native setting, before any handshake or announce.
+                anonymousMode = anonymousModePreferred(context)
             )
         )
         val verified = LocalEngineStartupSettings.open(
@@ -84,6 +86,27 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    /** O224: the saved anonymous-mode choice; off by default. */
+    fun anonymousModePreferred(context: Context) = prefs(context).getBoolean("anonymous-mode", false)
+
+    /**
+     * O224: a running engine must read the requested value back before it is saved; with no engine
+     * the choice is only saved, for the next start. If saving fails after the engine changed, the
+     * engine is set back to the saved value, so the two never silently disagree.
+     */
+    @Synchronized
+    fun setAnonymousModePreferred(context: Context, enabled: Boolean): Boolean {
+        val running = engine
+        val previous = anonymousModePreferred(context)
+        if (running != null && !running.setAnonymousMode(enabled)) {
+            runCatching { running.setAnonymousMode(previous) }
+            return false
+        }
+        if (prefs(context).edit().putBoolean("anonymous-mode", enabled).commit()) return true
+        if (running != null) runCatching { running.setAnonymousMode(previous) }
+        return false
+    }
 
     /**
      * No optimistic DHT setting: do not claim/persist a change that the running

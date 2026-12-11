@@ -1375,10 +1375,10 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#70](https://github.com/gamesbyian/Chunks/issues/70) | O049:I, O050:I, O051:B, O052:P, O053:P, O104:P, O159:P | D1, D2 |
 | [#289](https://github.com/gamesbyian/Chunks/issues/289) | O086:Q, O087:P, O098:P, O122:P, O209:P | D6 |
 | [#403](https://github.com/gamesbyian/Chunks/issues/403) | O015:P, O141:P, O142:P, O143:P, O144:P, O145:P | D3 |
-| [#415](https://github.com/gamesbyian/Chunks/issues/415) | O010:P, O011:P, O069:P, O135:P, O215:M, O216:P, O217:M | D0, D3 |
+| [#415](https://github.com/gamesbyian/Chunks/issues/415) | O010:P, O011:P, O069:P, O135:P, O215:Q, O216:P, O217:M | D0, D3 |
 | [#464](https://github.com/gamesbyian/Chunks/issues/464) | O009:P, O088:P, O131:P, O149:P | D0, D6 |
 | [#567](https://github.com/gamesbyian/Chunks/issues/567) | O006:P, O007:P, O008:P, O012:P, O013:P, O130:P, O136:P, O202:P, O204:Q | D0, D1, D3 |
-| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:M, O089:P, O126:B, O218:P, O224:U | D1, D7 |
+| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:M, O089:P, O126:B, O218:P, O224:Q | D1, D7 |
 | [#809](https://github.com/gamesbyian/Chunks/issues/809) | O054:P, O105:B | D2 |
 | [#1436](https://github.com/gamesbyian/Chunks/issues/1436) | O021:Q, O022:P | D0 |
 | [#1453](https://github.com/gamesbyian/Chunks/issues/1453) | O016:P | D3 |
@@ -1394,7 +1394,7 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#2660](https://github.com/gamesbyian/Chunks/issues/2660) | O123:P, O212:Q, O213:Q, O225:P | D0 |
 | [#2662](https://github.com/gamesbyian/Chunks/issues/2662) | O124:P, O211:I | D0 |
 | [#2665](https://github.com/gamesbyian/Chunks/issues/2665) | O194:P, O195:P, O196:P, O197:P, O198:P, O199:Q, O200:P | D0, D7 |
-| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:M, O177:P | D0, D1, D5 |
+| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:P, O177:P | D0, D1, D5 |
 | [#2668](https://github.com/gamesbyian/Chunks/issues/2668) | O178:M, O179:M, O180:M, O181:P | D1, D4 |
 | [#2669](https://github.com/gamesbyian/Chunks/issues/2669) | O182:I, O183:I, O184:M, O185:P, O186:P, O187:B, O188:B, O189:B, O190:B, O191:U, O192:P, O193:P | D0, D3, D7 |
 

@@ -129,7 +129,12 @@ data class LocalEngineConfig(
      * O074 / F13.03: when set, the session starts bound to exactly these VPN addresses (or held, with nothing
      * listening and no peer socket able to leave), so it never runs on another network even for a moment.
      */
-    val requiredRoute: LocalRequiredRoute? = null
+    val requiredRoute: LocalRequiredRoute? = null,
+    /**
+     * O224: libtorrent anonymous mode from the first native setting, so no identifying handshake
+     * or tracker request is sent before it applies. See [LocalTorrentEngine.setAnonymousMode].
+     */
+    val anonymousMode: Boolean = false
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
@@ -254,6 +259,13 @@ data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesP
 
 /** Native lifecycle outcomes: verified state, explicit preflight refusal, uncertain mutation, or absence. */
 enum class LocalCommandOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
+
+/**
+ * O215 super-seeding change. APPLIED: fresh readback matches and (when the engine keeps state)
+ * the exact-handle resume save committed. APPLIED_NOT_SAVED: readback matches, durability unknown.
+ * NOT_VERIFIED_SEED: refused before any write. UNCONFIRMED: the native flag did not read back.
+ */
+enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
 /** A complete copy of one stopped job's payload, made for "Move files to another place". */
 internal data class LocalRelocationCopy(
@@ -954,6 +966,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
+        pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
         }
@@ -1129,6 +1142,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile private var appliedPeerProxy: LocalPeerProxy? = null
 
     fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
+
+    /** O224: the running session's anonymous-mode setting, read from native settings; null when unreadable. */
+    fun anonymousMode(): Boolean? = try {
+        if (!started) null
+        else session.settings()?.getBoolean(settings_pack.bool_types.anonymous_mode.swigValue())
+    } catch (_: Exception) { null }
+
+    /**
+     * O224: turn libtorrent anonymous mode on or off for the running session. True only when a
+     * fresh native settings read shows the requested value. It affects connections and tracker
+     * requests made afterwards; peers already connected keep what they were told.
+     */
+    fun setAnonymousMode(on: Boolean): Boolean {
+        try {
+            synchronized(this) {
+                if (!started) return false
+                session.applySettings(SettingsPack().apply {
+                    setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
+                })
+            }
+        } catch (_: Exception) { return false }
+        return anonymousMode() == on
+    }
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
         pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
@@ -3831,6 +3867,51 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
+    }
+
+    /** O215: fresh read of this transfer's native super-seeding (BEP 16) flag, or null when unknown. */
+    internal fun superSeeding(infoHash: String): Boolean? = try {
+        synchronized(this) {
+            handles[normal(infoHash)]?.takeIf { it.isValid }?.status(true)?.flags()
+                ?.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)?.non_zero()
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O215: turn super-seeding on or off for one exact transfer. Turning it on is refused
+     * unless a fresh native status shows a verified complete seed (every piece hash-checked,
+     * not checking, no error), so it never applies to a download. The change counts only after
+     * a fresh readback shows the requested flag; it is then persisted through the exact-handle
+     * resume save, whose failure is reported as unknown durability, never retried. Touches no
+     * payload, file priority, queue position, rate limit or Start/Stop state.
+     */
+    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalSuperSeedingOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        try {
+            synchronized(this) {
+                if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                if (on) {
+                    val status = handle.status(true)
+                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    if (!status.hasMetadata() || !status.isSeeding || checking ||
+                        status.errorCode()?.isError != false || checkedStartProblems.containsKey(key))
+                        return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
+                    handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+                } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+            }
+        } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (superSeeding(infoHash) != on) {
+            // A build without native super-seeding leaves the flag unchanged.
+            if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalSuperSeedingOutcome.APPLIED
+        else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
     /**

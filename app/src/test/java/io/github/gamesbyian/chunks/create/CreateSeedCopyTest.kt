@@ -74,6 +74,39 @@ class CreateSeedCopyTest {
         }
     }
 
+    /**
+     * E1/O176: a created hybrid never takes the unchecked v1 registration. Without the Android
+     * verified resume database (plain JVM) it is refused before any native registration and the
+     * copy is kept; the positive Android path is CreateSeedCopyOwnershipInstrumentedTest.
+     */
+    @Test fun aCreatedHybridIsRefusedWithoutVerifiedRegistrationAndNothingIsRegistered() {
+        val req = TorrentMetainfoBuilder.Request("Shared set", request().entries, hybrid = true)
+        val created = TorrentMetainfoBuilder.build(req)
+        assertNotNull(created.infoHashV2)
+        val root = temp.newFolder("hybrid-place")
+        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("hybrid-state"))).also { it.start(); engines += it }
+        val outcome = CreateSeedCopy.copyVerifyAndSeed(req, created, root, seeder)
+        assertTrue("$outcome", outcome is CreateSeedCopy.Outcome.Refused)
+        assertTrue(seeder.list().isEmpty())
+        for ((path, bytes) in payload) assertArrayEquals(path, bytes, File(root, "Shared set/$path").readBytes())
+    }
+
+    /** O215 optional initial seeding: applied only after the copy verified, read back from the engine. */
+    @Test fun anOptionalInitialSuperSeedIsAppliedToTheVerifiedCopy() {
+        val req = request()
+        val created = TorrentMetainfoBuilder.build(req)
+        val seeder = engine()
+        val outcome = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("super"), seeder, superSeed = true)
+        assertTrue("$outcome", outcome is CreateSeedCopy.Outcome.Seeding)
+        outcome as CreateSeedCopy.Outcome.Seeding
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED, outcome.superSeeding)
+        assertEquals(true, seeder.superSeeding(outcome.infoHash))
+        val ordinary = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("plain"), engine())
+            as CreateSeedCopy.Outcome.Seeding
+        assertNull("not asked for, not applied", ordinary.superSeeding)
+    }
+
     @Test fun neverOverwritesAndRefusesFilesThatChangedAfterCreation() {
         val root = temp.newFolder("place2")
         File(root, "Shared set").mkdirs()
