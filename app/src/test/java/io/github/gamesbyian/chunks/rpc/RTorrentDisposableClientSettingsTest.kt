@@ -41,6 +41,7 @@ class RTorrentDisposableClientSettingsTest {
 
     @Test fun networkSwitchesAndPeerLimitsVerifyAndRestoreExactly() = runBlocking {
         networkEditJourney(client(), stage)
+        connectionPresetJourney(client(), stage)
     }
 
     @Test fun pieceMemoryAndOpenFileLimitsVerifyAndRestoreExactly() = runBlocking {
