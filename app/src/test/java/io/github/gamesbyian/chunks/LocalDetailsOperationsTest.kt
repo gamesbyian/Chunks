@@ -478,6 +478,7 @@ class LocalDetailsOperationsTest {
         }
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("tracker.example.org (HTTPS)")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Trackers were asked less than a minute ago. Nothing was sent")
         assertEquals(listOf("scrape:$hash"), port.calls.toList())
@@ -547,6 +548,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status)
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("tracker.example.org (HTTPS)")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove tracker.example.org (HTTPS) from this transfer?")
         assertTrue("the first step changes nothing", port.calls.isEmpty())
@@ -562,6 +564,8 @@ class LocalDetailsOperationsTest {
         }
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        // The list is read off the main thread; the Add controls exist only once it has arrived.
+        waitText("tracker.example.org (HTTPS)")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADDRESS)
             .performTextInput("udp://backup.example:6969/announce")
