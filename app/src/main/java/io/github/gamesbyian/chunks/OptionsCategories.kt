@@ -99,7 +99,7 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.AUTOMATION -> OptionsCategory.AUTOMATION
     LocalOptionsShortcut.DHT, LocalOptionsShortcut.CLIPBOARD_PREFILL, LocalOptionsShortcut.PEER_BLOCKLIST,
     LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.VPN_REQUIRED, LocalOptionsShortcut.PEER_LISTEN_PORT,
-    LocalOptionsShortcut.DOWNLOAD_SIGNINS, LocalOptionsShortcut.PRIVACY,
+    LocalOptionsShortcut.ANONYMOUS_MODE, LocalOptionsShortcut.DOWNLOAD_SIGNINS, LocalOptionsShortcut.PRIVACY,
     LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH -> OptionsCategory.PRIVACY
     LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.TRANSFER_CONDITIONS, LocalOptionsShortcut.SNAPSHOT_RESTORE,
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,

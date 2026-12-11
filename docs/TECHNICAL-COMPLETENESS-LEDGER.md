@@ -49,6 +49,8 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O176 hybrid creation (2026-12-11):** Create & Share can build hybrid v1 + v2 (BEP 52) torrents with both info hashes and a btih + btmh magnet. Per-file roots match libtorrent's own hybrid builder; the app's BEP 52 reader and libtorrent accept the output; real seeding and a peer download are byte-exact. Seeding a created hybrid copy uses only the verified registration path. v2-only creation, installed proof and remote-client interop remain.
 
+**O224 anonymous mode (2026-12-11):** Options → Privacy & network adds an off-by-default Anonymous mode, in force from engine start and changed at runtime only after native readback. Independent witnesses on the pinned engine show what it does and does not hide (version string and public-tracker User-Agent hidden; peer ID still identifies libtorrent; private trackers still see the real User-Agent), and the wording says exactly that. Installed and signed-package evidence remain.
+
 ## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.

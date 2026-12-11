@@ -1378,7 +1378,7 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#415](https://github.com/gamesbyian/Chunks/issues/415) | O010:P, O011:P, O069:P, O135:P, O215:Q, O216:P, O217:M | D0, D3 |
 | [#464](https://github.com/gamesbyian/Chunks/issues/464) | O009:P, O088:P, O131:P, O149:P | D0, D6 |
 | [#567](https://github.com/gamesbyian/Chunks/issues/567) | O006:P, O007:P, O008:P, O012:P, O013:P, O130:P, O136:P, O202:P, O204:Q | D0, D1, D3 |
-| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:M, O089:P, O126:B, O218:P, O224:U | D1, D7 |
+| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:M, O089:P, O126:B, O218:P, O224:Q | D1, D7 |
 | [#809](https://github.com/gamesbyian/Chunks/issues/809) | O054:P, O105:B | D2 |
 | [#1436](https://github.com/gamesbyian/Chunks/issues/1436) | O021:Q, O022:P | D0 |
 | [#1453](https://github.com/gamesbyian/Chunks/issues/1453) | O016:P | D3 |

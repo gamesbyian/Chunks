@@ -129,7 +129,12 @@ data class LocalEngineConfig(
      * O074 / F13.03: when set, the session starts bound to exactly these VPN addresses (or held, with nothing
      * listening and no peer socket able to leave), so it never runs on another network even for a moment.
      */
-    val requiredRoute: LocalRequiredRoute? = null
+    val requiredRoute: LocalRequiredRoute? = null,
+    /**
+     * O224: libtorrent anonymous mode from the first native setting, so no identifying handshake
+     * or tracker request is sent before it applies. See [LocalTorrentEngine.setAnonymousMode].
+     */
+    val anonymousMode: Boolean = false
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
@@ -961,6 +966,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
+        pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
         }
@@ -1136,6 +1142,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile private var appliedPeerProxy: LocalPeerProxy? = null
 
     fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
+
+    /** O224: the running session's anonymous-mode setting, read from native settings; null when unreadable. */
+    fun anonymousMode(): Boolean? = try {
+        if (!started) null
+        else session.settings()?.getBoolean(settings_pack.bool_types.anonymous_mode.swigValue())
+    } catch (_: Exception) { null }
+
+    /**
+     * O224: turn libtorrent anonymous mode on or off for the running session. True only when a
+     * fresh native settings read shows the requested value. It affects connections and tracker
+     * requests made afterwards; peers already connected keep what they were told.
+     */
+    fun setAnonymousMode(on: Boolean): Boolean {
+        try {
+            synchronized(this) {
+                if (!started) return false
+                session.applySettings(SettingsPack().apply {
+                    setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
+                })
+            }
+        } catch (_: Exception) { return false }
+        return anonymousMode() == on
+    }
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
         pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
