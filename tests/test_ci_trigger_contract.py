@@ -613,6 +613,10 @@ class SharedDebugRouteTests(unittest.TestCase):
         self.assertEqual({"native", "api29"},
                          select_paths(self.routes, [root + "LocalTorrentClient.kt"]))
 
+    def test_connection_preset_contract_routes_integration_lanes(self):
+        self.assertEqual({"native", "protocol", "combined", "remove", "api29"},
+                         select_paths(self.routes, ["app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt"]))
+
     def test_native_pin_routes_all_installed_lanes_and_minified_smoke(self):
         path = "app/native/libtorrent4j-native.properties"
         self.assertEqual(set(LANES), select_paths(self.routes, [path]))

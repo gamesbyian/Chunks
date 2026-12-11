@@ -158,6 +158,7 @@ internal fun LocalArchiveInventoryPanel(
                     if (candidate.volumes.size >= 2 && candidate.form != RarVolumeCandidates.Form.MIXED) {
                         androidx.compose.runtime.key(shown.nativeToken, candidate) {
                             LocalArchiveTransferActions(shown, candidate, engine)
+                            LocalArchiveSourceCleanupAction(shown, candidate, engine)
                         }
                     }
                 }

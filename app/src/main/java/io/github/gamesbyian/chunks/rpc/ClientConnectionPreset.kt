@@ -87,3 +87,21 @@ internal class ClientConnectionPresetRunner(private val editor: ClientNetworkEdi
         return Run(applied.toList(), null, last)
     }
 }
+
+/**
+ * O042: the exact values a client reported before its last confirmed connection preset, kept for
+ * this app process only, so Go back is still offered after leaving and reopening the client's
+ * settings. Keys name one exact verified client (a reconnect or re-verification starts afresh), and
+ * nothing is written to disk: after Chunks closes, Go back is no longer offered.
+ */
+internal object ConnectionPresetJournal {
+    private val earlier = HashMap<String, NativeNetwork>()
+
+    @Synchronized fun earlier(key: String): NativeNetwork? = earlier[key]
+
+    @Synchronized fun record(key: String, values: NativeNetwork?) {
+        if (values == null) earlier.remove(key) else earlier[key] = values
+    }
+
+    @Synchronized internal fun clearForTest() = earlier.clear()
+}

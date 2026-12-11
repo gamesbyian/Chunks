@@ -99,6 +99,7 @@ on:
       - "tools/reuse_installed_apks.sh"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientOperations.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/TorrentClient.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/TransferSessionRemoveControl.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/RuTorrentDeleteData.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt"
