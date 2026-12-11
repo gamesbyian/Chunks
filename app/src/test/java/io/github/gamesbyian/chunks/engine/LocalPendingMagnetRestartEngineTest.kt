@@ -1,0 +1,154 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.Random
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * A magnet Add that is still fetching metadata survives an engine restart. libtorrent has nothing
+ * restorable before metadata, so the engine keeps its own record ([LocalPendingMagnets]); without it
+ * the job silently vanished. The restored magnet comes back stopped like every restored job, keeps its
+ * save folder and BEP 53 selection, and a removed one never comes back.
+ */
+class LocalPendingMagnetRestartEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(
+        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1,
+        stateDirectory = state
+    )).also { it.start(); engines += it }
+
+    private fun restart(engine: LocalTorrentEngine, state: File): LocalTorrentEngine {
+        engine.close(); engines.remove(engine)
+        return engine(state)
+    }
+
+    private fun waitFor(timeoutMs: Long = 60_000, what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+
+    private val names = listOf("a.bin", "b.bin", "c.bin")
+    private lateinit var source: File
+
+    private fun seeded(): Pair<LocalTorrentEngine, String> {
+        source = File(temp.newFolder("seed"), "Set").apply { mkdirs() }
+        for ((index, name) in names.withIndex())
+            File(source, name).writeBytes(ByteArray(40_000).also { Random(index.toLong()).nextBytes(it) })
+        val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val seeder = engine()
+        val hash = (seeder.addStopped(torrent, source.parentFile) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(hash).outcome)
+        waitFor(what = "the seed") { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        return seeder to hash
+    }
+
+    private fun records(state: File) = File(state, "pending-magnets").listFiles()?.map { it.name }.orEmpty()
+
+    @Test fun aMagnetStillFetchingMetadataComesBackStoppedAndThenDeliversItsSelection() {
+        val (seeder, hash) = seeded()
+        val state = temp.newFolder("state")
+        val destination = temp.newFolder("dest")
+        var leecher = engine(state)
+        // No peers: metadata cannot arrive before the restart.
+        assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&dn=Set&so=0,2", destination,
+            autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+        assertEquals(listOf("$hash.magnet"), records(state))
+        leecher = restart(leecher, state)
+
+        val restored = requireNotNull(leecher.status(hash)) { "the fetching magnet was dropped by the restart" }
+        assertTrue("restored jobs come back stopped", restored.stopped)
+        assertFalse(restored.metadataKnown)
+        assertEquals(destination.absolutePath, restored.savePath)
+        assertTrue(leecher.restoreProblems.isEmpty())
+
+        // Start on a stopped magnet means "start once metadata arrives", as for any stopped magnet.
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(hash).outcome)
+        assertTrue(leecher.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        waitFor(what = "the selected files") {
+            leecher.status(hash)?.let { it.metadataKnown && it.wantedBytes > 0 && it.doneBytes == it.wantedBytes } == true
+        }
+        assertEquals("the so= selection survived the restart",
+            listOf(true, false, true), leecher.files(hash)!!.map { it.wanted })
+        waitFor(what = "the selected files on disk") {
+            listOf("a.bin", "c.bin").all { File(destination, "Set/$it").let { f -> f.isFile && f.readBytes().contentEquals(File(source, it).readBytes()) } }
+        }
+        for (name in listOf("a.bin", "c.bin"))
+            assertArrayEquals(File(source, name).readBytes(), File(destination, "Set/$name").readBytes())
+
+        // Once a snapshot with metadata is durable, the resume store owns the job.
+        waitFor(what = "the pending record to retire") { records(state).isEmpty() }
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(hash).outcome)
+        assertTrue(leecher.saveResumeDataFor(hash))
+        leecher = restart(leecher, state)
+        val again = requireNotNull(leecher.status(hash))
+        assertTrue(again.metadataKnown)
+        assertTrue(leecher.restoreProblems.isEmpty())
+        assertTrue(records(state).isEmpty())
+    }
+
+    @Test fun aRemovedFetchingMagnetDoesNotComeBack() {
+        val state = temp.newFolder("state")
+        val hash = "cd".repeat(20)
+        var engine = engine(state)
+        assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", temp.newFolder("dest")) is LocalAddResult.FetchingMetadata)
+        assertTrue(engine.removeKeepingData(hash))
+        assertTrue(records(state).isEmpty())
+        engine = restart(engine, state)
+        assertNull(engine.status(hash))
+        assertTrue(engine.restoreProblems.isEmpty())
+    }
+
+    @Test fun aRestoredMagnetWhoseFolderIsGoneIsReportedAndItsRecordKept() {
+        val state = temp.newFolder("state")
+        val hash = "ef".repeat(20)
+        val destination = temp.newFolder("gone")
+        var engine = engine(state)
+        assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", destination) is LocalAddResult.FetchingMetadata)
+        engine.close(); engines.remove(engine)
+        assertTrue(destination.delete())
+        engine = engine(state)
+        assertNull(engine.status(hash))
+        assertEquals(1, engine.restoreProblems.size)
+        assertTrue(engine.restoreProblems.single(), engine.restoreProblems.single().contains(hash.take(12)))
+        assertEquals("never deleted on a failed restore", listOf("$hash.magnet"), records(state))
+    }
+
+    @Test fun anUnreadableRecordIsReportedNotDeleted() {
+        val state = temp.newFolder("state")
+        val hash = "12".repeat(20)
+        File(state, "pending-magnets").mkdirs()
+        File(state, "pending-magnets/$hash.magnet").writeText("not a record")
+        val engine = engine(state)
+        assertNull(engine.status(hash))
+        assertEquals(1, engine.restoreProblems.size)
+        assertEquals(listOf("$hash.magnet"), records(state))
+    }
+
+    @Test fun withoutEngineStateNothingIsRecorded() {
+        val engine = engine()
+        val hash = "34".repeat(20)
+        assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", temp.newFolder("dest")) is LocalAddResult.FetchingMetadata)
+        assertNull(LocalPendingMagnets(null).all().firstOrNull())
+    }
+}

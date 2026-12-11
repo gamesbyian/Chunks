@@ -512,6 +512,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
     /** O216: the person's upload-only choices; never inferred from the native flag. */
     private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
+    private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
         "using this transfer; its old and new file layouts both stay reserved until then."
     private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Nothing is read or " +
@@ -675,6 +676,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             writeResume(key, bytes)
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
+                            // The resume store now restores this job with its metadata.
+                            if (pendingMagnets.present(key)) pendingMagnets.clear(key)
                         }
                     }
                 }
@@ -1122,6 +1125,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // success here: this runs only once on a fresh engine start.
             restore(store)
             reconcileColdRemovalIntents(store)
+            restorePendingMagnets()
             val interval = config.resumeCheckpointIntervalMs
             if (interval > 0) {
                 checkpointTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
@@ -1845,6 +1849,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         magnet: String, saveDirectory: File,
         peers: List<InetSocketAddress> = emptyList(),
         autoStartAfterMetadata: Boolean = false
+    ): LocalAddResult = admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata, restoring = false)
+
+    /**
+     * One admission path for a person's magnet Add and for re-admitting, at engine start, a magnet
+     * that was still fetching metadata ([LocalPendingMagnets]). A restored one comes back stopped,
+     * like every restored job: no transfer-condition hold is bypassed and nothing is fetched until
+     * Start, which then means "start once metadata arrives" exactly as for any stopped magnet.
+     */
+    private fun admitMagnet(
+        magnet: String, saveDirectory: File, peers: List<InetSocketAddress>,
+        autoStartAfterMetadata: Boolean, restoring: Boolean
     ): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
@@ -1878,12 +1893,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
-        effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
+        if (restoring) params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED))
+        else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
+        // Durable before the native Add: a restart before metadata must not silently drop this job.
+        if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory))
+            return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)
-        if (error.value() != 0 || !raw.is_valid)
+        if (error.value() != 0 || !raw.is_valid) {
+            if (!restoring) pendingMagnets.clear(hash)
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
-        if (autoStartAfterMetadata) startWhenMetadataArrives += hash
+        }
+        if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
         magnetSelectOnly(magnet)?.let { magnetSelectOnly[hash] = it } ?: magnetSelectOnly.remove(hash)
         awaitingMetadata += hash
         val handle = TorrentHandle(raw)
@@ -4713,6 +4734,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.stateDirectory != null && store == null)
             return LocalDeleteDataDispatch.REFUSED
         if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
+        // First, so that no crash after this point can bring a removed magnet back at restart.
+        if (!pendingMagnets.clear(key)) return LocalDeleteDataDispatch.REFUSED
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -5310,6 +5333,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Restore verified current snapshots, including migrated pre-upgrade state. */
+    /**
+     * Re-admit, stopped, each magnet that was still fetching metadata when the engine last stopped.
+     * A record whose job the resume store already restored (metadata was saved, then the process
+     * ended before the record was cleared) is retired. A record that cannot be read or admitted is
+     * kept on disk and shown as a restore problem; it is never deleted here.
+     */
+    private fun restorePendingMagnets() {
+        val pending = pendingMagnets.all()
+        if (pending.isEmpty()) return
+        val problems = restoreProblems.toMutableList()
+        for ((key, entry) in pending) {
+            val label = "Magnet still fetching details (${key.take(12)}…)"
+            if (handles.containsKey(key)) { pendingMagnets.clear(key); continue }
+            if (entry == null) { problems += "$label: its saved record could not be read"; continue }
+            val result = try {
+                admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
+            } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
+            if (result is LocalAddResult.Refused) problems += "$label: ${result.reason}"
+        }
+        restoreProblems = problems
+    }
+
     private fun restore(store: LocalResumeStore) {
         val problems = ArrayList<String>(store.problems())
         if (store is LocalResumeDatabase) unresolvedVerifiedRestores.addAll(store.savedV2Keys())
