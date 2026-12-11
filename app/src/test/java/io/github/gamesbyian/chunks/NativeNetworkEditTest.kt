@@ -87,6 +87,67 @@ class NativeNetworkEditTest {
         NativeNetwork.Limit(true, 500), NativeNetwork.Limit(true, 100), unlimitedPeersExpressible = true,
         uploadSlotsGlobal = NativeNetwork.Limit(true, 20), uploadSlotsPerTorrent = NativeNetwork.Limit(true, 4)))
 
+    /** O042: every limit is writable; other settings never change. */
+    private class LimitDaemon(var value: NativeNetwork) : TorrentClient {
+        override val kind = TorrentClientKind.QBITTORRENT
+        val writes = mutableListOf<Pair<NetworkField, NetworkTarget>>()
+        override suspend fun nativeNetwork() = value
+        override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
+            writes += field to target
+            val limit = if (target is NetworkTarget.Count) NativeNetwork.Limit(true, target.count) else NativeNetwork.Limit(false, -1)
+            value = when (field) {
+                NetworkField.PEERS_GLOBAL -> value.copy(peersGlobal = limit)
+                NetworkField.PEERS_PER_TORRENT -> value.copy(peersPerTorrent = limit)
+                NetworkField.UPLOAD_SLOTS_GLOBAL -> value.copy(uploadSlotsGlobal = limit)
+                else -> value.copy(uploadSlotsPerTorrent = limit)
+            }
+        }
+        override suspend fun session() = error("unused")
+        override suspend fun torrents() = error("unused")
+        override suspend fun torrent(hash: String) = error("unused")
+        override suspend fun files(hash: String) = error("unused")
+        override suspend fun add(request: ClientAddRequest) = error("unused")
+        override suspend fun setStarted(hash: String, started: Boolean) = error("unused")
+        override suspend fun remove(hash: String, deleteData: Boolean) = error("unused")
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
+        override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun aPresetShowsBeforeAndAfterAppliesOneVerifiedFieldAtATimeAndGoesBackExactly() {
+        val original = NativeNetwork(6881, null, true, true, true, true,
+            NativeNetwork.Limit(true, 500), NativeNetwork.Limit(false, -1), unlimitedPeersExpressible = true,
+            uploadSlotsGlobal = NativeNetwork.Limit(true, 20), uploadSlotsPerTorrent = NativeNetwork.Limit(true, 4))
+        val daemon = LimitDaemon(original)
+        rule.setContent {
+            ChunksTheme { NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0)) { daemon.nativeNetwork() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Review Lighter on the client")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Review Lighter on the client").performClick()
+        rule.onNodeWithText("Peer connections, all transfers · 500 → 100").assertExists()
+        rule.onNodeWithText("Peer connections per transfer · unlimited → 30").assertExists()
+        rule.onNodeWithText("Upload slots per transfer · 4 → 3").assertExists()
+        assertTrue("nothing is written by reviewing", daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply preset").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Lighter on the client applied", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(NetworkField.PEERS_GLOBAL to NetworkTarget.Count(100),
+            NetworkField.PEERS_PER_TORRENT to NetworkTarget.Count(30),
+            NetworkField.UPLOAD_SLOTS_GLOBAL to NetworkTarget.Count(8),
+            NetworkField.UPLOAD_SLOTS_PER_TORRENT to NetworkTarget.Count(3)), daemon.writes)
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Go back to the earlier values")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Go back to the earlier values").performClick()
+        rule.onNodeWithText("Peer connections per transfer · 30 → unlimited").assertExists()
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Back to the earlier values", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(original, daemon.value)
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Review Lighter on the client")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Go back to the earlier values").assertDoesNotExist()
+    }
+
     private fun reviewTwelveSlots(daemon: SlotDaemon) {
         rule.setContent {
             ChunksTheme { NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0)) { daemon.nativeNetwork() } }

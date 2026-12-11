@@ -20,11 +20,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.ClientConnectionPreset
+import io.github.gamesbyian.chunks.rpc.ClientConnectionPresetRunner
 import io.github.gamesbyian.chunks.rpc.ClientNetworkEditor
 import io.github.gamesbyian.chunks.rpc.NativeNetwork
 import io.github.gamesbyian.chunks.rpc.NetworkField
@@ -49,6 +52,10 @@ internal fun NativeNetworkSettings(
     var editing by remember(editor) { mutableStateOf<NetworkField?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
+    // O042: a preset under review, and the exact values from before the last preset the client confirmed.
+    var presetPlan by remember(editor) { mutableStateOf<PresetPlan?>(null) }
+    var beforePreset by remember(editor) { mutableStateOf<NativeNetwork?>(null) }
+    val runner = remember(editor) { ClientConnectionPresetRunner(editor) }
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     // The authority this reading was taken under; Apply needs both to be current.
@@ -86,12 +93,63 @@ internal fun NativeNetworkSettings(
         if (current != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
+        val plan = presetPlan
         if (current != null && !loading && !applying) {
-            if (field == null) {
+            if (plan != null) {
+                PresetReview(label, current, plan, restartNote, onCancel = { presetPlan = null }) {
+                    var progress: ClientConnectionPresetRunner.Run? = null
+                    guard.start(scope, reviewedAuthority, stillReviewed = { presetPlan === plan && network === current },
+                        begin = { applying = true },
+                        edit = { runner.run(current, plan.changes) { progress = it }.outcome },
+                        settle = { outcome ->
+                            val applied = progress?.applied.orEmpty()
+                            val complete = outcome is SettingEditOutcome.Verified || outcome is SettingEditOutcome.Unchanged
+                            val stoppedAt = progress?.stoppedAt
+                                ?: if (complete) null else plan.changes.map { it.first }.firstOrNull { it !in applied }
+                            result = presetOutcomeText(plan, applied, stoppedAt, outcome)
+                            beforePreset = when {
+                                plan.reversal && stoppedAt == null -> null
+                                !plan.reversal && applied.isNotEmpty() -> current
+                                else -> beforePreset
+                            }
+                            presetPlan = null
+                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                        },
+                        release = { applying = false })
+                }
+            } else if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NetworkField.entries.filter { ClientNetworkEditor.present(current, it) }.forEach { candidate ->
                         OutlinedButton(onClick = { result = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${networkFieldName(candidate)}") }
+                    }
+                }
+                if (ClientConnectionPreset.available(current)) {
+                    Text("Connection preset", style = MaterialTheme.typography.titleSmall)
+                    Text("Changes only this client's peer limits" +
+                        (if (ClientNetworkEditor.present(current, NetworkField.UPLOAD_SLOTS_GLOBAL)) " and upload slots" else "") +
+                        ", one at a time, each confirmed by the client before the next.",
+                        style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ClientConnectionPreset.entries.forEach { preset ->
+                            val changes = preset.changes(current)
+                            OutlinedButton(onClick = {
+                                result = null
+                                presetPlan = PresetPlan(preset.label, preset.reason, changes, false)
+                            }, enabled = changes.isNotEmpty(),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag(NETWORK_PRESET_TAG + "." + preset.name.lowercase())) {
+                                Text(if (changes.isEmpty()) "${preset.label} (already set)" else "Review ${preset.label}")
+                            }
+                        }
+                        val earlier = beforePreset
+                        val back = earlier?.let { ClientConnectionPreset.reversal(it, current) }.orEmpty()
+                        if (back.isNotEmpty()) OutlinedButton(onClick = {
+                            result = null
+                            presetPlan = PresetPlan("the earlier values", "Puts back the exact values this client " +
+                                "reported before the last preset.", back, true)
+                        }, modifier = Modifier.heightIn(min = 48.dp).testTag("$NETWORK_PRESET_TAG.back")) {
+                            Text("Go back to the earlier values")
+                        }
                     }
                 }
             } else {
@@ -192,6 +250,61 @@ private fun NetworkEditReview(
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     }
+}
+
+internal const val NETWORK_PRESET_TAG = "chunks.native_network.preset"
+
+/** O042: what a preset (or its reversal) will change, as reviewed. */
+internal class PresetPlan(
+    val title: String, val reason: String, val changes: List<Pair<NetworkField, NetworkTarget>>, val reversal: Boolean
+)
+
+@Composable
+private fun PresetReview(
+    label: String, reviewed: NativeNetwork, plan: PresetPlan, restartNote: String?,
+    onCancel: () -> Unit, onApply: () -> Unit
+) {
+    Text(if (plan.reversal) "Go back to the earlier values on $label?" else "Use ${plan.title} on $label?",
+        style = MaterialTheme.typography.titleSmall)
+    Text(plan.reason)
+    plan.changes.forEach { (field, target) ->
+        Text("${networkFieldTitle(field)} · ${limitText(ClientNetworkEditor.limitOf(reviewed, field))} → ${targetText(target)}")
+    }
+    Text("This changes the client itself and applies to every transfer on it, not only those added with Chunks. " +
+        "Each change is confirmed by the client before the next is sent; if one is not confirmed, the rest are not sent." +
+        restartNote?.let { " $it" }.orEmpty())
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp).testTag("$NETWORK_PRESET_TAG.apply")) {
+            Text(if (plan.reversal) "Go back" else "Apply preset")
+        }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+    }
+}
+
+private fun limitText(limit: NativeNetwork.Limit?) = when {
+    limit == null -> "not reported"
+    limit.limited -> limit.count.toString()
+    else -> "unlimited"
+}
+
+private fun targetText(target: NetworkTarget) = when (target) {
+    is NetworkTarget.Count -> target.count.toString()
+    NetworkTarget.Unlimited -> "unlimited"
+    is NetworkTarget.Switch -> if (target.on) "on" else "off"
+}
+
+internal fun presetOutcomeText(
+    plan: PresetPlan, applied: List<NetworkField>, stoppedAt: NetworkField?, outcome: SettingEditOutcome<NativeNetwork>
+): String {
+    val changed = applied.joinToString(", ") { networkFieldName(it) }
+    if (stoppedAt == null) return when {
+        applied.isEmpty() -> "No change sent: the client already reports these values."
+        plan.reversal -> "Back to the earlier values: the client confirmed the $changed."
+        else -> "${plan.title} applied: the client confirmed the $changed."
+    }
+    val before = if (applied.isEmpty()) "Nothing was changed before it." else "Already confirmed: the $changed."
+    return "Stopped at the ${networkFieldName(stoppedAt)}. ${networkOutcomeText(networkFieldName(stoppedAt), outcome)} " +
+        "$before The remaining changes were not sent."
 }
 
 /** F08.07: the client's peer port is not how Chunks reaches the client, and is not a reachability result. */
