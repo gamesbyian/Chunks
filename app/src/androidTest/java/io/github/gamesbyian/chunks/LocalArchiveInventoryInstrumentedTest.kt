@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -721,7 +723,15 @@ class LocalArchiveInventoryInstrumentedTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             val clipboard = context.getSystemService(ClipboardManager::class.java)
-            compose.waitUntil(15_000) { compose.activity.hasWindowFocus() }
+            try {
+                compose.waitUntil(15_000) { compose.activity.hasWindowFocus() }
+            } catch (timeout: ComposeTimeoutException) {
+                runCatching {
+                    val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                    compose.recordClipboardCheckpoint(compose.activity, device, "archive", "before-copy")
+                }
+                throw timeout
+            }
             compose.onNodeWithText("Copy displayed RAR volume names").performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "Verified.part1.rar\nVerified.part2.rar"

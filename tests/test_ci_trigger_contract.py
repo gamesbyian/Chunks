@@ -641,6 +641,36 @@ class SharedDebugRouteTests(unittest.TestCase):
         self.assertIn("api: [29, 35]", resume)
         self.assertIn("sha256sum --strict --check SHA256SUMS", resume)
 
+    def test_owned_documents_keep_both_guests_with_exact_shared_or_standalone_apks(self):
+        dedicated = ("app/src/androidTest/java/io/github/gamesbyian/chunks/storage/"
+                     "OwnedMediaStoreDocumentPublicationInstrumentedTest.kt")
+        production = "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt"
+        self.assertEqual({"owned_documents"}, select_paths(self.routes, [dedicated]))
+        self.assertEqual({"native", "owned_documents"}, select_paths(self.routes, [production]))
+        # Preserve the subsequently adopted owned-copy removal paths.
+        for path in (
+            "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt",
+            "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalTest.kt",
+            "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalInstrumentedTest.kt",
+            "app/src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt",
+        ):
+            self.assertIn("owned_documents", select_paths(self.routes, [path]))
+        caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
+        job = caller[caller.index("\n  owned-documents:"):]
+        self.assertIn("needs: [select, build-once]", job)
+        self.assertIn("needs.select.outputs.owned_documents == 'true'", job)
+        self.assertIn("needs.build-once.result == 'success' || needs.build-once.result == 'skipped'", job)
+        self.assertIn("same_run_apks: ${{ needs.build-once.result == 'success' }}", job)
+        owner = (ROOT / ".github/workflows/storage-owned-mediastore-documents.yml").read_text()
+        self.assertIn("workflow_call:", owner)
+        self.assertIn("workflow_dispatch:", owner)
+        self.assertNotIn("  pull_request:", owner)
+        self.assertIn("api: [29, 35]", owner)
+        self.assertIn("name: Compile app and instrumented tests\n        if: ${{ !inputs.same_run_apks }}", owner)
+        self.assertIn("if: inputs.same_run_apks\n        uses: ./.github/actions/reuse-installed-apks", owner)
+        self.assertIn("bash tools/owned_mediastore_document_probe.sh ${{ matrix.api }} && "
+                      "bash tools/batch_cold_restore_probe.sh ${{ matrix.api }}", owner)
+
     def test_resume_preflight_checks_real_git_trees_before_allocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

@@ -43,8 +43,14 @@ restore_adb() {
     exit "$status"
 }
 trap restore_adb EXIT
-timeout 15s adb root >/dev/null
-await_uid 0
+root_status=0
+timeout 15s adb root >/dev/null || root_status=$?
+if ! await_uid 0; then
+    echo 'CHUNKS_LOCAL_DELETE_FIXTURE: could not confirm root ADB identity'
+    exit 1
+elif (( root_status != 0 )); then
+    echo 'CHUNKS_LOCAL_DELETE_FIXTURE: observed root ADB identity after transport interruption'
+fi
 
 timeout --kill-after=10s 150s adb shell am instrument --user 0 -w -r \
     -e class "$case_name" -e chunksHardlinkFixture "$ticket" \
