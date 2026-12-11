@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -87,6 +88,23 @@ class LocalDetailsOperationsTest {
             calls += "discovery:$infoHash:$dht:$pex"
             if (it == io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED) disc = disc?.copy(dhtAllowed = dht, pexAllowed = pex)
         }
+        var trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = listOf(
+            io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
+                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0"))
+        var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
+        var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
+            io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048)
+        override fun webSeedView(infoHash: String) = webSeeds
+        var counterReads = 0
+        var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
+            io.github.gamesbyian.chunks.engine.LocalTransferCounters(3_145_728, 2_097_152, 2048, 0, 32_768, 0, 2_097_152, 1024)
+        override fun transferCounters(infoHash: String) = counters.also { counterReads++ }
+        override fun trackerEntries(infoHash: String) = trackers
+        override fun requestReannounce(infoHash: String) = trackerOutcome.also { calls += "announce:$infoHash" }
+        override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
+        var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
+        override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
+        override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var uploadFlag = false
         var uploadChosen = false
         var uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED
@@ -440,5 +458,120 @@ class LocalDetailsOperationsTest {
         waitText("Super-seeding is off for this transfer.")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE).assertIsNotEnabled()
         assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun trackersAreListedByHostAndAnnounceIsRequestedNotClaimed() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
+        assertTrue("opening the panel sends nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Announce requested. Each tracker's own minimum wait still applies")
+        assertEquals(listOf("announce:$hash"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun aRefusedTrackerRequestSaysNothingWasSent() {
+        val port = FakePort(status).apply {
+            trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.TOO_SOON
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("tracker.example.org (HTTPS)")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Trackers were asked less than a minute ago. Nothing was sent")
+        assertEquals(listOf("scrape:$hash"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun aTransferWithoutTrackersOffersNoTrackerRequest() {
+        val port = FakePort(status).apply { trackers = emptyList() }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("This transfer has no trackers.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun aStaleListOffersNoTrackerRequest() {
+        val port = FakePort(status)
+        show(port, stale = true)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("tracker.example.org (HTTPS)")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun transferStatisticsAreReadOnlyOnRequestAndSeparateOverheadFromFileData() {
+        val port = FakePort(status)
+        show(port)
+        rule.waitForIdle()
+        assertEquals("nothing is read while collapsed", 0, port.counterReads)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("received 3.0 MiB (2.0 MiB file data, 1.0 MiB protocol overhead)")
+        waitText("Discarded after failing a piece check: 32.0 KiB.")
+        assertEquals(1, port.counterReads)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { port.counterReads == 2 }
+        assertTrue("reading statistics changes nothing", port.calls.isEmpty())
+    }
+
+    @Test fun unreadableStatisticsSayWhy() {
+        val port = FakePort(status).apply { counters = null }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).performClick()
+        waitText("Statistics could not be read.")
+    }
+
+    @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("cdn.example.org (HTTPS).")
+        waitText("mirror.example.net (HTTP, not encrypted")
+        waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun aTransferWithoutWebSeedsSaysSo() {
+        val port = FakePort(status).apply { webSeeds = io.github.gamesbyian.chunks.engine.LocalWebSeedView(emptyList(), 0, 0, 0) }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        waitText("This transfer has no web seeds.")
+    }
+
+    @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        waitText("tracker.example.org (HTTPS)")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Remove tracker.example.org (HTTPS) from this transfer?")
+        assertTrue("the first step changes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("The tracker list for this transfer is changed and saved.")
+        assertEquals(listOf("removeTracker:$hash:t0"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun addingATrackerSendsTheTypedAddressAndAPrivateRefusalIsExplained() {
+        val port = FakePort(status).apply {
+            editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        // The list is read off the main thread; the Add controls exist only once it has arrived.
+        waitText("tracker.example.org (HTTPS)")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADDRESS)
+            .performTextInput("udp://backup.example:6969/announce")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("A private torrent's trackers belong to its tracker site")
+        assertEquals(listOf("addTracker:$hash:udp://backup.example:6969/announce"), port.calls.toList())
+        settleFence()
     }
 }

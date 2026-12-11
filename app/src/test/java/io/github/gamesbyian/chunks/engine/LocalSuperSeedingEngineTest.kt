@@ -58,7 +58,15 @@ class LocalSuperSeedingEngineTest {
         return hash
     }
 
-    /** Download [payload] from [seeder]; returns the most connected seeds the leecher ever reported mid-download. */
+    /** Progress at which the last [leech] first saw a complete seed, or null if it never did. */
+    private var firstSeedSeenAtPpm: Int? = null
+
+    /**
+     * Download [payload] from [seeder]; returns the most connected seeds the leecher reported while under
+     * 90% complete. With one leecher a super-seeder reveals each next piece once the leecher has the
+     * previous one, so only at the very end has it revealed every piece and legitimately looks complete;
+     * before that an ordinary seed is seen as one and a super-seeder never is.
+     */
     private fun leech(seeder: LocalTorrentEngine, payload: Payload): Int {
         val leecher = engine()
         val destination = temp.newFolder("leech-${payload.root.name}")
@@ -67,11 +75,14 @@ class LocalSuperSeedingEngineTest {
         assertTrue(leecher.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
         var maxSeeds = -1
         var midDownloadSamples = 0
+        firstSeedSeenAtPpm = null
         waitFor(120_000) {
             val status = leecher.status(hash) ?: return@waitFor false
-            if (status.progressPpm in 1 until 1_000_000 && (status.swarm?.connectedPeers ?: 0) > 0) {
+            val seeds = status.swarm?.connectedSeeds ?: -1
+            if (seeds > 0 && firstSeedSeenAtPpm == null) firstSeedSeenAtPpm = status.progressPpm
+            if (status.progressPpm in 1 until 900_000 && (status.swarm?.connectedPeers ?: 0) > 0) {
                 midDownloadSamples++
-                maxSeeds = maxOf(maxSeeds, status.swarm?.connectedSeeds ?: -1)
+                maxSeeds = maxOf(maxSeeds, seeds)
             }
             status.progressPpm == 1_000_000
         }
@@ -106,7 +117,8 @@ class LocalSuperSeedingEngineTest {
         assertTrue(seeder.setUploadLimit(hash, 512L * 1024))
         assertEquals(LocalSuperSeedingOutcome.APPLIED, seeder.setSuperSeeding(hash, true))
         assertEquals(true, seeder.superSeeding(hash))
-        assertEquals("a super-seeder only ever reveals single pieces", 0, leech(seeder, shared))
+        assertEquals("a super-seeder only ever reveals single pieces\n" +
+            "CHUNKS_SAFE_DIAG super_seed first_seed_seen_ppm=$firstSeedSeenAtPpm", 0, leech(seeder, shared))
         assertEquals("the seed's own payload is untouched", shared.bytes.toList(),
             File(shared.root, "video.bin").readBytes().toList())
 
