@@ -67,6 +67,22 @@ class LocalMagnetSelectOnlyEngineTest {
             hash, status.nativeReviewToken, status.savePath, requireNotNull(engine.files(hash)).filter { it.wanted }, 30_000L))
     }
 
+    /**
+     * The delivered file's bytes at its declared path. If it is not there, fail with one CHUNKS_SAFE_DIAG
+     * line naming the engine-reported layout and what the destination holds (relative names only).
+     */
+    private fun readDelivered(engine: LocalTorrentEngine, hash: String, destination: File, name: String): ByteArray {
+        val file = File(destination, "Set/$name")
+        if (file.isFile) return file.readBytes()
+        val reported = engine.files(hash)?.joinToString(",") { "${it.index}:${it.path}:${it.wanted}:${it.doneBytes}" }
+        val held = destination.walkTopDown().filter { it != destination }
+            .joinToString(",") { it.relativeTo(destination).path + (if (it.isFile) ":${it.length()}" else "/") }
+        val savedAt = if (engine.status(hash)?.savePath == destination.absolutePath) "destination" else "elsewhere"
+        fail("Delivered Set/$name is missing\n" + ("CHUNKS_SAFE_DIAG missing=Set/$name save=$savedAt engine=[$reported] disk=[$held]")
+            .replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300))
+        throw IllegalStateException()
+    }
+
     private val names = listOf("a.bin", "b.bin", "c.bin")
     private lateinit var source: File
 
@@ -138,7 +154,7 @@ class LocalMagnetSelectOnlyEngineTest {
         // files before reading them back; native writes are not guaranteed visible on disk before that.
         flushSelected(leecher, hash)
         for (name in listOf("a.bin", "c.bin"))
-            assertArrayEquals(File(source, name).readBytes(), File(destination, "Set/$name").readBytes())
+            assertArrayEquals(File(source, name).readBytes(), readDelivered(leecher, hash, destination, name))
         val skipped = File(destination, "Set/b.bin")
         assertFalse("the unselected file is not delivered",
             skipped.isFile && skipped.readBytes().contentEquals(File(source, "b.bin").readBytes()))
