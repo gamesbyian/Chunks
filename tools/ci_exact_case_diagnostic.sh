@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Only exact named synthetic/disposable tests. This is diagnosis, not acceptance.
+set -euo pipefail
+tier="$1"
+alias_name="$2"
+selector="$(python3 -m tools.ci_exact_case_diagnostic selector "$tier" "$alias_name")"
+test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+out="${RUNNER_TEMP:?}/chunks-exact-case-$tier"
+# New path per attempt/runner; never silently reuse a previous result.
+test ! -e "$out"
+mkdir -p "$out/reports"
+git rev-parse HEAD > "$out/source-sha"
+git rev-parse HEAD^{tree} > "$out/source-tree"
+status=0
+case "$tier" in
+  jvm)
+    # Fresh checkout/output; avoid a cached success or prior class's XML.
+    test ! -e app/build/test-results/testDebugUnitTest
+    timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache \
+      :app:testDebugUnitTest --tests "$selector" || status=$?
+    reports=app/build/test-results/testDebugUnitTest
+    ;;
+  installed)
+    [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
+    [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+    [[ "$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')" == 35 ]]
+    [[ "$(timeout 10s adb shell getprop ro.product.cpu.abi | tr -d '\r\n')" == x86_64 ]]
+    # Stage verifies both exact-source/tree artifacts again, even on reuse.
+    bash tools/reuse_installed_apks.sh stage
+    pkg=io.github.gamesbyian.chunks
+    verify_apk() {
+      local package="$1" apk="$2" path reply proof
+      reply="$(timeout 120s adb install -t "$apk" 2>&1)" || return 1
+      [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]]
+      path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')"
+      [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
+      proof="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh "$apk" "${path#package:}" "$out/pulled.apk")"
+      printf 'package=%s %s\n' "$package" "$proof" | tee -a "$out/installed-identity.txt"
+    }
+    verify_apk "$pkg" app/build/outputs/apk/debug/app-debug.apk
+    verify_apk "$pkg.test" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
+    [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
+    raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
+    timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+      -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    parser_status=0
+    python3 tools/parse_instrumentation_stream.py --raw "$raw" \
+      --junit "$out/reports/TEST-exact-case.xml" --require-case "$selector" || parser_status=$?
+    if (( status == 0 && parser_status != 0 )); then status=$parser_status; fi
+    rm -f -- "$raw"
+    reports="$out/reports"
+    ;;
+  *) exit 2 ;;
+esac
+python3 -m tools.ci_exact_case_diagnostic verify "$tier" "$alias_name" \
+  --reports "$reports" --exit-status "$status" --output "$out/diagnostic.json"
