@@ -127,6 +127,8 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_TRACKER_LIST_REFRESH = "chunks.details.local.tracker_list.refresh"
     const val DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE = "chunks.details.local.tracker_list.announce"
     const val DETAILS_LOCAL_TRACKER_LIST_SCRAPE = "chunks.details.local.tracker_list.scrape"
+    const val DETAILS_LOCAL_WEB_SEEDS = "chunks.details.local.web_seeds"
+    const val DETAILS_LOCAL_WEB_SEEDS_REFRESH = "chunks.details.local.web_seeds.refresh"
     const val DETAILS_LOCAL_COUNTERS = "chunks.details.local.counters"
     const val DETAILS_LOCAL_COUNTERS_REFRESH = "chunks.details.local.counters.refresh"
     const val DETAILS_LOCAL_PREVIEW = "chunks.details.local.preview"

@@ -91,6 +91,9 @@ class LocalDetailsOperationsTest {
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
                 io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
+        var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
+            io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048)
+        override fun webSeedView(infoHash: String) = webSeeds
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
             io.github.gamesbyian.chunks.engine.LocalTransferCounters(3_145_728, 2_097_152, 2048, 0, 32_768, 0, 2_097_152, 1024)
@@ -516,5 +519,23 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).performClick()
         waitText("Statistics could not be read.")
+    }
+
+    @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("cdn.example.org (HTTPS).")
+        waitText("mirror.example.net (HTTP, not encrypted")
+        waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun aTransferWithoutWebSeedsSaysSo() {
+        val port = FakePort(status).apply { webSeeds = io.github.gamesbyian.chunks.engine.LocalWebSeedView(emptyList(), 0, 0, 0) }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        waitText("This transfer has no web seeds.")
     }
 }

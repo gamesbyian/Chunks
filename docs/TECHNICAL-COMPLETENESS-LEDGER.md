@@ -59,6 +59,8 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O221 per-transfer counters (2026-12-11, still partial):** Local Details adds **Transfer statistics…**, read on request only. It shows the native engine's own peer-traffic counts since the transfer last started, split into file data and protocol overhead, the bytes discarded after a failed piece check, redundant bytes and all-time file data. A hand-written wire peer serving garbage blocks proves the failed-byte count is real and never counted as progress; an honest seed then completes the exact bytes. Session-wide statistics and export remain.
 
+**O220 web-seed inspection (2026-12-11, still partial):** Local Details adds a read-only **Web seeds…** view: each web seed by scheme and host only, plain HTTP named as unencrypted, and live traffic over web-seed connections. A throttled local web seed proves attribution mid-transfer with no BitTorrent peer, and the transfer completes byte-exact. Reviewed edits, creation and per-seed history remain.
+
 ## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.

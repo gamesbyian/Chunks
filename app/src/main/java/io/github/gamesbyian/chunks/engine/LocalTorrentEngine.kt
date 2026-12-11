@@ -272,6 +272,18 @@ data class LocalTransferCounters(
     val sinceSentOverhead: Long get() = (sinceSent - sincePayloadSent).coerceAtLeast(0)
 }
 
+/**
+ * O220: one transfer's web seeds (BEP 19 url-list), each by scheme and host only, and the traffic now
+ * attributed to web-seed connections. Per-connection totals last only while a connection is open
+ * (libtorrent closes web seeds once nothing more is wanted), so they are a live view, not a history.
+ */
+data class LocalWebSeedView(
+    val seeds: List<Pair<String, String>>,
+    val connected: Int,
+    val receivedWhileConnected: Long,
+    val downBytesPerSecond: Int
+)
+
 /** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
 enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
 
@@ -3331,6 +3343,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalTrackerRepairOutcome.VERIFIED
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
+
+    /** O220: web seeds by scheme and host, with live web-seed connection traffic; null when unknown. */
+    internal fun webSeedView(infoHash: String, limit: Int = 32): LocalWebSeedView? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            val web = handle.peerInfo().filter {
+                it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED ||
+                    it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED
+            }
+            LocalWebSeedView(
+                seeds = handle.urlSeeds().take(limit.coerceIn(0, 64)).map(::redactedWebSeed),
+                connected = web.size,
+                receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
+                downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) })
+        }
+    } catch (_: Exception) { null }
+
+    /** Scheme and host of an http(s) web seed; anything else is named, never echoed. */
+    internal fun redactedWebSeed(url: String): Pair<String, String> =
+        redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
 
     /** O221: fresh native counters for one exact transfer; null when it cannot be read. */
     internal fun transferCounters(infoHash: String): LocalTransferCounters? = try {

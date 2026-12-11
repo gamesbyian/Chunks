@@ -87,6 +87,8 @@ internal interface LocalDetailsPort {
     /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
     fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
         io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
+    /** O220: web seeds by scheme and host with live web-seed traffic; null when unknown. */
+    fun webSeedView(infoHash: String): io.github.gamesbyian.chunks.engine.LocalWebSeedView? = null
     /** O221: fresh native byte counters; null when unknown. */
     fun transferCounters(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferCounters? = null
     /** O219: redacted per-tracker readback; null when unknown. */
@@ -181,6 +183,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
+    override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun dhtEnabled() = engine.isDhtEnabled()
@@ -328,6 +331,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
+            LocalDetailsWebSeeds(infoHash, engine)
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
