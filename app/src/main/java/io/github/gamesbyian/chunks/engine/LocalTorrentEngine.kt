@@ -219,7 +219,12 @@ data class LocalTransferStatus(
      * F12.11: [error] is an engine or disk error (libtorrent's own error, or a failed payload write), not one of
      * Chunks' own safety refusals (path admission, collision checks), which a retry must never override.
      */
-    val retryableError: Boolean = false
+    val retryableError: Boolean = false,
+    /**
+     * O216: the person chose upload-only for this transfer. Distinct from [uploadOnly], which is
+     * libtorrent's flag and is also set by the engine's own path holds or after a write failure.
+     */
+    val uploadOnlyChosen: Boolean = false
 )
 
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
@@ -265,6 +270,27 @@ enum class LocalCommandOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
  * the exact-handle resume save committed. APPLIED_NOT_SAVED: readback matches, durability unknown.
  * NOT_VERIFIED_SEED: refused before any write. UNCONFIRMED: the native flag did not read back.
  */
+/**
+ * O216 result of one upload-only change. [OFF_HELD]: the person's choice is cleared, but the
+ * engine keeps the transfer upload-only because of its own hold (a stopped job's paths are
+ * checked again at Start; a write error needs a Start retry). Nothing else is changed.
+ */
+enum class LocalUploadOnlyOutcome { APPLIED, APPLIED_NOT_SAVED, OFF_HELD, NO_METADATA, NOT_SAVED, UNCONFIRMED, NOT_FOUND }
+
+/**
+ * O218: what one transfer allows for its own peer discovery, beside what is actually possible.
+ * A private torrent never uses DHT or peer exchange whatever its flags say, and DHT for a
+ * transfer needs DHT on for the whole engine; this never widens either.
+ */
+data class LocalTransferDiscovery(
+    val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean
+) {
+    val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
+    val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
+}
+
+enum class LocalDiscoveryOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
+
 enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
 /** A complete copy of one stopped job's payload, made for "Move files to another place". */
@@ -417,6 +443,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val UNRESOLVED_RENAME = "A file rename did not finish; its file names need review before Start"
     private val renameJournal: LocalRenameJournal?
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
+    /** O216: the person's upload-only choices; never inferred from the native flag. */
+    private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
         "using this transfer; its old and new file layouts both stay reserved until then."
     private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Nothing is read or " +
@@ -657,7 +685,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     handle.pause()
                 }
             } else {
-                handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                // O216: the person's upload-only choice outlives the engine's metadata hold.
+                if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 handle.resume()
             }
             requestMetadataResumeSave(key, handle)
@@ -1917,7 +1946,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // metadata alert must not resurvey our authorized payload.
                 awaitingMetadata.remove(key)
                 startWhenMetadataArrives.remove(key)
-                handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                // O216: Start ends the engine's path hold, never the person's upload-only choice.
+                if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 requestMetadataResumeSave(key, handle)
             }
             if (awaitingMetadata.contains(key)) startWhenMetadataArrives.add(key)
@@ -3914,6 +3944,116 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
+    /** O218: this transfer's own DHT and peer-exchange allowance with the engine-wide facts; null when unknown. */
+    internal fun discovery(infoHash: String): LocalTransferDiscovery? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val flags = handle.status(true).flags()
+            LocalTransferDiscovery(
+                dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
+                pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
+                privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
+                engineDht = session.isDhtRunning)
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O218: allow or stop DHT and peer exchange for one exact transfer. Only narrows: DHT still
+     * needs DHT on for the engine (and the peer proxy rule), and a private torrent uses neither,
+     * so allowing either for a private torrent is refused. Applied only on fresh readback, then
+     * saved through the exact-handle resume save; changes apply to later announces and new peer
+     * connections. Touches no payload, priority, queue, limit or Start/Stop state.
+     */
+    internal fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long = 5_000L): LocalDiscoveryOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        try {
+            synchronized(this) {
+                if (!started) return LocalDiscoveryOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalDiscoveryOutcome.NOT_FOUND
+                val private = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate
+                if ((dht || pex) && private != false) return LocalDiscoveryOutcome.PRIVATE
+                if (dht) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
+                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
+                if (pex) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
+                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
+            }
+        } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (discovery(infoHash)?.let { it.dhtAllowed == dht && it.pexAllowed == pex } != true) {
+            if (System.nanoTime() >= deadline) return LocalDiscoveryOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalDiscoveryOutcome.APPLIED
+        else LocalDiscoveryOutcome.APPLIED_NOT_SAVED
+    }
+
+    /** O216: the native upload-only flag (any owner) and the person's own choice; null when unknown. */
+    internal fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() to
+                uploadOnlyIntents.present(key)
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O216: the person's own upload-only choice for one exact transfer: libtorrent keeps
+     * uploading verified pieces but requests no new ones, so no payload is written.
+     *
+     * On: needs known metadata. The choice is recorded durably first (refused, unchanged, if that
+     * fails), then the native flag is set and read back, then saved through the exact-handle resume
+     * save. Start and metadata arrival keep the flag while the choice stands.
+     *
+     * Off: the record is removed first (refused, still on, if that fails). The flag is cleared only
+     * for a running transfer with no engine hold of its own: no pending path check, collision
+     * refusal, Start refusal, metadata wait, write error or native error. Otherwise the flag stays
+     * ([LocalUploadOnlyOutcome.OFF_HELD]) and the existing Start admission decides, so this never
+     * bypasses a safety hold. Touches no file priority, queue position, rate limit or Start/Stop.
+     */
+    internal fun setUploadOnly(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalUploadOnlyOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        var expectFlag = on
+        try {
+            synchronized(this) {
+                if (!started) return LocalUploadOnlyOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalUploadOnlyOutcome.NOT_FOUND
+                val status = handle.status(true)
+                if (on) {
+                    if (!status.hasMetadata()) return LocalUploadOnlyOutcome.NO_METADATA
+                    if (!uploadOnlyIntents.record(key)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    handle.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                } else {
+                    if (!uploadOnlyIntents.clear(key)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    val engineHold = paused || checking || !status.hasMetadata() ||
+                        status.errorCode()?.isError != false || awaitingMetadata.contains(key) ||
+                        magnetCollisionProblems.containsKey(key) || checkedStartProblems.containsKey(key) ||
+                        storageFileErrors.containsKey(key) || stopAfterMagnetCheck.containsKey(key) ||
+                        checkedFirstStarts.containsKey(key)
+                    if (engineHold) {
+                        expectFlag = status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero()
+                        if (expectFlag) return LocalUploadOnlyOutcome.OFF_HELD
+                    } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                }
+            }
+        } catch (_: Exception) { return LocalUploadOnlyOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (uploadOnlyFlags(infoHash)?.first != expectFlag) {
+            if (System.nanoTime() >= deadline) return LocalUploadOnlyOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalUploadOnlyOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalUploadOnlyOutcome.APPLIED
+        else LocalUploadOnlyOutcome.APPLIED_NOT_SAVED
+    }
+
     /**
      * Apply a single explicitly confirmed episode-first rolling-window plan.
      * Validate ALL original file identities and priorities before the first
@@ -4287,6 +4427,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         effectiveMaps.remove(key)
         // Removing keeps every file where it is; a pending rename intent no longer applies.
         renameJournal?.delete(key)
+        uploadOnlyIntents.clear(key)
         unresolvedBacking.remove(key)
         storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
@@ -4925,6 +5066,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handles[key] = restored
         unresolvedVerifiedRestores.remove(key)
         restoredNativeJobs.add(key)
+        // O216: a choice recorded before its flag reached resume data still holds after restart.
+        if (uploadOnlyIntents.present(key)) restored.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
         // Reserve before subsequent fresh checked Adds register native
         // handles. A failed reservation leaves this restored job stopped
         // and visible, with a refusal until the conflict is resolved.
@@ -5219,6 +5362,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
+            uploadOnlyChosen = uploadOnlyIntents.present(hash),
             trackers = trackerSummary(handle),
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),

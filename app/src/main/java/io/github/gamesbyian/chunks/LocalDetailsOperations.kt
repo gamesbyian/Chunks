@@ -77,6 +77,16 @@ internal interface LocalDetailsPort {
     /** O215: verified-seed-only super-seeding change, confirmed by readback and saved. */
     fun setSuperSeeding(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome =
         io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.NOT_FOUND
+    /** O218: this transfer's own DHT/PEX allowance and the engine-wide facts; null when unknown. */
+    fun discovery(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferDiscovery? = null
+    /** O218: one confirmed per-transfer DHT/PEX change; narrowing only. */
+    fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean): io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome =
+        io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.NOT_FOUND
+    /** O216: (native upload-only flag, the person's own choice); null when unknown. */
+    fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = null
+    /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
+    fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
+        io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -155,6 +165,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.renameFile(infoHash, token, savePath, index, newName)
     override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
     override fun setSuperSeeding(infoHash: String, on: Boolean) = engine.setSuperSeeding(infoHash, on)
+    override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)
+    override fun discovery(infoHash: String) = engine.discovery(infoHash)
+    override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = engine.setDiscovery(infoHash, dht, pex)
+    override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -297,6 +311,8 @@ internal fun LocalDetailsOperations(
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
             LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
+            LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
+            LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
             if (!locked) androidx.compose.runtime.key(infoHash) {

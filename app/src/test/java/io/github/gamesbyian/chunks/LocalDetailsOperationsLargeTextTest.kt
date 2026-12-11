@@ -31,8 +31,10 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 // Details is not scrolled here, so the window is tall enough for every panel above Remove at 200% (the real
-// screen scrolls); the width stays 320dp because horizontal clipping is what this test guards.
-@Config(sdk = [35], qualifiers = "w320dp-h3200dp-xhdpi")
+// screen scrolls); the width stays 320dp because horizontal clipping is what this test guards. Raise the height
+// when a panel is added above Remove (O216 Upload only, O218 Peer discovery): a target cut off by the window
+// bottom reads as shorter than 48dp.
+@Config(sdk = [35], qualifiers = "w320dp-h4000dp-xhdpi")
 class LocalDetailsOperationsLargeTextTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "cd".repeat(20)
