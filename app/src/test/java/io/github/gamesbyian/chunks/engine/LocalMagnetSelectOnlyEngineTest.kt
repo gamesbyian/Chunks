@@ -1,0 +1,121 @@
+package io.github.gamesbyian.chunks.engine
+
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.Random
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * O222 (NATIVE-ENGINE-CAPABILITIES): BEP 53 `so=` magnets select exactly the listed files. The pinned
+ * libtorrent leaves every file after the highest listed index wanted; the engine corrects that when
+ * metadata arrives, before any Start, and a real swarm then delivers only the selected files.
+ */
+class LocalMagnetSelectOnlyEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+
+    private fun engine() = LocalTorrentEngine(LocalEngineConfig(
+        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true
+    )).also { it.start(); engines += it }
+
+    private fun waitFor(timeoutMs: Long = 30_000, what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+
+    private val names = listOf("a.bin", "b.bin", "c.bin")
+    private lateinit var source: File
+
+    /** A running seed of three 40,000-byte files; returns (seeder, infohash). */
+    private fun seeded(): Pair<LocalTorrentEngine, String> {
+        source = File(temp.newFolder("seed"), "Set").apply { mkdirs() }
+        for ((index, name) in names.withIndex())
+            File(source, name).writeBytes(ByteArray(40_000).also { Random(index.toLong()).nextBytes(it) })
+        val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val seeder = engine()
+        val hash = (seeder.addStopped(torrent, source.parentFile) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(hash).outcome)
+        waitFor(what = "the seed") { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        return seeder to hash
+    }
+
+    private fun wantedAfterMetadata(selection: String?): List<Boolean> {
+        val (seeder, hash) = seeded()
+        val leecher = engine()
+        val magnet = "magnet:?xt=urn:btih:$hash" + (selection?.let { "&so=$it" } ?: "")
+        assertTrue(leecher.addMagnet(magnet, temp.newFolder("dest"),
+            peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))) is LocalAddResult.FetchingMetadata)
+        waitFor(what = "metadata") { leecher.status(hash)?.metadataKnown == true }
+        waitFor(what = "the native priorities") { leecher.files(hash)?.size == 3 }
+        Thread.sleep(500)
+        return requireNotNull(leecher.files(hash)).map { it.wanted }
+    }
+
+    @Test fun parsesBep53IndicesAndRangesAndRefusesMalformedOnes() {
+        val engine = engine()
+        val h = "magnet:?xt=urn:btih:" + "a".repeat(40)
+        assertEquals(setOf(0, 2, 4, 5, 6), engine.magnetSelectOnly("$h&so=0,2,4-6"))
+        assertEquals(setOf(1, 3), engine.magnetSelectOnly("$h&so=1%2C3"))
+        assertNull(engine.magnetSelectOnly(h))
+        assertNull(engine.magnetSelectOnly("$h&so="))
+        assertNull(engine.magnetSelectOnly("$h&so=3-1"))
+        assertNull(engine.magnetSelectOnly("$h&so=x"))
+        assertNull(engine.magnetSelectOnly("$h&so=0-200000"))
+        assertNull("two selections are ambiguous", engine.magnetSelectOnly("$h&so=1&so=2"))
+    }
+
+    @Test fun onlyTheListedFileIsWantedNotEveryFileAfterIt() {
+        assertEquals(listOf(false, true, false), wantedAfterMetadata("1"))
+    }
+
+    @Test fun withoutASelectionEveryFileStaysWanted() {
+        assertEquals(listOf(true, true, true), wantedAfterMetadata(null))
+    }
+
+    /** libtorrent alone would leave nothing wanted here; no existing file named means no selection. */
+    @Test fun aSelectionNamingNoExistingFileLeavesEveryFileWanted() {
+        assertEquals(listOf(true, true, true), wantedAfterMetadata("7"))
+    }
+
+    @Test fun aStartedSelectOnlyMagnetDeliversExactlyTheSelectedFiles() {
+        val (seeder, hash) = seeded()
+        val leecher = engine()
+        val destination = temp.newFolder("dest")
+        assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&so=0,2", destination,
+            peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())),
+            autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+        waitFor(60_000, "the selected files") {
+            leecher.status(hash)?.let { it.metadataKnown && it.wantedBytes > 0 && it.doneBytes == it.wantedBytes } == true
+        }
+        assertEquals(listOf(true, false, true), leecher.files(hash)!!.map { it.wanted })
+        // (wantedBytes is piece-granular: pieces shared with b.bin count, so it is not the file sum.)
+        waitFor(what = "the selected files on disk") {
+            listOf("a.bin", "c.bin").all { File(destination, "Set/$it").readBytesOrNull()?.contentEquals(File(source, it).readBytes()) == true }
+        }
+        for (name in listOf("a.bin", "c.bin"))
+            assertArrayEquals(File(source, name).readBytes(), File(destination, "Set/$name").readBytes())
+        val skipped = File(destination, "Set/b.bin")
+        assertFalse("the unselected file is not delivered",
+            skipped.isFile && skipped.readBytes().contentEquals(File(source, "b.bin").readBytes()))
+    }
+
+    private fun File.readBytesOrNull(): ByteArray? = if (isFile) readBytes() else null
+}

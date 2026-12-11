@@ -61,6 +61,8 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O220 web-seed inspection (2026-12-11, still partial):** Local Details adds a read-only **Web seeds…** view: each web seed by scheme and host only, plain HTTP named as unencrypted, and live traffic over web-seed connections. A throttled local web seed proves attribution mid-transfer with no BitTorrent peer, and the transfer completes byte-exact. Reviewed edits, creation and per-seed history remain.
 
+**O222 BEP 53 select-only magnets (2026-12-11, still partial):** A magnet's `so=` file selection now means exactly the listed files. The pinned libtorrent left every file after the highest listed one wanted, and left nothing wanted when no listed file existed. Local Add re-applies the exact selection when metadata arrives, before any Start, and the Add review shows it. A real seed delivers only the selected files. Persistence before metadata across a restart, Create & Share output and BEP 38 remain.
+
 ## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.

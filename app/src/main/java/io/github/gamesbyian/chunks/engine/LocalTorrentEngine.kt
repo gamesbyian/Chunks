@@ -487,6 +487,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val awaitingMetadata: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Explicit Add-and-start consent while magnet metadata is still unresolved. */
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
+    private val magnetSelectOnly = ConcurrentHashMap<String, Set<Int>>()
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -731,6 +733,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) {
             if (!started || handles[key] != handle || !handle.isValid || !awaitingMetadata.remove(key)) return
             val autoStart = startWhenMetadataArrives.remove(key)
+            applyMagnetSelectOnly(key, handle)
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
@@ -756,6 +759,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             requestMetadataResumeSave(key, handle)
         }
+    }
+
+    /**
+     * O222: libtorrent turns `so=` into a priority list that ends at the highest selected index, so
+     * any later file stays wanted. BEP 53 selects only the listed files: once metadata is known, and
+     * before any Start, every listed file that exists is wanted and every other file is not. A
+     * selection naming no existing file is treated as no selection (libtorrent alone would leave
+     * nothing wanted). The person's Add review shows the result.
+     */
+    private fun applyMagnetSelectOnly(key: String, handle: TorrentHandle) {
+        val selected = magnetSelectOnly.remove(key) ?: return
+        try {
+            val count = handle.torrentFile()?.takeIf { it.isValid }?.files()?.numFiles() ?: return
+            val none = selected.none { it < count }
+            handle.prioritizeFiles(Array(count) {
+                if (none || it in selected) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+            })
+        } catch (_: Exception) { /* the Add review reads the native priorities back either way */ }
     }
 
     /** Read-only: readable regular files already exist at this magnet's exact declared paths. */
@@ -1863,6 +1884,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (error.value() != 0 || !raw.is_valid)
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
         if (autoStartAfterMetadata) startWhenMetadataArrives += hash
+        magnetSelectOnly(magnet)?.let { magnetSelectOnly[hash] = it } ?: magnetSelectOnly.remove(hash)
         awaitingMetadata += hash
         val handle = TorrentHandle(raw)
         nativeReviewTokens[hash] = mintReviewToken()
@@ -1873,6 +1895,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (handle.status().hasMetadata()) transitionMagnetMetadata(hash, handle)
         val status = snapshot(hash, handle) ?: return LocalAddResult.Refused("Added magnet could not be read back")
         return LocalAddResult.FetchingMetadata(status)
+    }
+
+    /**
+     * O222: BEP 53 `so=` file indices ("0,2,4-6"), or null when absent or malformed. Bounded: at most
+     * 256 entries, indices below one million, ranges of at most 100,000 files.
+     */
+    internal fun magnetSelectOnly(magnet: String): Set<Int>? {
+        if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192) return null
+        val values = magnet.substringAfter('?').split('&').mapNotNull { part ->
+            val pair = part.split('=', limit = 2)
+            if (pair.size == 2 && pair[0].equals("so", ignoreCase = true)) pair[1] else null
+        }
+        if (values.size != 1) return null
+        val items = java.net.URLDecoder.decode(values.single().replace("+", "%2B"), "UTF-8").split(',')
+        if (items.isEmpty() || items.size > 256) return null
+        val selected = java.util.TreeSet<Int>()
+        for (item in items) {
+            val match = Regex("^(\\d{1,6})(?:-(\\d{1,6}))?$").matchEntire(item.trim()) ?: return null
+            val first = match.groupValues[1].toInt()
+            val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
+            if (last < first || last - first > 100_000) return null
+            for (index in first..last) selected += index
+        }
+        return selected.takeIf { it.isNotEmpty() }
     }
 
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
@@ -4690,6 +4736,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Removing keeps every file where it is; a pending rename intent no longer applies.
         renameJournal?.delete(key)
         uploadOnlyIntents.clear(key)
+        magnetSelectOnly.remove(key)
         unresolvedBacking.remove(key)
         storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
