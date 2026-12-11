@@ -42,9 +42,33 @@ class LocalPendingMagnetRestartEngineTest {
     private fun waitFor(timeoutMs: Long = 60_000, what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
-            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $what")
+            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $what\n" + safeDiagnostic(what))
             Thread.sleep(50)
         }
+    }
+
+    /**
+     * One bounded CHUNKS_SAFE_DIAG line (tools/ci_failure_digest.py) with each engine's native state, so a
+     * CI timeout says which wait failed and where the transfer stood. No paths, addresses or contents.
+     */
+    private fun safeDiagnostic(what: String): String {
+        val engines = engines.joinToString(" ") { engine ->
+            "[" + engine.list().joinToString(" ") { s ->
+                "${s.state} stopped=${s.stopped} meta=${s.metadataKnown} wanted=${s.wantedBytes} done=${s.doneBytes} " +
+                    "peers=${s.peers} err=${s.error != null} files=" +
+                    (engine.files(s.infoHash)?.joinToString(",") { "${it.index}:${it.wanted}:${it.doneBytes}" } ?: "none")
+            } + "]"
+        }
+        return ("CHUNKS_SAFE_DIAG wait=$what $engines").replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300)
+    }
+
+    private fun flushSelected(engine: LocalTorrentEngine, hash: String) {
+        waitFor(what = "the selected files to verify") {
+            engine.files(hash)?.filter { it.wanted }?.let { it.size == 2 && it.all { f -> f.doneBytes == f.sizeBytes } } == true
+        }
+        val status = requireNotNull(engine.status(hash))
+        assertTrue("the verified selected files flush before readback", engine.flushVerifiedFilesForRead(
+            hash, status.nativeReviewToken, status.savePath, requireNotNull(engine.files(hash)).filter { it.wanted }, 30_000L))
     }
 
     private val names = listOf("a.bin", "b.bin", "c.bin")
@@ -90,9 +114,9 @@ class LocalPendingMagnetRestartEngineTest {
         }
         assertEquals("the so= selection survived the restart",
             listOf(true, false, true), leecher.files(hash)!!.map { it.wanted })
-        waitFor(what = "the selected files on disk") {
-            listOf("a.bin", "c.bin").all { File(destination, "Set/$it").let { f -> f.isFile && f.readBytes().contentEquals(File(source, it).readBytes()) } }
-        }
+        // As the app's own reads do, flush libtorrent's file writes for exactly the verified selected
+        // files before reading them back; native writes are not guaranteed visible on disk before that.
+        flushSelected(leecher, hash)
         for (name in listOf("a.bin", "c.bin"))
             assertArrayEquals(File(source, name).readBytes(), File(destination, "Set/$name").readBytes())
 
