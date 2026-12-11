@@ -8,6 +8,7 @@ import java.security.SecureRandom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -83,6 +84,34 @@ internal suspend fun networkEditJourney(client: TorrentClient, stage: (String) -
     assertTrue("stale review refused: $stale", stale is SettingEditOutcome.ChangedSinceReview)
     assertEquals(reviewed, requireNotNull(client.nativeNetwork()))
     stage("network_edit=verified_switches_and_peer_limits_with_exact_restore")
+}
+
+/**
+ * Disposable loopback daemons only (O042): each connection preset, then Go back, as sequences of single verified
+ * edits; the daemon must end exactly as reviewed. Proves the preset values are representable on this daemon.
+ */
+internal suspend fun connectionPresetJourney(client: TorrentClient, stage: (String) -> Unit) {
+    val original: NativeNetwork = requireNotNull(client.nativeNetwork())
+    if (!ClientConnectionPreset.available(original)) return stage("connection_preset=not_offered_no_limits")
+    val runner = ClientConnectionPresetRunner(ClientNetworkEditor(client))
+    val applied = mutableListOf<String>()
+    for (preset in ClientConnectionPreset.entries) {
+        val before = requireNotNull(client.nativeNetwork())
+        val changes = preset.changes(before)
+        val run = runner.run(before, changes)
+        assertNull("$preset stopped: $run", run.stoppedAt)
+        val after = requireNotNull(client.nativeNetwork())
+        assertTrue("$preset reads back exactly", preset.changes(after).isEmpty())
+        assertEquals("$preset leaves everything else", before, after.copy(peersGlobal = before.peersGlobal,
+            peersPerTorrent = before.peersPerTorrent, uploadSlotsGlobal = before.uploadSlotsGlobal,
+            uploadSlotsPerTorrent = before.uploadSlotsPerTorrent))
+        val back = runner.run(after, ClientConnectionPreset.reversal(before, after))
+        assertNull("$preset go back stopped: $back", back.stoppedAt)
+        assertEquals("$preset go back restores exactly", before, requireNotNull(client.nativeNetwork()))
+        applied += "${preset.name.lowercase()}:${run.applied.size}"
+    }
+    assertEquals(original, requireNotNull(client.nativeNetwork()))
+    stage("connection_preset=verified_${applied.joinToString("_")}_each_with_exact_go_back")
 }
 
 /**
