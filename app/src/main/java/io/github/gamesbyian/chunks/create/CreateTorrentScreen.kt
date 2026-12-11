@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +45,7 @@ import io.github.gamesbyian.chunks.ActionTile
 import io.github.gamesbyian.chunks.ChunkedProgressBar
 import io.github.gamesbyian.chunks.ChunksBanner
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.ChunksTone
 import io.github.gamesbyian.chunks.ExternalIntakeDelivery
 import io.github.gamesbyian.chunks.InformationClipboard
@@ -91,6 +93,7 @@ internal fun CreateTorrentScreen(
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     var alignFiles by remember(source) { mutableStateOf(false) }
+    var hybrid by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Long?>(null) }
     var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
     var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
@@ -201,7 +204,19 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
-            if (picked.entries.size > 1) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = hybrid, enabled = !busy, role = Role.Checkbox, onValueChange = {
+                    hybrid = it
+                    created = null
+                    seedReview = null
+                }).testTag(ChunksSemantics.CREATE_HYBRID), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = hybrid, enabled = !busy, onCheckedChange = null)
+                Text("Also describe it as BitTorrent v2 (hybrid v1 + v2)", modifier = Modifier.padding(start = 8.dp))
+            }
+            Text(if (hybrid) "Apps that support v2 use its stronger SHA-256 hashes; older apps still use v1. " +
+                    "Files are aligned to piece boundaries, and the torrent has two info hashes."
+                else "BitTorrent v1 only: the widest compatibility.", style = MaterialTheme.typography.bodySmall)
+            if (picked.entries.size > 1 && !hybrid) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
                         alignFiles = it
@@ -227,7 +242,7 @@ internal fun CreateTorrentScreen(
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
-                    alignFiles = alignFiles)
+                    alignFiles = alignFiles, hybrid = hybrid)
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
                 buildSignal = signal
@@ -269,13 +284,21 @@ internal fun CreateTorrentScreen(
                 Column {
                     Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} " +
                         "(${done.pieceLength} bytes per piece)", style = MaterialTheme.typography.bodySmall)
-                    Text("Info hash ${done.infoHashV1}", style = MaterialTheme.typography.bodySmall)
+                    Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
+                        style = MaterialTheme.typography.bodySmall)
+                    done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
                     if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy created info hash") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (done.infoHashV2 == null) "Copy created info hash" else "Copy v1 info hash")
+            }
+            done.infoHashV2?.let { v2 ->
+                OutlinedButton(onClick = { resultClipboard.copy(v2) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy v2 info hash") }
+            }
             val seeded = seeding
             if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +

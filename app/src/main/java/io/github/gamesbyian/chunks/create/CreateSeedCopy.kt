@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -210,9 +211,10 @@ internal object CreateSeedCopy {
         }
         val rebuilt = try {
             TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(request.name, copies, request.trackerTiers,
-                request.private, expected.pieceLength, request.comment, request.creationDate, alignFiles = request.alignFiles))
+                request.private, expected.pieceLength, request.comment, request.creationDate, alignFiles = request.alignFiles,
+                hybrid = request.hybrid))
         } catch (e: Exception) { null }
-        if (rebuilt?.infoHashV1 != expected.infoHashV1) return Outcome.Refused(
+        if (rebuilt?.infoHashV1 != expected.infoHashV1 || rebuilt.infoHashV2 != expected.infoHashV2) return Outcome.Refused(
             "The files changed after the torrent was created, so the copy does not match it. " +
                 "The copy is kept at ${target.path}; create the torrent again to seed it.")
         // Revalidate every copy, not only the last file's path, before giving
@@ -223,7 +225,15 @@ internal object CreateSeedCopy {
             "The copied files changed ownership before seeding. No torrent was started. " +
                 "Review the copy at ${target.path}.")
 
-        val added = engine.addStopped(expected.torrent, root)
+        // E1: a hybrid registers only through the engine's verified path, with both full digests
+        // independently re-derived from these exact bytes, never through the unchecked v1 entry.
+        val added = if (expected.infoHashV2 == null) engine.addStopped(expected.torrent, root) else {
+            val identity = try { TorrentMetainfoReader.reviewForAdd(expected.torrent).hybridIdentity() }
+                catch (_: Exception) { null }
+            if (identity == null || identity.v1 != expected.infoHashV1 || identity.v2 != expected.infoHashV2)
+                return Outcome.Refused("The created hybrid torrent could not be verified. The copy is kept at ${target.path}.")
+            engine.addStoppedChecked(expected.torrent, root, identity)
+        }
         if (added !is LocalAddResult.AddedStopped) return Outcome.Refused(
             ((added as? LocalAddResult.Refused)?.reason ?: "The local engine did not accept the torrent") +
                 ". The copy is kept at ${target.path}.")

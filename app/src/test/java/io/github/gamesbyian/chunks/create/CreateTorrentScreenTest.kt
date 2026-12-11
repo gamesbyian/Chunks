@@ -7,6 +7,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -100,6 +103,27 @@ class CreateTorrentScreenTest {
         ))
         rule.onNodeWithText("${expected.paddingBytes} virtual padding bytes").assertExists()
         rule.onNodeWithText("Info hash ${expected.infoHashV1}").assertExists()
+    }
+
+    @Test fun hybridIsAnExplicitChoiceShowingAndCopyingBothInfoHashes() {
+        val picked = source("Hybrid review")
+        screen(picked)
+        rule.onNodeWithText("BitTorrent v1 only: the widest compatibility.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.CREATE_HYBRID).performScrollTo()
+            .assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue("alignment is implied by hybrid, not a separate choice",
+            rule.onAllNodesWithText("Align each file to a piece boundary").fetchSemanticsNodes().isEmpty())
+        createAndWait()
+        val expected = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(picked.name, picked.entries, hybrid = true))
+        val v2 = requireNotNull(expected.infoHashV2)
+        rule.onNodeWithText("v1 info hash ${expected.infoHashV1}").assertExists()
+        rule.onNodeWithText("v2 info hash $v2").assertExists()
+        rule.onNodeWithText("${expected.paddingBytes} virtual padding bytes").assertExists()
+        rule.onNodeWithText("Copy v2 info hash").performScrollTo().performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle { assertEquals(v2, clipboard.primaryClip?.getItemAt(0)?.text) }
+        rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(expected.magnet, clipboard.primaryClip?.getItemAt(0)?.text) }
     }
 
     @Test fun createReviewKeepsItsSourceWhenCompositionIsRecreated() {

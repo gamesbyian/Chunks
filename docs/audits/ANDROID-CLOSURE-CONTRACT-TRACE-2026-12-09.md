@@ -1394,7 +1394,7 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#2660](https://github.com/gamesbyian/Chunks/issues/2660) | O123:P, O212:Q, O213:Q, O225:P | D0 |
 | [#2662](https://github.com/gamesbyian/Chunks/issues/2662) | O124:P, O211:I | D0 |
 | [#2665](https://github.com/gamesbyian/Chunks/issues/2665) | O194:P, O195:P, O196:P, O197:P, O198:P, O199:Q, O200:P | D0, D7 |
-| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:M, O177:P | D0, D1, D5 |
+| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:P, O177:P | D0, D1, D5 |
 | [#2668](https://github.com/gamesbyian/Chunks/issues/2668) | O178:M, O179:M, O180:M, O181:P | D1, D4 |
 | [#2669](https://github.com/gamesbyian/Chunks/issues/2669) | O182:I, O183:I, O184:M, O185:P, O186:P, O187:B, O188:B, O189:B, O190:B, O191:U, O192:P, O193:P | D0, D3, D7 |
 

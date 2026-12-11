@@ -47,6 +47,8 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O215 super-seeding (2026-12-11):** Local Details offers a per-transfer super-seeding control and Create & Share a default-off "Start as a super-seed" choice. Enabling is refused unless the engine reports a verified complete seed; every change is confirmed by a fresh native readback and saved through the exact-handle resume save (unconfirmed saving is reported, never retried). Real-native JVM tests show a separate leecher never counting the super-seeder as a seed while the ordinary control is counted, exact received bytes, and on/off surviving restart. Installed, TalkBack and signed-package evidence remain outstanding. Remote clients are not covered.
 
+**O176 hybrid creation (2026-12-11):** Create & Share can build hybrid v1 + v2 (BEP 52) torrents with both info hashes and a btih + btmh magnet. Per-file roots match libtorrent's own hybrid builder; the app's BEP 52 reader and libtorrent accept the output; real seeding and a peer download are byte-exact. Seeding a created hybrid copy uses only the verified registration path. v2-only creation, installed proof and remote-client interop remain.
+
 ## Explicit owner deferrals and conditional boundaries
 
 Remote engines outside the adopted E3 roadmap, Android TV (#663), per-transfer widgets (#689), Companion (#3), separately deferred editorial catalogs (#403), the font lab (#347) and the visual atlas retain their existing prerequisites/owner-deferred status. They do not waive ordinary approved Android functionality. Do not silently delete requirements or infer release readiness from an implemented adapter.
