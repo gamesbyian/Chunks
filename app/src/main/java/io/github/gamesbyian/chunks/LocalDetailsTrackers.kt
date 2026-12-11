@@ -20,6 +20,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome
 import io.github.gamesbyian.chunks.engine.LocalTrackerEntry
 import io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome
 import io.github.gamesbyian.chunks.engine.LocalTrackerState
@@ -58,9 +62,55 @@ internal fun LocalDetailsTrackers(
         Text(if (expanded) "Hide tracker list" else "Tracker list…")
     }
     if (!expanded) return
+    // Not saveable: a typed tracker address can hold a private passkey and must not enter saved state.
+    var confirming by remember(infoHash) { mutableStateOf<String?>(null) }
+    var address by remember(infoHash) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (line in localTrackerLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
-        val any = view?.isNotEmpty() == true
+        val entries = view
+        if (entries == null || entries.isEmpty()) {
+            for (line in localTrackerLines(entries)) Text(line, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(localTrackerLines(entries).first(), style = MaterialTheme.typography.bodySmall)
+            for (entry in entries) {
+                Text(localTrackerLine(entry), style = MaterialTheme.typography.bodySmall)
+                val name = localTrackerName(entry)
+                if (confirming == entry.token) {
+                    Text("Remove $name from this transfer? The .torrent file it came from is not changed, and " +
+                        "a private torrent's list cannot be changed here.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = { confirming = null; change { port -> localTrackerEditFeedback(port.removeTracker(infoHash, entry.token)) } },
+                        enabled = !locked,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM)
+                    ) { Text("Remove tracker") }
+                    OutlinedButton(onClick = { confirming = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep tracker") }
+                } else OutlinedButton(
+                    onClick = { confirming = entry.token },
+                    enabled = !locked,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE)
+                ) { Text("Remove $name…") }
+            }
+        }
+        if (entries != null) {
+            OutlinedTextField(
+                value = address, onValueChange = { address = it.take(2048) },
+                label = { Text("Tracker address to add") }, singleLine = true, enabled = !locked,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADDRESS))
+            OutlinedButton(
+                onClick = {
+                    val proposed = address
+                    change { port ->
+                        val outcome = port.addTracker(infoHash, proposed)
+                        if (outcome == LocalTrackerEditOutcome.APPLIED || outcome == LocalTrackerEditOutcome.APPLIED_NOT_SAVED) address = ""
+                        localTrackerEditFeedback(outcome)
+                    }
+                },
+                enabled = !locked && address.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
+            ) { Text("Add tracker as a backup") }
+        }
+        val any = entries?.isNotEmpty() == true
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REFRESH)
         ) { Text("Refresh tracker list") }
@@ -80,13 +130,18 @@ internal fun LocalDetailsTrackers(
 internal fun localTrackerLines(view: List<LocalTrackerEntry>?): List<String> {
     if (view == null) return listOf("Trackers could not be read. The local engine may not be running.")
     if (view.isEmpty()) return listOf("This transfer has no trackers.")
-    val explain = "Trackers are shown by address only; the rest of a tracker address can hold a private key and is never shown."
+    val explain = "Trackers are shown by address only; the rest of a tracker address can hold a private key and is " +
+        "never shown. Changes here apply to this transfer and to a .torrent file or link shared from it; its identity " +
+        "does not change."
     return listOf(explain) + view.map(::localTrackerLine)
 }
 
+internal fun localTrackerName(entry: LocalTrackerEntry): String =
+    if (entry.scheme.isEmpty()) "Tracker with an unreadable address"
+    else "${entry.host} (${entry.scheme.uppercase(java.util.Locale.ROOT)})"
+
 internal fun localTrackerLine(entry: LocalTrackerEntry): String {
-    val name = if (entry.scheme.isEmpty()) "Tracker with an unreadable address"
-        else "${entry.host} (${entry.scheme.uppercase(java.util.Locale.ROOT)})"
+    val name = localTrackerName(entry)
     val state = when (entry.state) {
         LocalTrackerState.WORKING -> "responding"
         LocalTrackerState.CONTACTING -> "contacting"
@@ -110,4 +165,19 @@ internal fun localTrackerFeedback(outcome: LocalTrackerRequestOutcome, announce:
     LocalTrackerRequestOutcome.TOO_SOON -> "Trackers were asked less than a minute ago. Nothing was sent; try again later."
     LocalTrackerRequestOutcome.UNCONFIRMED -> "The engine did not confirm the request. It may or may not have been sent; nothing was retried."
     LocalTrackerRequestOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was sent."
+}
+
+internal fun localTrackerEditFeedback(outcome: LocalTrackerEditOutcome): String = when (outcome) {
+    LocalTrackerEditOutcome.APPLIED -> "The tracker list for this transfer is changed and saved."
+    LocalTrackerEditOutcome.APPLIED_NOT_SAVED ->
+        "The tracker list is changed, but saving it could not be confirmed. It may not be kept after a restart."
+    LocalTrackerEditOutcome.PRIVATE -> "A private torrent's trackers belong to its tracker site, and a transfer whose file " +
+        "information has not arrived cannot be checked, so its list is not changed here. Nothing was changed."
+    LocalTrackerEditOutcome.INVALID -> "That is not a tracker address. Use an http, https or udp address with a host. Nothing was changed."
+    LocalTrackerEditOutcome.DUPLICATE -> "That tracker is already listed. Nothing was changed."
+    LocalTrackerEditOutcome.LIMIT -> "This transfer already has fifty trackers. Nothing was changed."
+    LocalTrackerEditOutcome.CHANGED -> "The tracker list changed since it was shown. Refresh and review it again. Nothing was changed."
+    LocalTrackerEditOutcome.UNCONFIRMED ->
+        "The engine did not confirm the change. Refresh before another change; nothing was retried."
+    LocalTrackerEditOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
 }

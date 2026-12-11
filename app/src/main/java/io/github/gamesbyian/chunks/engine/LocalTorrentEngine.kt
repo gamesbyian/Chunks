@@ -248,8 +248,13 @@ data class LocalTrackerEntry(
     val leechers: Int?,
     val completed: Int?,
     /** A person's announce request is registered and waits for the tracker's minimum interval. */
-    val announceRequested: Boolean = false
+    val announceRequested: Boolean = false,
+    /** Opaque, engine-salted identity of this exact entry (position, tier, address) for a reviewed edit. */
+    val token: String = ""
 )
+
+/** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
+enum class LocalTrackerEditOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
 
 /**
  * O221: one transfer's native byte counters, read on request. The `since*` counters are libtorrent's
@@ -3388,7 +3393,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
         synchronized(this) {
             val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
-            handle.trackers().take(limit.coerceIn(0, 200)).map { entry ->
+            handle.trackers().take(limit.coerceIn(0, 200)).mapIndexed { index, entry ->
                 // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
                 // uncontacted tracker also reads; state comes from slots with real activity only.
                 val infos = entry.endpoints().filter { it.enabled() }
@@ -3406,10 +3411,88 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val (scheme, host) = redactedTracker(entry.url())
                 LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                     count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
-                    announceRequested = infos.any { it.triggered_manually })
+                    announceRequested = infos.any { it.triggered_manually },
+                    token = trackerToken(index, entry.tier(), entry.url()))
             }.sortedBy { it.tier }
         }
     } catch (_: Exception) { null }
+
+    /** Per-engine salt, so an entry token never lets anyone test a guessed tracker address. */
+    private val trackerTokenSalt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+
+    private fun trackerToken(index: Int, tier: Int, url: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(trackerTokenSalt)
+        digest.update("$index\u0000$tier\u0000$url".toByteArray(Charsets.UTF_8))
+        return digest.digest().take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    /**
+     * O219: add one tracker, as a new last tier, to one exact transfer. Refused for a private torrent
+     * or one whose metadata has not arrived (announcing it to another tracker could expose it), for an
+     * address that is not http(s) or udp with a host, for a duplicate, and past fifty trackers. The new
+     * list is read back exactly and saved through the exact-handle resume save. The info identity is
+     * unchanged; an exported .torrent or magnet carries the current list.
+     */
+    internal fun addTracker(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome {
+        val proposedUrl = url.trim()
+        if (!nativeTrackerUrlAdmitted(proposedUrl) || redactedTracker(proposedUrl).first.isEmpty())
+            return LocalTrackerEditOutcome.INVALID
+        return editTrackers(infoHash, readbackTimeoutMs) { current ->
+            when {
+                current.any { it.first == proposedUrl } -> LocalTrackerEditOutcome.DUPLICATE
+                current.size >= 50 -> LocalTrackerEditOutcome.LIMIT
+                else -> current + (proposedUrl to ((current.maxOfOrNull { it.second } ?: -1) + 1))
+            }
+        }
+    }
+
+    /**
+     * O219: remove the exact tracker entry a person reviewed (by its token). Refused for a private
+     * torrent, whose list belongs to its tracker, and as CHANGED when the list moved since the review.
+     */
+    internal fun removeTracker(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome =
+        editTrackers(infoHash, readbackTimeoutMs) { current ->
+            val index = current.indices.firstOrNull { trackerToken(it, current[it].second, current[it].first) == token }
+            if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
+            else current.filterIndexed { position, _ -> position != index }
+        }
+
+    /** [plan] returns the whole new (url, tier) list, or a refusal; applied only on exact readback. */
+    private fun editTrackers(
+        infoHash: String, readbackTimeoutMs: Long, plan: (List<Pair<String, Int>>) -> Any
+    ): LocalTrackerEditOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val proposed: List<Pair<String, Int>>
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                if (!started) return LocalTrackerEditOutcome.NOT_FOUND
+                handle = handles[key]?.takeIf { it.isValid } ?: return LocalTrackerEditOutcome.NOT_FOUND
+                if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalTrackerEditOutcome.PRIVATE
+                val current = handle.trackers().map { it.url() to it.tier() }
+                @Suppress("UNCHECKED_CAST")
+                proposed = when (val next = plan(current)) {
+                    is LocalTrackerEditOutcome -> return next
+                    else -> next as List<Pair<String, Int>>
+                }
+                handle.replaceTrackers(proposed.map { (address, tier) -> AnnounceEntry(address).also { it.tier(tier.toShort()) } })
+            }
+        } catch (_: Exception) { return LocalTrackerEditOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val readback = try {
+                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.map { it.url() to it.tier() } }
+            } catch (_: Exception) { null }
+            if (readback == proposed) break
+            if (System.nanoTime() >= deadline) return LocalTrackerEditOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalTrackerEditOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalTrackerEditOutcome.APPLIED
+        else LocalTrackerEditOutcome.APPLIED_NOT_SAVED
+    }
 
     /** Scheme and host only; anything unreadable is named, never echoed. */
     internal fun redactedTracker(url: String): Pair<String, String> = try {

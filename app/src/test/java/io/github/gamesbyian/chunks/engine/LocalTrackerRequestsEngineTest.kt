@@ -41,8 +41,8 @@ class LocalTrackerRequestsEngineTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } }; tracker?.stop(0) }
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
-        .also { it.start(); engines += it }
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        stateDirectory = state)).also { it.start(); engines += it }
 
     private fun waitFor(timeoutMs: Long = 30_000, what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -88,10 +88,10 @@ class LocalTrackerRequestsEngineTest {
         return "http://${address.hostAddress}:${server.address.port}/announce?passkey=$passkey"
     }
 
-    private fun added(engine: LocalTorrentEngine, url: String?, seed: Long = 3): String {
+    private fun added(engine: LocalTorrentEngine, url: String?, seed: Long = 3, private: Boolean = false): String {
         val root = File(temp.newFolder(), "Tracked").apply { mkdirs() }
         File(root, "data.bin").writeBytes(ByteArray(32 * 1024).also { Random(seed).nextBytes(it) })
-        val builder = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+        val builder = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).setPrivate(private)
         if (url != null) builder.addTracker(url)
         return (engine.addStopped(builder.generate().entry().bencode(), root.parentFile) as LocalAddResult.AddedStopped)
             .status.infoHash
@@ -165,5 +165,63 @@ class LocalTrackerRequestsEngineTest {
         assertTrue(engine.trackerEntries(hash)!!.isEmpty())
         assertEquals(LocalTrackerRequestOutcome.NO_TRACKERS, engine.requestScrape(hash))
         assertEquals(LocalTrackerRequestOutcome.NO_TRACKERS, engine.requestReannounce(hash))
+    }
+
+    @Test fun aReviewedAddAndRemoveAreReadBackSavedKeptAfterRestartAndKeepTheIdentity() {
+        val state = temp.newFolder("state")
+        val first = engine(state)
+        val original = "udp://tracker.one.example:6969/announce"
+        val hash = added(first, original)
+        val backup = "https://tracker.two.example/KEY123/announce"
+        assertEquals(LocalTrackerEditOutcome.APPLIED, first.addTracker(hash, "  $backup "))
+        val two = requireNotNull(first.trackerEntries(hash))
+        assertEquals(listOf("tracker.one.example" to 0, "tracker.two.example" to 1), two.map { it.host to it.tier })
+        assertFalse(two.toString().contains("KEY123"))
+        assertEquals(LocalTrackerEditOutcome.DUPLICATE, first.addTracker(hash, backup))
+        assertEquals(LocalTrackerEditOutcome.INVALID, first.addTracker(hash, "ftp://tracker.example/announce"))
+        assertEquals(LocalTrackerEditOutcome.INVALID, first.addTracker(hash, "http:///announce"))
+        val exported = requireNotNull(first.exportTorrentFile(hash))
+        val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(exported)
+        assertEquals("the identity does not change", hash, preview.infoHashV1)
+        assertEquals("a shared .torrent carries the current list", 2, preview.trackerCount)
+        first.close(); engines.remove(first)
+
+        val second = engine(state)
+        waitFor(what = "restore") { second.status(hash) != null }
+        val restored = requireNotNull(second.trackerEntries(hash))
+        assertEquals(listOf("tracker.one.example" to 0, "tracker.two.example" to 1), restored.map { it.host to it.tier })
+        val stale = two.first().token
+        assertEquals("a token from before the restart no longer names an entry",
+            LocalTrackerEditOutcome.CHANGED, second.removeTracker(hash, stale))
+        assertEquals(LocalTrackerEditOutcome.APPLIED, second.removeTracker(hash, restored.first().token))
+        assertEquals(listOf("tracker.two.example" to 1), second.trackerEntries(hash)!!.map { it.host to it.tier })
+        assertEquals("the same review cannot remove twice",
+            LocalTrackerEditOutcome.CHANGED, second.removeTracker(hash, restored.first().token))
+        second.close(); engines.remove(second)
+
+        val third = engine(state)
+        waitFor(what = "restore") { third.status(hash) != null }
+        assertEquals(listOf("tracker.two.example"), third.trackerEntries(hash)!!.map { it.host })
+    }
+
+    @Test fun anAddedTrackerIsActuallyAnnouncedToWhileRunning() {
+        val engine = engine()
+        val hash = added(engine, url = null, seed = 6)
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+        assertEquals(LocalTrackerEditOutcome.APPLIED, engine.addTracker(hash, startTracker("k4")))
+        waitFor(what = "an announce to the added tracker") { announces.get() >= 1 }
+        waitFor(what = "the added tracker to read back as responding") {
+            engine.trackerEntries(hash)?.single()?.state == LocalTrackerState.WORKING
+        }
+    }
+
+    @Test fun aPrivateTorrentsTrackerListIsNotChanged() {
+        val engine = engine()
+        val hash = added(engine, "udp://private.example:6969/announce", seed = 7, private = true)
+        val before = requireNotNull(engine.trackerEntries(hash))
+        assertEquals(LocalTrackerEditOutcome.PRIVATE, engine.addTracker(hash, "udp://public.example:6969/announce"))
+        assertEquals(LocalTrackerEditOutcome.PRIVATE, engine.removeTracker(hash, before.single().token))
+        assertEquals(before.map { it.host }, engine.trackerEntries(hash)!!.map { it.host })
+        assertEquals(LocalTrackerEditOutcome.NOT_FOUND, engine.addTracker("0".repeat(40), "udp://public.example:6969/announce"))
     }
 }

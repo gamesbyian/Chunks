@@ -142,6 +142,11 @@ class LocalEngineRebootInstrumentedTest {
             assertEquals("Original payload changed after user Start", digest, sha(original))
             var requested = false
             var notificationObserved = false
+            // Phase A's UiAutomation grant is persisted by the platform asynchronously, so a fast
+            // reboot can drop it (observed: granted=false). The grant is this witness's precondition,
+            // not the behaviour under test, so it is re-established here after the boot assertions.
+            if (Build.VERSION.SDK_INT >= 33)
+                instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
             try {
                 LocalEngineService.start(context)
                 requested = true

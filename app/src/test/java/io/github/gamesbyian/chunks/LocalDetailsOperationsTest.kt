@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -89,7 +90,7 @@ class LocalDetailsOperationsTest {
         }
         var trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = listOf(
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
-                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7))
+                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0"))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048)
@@ -101,6 +102,9 @@ class LocalDetailsOperationsTest {
         override fun trackerEntries(infoHash: String) = trackers
         override fun requestReannounce(infoHash: String) = trackerOutcome.also { calls += "announce:$infoHash" }
         override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
+        var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
+        override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
+        override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var uploadFlag = false
         var uploadChosen = false
         var uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED
@@ -537,5 +541,33 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
         waitText("This transfer has no web seeds.")
+    }
+
+    @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Remove tracker.example.org (HTTPS) from this transfer?")
+        assertTrue("the first step changes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("The tracker list for this transfer is changed and saved.")
+        assertEquals(listOf("removeTracker:$hash:t0"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun addingATrackerSendsTheTypedAddressAndAPrivateRefusalIsExplained() {
+        val port = FakePort(status).apply {
+            editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADDRESS)
+            .performTextInput("udp://backup.example:6969/announce")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("A private torrent's trackers belong to its tracker site")
+        assertEquals(listOf("addTracker:$hash:udp://backup.example:6969/announce"), port.calls.toList())
+        settleFence()
     }
 }
