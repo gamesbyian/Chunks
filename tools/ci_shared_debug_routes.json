@@ -200,6 +200,33 @@
       "tools/instrumentation_result.sh",
       "tools/verify_installed_apk_bytes.sh",
       ".github/workflows/installed-partial-resume-death.yml"
+    ],
+    "owned_documents": [
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleLibraryMediaStoreCopy.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalMultiLibraryMediaStoreCopy.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalSingleLibraryMediaStoreCopyInstrumentedTest.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalMultiZipMediaStoreExport.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreZipBatchJournal.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalMultiZipMediaStoreExportInstrumentedTest.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalZipBatchColdRestoreInstrumentedTest.kt",
+      "tools/batch_cold_restore_probe.sh",
+      "tools/test_batch_cold_restore_probe_mock.sh",
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExport.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExportInstrumentedTest.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreDocumentPublication.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStorePublicationJournal.kt",
+      "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStorePublicationJournalTest.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreDocumentPublicationInstrumentedTest.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt",
+      "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalTest.kt",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalInstrumentedTest.kt",
+      "app/src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt",
+      "tools/check_owned_mediastore_case_contract.py",
+      "tools/owned_mediastore_document_probe.sh",
+      "tools/test_owned_mediastore_document_probe_mock.sh",
+      ".github/workflows/storage-owned-mediastore-documents.yml"
     ]
   }
 }

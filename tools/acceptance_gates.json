@@ -50,6 +50,7 @@
       "enable kvm",
       "create avd",
       "install android",
+      "retry pinned api35 google apis system-image installation before emulator boot",
       "install dependencies",
       "install python",
       "install node"

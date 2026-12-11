@@ -187,17 +187,4 @@ class ClipboardUriIntakeInstrumentedTest {
         assertNull(ClipboardMagnetPrefill.decide(true, "", true, raw))
     }
 
-    /** Kind of window holding input focus, from the window manager's current-focus line only. */
-    private fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
-        val line = runCatching { device.executeShellCommand("dumpsys window displays") }.getOrNull()
-            ?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("mCurrentFocus=") } ?: return "unavailable"
-        return when {
-            line.contains("null") -> "none"
-            line.contains(ownPackage) -> "test-activity"
-            line.contains("Clipboard", ignoreCase = true) -> "clipboard-overlay"
-            line.contains("com.android.systemui") -> "systemui"
-            line.contains("launcher", ignoreCase = true) -> "launcher"
-            else -> "other"
-        }
-    }
 }

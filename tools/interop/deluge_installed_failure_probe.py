@@ -3,12 +3,54 @@
 import http.client
 import http.cookiejar
 import json
+import os
+import re
+import socket
 import sys
 import urllib.request
+from pathlib import Path
 
 
 EXPECTED_DAEMON = "c0ffee00c0ffee00c0ffee00c0ffee00"
 INVALID_RESPONSE = (OSError, ValueError, TypeError, RecursionError, http.client.HTTPException)
+DAEMON_EXIT = re.compile(rb"CHUNKS_DELUGE_PROCESS: fixture=de exit_status=([0-9]{1,3})")
+
+
+def daemon_socket_state():
+    try:
+        with socket.create_connection(("127.0.0.1", 58946), timeout=2):
+            return "CONNECTED"
+    except ConnectionRefusedError:
+        return "REFUSED"
+    except OSError:
+        return "UNAVAILABLE"
+
+
+def daemon_exit_state(process_log: Path) -> str:
+    # The supervisor appends its marker after the child exits. Read only a
+    # bounded tail and never forward raw tracebacks or nearby fixture values.
+    try:
+        with process_log.open("rb") as log:
+            end = log.seek(0, os.SEEK_END)
+            offset = max(0, end - 4096)
+            log.seek(offset)
+            tail = log.read(end - offset)
+    except OSError:
+        return "UNOBSERVED"
+    if offset:
+        tail = tail.partition(b"\n")[2]
+    statuses = []
+    for line in tail.splitlines():
+        match = DAEMON_EXIT.fullmatch(line)
+        if match:
+            status = int(match[1])
+            if status <= 255:
+                statuses.append(status)
+    if not statuses:
+        return "UNOBSERVED"
+    if len(statuses) != 1:
+        return "AMBIGUOUS"
+    return str(statuses[0])
 
 
 class RefuseRedirects(urllib.request.HTTPRedirectHandler):
@@ -70,5 +112,7 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in ("positive", "fault") else "unknown"
     direct, direct_slot = probe(18112)
     relay, relay_slot = probe(18212)
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    daemon_exit = daemon_exit_state(Path(runner_temp) / "interop/de-process.log") if runner_temp else "UNOBSERVED"
     print(f"CHUNKS_DELUGE_FAILURE_PROBE mode={mode} direct={direct} directSlot={direct_slot} "
-          f"relay={relay} relaySlot={relay_slot}")
+          f"relay={relay} relaySlot={relay_slot} daemonSocket={daemon_socket_state()} daemonExit={daemon_exit}")

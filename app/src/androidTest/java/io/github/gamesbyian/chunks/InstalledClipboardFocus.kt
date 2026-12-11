@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.app.Activity
 import android.os.SystemClock
+import android.util.Log
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -49,4 +50,35 @@ internal fun AndroidComposeTestRule<*, *>.awaitClipboardDialogFocus(activity: Ac
         }
         focused
     }
+}
+
+/** Kind of window holding input focus, from the window manager's current-focus line only. */
+internal fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
+    val line = runCatching { device.executeShellCommand("dumpsys window displays") }.getOrNull()
+        ?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("mCurrentFocus=") } ?: return "unavailable"
+    return when {
+        line == "mCurrentFocus=null" -> "none"
+        line.contains(ownPackage) -> "test-activity"
+        line.contains("Clipboard", ignoreCase = true) -> "clipboard-overlay"
+        line.contains("com.android.systemui") -> "systemui"
+        line.contains("launcher", ignoreCase = true) -> "launcher"
+        else -> "other"
+    }
+}
+
+/** Record window ownership at a failed clipboard checkpoint without logging any window text. */
+internal fun AndroidComposeTestRule<*, *>.recordClipboardCheckpoint(
+    activity: Activity,
+    device: UiDevice,
+    caseName: String,
+    stage: String
+) {
+    val (activityFocused, otherAppWindowFocused) = runOnUiThread {
+        val root = activity.window.decorView
+        activity.hasWindowFocus() to WindowInspector.getGlobalWindowViews()
+            .any { it !== root && it.hasWindowFocus() }
+    }
+    val windowKind = focusedWindowKind(device, activity.packageName)
+    Log.i("ChunksFocusWitness", "CHUNKS_SAFE_DIAG clipboard-checkpoint case=$caseName stage=$stage " +
+        "activityFocused=$activityFocused otherAppWindowFocused=$otherAppWindowFocused windowKind=$windowKind")
 }

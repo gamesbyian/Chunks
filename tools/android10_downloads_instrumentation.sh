@@ -140,9 +140,27 @@ failure_device_witness() {
   printf 'CHUNKS_ANDROID10_%s_DEVICE: adb_state=%s boot=%s target_process=%s\n' "$1" "$state" "$boot" "$target_process"
 }
 
-fail_if_skipped_or_failed() { # $1 status, $2 expected "OK (N tests)", $3 label, $4 optional phase log selector
- if [ "$1" -ne 0 ] || ! grep -q "^$2" "$log" ||
-    grep -qE '^INSTRUMENTATION_STATUS_CODE: -(1|2|3|4)' "$log"; then
+has_complete_passing_stream() {
+  python3 - "$log" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+from tools.parse_instrumentation_stream import parse_stream
+
+raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+expected = int(sys.argv[2])
+try:
+    cases = parse_stream(raw)
+except ValueError:
+    raise SystemExit(1)
+summary = f"OK ({expected} {'test' if expected == 1 else 'tests'})"
+if len(cases) != expected or any(case.outcome != "passed" for case in cases) or summary not in raw.splitlines():
+    raise SystemExit(1)
+PY
+}
+
+fail_if_skipped_or_failed() { # $1 status, $2 expected case count, $3 label, $4 optional phase log selector
+ if [ "$1" -ne 0 ] || ! has_complete_passing_stream "$2"; then
   # Never print raw instrumentation stacks, paths, URLs or exception text.
   # Reuse the native runner's fixed structural failure vocabulary, including
   # the case where am instrument returns before any test starts.
@@ -194,7 +212,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (1 test)' "Android 10 permission dialog journey"
+fail_if_skipped_or_failed "$status" 1 "Android 10 permission dialog journey"
 # 2. Capability proof with the grant now in place.
 set +e
 timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r \
@@ -203,7 +221,7 @@ timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: (class|test)=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES|^Tests run' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (19 tests)' "Android 10 shared Downloads instrumentation"
+fail_if_skipped_or_failed "$status" 19 "Android 10 shared Downloads instrumentation"
 # 3. The foreground download service and its notification on API 29
 #    (an API 31-only builder call once crashed it here).
 set +e
@@ -213,7 +231,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (3 tests)' "Android 10 foreground download service"
+fail_if_skipped_or_failed "$status" 3 "Android 10 foreground download service"
 # 4. Native resume reader must refuse FIFO/symlink/hardlink substitution on
 #    actual Android 10, not only API35 or synthetic desktop test fixtures.
 set +e
@@ -223,7 +241,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (2 tests)' "Android 10 pinned native resume recovery"
+fail_if_skipped_or_failed "$status" 2 "Android 10 pinned native resume recovery"
 # 5. The app-private publication journal must also refuse a planted FIFO
 #    without a blocking pathname reopen. This is independent of the native
 #    resume reader and must execute on real API29 (not only API35).
@@ -234,7 +252,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (2 tests)' "Android 10 pinned private journal recovery"
+fail_if_skipped_or_failed "$status" 2 "Android 10 pinned private journal recovery"
 # 6. Actual immutable resume generations and native Remove/re-Add must hold
 #    on Android 10, along with the full identity upgrade and retained v2 metainfo.
 set +e
@@ -244,7 +262,7 @@ timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (13 tests)' "Android 10 resume migration, EXTRA synchronous retention and real native Remove"
+fail_if_skipped_or_failed "$status" 13 "Android 10 resume migration, EXTRA synchronous retention and real native Remove"
 # 7. Remote server reads must run on the API 29 runtime itself (#1779):
 #    InputStream.readNBytes is API 33-only and threw NoSuchMethodError here.
 set +e
@@ -254,7 +272,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (2 tests)' "Android 10 remote bounded reads"
+fail_if_skipped_or_failed "$status" 2 "Android 10 remote bounded reads"
 # 8. The real seekable proxy provider and separate recipient UID must work
 # on the oldest supported platform, including revocation and write refusal.
 set +e
@@ -264,5 +282,5 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 'OK (5 tests)' "Android 10 exact local payload and media access" payload
+fail_if_skipped_or_failed "$status" 5 "Android 10 exact local payload and media access" payload
 echo "CHUNKS_ANDROID10_DOWNLOADS: API 29 user tapped Allow storage access then Android's own Allow, and new Adds switched to Downloads/Chunks Downloads; legacy storage + grant let the native engine write, resume and seed there; the foreground service ran, showed its notification and Stop all paused transfers"
