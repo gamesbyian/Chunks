@@ -22,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride
+import io.github.gamesbyian.chunks.ForegroundFocusWitness
 import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.LocalAddAttemptOwner
 import io.github.gamesbyian.chunks.LocalEngineHolder
@@ -81,9 +82,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 override fun close() = Unit
             }
         }
-        fun tap(tag: String) = io.github.gamesbyian.chunks.ForegroundFocusWitness.atBoundary(
-            io.github.gamesbyian.chunks.ForegroundFocusWitness.Stage.DISCOVERY_ACTION,
-            UiDevice.getInstance(instrumentation), context.packageName, { null }) {
+        val device = UiDevice.getInstance(instrumentation)
+        fun at(stage: ForegroundFocusWitness.Stage, action: () -> Unit) =
+            ForegroundFocusWitness.atBoundary(stage, device, context.packageName, { null }, action)
+        fun tap(tag: String, stage: ForegroundFocusWitness.Stage) = at(stage) {
             LazyComposeActions.activateOnce(rule, hasTestTag(tag))
         }
         try {
@@ -101,24 +103,49 @@ class InstalledDiscoveryWatchInstrumentedTest {
             val intent = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-                tap(ChunksSemantics.FOOTER_ADD)
-                tap("chunks.add.discover")
+                tap(ChunksSemantics.FOOTER_ADD, ForegroundFocusWitness.Stage.DISCOVERY_ADD_FOOTER)
+                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_OPEN)
                 rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
                 assertTrue(requests.isEmpty())
-                UiDevice.getInstance(instrumentation).pressBack()
-                tap("chunks.add.discover")
-                tap("chunks.discover.enabled")
+                at(ForegroundFocusWitness.Stage.DISCOVERY_BACK) {
+                    // UiDevice.pressBack waits for a window-content accessibility
+                    // event, not an independent acknowledgement that Add returned.
+                    // A missed event can report false after dispatch. Never send a
+                    // second Back: require the actual destination either way.
+                    rule.waitUntil(10_000) {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        focused
+                    }
+                    val reported = device.pressBack()
+                    try {
+                        rule.waitUntil(10_000) {
+                            rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().isEmpty() &&
+                                rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD))
+                                    .fetchSemanticsNodes().size == 1
+                        }
+                    } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                        throw AssertionError("Single Back did not return to Add; window-event-reported=$reported", timeout)
+                    }
+                    assertTrue("Back must not fetch a feed", requests.isEmpty())
+                }
+                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
+                tap("chunks.discover.enabled", ForegroundFocusWitness.Stage.DISCOVERY_ENABLE)
                 rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
-                rule.onNodeWithTag("chunks.discover").performScrollToNode(hasTestTag("chunks.discover.query"))
-                rule.onNodeWithTag("chunks.discover.query").performTextInput("sample")
-                tap("chunks.discover.search")
+                at(ForegroundFocusWitness.Stage.DISCOVERY_QUERY) {
+                    rule.onNodeWithTag("chunks.discover").performScrollToNode(hasTestTag("chunks.discover.query"))
+                    rule.onNodeWithTag("chunks.discover.query").performTextInput("sample")
+                }
+                tap("chunks.discover.search", ForegroundFocusWitness.Stage.DISCOVERY_SEARCH)
                 rule.waitUntil(15_000) { requests.size == 2 && DiscoveryResults.searchStates.values.all { it is FeedRefreshState.Updated } }
                 assertEquals(setOf(firstHost, secondHost), requests.toSet())
-                tap("chunks.discover.compare")
-                LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction())
+                tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
+                at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
+                    LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction())
+                }
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
-                tap("chunks.discover.review_add")
+                tap("chunks.discover.review_add", ForegroundFocusWitness.Stage.DISCOVERY_REVIEW)
             // Marking the listing seen is independent of Compose consuming the retained Add offer.
             val sourceField = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
             rule.waitUntil(15_000) { rule.onAllNodes(sourceField).fetchSemanticsNodes().isNotEmpty() }

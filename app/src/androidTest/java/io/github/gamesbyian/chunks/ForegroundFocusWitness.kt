@@ -24,6 +24,18 @@ internal object ForegroundFocusWitness {
         SEEDING_KEYBOARD_RETURN("seeding-keyboard-return"),
         CREATE_HASH_READBACK("create-hash-readback"),
         DISCOVERY_ACTION("discovery-action"),
+        INFORMATION_CLIPBOARD_FOCUS("information-clipboard-focus"),
+        INFORMATION_CLIPBOARD_READ("information-clipboard-read"),
+        DISCOVERY_ADD_FOOTER("discovery-add-footer"),
+        DISCOVERY_OPEN("discovery-open"),
+        DISCOVERY_BACK("discovery-back"),
+        DISCOVERY_REOPEN("discovery-reopen"),
+        DISCOVERY_ENABLE("discovery-enable"),
+        DISCOVERY_QUERY("discovery-query"),
+        DISCOVERY_SEARCH("discovery-search"),
+        DISCOVERY_COMPARE("discovery-compare"),
+        DISCOVERY_NEXT("discovery-next"),
+        DISCOVERY_REVIEW("discovery-review"),
     }
 
     const val TAG = "ChunksFocusWitness"
@@ -44,9 +56,22 @@ internal object ForegroundFocusWitness {
         val focus = classify(focusLine, ownPackage)
         val anrVisible = runCatching { device.findObject(By.textContains("isn't responding")) != null }
             .getOrNull()?.toString() ?: "unavailable"
+        // Only fixed categories are emitted. A generic ANR is not proof that
+        // the launcher, Messages, or Chunks owned the failing window.
+        val anrOwner = if (focus == "anr-dialog" || anrVisible == "true") {
+            runCatching {
+                when (device.findObject(By.res("android", "alertTitle"))?.text) {
+                    "Pixel Launcher isn't responding" -> "launcher"
+                    "Messages isn't responding" -> "messages"
+                    "Chunks isn't responding" -> "chunks"
+                    null -> "unavailable"
+                    else -> "other"
+                }
+            }.getOrDefault("unavailable")
+        } else if (anrVisible == "false") "none" else "unavailable"
         val activity = runCatching { activityFocused() }.getOrNull()?.toString() ?: "unavailable"
         Log.i(TAG, "CHUNKS_SAFE_DIAG foreground-focus stage=${stage.label} focus=$focus " +
-            "anrVisible=$anrVisible activityFocused=$activity")
+            "anrVisible=$anrVisible activityFocused=$activity anrOwner=$anrOwner")
     }
 
     /** Kind of window in the window manager's current-focus line; never the line itself. */

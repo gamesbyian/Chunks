@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
@@ -190,11 +191,51 @@ class InformationClipboardInstrumentedTest {
         awaitClipboard(expected)
     }
 
-    private fun performAndroidAccessibilityAction(label: String) {
+    // UiAutomation is shared across the instrumentation invocation. Restore
+    // the exact flags even when locating/dispatching the action fails; retain
+    // the original failure if teardown itself also fails.
+    private inline fun <T> withInteractiveAccessibilityWindows(block: (UiAutomation) -> T): T {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val service = automation.serviceInfo
-        service.flags = service.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        automation.serviceInfo = service
+        val originalFlags = service.flags
+        var primaryFailure: Throwable? = null
+        try {
+            service.flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            automation.serviceInfo = service
+            return block(automation)
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            try {
+                val current = automation.serviceInfo
+                current.flags = originalFlags
+                automation.serviceInfo = current
+                assertEquals("Restore exact UiAutomation flags", originalFlags, automation.serviceInfo.flags)
+            } catch (cleanup: Throwable) {
+                val earlier = primaryFailure
+                if (earlier == null) throw cleanup else earlier.addSuppressed(cleanup)
+            }
+        }
+    }
+
+    @Test fun interactiveAccessibilityFlagsAreRestoredEvenWhenTheActionFails() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val original = automation.serviceInfo.flags
+        val expected = AssertionError("Synthetic accessibility action failure")
+        val outcome = runCatching {
+            withInteractiveAccessibilityWindows { active ->
+                assertTrue(active.serviceInfo.flags and
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS != 0)
+                throw expected
+            }
+        }
+        assertSame(expected, outcome.exceptionOrNull())
+        assertEquals(original, automation.serviceInfo.flags)
+        assertTrue("Teardown must not fail", expected.suppressed.isEmpty())
+    }
+
+    private fun performAndroidAccessibilityAction(label: String) = withInteractiveAccessibilityWindows { automation ->
         val ownPackage = rule.activity.packageName
 
         fun find(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo, Int>? {
@@ -246,27 +287,39 @@ class InformationClipboardInstrumentedTest {
 
     private fun awaitClipboardFocus(): UiDevice {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        // A previous instrumented case may leave Android's clipboard preview.
-        // Preserve the real foreground precondition before any gesture or write.
-        device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
-        var dismissedExactSystemAnr = false
-        var nextProbe = 0L
-        rule.waitUntil(15_000L) {
-            val focused = rule.activity.hasWindowFocus()
-            val now = SystemClock.elapsedRealtime()
-            if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
-                nextProbe = now + 500L
-                dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+        return ForegroundFocusWitness.atBoundary(
+            ForegroundFocusWitness.Stage.INFORMATION_CLIPBOARD_FOCUS, device,
+            InstrumentationRegistry.getInstrumentation().targetContext.packageName,
+            { rule.activity.hasWindowFocus() }
+        ) {
+            // A previous instrumented case may leave Android's clipboard preview.
+            // Preserve the real foreground precondition before any gesture or write.
+            device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
+            var dismissedExactSystemAnr = false
+            var nextProbe = 0L
+            rule.waitUntil(15_000L) {
+                val focused = rule.activity.hasWindowFocus()
+                val now = SystemClock.elapsedRealtime()
+                if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
+                    nextProbe = now + 500L
+                    dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+                }
+                focused
             }
-            focused
+            device
         }
-        return device
     }
 
     private fun awaitClipboard(expected: String) {
-        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
-        rule.runOnIdle { assertClipboard(expected) }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ForegroundFocusWitness.atBoundary(
+            ForegroundFocusWitness.Stage.INFORMATION_CLIPBOARD_READ, UiDevice.getInstance(instrumentation),
+            instrumentation.targetContext.packageName, { rule.activity.hasWindowFocus() }
+        ) {
+            val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+            rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+            rule.runOnIdle { assertClipboard(expected) }
+        }
     }
 
     private fun assertClipboard(expected: String) {

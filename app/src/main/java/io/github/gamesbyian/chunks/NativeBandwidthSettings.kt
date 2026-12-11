@@ -85,7 +85,8 @@ internal fun RTorrentBandwidthSettingsEntry(
                 remote.nativeBandwidth()?.let(BandwidthReading::Configured)
             }
             NativeNetworkSettings(label, "rTorrent", networkEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
-                ownerCurrent = { latestIdentity.value == boundIdentity }) {
+                ownerCurrent = { latestIdentity.value == boundIdentity },
+                presetJournalKey = "rtorrent:" + boundIdentity.value) {
                 remote.nativeNetwork()
             }
             NativeDiskCacheSettings(label, "rTorrent", diskEditor, restartNote = RTORRENT_LIVE_ONLY_NOTE,
@@ -163,7 +164,8 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             }
         }) { client.nativeSeedingLimits() }
         NativeNetworkSettings(profile.label, kind, networkEditor,
-            ownerCurrent = { latestWitness.value == boundWitness }) { client.nativeNetwork() }
+            ownerCurrent = { latestWitness.value == boundWitness },
+            presetJournalKey = boundWitness) { client.nativeNetwork() }
         if (client is QBittorrentClient) QBittorrentPeerConnectionCheck(client)
         NativeScheduleSettings(profile.label, kind, scheduleEditor) { client.nativeSchedule() }
         NativeDownloadsSettings(profile.label, kind, downloadsEditor) { client.nativeDownloads() }
