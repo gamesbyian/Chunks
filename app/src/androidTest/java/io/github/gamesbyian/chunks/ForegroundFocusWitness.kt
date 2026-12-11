@@ -26,6 +26,7 @@ internal object ForegroundFocusWitness {
         DISCOVERY_ACTION("discovery-action"),
         ARTWORK_DISCLOSURE("artwork-disclosure"),
         ARTWORK_TOGGLE("artwork-toggle"),
+        ARTWORK_DETAILS("artwork-details"),
         INFORMATION_CLIPBOARD_FOCUS("information-clipboard-focus"),
         INFORMATION_CLIPBOARD_READ("information-clipboard-read"),
         DISCOVERY_ADD_FOOTER("discovery-add-footer"),

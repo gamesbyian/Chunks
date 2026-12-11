@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -114,8 +117,8 @@ class LocalVpnRequiredSettingsTest {
 
     @Test fun thePanelSaysWhatTheEngineReportsAndWhatIsNotCovered() {
         class Port : LocalVpnRequiredPort {
-            var saved: Boolean? = false
-            var route: LocalRequiredRoute? = null
+            @Volatile var saved: Boolean? = false
+            @Volatile var route: LocalRequiredRoute? = null
             override fun saved() = saved
             override fun engineRoute() = route
             override fun engineRunning() = true
@@ -132,19 +135,34 @@ class LocalVpnRequiredSettingsTest {
         rule.setContent { LocalVpnRequiredOptions(portFactory = { port }) }
         rule.onNodeWithText("VPN required").assertExists()
         rule.onNodeWithText("Chunks cannot check the VPN's own route", substring = true).assertExists()
-        rule.onNodeWithText("Off: transfers here use whichever network Android chooses.").assertExists()
-        rule.onNodeWithTag("$VPN_REQUIRED_TAG.require").assertHeightIsAtLeast(48.dp).performClick()
-        rule.waitUntil(5_000) { port.saved == true }
-        rule.onNodeWithTag("$VPN_REQUIRED_TAG.message").assertExists()
-        rule.waitUntil(5_000) {
-            runCatching { rule.onNodeWithTag("$VPN_REQUIRED_TAG.engine").assertExists(); true }.getOrDefault(false) &&
-                runCatching { rule.onNodeWithTag("$VPN_REQUIRED_TAG.stop").assertExists(); true }.getOrDefault(false)
+        // Production reads and mutations run on Dispatchers.IO. Compose's
+        // initial idle does not prove the read completed, nor does a fake
+        // port write prove its postcondition has reached the screen.
+        val off = "Off: transfers here use whichever network Android chooses."
+        val on = "On: transfers here connect only through a VPN, and wait when there is none."
+        val require = hasTestTag("$VPN_REQUIRED_TAG.require")
+        val stop = hasTestTag("$VPN_REQUIRED_TAG.stop")
+        fun awaitRenderedState(label: String, action: androidx.compose.ui.test.SemanticsMatcher) {
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(hasTestTag("$VPN_REQUIRED_TAG.saved") and hasText(label))
+                    .fetchSemanticsNodes().size == 1 &&
+                    rule.onAllNodes(hasTestTag("$VPN_REQUIRED_TAG.engine")).fetchSemanticsNodes().size == 1 &&
+                    rule.onAllNodes(action and isEnabled()).fetchSemanticsNodes().size == 1
+            }
         }
-        rule.onNodeWithText("On: transfers here connect only through a VPN, and wait when there is none.").assertExists()
+        awaitRenderedState(off, require)
+        rule.onNodeWithText(off).assertExists()
+        rule.onNodeWithTag("$VPN_REQUIRED_TAG.require").assertHeightIsAtLeast(48.dp).performClick()
+        awaitRenderedState(on, stop)
+        assertEquals(true, port.saved)
+        rule.onNodeWithTag("$VPN_REQUIRED_TAG.message").assertExists()
+        rule.onNodeWithText(on).assertExists()
         rule.onNodeWithTag("$VPN_REQUIRED_TAG.require").assertDoesNotExist()
         rule.onNodeWithTag("$VPN_REQUIRED_TAG.stop").assertHeightIsAtLeast(48.dp).performClick()
-        rule.waitUntil(5_000) { port.saved == false }
+        awaitRenderedState(off, require)
         assertFalse(port.saved!!)
+        rule.onNodeWithText(off).assertExists()
+        rule.onNodeWithTag("$VPN_REQUIRED_TAG.stop").assertDoesNotExist()
     }
 
     @Test fun theStoreRoundTripsAndDefaultsOff() {

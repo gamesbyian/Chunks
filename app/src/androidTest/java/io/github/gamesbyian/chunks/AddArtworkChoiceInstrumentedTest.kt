@@ -40,6 +40,7 @@ class AddArtworkChoiceInstrumentedTest {
 
     @After fun restoreSettings() {
         media.updateSettings(previous)
+        org.junit.Assert.assertEquals("Restore this test's media settings", previous, media.loadSettings())
     }
 
     @Test fun defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks() {
@@ -112,10 +113,24 @@ class AddArtworkChoiceInstrumentedTest {
                 TransferMediaDetailSection(key, "Hackers.1995")
             }
         }
-        rule.waitForIdle()
-        rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-        rule.onNodeWithText("Choose artwork").assertExists()
-        rule.onNodeWithText(label).assertDoesNotExist()
+        // A positive Details control must be composed before the absence
+        // assertions can demonstrate that Add-only preferences are absent.
+        // Keep the real shared section, rather than injecting a fake control.
+        val choose = hasText("Choose artwork")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        ForegroundFocusWitness.atBoundary(
+            ForegroundFocusWitness.Stage.ARTWORK_DETAILS, device, rule.activity.packageName,
+            { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+        ) {
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(choose and hasClickAction() and isEnabled())
+                    .fetchSemanticsNodes().size == 1
+            }
+            rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
+            rule.onNodeWithText("Choose artwork").assertExists()
+            rule.onNodeWithText(label).assertDoesNotExist()
+        }
     }
 
     @Test fun globallyHiddenArtworkDoesNotOfferAddChoice() {
