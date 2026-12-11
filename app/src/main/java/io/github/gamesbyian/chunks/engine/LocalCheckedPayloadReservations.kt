@@ -106,6 +106,11 @@ internal class LocalCheckedPayloadReservations {
     @Synchronized
     fun claimedByAnyone(foldedPaths: Set<String>): Boolean = foldedPaths.any { conflictsWithReserved(it) }
 
+    /** True when any of [foldedPaths] is reserved by a job other than [owner]. */
+    @Synchronized
+    fun claimedByOthers(owner: String, foldedPaths: Set<String>): Boolean =
+        foldedPaths.any { conflictsWithReserved(it, exceptOwner = owner) }
+
     @Synchronized
     fun overlapsPendingRebind(owner: String, foldedPaths: Set<String>): Boolean =
         rebindTargets.isNotEmpty() &&

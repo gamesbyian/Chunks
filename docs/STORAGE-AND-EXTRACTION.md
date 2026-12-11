@@ -62,7 +62,35 @@ The [real loopback post-Stop witness in #715](https://github.com/gamesbyian/Chun
 
 ## Transfer-level archive deletion after verified extraction (owner clarification, 2026-10-27)
 
-Offer **Delete archive after extraction** in individual transfer details and alongside **Remove transfer** / **Remove transfer & data**, as well as the existing cleanup wizard. This is a separate, unchecked, user-confirmed operation. Eligibility requires a verified completed extraction manifest mapping exact source archive to independently retained output files, readback/size/hash evidence where possible, accessible outputs, reference/ownership safety and current engine status. A matching name alone cannot qualify. Surface exact archives/outputs, estimated unique reclaim and explicit warning that deleting torrent-backed archive data normally invalidates torrent pieces and seeding. Explicitly acknowledge this loss independently of the torrent/session remove action; never treat extraction as automatic authorization to delete originals. Post-extraction archive deletion is Local Device only; no remote archive cleanup operation is in scope. All destructive actions remain dry-run/preflight/journal/postcondition gated; if evidence missing, offer inspection or refuse. **Requirement only.**
+Offer **Delete archive after extraction** in individual transfer details and alongside **Remove transfer** / **Remove transfer & data**, as well as the existing cleanup wizard. This is a separate, unchecked, user-confirmed operation. Eligibility requires a verified completed extraction manifest mapping exact source archive to independently retained output files, readback/size/hash evidence where possible, accessible outputs, reference/ownership safety and current engine status. A matching name alone cannot qualify. Surface exact archives/outputs, estimated unique reclaim and explicit warning that deleting torrent-backed archive data normally invalidates torrent pieces and seeding. Explicitly acknowledge this loss independently of the torrent/session remove action; never treat extraction as automatic authorization to delete originals. Post-extraction archive deletion is Local Device only; no remote archive cleanup operation is in scope. All destructive actions remain dry-run/preflight/journal/postcondition gated; if evidence missing, offer inspection or refuse.
+
+### Implemented: delete a RAR archive after its verified extraction (O054, partial, 2026-12-10)
+
+- **Where.** In Local Details, inside the RAR volume review, a complete numbered group of a **stopped** transfer offers **Delete archive after extraction**. **Check for a verified extraction** only reads and can be stopped. **Delete archive volumes…** then opens a second, error-coloured confirmation, **Delete N archive volumes**, with **Keep the archive** beside it. The deletion runs inside the shared Local mutation fence. ChunksSemantics: `chunks.details.archive_cleanup[.check|.delete|.confirm|.outcome]`.
+- **Eligibility (`LocalArchiveSourceCleanup.check`).** A matching name is never enough.
+  - Every volume of the group must be one complete, single-link file. It is hashed in full and must be the same file (device, inode, size, modification time) before and after.
+  - From those hashes, the extraction's own publication key (`LocalRarDownloadsExtraction.operationId`: transfer, save folder, each volume's index, path and SHA-256) is derived.
+  - Only a journal for that key which the platform reads back as `VERIFIED_PUBLISHED` qualifies. That readback checks the same row, owner, name, Downloads/Chunks Exports folder, MIME type, size and SHA-256.
+  - The review shows the extracted file, its size, the space freed and the consequence: the transfer skips the volumes and can no longer seed them, and pieces shared with its other files may download again.
+- **Deletion (`LocalArchiveSourceCleanup.remove`).** The whole check is repeated and must match. The volumes are then skipped through the stopped file-priority path, whose result is read back durably, so Start never downloads them again. Finally the engine's `removeSkippedStoppedFiles` deletes them. That primitive requires:
+  - the same registration and Place, with the transfer stopped and not checking;
+  - every item skipped and still the exact single-link file;
+  - no other transfer claiming or backing those paths.
+  
+  Each file is observed again immediately before it is deleted. Folders are not removed. The extracted file, the transfer's other files and the transfer itself are kept.
+- **Evidence.**
+  - JVM, real libtorrent (`LocalSkippedFileRemovalEngineTest`):
+    - a wanted file, a changed volume, a stale registration, another Place and a running transfer are each refused;
+    - a positive deletion keeps the other file;
+    - after restart the volumes stay skipped and are never recreated, and the shared boundary piece is downloaded again rather than reported as seeding;
+    - another transfer cannot be registered on skipped volumes.
+  - Compose (`LocalArchiveSourceCleanupActionTest`): checking only reads, deletion needs its own confirmation, an unverified extraction offers no deletion, and a held fence deletes nothing.
+  - Installed (`InstalledArchiveSourceCleanupTest`, storage scope): a real owned-Downloads publication, written by a stand-in decoder, makes the group eligible, where nothing was eligible before extraction. Only the two volumes are deleted, the extracted row and the other file are kept, and after a cold reopen the volumes stay skipped.
+  - Invariant controls that must be KILLED: `archive-cleanup-deletes-wanted-file`, `archive-cleanup-deletes-changed-volume`.
+- **Open.**
+  - 7z, ZIP and nested-ZIP outputs; multi-member outputs; the cleanup wizard and Remove-transfer entry points.
+  - A durable deletion journal: an interruption between skipping and deleting leaves the volumes skipped but present.
+  - Shared storage, SAF and physical tiers.
 
 ## Optional storage choices without later traps (owner UX, 2026-10-30)
 

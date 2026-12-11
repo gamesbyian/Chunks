@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import org.junit.Assert.assertNull
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -146,6 +151,51 @@ class NativeNetworkEditTest {
         assertEquals(original, daemon.value)
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Review Lighter on the client")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Go back to the earlier values").assertDoesNotExist()
+    }
+
+    @Test fun goBackSurvivesLeavingTheScreenForThatExactClientOnly() {
+        io.github.gamesbyian.chunks.rpc.ConnectionPresetJournal.clearForTest()
+        val original = NativeNetwork(6881, null, true, true, true, true,
+            NativeNetwork.Limit(true, 500), NativeNetwork.Limit(false, -1), unlimitedPeersExpressible = true,
+            uploadSlotsGlobal = NativeNetwork.Limit(true, 20), uploadSlotsPerTorrent = NativeNetwork.Limit(true, 4))
+        val daemon = LimitDaemon(original)
+        var screen by mutableStateOf("first")
+        rule.setContent {
+            ChunksTheme {
+                when (screen) {
+                    "first" -> NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0),
+                        presetJournalKey = "client-a") { daemon.nativeNetwork() }
+                    "other" -> NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0),
+                        presetJournalKey = "client-b") { daemon.nativeNetwork() }
+                    "again" -> NativeNetworkSettings("Box", "qBittorrent", ClientNetworkEditor(daemon, 2, 0),
+                        presetJournalKey = "client-a") { daemon.nativeNetwork() }
+                    else -> Text("Elsewhere")
+                }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Review Lighter on the client")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Review Lighter on the client").performClick()
+        rule.onNodeWithText("Apply preset").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Go back to the earlier values")).fetchSemanticsNodes().isNotEmpty() }
+        screen = "away"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Elsewhere")).fetchSemanticsNodes().isNotEmpty() }
+        screen = "other"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Review More connections")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Go back to the earlier values").assertDoesNotExist()
+        screen = "away"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Elsewhere")).fetchSemanticsNodes().isNotEmpty() }
+        val writesBefore = daemon.writes.size
+        screen = "again"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Go back to the earlier values")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("reopening sends nothing", writesBefore, daemon.writes.size)
+        rule.onNodeWithText("Go back to the earlier values").performClick()
+        rule.onNodeWithText("Peer connections per transfer · 30 → unlimited").assertExists()
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Back to the earlier values", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(original, daemon.value)
+        assertNull(io.github.gamesbyian.chunks.rpc.ConnectionPresetJournal.earlier("client-a"))
     }
 
     private fun reviewTwelveSlots(daemon: SlotDaemon) {
