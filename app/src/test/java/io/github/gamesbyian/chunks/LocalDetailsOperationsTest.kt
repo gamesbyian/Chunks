@@ -79,6 +79,26 @@ class LocalDetailsOperationsTest {
             calls += "superSeed:$infoHash:$on"
             if (it == io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED) superSeed = on
         }
+        var disc: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery? =
+            io.github.gamesbyian.chunks.engine.LocalTransferDiscovery(true, true, false, true)
+        var discOutcome = io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED
+        override fun discovery(infoHash: String) = disc
+        override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = discOutcome.also {
+            calls += "discovery:$infoHash:$dht:$pex"
+            if (it == io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED) disc = disc?.copy(dhtAllowed = dht, pexAllowed = pex)
+        }
+        var uploadFlag = false
+        var uploadChosen = false
+        var uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED
+        override fun uploadOnlyFlags(infoHash: String) = uploadFlag to uploadChosen
+        override fun setUploadOnly(infoHash: String, on: Boolean) = uploadOutcome.also {
+            calls += "uploadOnly:$infoHash:$on"
+            when (it) {
+                io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED -> { uploadFlag = on; uploadChosen = on }
+                io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.OFF_HELD -> uploadChosen = false
+                else -> Unit
+            }
+        }
     }
 
     @Before fun freshLocalReadback() {
@@ -326,6 +346,91 @@ class LocalDetailsOperationsTest {
         waitText("Super-seeding is off, but saving it could not be confirmed.")
         assertEquals(listOf("superSeed:$hash:false"), port.calls.toList())
         settleFence()
+    }
+
+    @Test fun uploadOnlyIsReadOnOpenTurnedOnAndShowsWhatStaysMissing() {
+        val port = FakePort(status.copy(state = LocalTransferState.DOWNLOADING, stopped = false,
+            progressPpm = 400_000, wantedBytes = 10, doneBytes = 4))
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Upload only is off.")
+        assertTrue("opening the panel writes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE).assertHeightIsAtLeast(48.dp)
+            .assertIsEnabled().performClick()
+        waitText("Upload only is on and saved. No new pieces will be requested.")
+        waitText("Upload only is on (your choice).")
+        waitText("of wanted data is still missing. It will not download while upload only is on.")
+        assertEquals(listOf("uploadOnly:$hash:true"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun turningUploadOnlyOffNamesTheEngineHoldItLeavesInPlace() {
+        val port = FakePort(status).apply {
+            uploadFlag = true; uploadChosen = true
+            uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.OFF_HELD
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY).performClick()
+        waitText("Upload only is on (your choice).")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE).performClick()
+        waitText("Your upload-only choice is off. This transfer stays upload-only until Start checks its files again")
+        waitText("That hold is not this choice, and turning this off does not clear it.")
+        assertEquals(listOf("uploadOnly:$hash:false"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun uploadOnlyWaitsForMetadataAndAStaleListOffersNoChange() {
+        val magnet = FakePort(status.copy(metadataKnown = false, state = LocalTransferState.DOWNLOADING_METADATA))
+        show(magnet)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY).performClick()
+        waitText("Upload only is available once the transfer's file information has arrived.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE).assertIsNotEnabled()
+        assertTrue(magnet.calls.isEmpty())
+    }
+
+    @Test fun aStaleListOffersNoUploadOnlyChange() {
+        val port = FakePort(status)
+        show(port, stale = true)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY).performClick()
+        waitText("Upload only is off.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun peerExchangeCanBeStoppedForOneTransferAndIsReadBack() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("DHT: in use for this transfer.")
+        waitText("Peer exchange: in use for this transfer.")
+        assertTrue("opening the panel writes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Peer discovery for this transfer is changed and saved.")
+        waitText("Peer exchange: stopped for this transfer.")
+        assertEquals(listOf("discovery:$hash:true:false"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun engineWideDhtOffIsShownAsNotInUseRatherThanAllowed() {
+        val port = FakePort(status).apply {
+            disc = io.github.gamesbyian.chunks.engine.LocalTransferDiscovery(true, true, false, false)
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).performClick()
+        waitText("DHT: allowed for this transfer, but DHT is off for this device, so it is not in use.")
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun aPrivateTorrentOffersNoDiscoveryAllowance() {
+        val port = FakePort(status).apply {
+            disc = io.github.gamesbyian.chunks.engine.LocalTransferDiscovery(false, false, true, true)
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).performClick()
+        waitText("This is a private torrent: it uses only its trackers.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
     }
 
     @Test fun aStaleListOffersNoSuperSeedingChange() {

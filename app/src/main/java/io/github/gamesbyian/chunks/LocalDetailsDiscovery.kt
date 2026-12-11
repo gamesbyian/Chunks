@@ -1,0 +1,110 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome
+import io.github.gamesbyian.chunks.engine.LocalTransferDiscovery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * O218 per-transfer peer discovery in canonical Local Details: this transfer's own DHT and
+ * peer-exchange allowance, shown beside what is actually in force (engine DHT setting, private
+ * torrent). Collapsed by default; read off the main thread; every change goes through the shared
+ * local change fence. It can only narrow discovery, never widen engine or private-torrent limits.
+ */
+@Composable
+internal fun LocalDetailsDiscovery(
+    infoHash: String,
+    locked: Boolean,
+    engine: () -> LocalDetailsPort?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit
+) {
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    var view by remember(infoHash) { mutableStateOf<LocalTransferDiscovery?>(null) }
+    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
+    LaunchedEffect(infoHash, expanded, revision) {
+        if (!expanded) return@LaunchedEffect
+        view = withContext(Dispatchers.IO) {
+            try { engine()?.discovery(infoHash) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+    OutlinedButton(onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+        Text(if (expanded) "Hide peer discovery" else "Peer discovery…")
+    }
+    if (!expanded) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (line in localDiscoveryLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
+        val current = view ?: return@Column
+        val open = current.privateTorrent == false
+        OutlinedButton(
+            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, !current.dhtAllowed, current.pexAllowed)) } },
+            enabled = !locked && (open || current.dhtAllowed),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
+                .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
+        ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
+        OutlinedButton(
+            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, current.dhtAllowed, !current.pexAllowed)) } },
+            enabled = !locked && (open || current.pexAllowed),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
+                .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
+        ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
+    }
+}
+
+internal fun localDiscoveryLines(view: LocalTransferDiscovery?): List<String> {
+    val explain = "DHT finds peers without a tracker; peer exchange learns peers from connected peers. Stopping " +
+        "either here affects only this transfer, from its next announce and new connections: it then neither learns " +
+        "nor shares peer lists. It does not hide your address; peers can still learn it from others it is connected " +
+        "to. Local peer discovery is off for this device."
+    if (view == null) return listOf(explain, "Peer discovery could not be read. The local engine may not be running.")
+    return buildList {
+        add(explain)
+        if (view.privateTorrent != false) {
+            add(if (view.privateTorrent == true) "This is a private torrent: it uses only its trackers. DHT and peer " +
+                "exchange are never used for it." else "This transfer's file information has not arrived yet, so DHT " +
+                "and peer exchange cannot be allowed here.")
+            return@buildList
+        }
+        add(when {
+            !view.dhtAllowed -> "DHT: stopped for this transfer."
+            view.dhtInForce -> "DHT: in use for this transfer."
+            else -> "DHT: allowed for this transfer, but DHT is off for this device, so it is not in use."
+        })
+        add(if (view.pexAllowed) "Peer exchange: in use for this transfer." else "Peer exchange: stopped for this transfer.")
+    }
+}
+
+internal fun localDiscoveryFeedback(outcome: LocalDiscoveryOutcome): String = when (outcome) {
+    LocalDiscoveryOutcome.APPLIED -> "Peer discovery for this transfer is changed and saved."
+    LocalDiscoveryOutcome.APPLIED_NOT_SAVED ->
+        "Peer discovery for this transfer is changed, but saving it could not be confirmed. It may not be kept after a restart."
+    LocalDiscoveryOutcome.PRIVATE -> "A private torrent uses only its trackers, so DHT and peer exchange stay off. Nothing was changed."
+    LocalDiscoveryOutcome.UNCONFIRMED ->
+        "The engine did not confirm the peer discovery change. Refresh before another change; nothing was retried."
+    LocalDiscoveryOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
+}
