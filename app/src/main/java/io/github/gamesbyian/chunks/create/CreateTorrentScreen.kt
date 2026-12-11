@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +45,7 @@ import io.github.gamesbyian.chunks.ActionTile
 import io.github.gamesbyian.chunks.ChunkedProgressBar
 import io.github.gamesbyian.chunks.ChunksBanner
 import io.github.gamesbyian.chunks.ChunksColors
+import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.ChunksTone
 import io.github.gamesbyian.chunks.ExternalIntakeDelivery
 import io.github.gamesbyian.chunks.InformationClipboard
@@ -91,10 +93,12 @@ internal fun CreateTorrentScreen(
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     var alignFiles by remember(source) { mutableStateOf(false) }
+    var hybrid by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Long?>(null) }
     var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
     var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
     var seedReview by remember { mutableStateOf<SeedReview?>(null) }
+    var superSeed by remember { mutableStateOf(false) }
     var seeding by remember { mutableStateOf<CreateSeedCopy.Outcome.Seeding?>(null) }
     var copying by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -200,7 +204,19 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
-            if (picked.entries.size > 1) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = hybrid, enabled = !busy, role = Role.Checkbox, onValueChange = {
+                    hybrid = it
+                    created = null
+                    seedReview = null
+                }).testTag(ChunksSemantics.CREATE_HYBRID), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = hybrid, enabled = !busy, onCheckedChange = null)
+                Text("Also describe it as BitTorrent v2 (hybrid v1 + v2)", modifier = Modifier.padding(start = 8.dp))
+            }
+            Text(if (hybrid) "Apps that support v2 use its stronger SHA-256 hashes; older apps still use v1. " +
+                    "Files are aligned to piece boundaries, and the torrent has two info hashes."
+                else "BitTorrent v1 only: the widest compatibility.", style = MaterialTheme.typography.bodySmall)
+            if (picked.entries.size > 1 && !hybrid) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
                         alignFiles = it
@@ -226,7 +242,7 @@ internal fun CreateTorrentScreen(
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
-                    alignFiles = alignFiles)
+                    alignFiles = alignFiles, hybrid = hybrid)
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
                 buildSignal = signal
@@ -268,17 +284,26 @@ internal fun CreateTorrentScreen(
                 Column {
                     Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} " +
                         "(${done.pieceLength} bytes per piece)", style = MaterialTheme.typography.bodySmall)
-                    Text("Info hash ${done.infoHashV1}", style = MaterialTheme.typography.bodySmall)
+                    Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
+                        style = MaterialTheme.typography.bodySmall)
+                    done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
                     if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy created info hash") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (done.infoHashV2 == null) "Copy created info hash" else "Copy v1 info hash")
+            }
+            done.infoHashV2?.let { v2 ->
+                OutlinedButton(onClick = { resultClipboard.copy(v2) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy v2 info hash") }
+            }
             val seeded = seeding
             if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
-                    "runs and this device is reachable; manage it from On this device.", ChunksTone.COMPLETE)
+                    "runs and this device is reachable; manage it from On this device." +
+                    (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
             else {
                 ChunksBanner("Not seeding yet",
                     "Nobody can download these files until a BitTorrent app that has them is running and reachable.",
@@ -298,13 +323,21 @@ internal fun CreateTorrentScreen(
                     review != null -> {
                         Text(review.summary, style = MaterialTheme.typography.bodyMedium)
                         review.warning?.let { ChunksBanner("Peers may not find this device", it, ChunksTone.ERROR) }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(value = superSeed, role = Role.Checkbox, onValueChange = { superSeed = it }),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = superSeed, onCheckedChange = null)
+                            Text("Start as a super-seed: offer each peer one piece at a time to spread a new torrent " +
+                                "with less upload. Slower with few peers; some private trackers do not allow it.",
+                                modifier = Modifier.padding(start = 8.dp))
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionTile("Copy and seed", ChunksColors.Green, {
                                 val request = finished.request
                                 seedReview = null; cancel.set(false); copying = 0L; message = null
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.IO) {
-                                        seedCopyOnLocal(context, request, done,
+                                        seedCopyOnLocal(context, request, done, superSeed,
                                             onProgress = { n -> scope.launch { copying = n } }) { cancel.get() }
                                     }
                                     copying = null
@@ -416,7 +449,7 @@ internal fun makeSeedCopyReview(
 /** Android side of [CreateSeedCopy]: verified Place, the shared engine, and its foreground service. */
 internal fun seedCopyOnLocal(
     context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Result,
-    onProgress: (Long) -> Unit, isCancelled: () -> Boolean
+    superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
         ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
@@ -424,12 +457,22 @@ internal fun seedCopyOnLocal(
         ?: return CreateSeedCopy.Outcome.Refused("${place.title} could not be prepared for writing. Nothing was copied.")
     val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context, requireSpeedReadback = true) }
         catch (_: Exception) { return CreateSeedCopy.Outcome.Refused("The local engine could not start. Nothing was copied.") }
-    val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled)
+    val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled,
+        superSeed = superSeed)
     if (outcome is CreateSeedCopy.Outcome.Seeding) {
         try { io.github.gamesbyian.chunks.LocalEngineService.start(context) } catch (_: Exception) { }
     }
     return outcome
 }
+
+/** The O215 initial-seeding result after a verified seed copy; ordinary seeding continues either way. */
+internal fun createdSuperSeedingNote(outcome: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome): String =
+    when (outcome) {
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED -> "Super-seeding is on and saved."
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED_NOT_SAVED ->
+            "Super-seeding is on, but saving it could not be confirmed; it may not be kept after a restart."
+        else -> "Super-seeding could not be turned on, so it seeds normally. You can try again from its Details."
+    }
 
 internal fun fileName(name: String?): String =
     (name ?: "shared").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120) + ".torrent"

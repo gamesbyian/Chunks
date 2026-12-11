@@ -129,7 +129,12 @@ data class LocalEngineConfig(
      * O074 / F13.03: when set, the session starts bound to exactly these VPN addresses (or held, with nothing
      * listening and no peer socket able to leave), so it never runs on another network even for a moment.
      */
-    val requiredRoute: LocalRequiredRoute? = null
+    val requiredRoute: LocalRequiredRoute? = null,
+    /**
+     * O224: libtorrent anonymous mode from the first native setting, so no identifying handshake
+     * or tracker request is sent before it applies. See [LocalTorrentEngine.setAnonymousMode].
+     */
+    val anonymousMode: Boolean = false
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
@@ -214,8 +219,85 @@ data class LocalTransferStatus(
      * F12.11: [error] is an engine or disk error (libtorrent's own error, or a failed payload write), not one of
      * Chunks' own safety refusals (path admission, collision checks), which a retry must never override.
      */
-    val retryableError: Boolean = false
+    val retryableError: Boolean = false,
+    /**
+     * O216: the person chose upload-only for this transfer. Distinct from [uploadOnly], which is
+     * libtorrent's flag and is also set by the engine's own path holds or after a write failure.
+     */
+    val uploadOnlyChosen: Boolean = false
 )
+
+/**
+ * O219: how one tracker last answered this transfer. WORKING means an announce was accepted since
+ * the transfer last started; NOT_CONTACTED means it is not announced to now (never, or stopped).
+ */
+enum class LocalTrackerState { WORKING, CONTACTING, FAILING, NOT_CONTACTED }
+
+/**
+ * O219: one tracker of one transfer, redacted to its scheme and host: never the path, query,
+ * user info or tracker message, which can carry a private passkey. Counts are the tracker's own
+ * last scrape or announce reply (null when it has not said).
+ */
+data class LocalTrackerEntry(
+    val tier: Int,
+    val scheme: String,
+    val host: String,
+    val state: LocalTrackerState,
+    val failures: Int,
+    val seeders: Int?,
+    val leechers: Int?,
+    val completed: Int?,
+    /** A person's announce request is registered and waits for the tracker's minimum interval. */
+    val announceRequested: Boolean = false,
+    /** Opaque, engine-salted identity of this exact entry (position, tier, address) for a reviewed edit. */
+    val token: String = ""
+)
+
+/** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
+enum class LocalTrackerEditOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
+
+/**
+ * O221: one transfer's native byte counters, read on request. The `since*` counters are libtorrent's
+ * per-run totals (they restart when the transfer is stopped and started, or the engine restarts) and
+ * count peer traffic only: tracker, DHT and other apps' traffic are not included. Payload is file
+ * data; the rest of the received/sent bytes is peer-protocol overhead. Failed bytes were discarded
+ * after failing a piece check; redundant bytes were received again after already arriving.
+ */
+data class LocalTransferCounters(
+    val sinceReceived: Long,
+    val sincePayloadReceived: Long,
+    val sinceSent: Long,
+    val sincePayloadSent: Long,
+    val failedBytes: Long,
+    val redundantBytes: Long,
+    val allTimePayloadReceived: Long,
+    val allTimePayloadSent: Long
+) {
+    val sinceReceivedOverhead: Long get() = (sinceReceived - sincePayloadReceived).coerceAtLeast(0)
+    val sinceSentOverhead: Long get() = (sinceSent - sincePayloadSent).coerceAtLeast(0)
+}
+
+/**
+ * O220: one transfer's web seeds (BEP 19 url-list), each by scheme and host only, and the traffic now
+ * attributed to web-seed connections. Per-connection totals last only while a connection is open
+ * (libtorrent closes web seeds once nothing more is wanted), so they are a live view, not a history.
+ */
+data class LocalWebSeedView(
+    val seeds: List<Pair<String, String>>,
+    val connected: Int,
+    val receivedWhileConnected: Long,
+    val downBytesPerSecond: Int,
+    /** Per-seed review tokens, parallel to [seeds]; a removal names the exact seed a person reviewed. */
+    val tokens: List<String> = emptyList()
+)
+
+/** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
+enum class LocalWebSeedEditOutcome {
+    APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, CREDENTIALS, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND
+}
+
+/** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
+enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
 
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
 data class LocalTrackerSummary(val total: Int, val working: Int, val updating: Int, val failing: Int)
@@ -254,6 +336,34 @@ data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesP
 
 /** Native lifecycle outcomes: verified state, explicit preflight refusal, uncertain mutation, or absence. */
 enum class LocalCommandOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
+
+/**
+ * O215 super-seeding change. APPLIED: fresh readback matches and (when the engine keeps state)
+ * the exact-handle resume save committed. APPLIED_NOT_SAVED: readback matches, durability unknown.
+ * NOT_VERIFIED_SEED: refused before any write. UNCONFIRMED: the native flag did not read back.
+ */
+/**
+ * O216 result of one upload-only change. [OFF_HELD]: the person's choice is cleared, but the
+ * engine keeps the transfer upload-only because of its own hold (a stopped job's paths are
+ * checked again at Start; a write error needs a Start retry). Nothing else is changed.
+ */
+enum class LocalUploadOnlyOutcome { APPLIED, APPLIED_NOT_SAVED, OFF_HELD, NO_METADATA, NOT_SAVED, UNCONFIRMED, NOT_FOUND }
+
+/**
+ * O218: what one transfer allows for its own peer discovery, beside what is actually possible.
+ * A private torrent never uses DHT or peer exchange whatever its flags say, and DHT for a
+ * transfer needs DHT on for the whole engine; this never widens either.
+ */
+data class LocalTransferDiscovery(
+    val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean
+) {
+    val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
+    val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
+}
+
+enum class LocalDiscoveryOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
+
+enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
 /** A complete copy of one stopped job's payload, made for "Move files to another place". */
 internal data class LocalRelocationCopy(
@@ -384,6 +494,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val awaitingMetadata: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Explicit Add-and-start consent while magnet metadata is still unresolved. */
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
+    private val magnetSelectOnly = ConcurrentHashMap<String, Set<Int>>()
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -405,6 +517,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val UNRESOLVED_RENAME = "A file rename did not finish; its file names need review before Start"
     private val renameJournal: LocalRenameJournal?
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
+    /** O216: the person's upload-only choices; never inferred from the native flag. */
+    private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
+    private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
         "using this transfer; its old and new file layouts both stay reserved until then."
     private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Nothing is read or " +
@@ -568,6 +683,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             writeResume(key, bytes)
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
+                            // The resume store now restores this job with its metadata.
+                            if (pendingMagnets.present(key)) pendingMagnets.clear(key)
                         }
                     }
                 }
@@ -626,6 +743,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) {
             if (!started || handles[key] != handle || !handle.isValid || !awaitingMetadata.remove(key)) return
             val autoStart = startWhenMetadataArrives.remove(key)
+            applyMagnetSelectOnly(key, handle)
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
@@ -645,11 +763,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     handle.pause()
                 }
             } else {
-                handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                // O216: the person's upload-only choice outlives the engine's metadata hold.
+                if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 handle.resume()
             }
             requestMetadataResumeSave(key, handle)
         }
+    }
+
+    /**
+     * O222: libtorrent turns `so=` into a priority list that ends at the highest selected index, so
+     * any later file stays wanted. BEP 53 selects only the listed files: once metadata is known, and
+     * before any Start, every listed file that exists is wanted and every other file is not. A
+     * selection naming no existing file is treated as no selection (libtorrent alone would leave
+     * nothing wanted). The person's Add review shows the result.
+     */
+    private fun applyMagnetSelectOnly(key: String, handle: TorrentHandle) {
+        val selected = magnetSelectOnly.remove(key) ?: return
+        try {
+            val count = handle.torrentFile()?.takeIf { it.isValid }?.files()?.numFiles() ?: return
+            val none = selected.none { it < count }
+            handle.prioritizeFiles(Array(count) {
+                if (none || it in selected) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+            })
+        } catch (_: Exception) { /* the Add review reads the native priorities back either way */ }
     }
 
     /** Read-only: readable regular files already exist at this magnet's exact declared paths. */
@@ -954,6 +1091,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
+        pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
         }
@@ -994,6 +1132,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // success here: this runs only once on a fresh engine start.
             restore(store)
             reconcileColdRemovalIntents(store)
+            restorePendingMagnets()
             val interval = config.resumeCheckpointIntervalMs
             if (interval > 0) {
                 checkpointTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
@@ -1129,6 +1268,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile private var appliedPeerProxy: LocalPeerProxy? = null
 
     fun peerProxy(): LocalPeerProxy? = appliedPeerProxy
+
+    /** O224: the running session's anonymous-mode setting, read from native settings; null when unreadable. */
+    fun anonymousMode(): Boolean? = try {
+        if (!started) null
+        else session.settings()?.getBoolean(settings_pack.bool_types.anonymous_mode.swigValue())
+    } catch (_: Exception) { null }
+
+    /**
+     * O224: turn libtorrent anonymous mode on or off for the running session. True only when a
+     * fresh native settings read shows the requested value. It affects connections and tracker
+     * requests made afterwards; peers already connected keep what they were told.
+     */
+    fun setAnonymousMode(on: Boolean): Boolean {
+        try {
+            synchronized(this) {
+                if (!started) return false
+                session.applySettings(SettingsPack().apply {
+                    setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
+                })
+            }
+        } catch (_: Exception) { return false }
+        return anonymousMode() == on
+    }
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
         pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
@@ -1694,6 +1856,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         magnet: String, saveDirectory: File,
         peers: List<InetSocketAddress> = emptyList(),
         autoStartAfterMetadata: Boolean = false
+    ): LocalAddResult = admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata, restoring = false)
+
+    /**
+     * One admission path for a person's magnet Add and for re-admitting, at engine start, a magnet
+     * that was still fetching metadata ([LocalPendingMagnets]). A restored one comes back stopped,
+     * like every restored job: no transfer-condition hold is bypassed and nothing is fetched until
+     * Start, which then means "start once metadata arrives" exactly as for any stopped magnet.
+     */
+    private fun admitMagnet(
+        magnet: String, saveDirectory: File, peers: List<InetSocketAddress>,
+        autoStartAfterMetadata: Boolean, restoring: Boolean
     ): LocalAddResult {
         check(started) { "Engine not started" }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
@@ -1727,12 +1900,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
-        effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
+        if (restoring) params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED))
+        else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
+        // Durable before the native Add: a restart before metadata must not silently drop this job.
+        if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory))
+            return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)
-        if (error.value() != 0 || !raw.is_valid)
+        if (error.value() != 0 || !raw.is_valid) {
+            if (!restoring) pendingMagnets.clear(hash)
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
-        if (autoStartAfterMetadata) startWhenMetadataArrives += hash
+        }
+        if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
+        magnetSelectOnly(magnet)?.let { magnetSelectOnly[hash] = it } ?: magnetSelectOnly.remove(hash)
         awaitingMetadata += hash
         val handle = TorrentHandle(raw)
         nativeReviewTokens[hash] = mintReviewToken()
@@ -1743,6 +1923,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (handle.status().hasMetadata()) transitionMagnetMetadata(hash, handle)
         val status = snapshot(hash, handle) ?: return LocalAddResult.Refused("Added magnet could not be read back")
         return LocalAddResult.FetchingMetadata(status)
+    }
+
+    /**
+     * O222: BEP 53 `so=` file indices ("0,2,4-6"), or null when absent or malformed. Bounded: at most
+     * 256 entries, indices below one million, ranges of at most 100,000 files.
+     */
+    internal fun magnetSelectOnly(magnet: String): Set<Int>? {
+        if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192) return null
+        val values = magnet.substringAfter('?').split('&').mapNotNull { part ->
+            val pair = part.split('=', limit = 2)
+            if (pair.size == 2 && pair[0].equals("so", ignoreCase = true)) pair[1] else null
+        }
+        if (values.size != 1) return null
+        val items = java.net.URLDecoder.decode(values.single().replace("+", "%2B"), "UTF-8").split(',')
+        if (items.isEmpty() || items.size > 256) return null
+        val selected = java.util.TreeSet<Int>()
+        for (item in items) {
+            val match = Regex("^(\\d{1,6})(?:-(\\d{1,6}))?$").matchEntire(item.trim()) ?: return null
+            val first = match.groupValues[1].toInt()
+            val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
+            if (last < first || last - first > 100_000) return null
+            for (index in first..last) selected += index
+        }
+        return selected.takeIf { it.isNotEmpty() }
     }
 
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
@@ -1881,7 +2085,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // metadata alert must not resurvey our authorized payload.
                 awaitingMetadata.remove(key)
                 startWhenMetadataArrives.remove(key)
-                handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                // O216: Start ends the engine's path hold, never the person's upload-only choice.
+                if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 requestMetadataResumeSave(key, handle)
             }
             if (awaitingMetadata.contains(key)) startWhenMetadataArrives.add(key)
@@ -3218,6 +3423,285 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
 
+    /** O220: web seeds by scheme and host, with live web-seed connection traffic; null when unknown. */
+    internal fun webSeedView(infoHash: String, limit: Int = 32): LocalWebSeedView? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            val web = handle.peerInfo().filter {
+                it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED ||
+                    it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED
+            }
+            val urls = handle.urlSeeds().take(limit.coerceIn(0, 64))
+            LocalWebSeedView(
+                seeds = urls.map(::redactedWebSeed),
+                connected = web.size,
+                receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
+                downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
+                tokens = urls.map(::webSeedToken))
+        }
+    } catch (_: Exception) { null }
+
+    /** Scheme and host of an http(s) web seed; anything else is named, never echoed. */
+    internal fun redactedWebSeed(url: String): Pair<String, String> =
+        redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
+
+    private fun webSeedToken(url: String): String = trackerToken(-1, -1, "web-seed\u0000$url")
+
+    /**
+     * O220: an address a person may add as a BEP 19 web seed: http or https with a host, at most 2,048
+     * characters, no spaces or control characters and no fragment. Null when admissible; otherwise the
+     * refusal. An address carrying a user name or password is refused separately: Chunks would keep
+     * and send that credential to the server, and could export it with the transfer.
+     */
+    internal fun webSeedRefusal(url: String): LocalWebSeedEditOutcome? {
+        if (url.isEmpty() || url.length > 2_048 || url.any { it.isWhitespace() || it.isISOControl() })
+            return LocalWebSeedEditOutcome.INVALID
+        val uri = try { java.net.URI(url) } catch (_: Exception) { return LocalWebSeedEditOutcome.INVALID }
+        if (uri.rawUserInfo != null) return LocalWebSeedEditOutcome.CREDENTIALS
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme !in setOf("http", "https") || uri.host.isNullOrEmpty() || uri.rawFragment != null)
+            return LocalWebSeedEditOutcome.INVALID
+        return null
+    }
+
+    /**
+     * O220: add one BEP 19 web seed to one exact transfer whose file information is known. Refused for a
+     * private torrent (its files are fetched only from its own swarm), for an inadmissible address
+     * ([webSeedRefusal]), for a duplicate and past twenty web seeds. Every piece from a web seed is
+     * hash-checked like any peer's. The list is read back exactly and saved with the transfer.
+     */
+    internal fun addWebSeed(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
+        val proposed = url.trim()
+        webSeedRefusal(proposed)?.let { return it }
+        return editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
+            when {
+                proposed in current -> LocalWebSeedEditOutcome.DUPLICATE
+                current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
+                else -> { handle.addUrlSeed(proposed); current + proposed }
+            }
+        }
+    }
+
+    /** O220: remove the exact web seed a person reviewed, by its token; CHANGED if the list moved since. */
+    internal fun removeWebSeed(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
+        editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
+            val url = current.firstOrNull { token.isNotEmpty() && webSeedToken(it) == token }
+            if (url == null) LocalWebSeedEditOutcome.CHANGED
+            else { handle.removeUrlSeed(url); current - url }
+        }
+
+    /** [apply] makes one native change and returns the expected whole list, or a refusal before any change. */
+    private fun editWebSeeds(
+        infoHash: String, readbackTimeoutMs: Long, apply: (Set<String>, TorrentHandle) -> Any
+    ): LocalWebSeedEditOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val expected: Set<String>
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                if (!started) return LocalWebSeedEditOutcome.NOT_FOUND
+                handle = handles[key]?.takeIf { it.isValid } ?: return LocalWebSeedEditOutcome.NOT_FOUND
+                if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalWebSeedEditOutcome.PRIVATE
+                @Suppress("UNCHECKED_CAST")
+                expected = when (val next = apply(handle.urlSeeds().toSet(), handle)) {
+                    is LocalWebSeedEditOutcome -> return next
+                    else -> next as Set<String>
+                }
+            }
+        } catch (_: Exception) { return LocalWebSeedEditOutcome.UNCONFIRMED }
+        // url_seeds() is answered by the network thread after the queued change; poll for the exact set.
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val readback = try {
+                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.urlSeeds()?.toSet() }
+            } catch (_: Exception) { null }
+            if (readback == expected) break
+            if (System.nanoTime() >= deadline) return LocalWebSeedEditOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalWebSeedEditOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalWebSeedEditOutcome.APPLIED
+        else LocalWebSeedEditOutcome.APPLIED_NOT_SAVED
+    }
+
+    /** O221: fresh native counters for one exact transfer; null when it cannot be read. */
+    internal fun transferCounters(infoHash: String): LocalTransferCounters? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            val status = handle.status()
+            LocalTransferCounters(
+                sinceReceived = status.totalDownload().coerceAtLeast(0),
+                sincePayloadReceived = status.totalPayloadDownload().coerceAtLeast(0),
+                sinceSent = status.totalUpload().coerceAtLeast(0),
+                sincePayloadSent = status.totalPayloadUpload().coerceAtLeast(0),
+                failedBytes = status.totalFailedBytes().coerceAtLeast(0),
+                redundantBytes = status.totalRedundantBytes().coerceAtLeast(0),
+                allTimePayloadReceived = status.allTimeDownload().coerceAtLeast(0),
+                allTimePayloadSent = status.allTimeUpload().coerceAtLeast(0))
+        }
+    } catch (_: Exception) { null }
+
+    /** O219: last manual tracker request per transfer and kind, so a person cannot flood trackers. */
+    private val manualTrackerRequests = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** O219: redacted per-tracker readback for one exact transfer, in tier order; null when unknown. */
+    internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            handle.trackers().take(limit.coerceIn(0, 200)).mapIndexed { index, entry ->
+                // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
+                // uncontacted tracker also reads; state comes from slots with real activity only.
+                val infos = entry.endpoints().filter { it.enabled() }
+                    .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
+                    .filter { it.start_sent || it.updating || it.fails > 0 ||
+                        it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0 }
+                val state = when {
+                    infos.any { it.updating } -> LocalTrackerState.CONTACTING
+                    infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
+                    infos.any { it.start_sent } -> LocalTrackerState.WORKING
+                    else -> LocalTrackerState.NOT_CONTACTED
+                }
+                fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
+                    infos.map(read).filter { it >= 0 }.maxOrNull()
+                val (scheme, host) = redactedTracker(entry.url())
+                LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
+                    count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
+                    announceRequested = infos.any { it.triggered_manually },
+                    token = trackerToken(index, entry.tier(), entry.url()))
+            }.sortedBy { it.tier }
+        }
+    } catch (_: Exception) { null }
+
+    /** Per-engine salt, so an entry token never lets anyone test a guessed tracker address. */
+    private val trackerTokenSalt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+
+    private fun trackerToken(index: Int, tier: Int, url: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(trackerTokenSalt)
+        digest.update("$index\u0000$tier\u0000$url".toByteArray(Charsets.UTF_8))
+        return digest.digest().take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    /**
+     * O219: add one tracker, as a new last tier, to one exact transfer. Refused for a private torrent
+     * or one whose metadata has not arrived (announcing it to another tracker could expose it), for an
+     * address that is not http(s) or udp with a host, for a duplicate, and past fifty trackers. The new
+     * list is read back exactly and saved through the exact-handle resume save. The info identity is
+     * unchanged; an exported .torrent or magnet carries the current list.
+     */
+    internal fun addTracker(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome {
+        val proposedUrl = url.trim()
+        if (!nativeTrackerUrlAdmitted(proposedUrl) || redactedTracker(proposedUrl).first.isEmpty())
+            return LocalTrackerEditOutcome.INVALID
+        return editTrackers(infoHash, readbackTimeoutMs) { current ->
+            when {
+                current.any { it.first == proposedUrl } -> LocalTrackerEditOutcome.DUPLICATE
+                current.size >= 50 -> LocalTrackerEditOutcome.LIMIT
+                else -> current + (proposedUrl to ((current.maxOfOrNull { it.second } ?: -1) + 1))
+            }
+        }
+    }
+
+    /**
+     * O219: remove the exact tracker entry a person reviewed (by its token). Refused for a private
+     * torrent, whose list belongs to its tracker, and as CHANGED when the list moved since the review.
+     */
+    internal fun removeTracker(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome =
+        editTrackers(infoHash, readbackTimeoutMs) { current ->
+            val index = current.indices.firstOrNull { trackerToken(it, current[it].second, current[it].first) == token }
+            if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
+            else current.filterIndexed { position, _ -> position != index }
+        }
+
+    /** [plan] returns the whole new (url, tier) list, or a refusal; applied only on exact readback. */
+    private fun editTrackers(
+        infoHash: String, readbackTimeoutMs: Long, plan: (List<Pair<String, Int>>) -> Any
+    ): LocalTrackerEditOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        val proposed: List<Pair<String, Int>>
+        val handle: TorrentHandle
+        try {
+            synchronized(this) {
+                if (!started) return LocalTrackerEditOutcome.NOT_FOUND
+                handle = handles[key]?.takeIf { it.isValid } ?: return LocalTrackerEditOutcome.NOT_FOUND
+                if (handle.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return LocalTrackerEditOutcome.PRIVATE
+                val current = handle.trackers().map { it.url() to it.tier() }
+                @Suppress("UNCHECKED_CAST")
+                proposed = when (val next = plan(current)) {
+                    is LocalTrackerEditOutcome -> return next
+                    else -> next as List<Pair<String, Int>>
+                }
+                handle.replaceTrackers(proposed.map { (address, tier) -> AnnounceEntry(address).also { it.tier(tier.toShort()) } })
+            }
+        } catch (_: Exception) { return LocalTrackerEditOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (true) {
+            val readback = try {
+                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.trackers()?.map { it.url() to it.tier() } }
+            } catch (_: Exception) { null }
+            if (readback == proposed) break
+            if (System.nanoTime() >= deadline) return LocalTrackerEditOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalTrackerEditOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash, 3_000, expectedHandle = handle)) LocalTrackerEditOutcome.APPLIED
+        else LocalTrackerEditOutcome.APPLIED_NOT_SAVED
+    }
+
+    /** Scheme and host only; anything unreadable is named, never echoed. */
+    internal fun redactedTracker(url: String): Pair<String, String> = try {
+        val uri = java.net.URI(url.trim())
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val host = uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (host == null || scheme !in setOf("http", "https", "udp")) "" to "unreadable address" else scheme to host
+    } catch (_: Exception) { "" to "unreadable address" }
+
+    /**
+     * O219: ask this running transfer's trackers to announce now. The native request keeps each
+     * tracker's own minimum interval (no IGNORE_MIN_INTERVAL), so the announce may be sent later;
+     * the readback shows it as requested until then. Each tracker is named by index: the pinned
+     * binding's no-argument force_reannounce changes nothing. A person may ask at most once a
+     * minute per transfer. A stopped transfer is not announced.
+     */
+    internal fun requestReannounce(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
+        manualTrackerRequest(infoHash, "announce", nowMs, needsRunning = true) { handle ->
+            for (index in 0 until minOf(handle.trackers().size, 50)) handle.forceReannounce(0, index)
+        }
+
+    /**
+     * O219: ask each tracker (at most the first eight) for this transfer's swarm counts. A scrape
+     * reports counts only; it does not announce this device and changes no transfer state.
+     */
+    internal fun requestScrape(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
+        manualTrackerRequest(infoHash, "scrape", nowMs, needsRunning = false) { handle ->
+            for (index in 0 until minOf(handle.trackers().size, 8)) handle.scrapeTracker(index)
+        }
+
+    private fun manualTrackerRequest(
+        infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle) -> Unit
+    ): LocalTrackerRequestOutcome {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalTrackerRequestOutcome.NOT_FOUND
+            val trackers = try { handle.trackers().size } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+            if (trackers == 0) return LocalTrackerRequestOutcome.NO_TRACKERS
+            if (needsRunning) {
+                val paused = try { handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
+                    catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+                if (paused) return LocalTrackerRequestOutcome.STOPPED
+            }
+            val slot = "$key/$kind"
+            val last = manualTrackerRequests[slot]
+            if (last != null && nowMs - last in 0 until MANUAL_TRACKER_REQUEST_SPACING_MS) return LocalTrackerRequestOutcome.TOO_SOON
+            // Recorded before dispatch: a failed or uncertain send still spends the request.
+            manualTrackerRequests[slot] = nowMs
+            return try { send(handle); LocalTrackerRequestOutcome.REQUESTED }
+            catch (_: Exception) { LocalTrackerRequestOutcome.UNCONFIRMED }
+        }
+    }
+
     private fun readStoredResume(key: String): AddTorrentParams? = try {
         resumeEvents?.current(key)?.let { bytes ->
             val error = error_code()
@@ -3833,6 +4317,161 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** O215: fresh read of this transfer's native super-seeding (BEP 16) flag, or null when unknown. */
+    internal fun superSeeding(infoHash: String): Boolean? = try {
+        synchronized(this) {
+            handles[normal(infoHash)]?.takeIf { it.isValid }?.status(true)?.flags()
+                ?.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)?.non_zero()
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O215: turn super-seeding on or off for one exact transfer. Turning it on is refused
+     * unless a fresh native status shows a verified complete seed (every piece hash-checked,
+     * not checking, no error), so it never applies to a download. The change counts only after
+     * a fresh readback shows the requested flag; it is then persisted through the exact-handle
+     * resume save, whose failure is reported as unknown durability, never retried. Touches no
+     * payload, file priority, queue position, rate limit or Start/Stop state.
+     */
+    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalSuperSeedingOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        try {
+            synchronized(this) {
+                if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                if (on) {
+                    val status = handle.status(true)
+                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    if (!status.hasMetadata() || !status.isSeeding || checking ||
+                        status.errorCode()?.isError != false || checkedStartProblems.containsKey(key))
+                        return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
+                    handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+                } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+            }
+        } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (superSeeding(infoHash) != on) {
+            // A build without native super-seeding leaves the flag unchanged.
+            if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalSuperSeedingOutcome.APPLIED
+        else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
+    }
+
+    /** O218: this transfer's own DHT and peer-exchange allowance with the engine-wide facts; null when unknown. */
+    internal fun discovery(infoHash: String): LocalTransferDiscovery? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            val flags = handle.status(true).flags()
+            LocalTransferDiscovery(
+                dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
+                pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
+                privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
+                engineDht = session.isDhtRunning)
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O218: allow or stop DHT and peer exchange for one exact transfer. Only narrows: DHT still
+     * needs DHT on for the engine (and the peer proxy rule), and a private torrent uses neither,
+     * so allowing either for a private torrent is refused. Applied only on fresh readback, then
+     * saved through the exact-handle resume save; changes apply to later announces and new peer
+     * connections. Touches no payload, priority, queue, limit or Start/Stop state.
+     */
+    internal fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long = 5_000L): LocalDiscoveryOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        try {
+            synchronized(this) {
+                if (!started) return LocalDiscoveryOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalDiscoveryOutcome.NOT_FOUND
+                val private = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate
+                if ((dht || pex) && private != false) return LocalDiscoveryOutcome.PRIVATE
+                if (dht) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
+                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
+                if (pex) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
+                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
+            }
+        } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (discovery(infoHash)?.let { it.dhtAllowed == dht && it.pexAllowed == pex } != true) {
+            if (System.nanoTime() >= deadline) return LocalDiscoveryOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalDiscoveryOutcome.APPLIED
+        else LocalDiscoveryOutcome.APPLIED_NOT_SAVED
+    }
+
+    /** O216: the native upload-only flag (any owner) and the person's own choice; null when unknown. */
+    internal fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = try {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+            handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() to
+                uploadOnlyIntents.present(key)
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O216: the person's own upload-only choice for one exact transfer: libtorrent keeps
+     * uploading verified pieces but requests no new ones, so no payload is written.
+     *
+     * On: needs known metadata. The choice is recorded durably first (refused, unchanged, if that
+     * fails), then the native flag is set and read back, then saved through the exact-handle resume
+     * save. Start and metadata arrival keep the flag while the choice stands.
+     *
+     * Off: the record is removed first (refused, still on, if that fails). The flag is cleared only
+     * for a running transfer with no engine hold of its own: no pending path check, collision
+     * refusal, Start refusal, metadata wait, write error or native error. Otherwise the flag stays
+     * ([LocalUploadOnlyOutcome.OFF_HELD]) and the existing Start admission decides, so this never
+     * bypasses a safety hold. Touches no file priority, queue position, rate limit or Start/Stop.
+     */
+    internal fun setUploadOnly(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalUploadOnlyOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        var expectFlag = on
+        try {
+            synchronized(this) {
+                if (!started) return LocalUploadOnlyOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalUploadOnlyOutcome.NOT_FOUND
+                val status = handle.status(true)
+                if (on) {
+                    if (!status.hasMetadata()) return LocalUploadOnlyOutcome.NO_METADATA
+                    if (!uploadOnlyIntents.record(key)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    handle.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                } else {
+                    if (!uploadOnlyIntents.clear(key)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    val engineHold = paused || checking || !status.hasMetadata() ||
+                        status.errorCode()?.isError != false || awaitingMetadata.contains(key) ||
+                        magnetCollisionProblems.containsKey(key) || checkedStartProblems.containsKey(key) ||
+                        storageFileErrors.containsKey(key) || stopAfterMagnetCheck.containsKey(key) ||
+                        checkedFirstStarts.containsKey(key)
+                    if (engineHold) {
+                        expectFlag = status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero()
+                        if (expectFlag) return LocalUploadOnlyOutcome.OFF_HELD
+                    } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+                }
+            }
+        } catch (_: Exception) { return LocalUploadOnlyOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (uploadOnlyFlags(infoHash)?.first != expectFlag) {
+            if (System.nanoTime() >= deadline) return LocalUploadOnlyOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalUploadOnlyOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalUploadOnlyOutcome.APPLIED
+        else LocalUploadOnlyOutcome.APPLIED_NOT_SAVED
+    }
+
     /**
      * Apply a single explicitly confirmed episode-first rolling-window plan.
      * Validate ALL original file identities and priorities before the first
@@ -4184,6 +4823,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.stateDirectory != null && store == null)
             return LocalDeleteDataDispatch.REFUSED
         if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
+        // First, so that no crash after this point can bring a removed magnet back at restart.
+        if (!pendingMagnets.clear(key)) return LocalDeleteDataDispatch.REFUSED
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -4206,6 +4847,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         effectiveMaps.remove(key)
         // Removing keeps every file where it is; a pending rename intent no longer applies.
         renameJournal?.delete(key)
+        uploadOnlyIntents.clear(key)
+        magnetSelectOnly.remove(key)
         unresolvedBacking.remove(key)
         storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
@@ -4779,6 +5422,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Restore verified current snapshots, including migrated pre-upgrade state. */
+    /**
+     * Re-admit, stopped, each magnet that was still fetching metadata when the engine last stopped.
+     * A record whose job the resume store already restored (metadata was saved, then the process
+     * ended before the record was cleared) is retired. A record that cannot be read or admitted is
+     * kept on disk and shown as a restore problem; it is never deleted here.
+     */
+    private fun restorePendingMagnets() {
+        val pending = pendingMagnets.all()
+        if (pending.isEmpty()) return
+        val problems = restoreProblems.toMutableList()
+        for ((key, entry) in pending) {
+            val label = "Magnet still fetching details (${key.take(12)}…)"
+            if (handles.containsKey(key)) { pendingMagnets.clear(key); continue }
+            if (entry == null) { problems += "$label: its saved record could not be read"; continue }
+            val result = try {
+                admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
+            } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
+            if (result is LocalAddResult.Refused) problems += "$label: ${result.reason}"
+        }
+        restoreProblems = problems
+    }
+
     private fun restore(store: LocalResumeStore) {
         val problems = ArrayList<String>(store.problems())
         if (store is LocalResumeDatabase) unresolvedVerifiedRestores.addAll(store.savedV2Keys())
@@ -4844,6 +5509,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handles[key] = restored
         unresolvedVerifiedRestores.remove(key)
         restoredNativeJobs.add(key)
+        // O216: a choice recorded before its flag reached resume data still holds after restart.
+        if (uploadOnlyIntents.present(key)) restored.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
         // Reserve before subsequent fresh checked Adds register native
         // handles. A failed reservation leaves this restored job stopped
         // and visible, with a refusal until the conflict is resolved.
@@ -5125,7 +5792,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 else -> LocalTransferState.UNKNOWN
             },
             stopped = paused,
-            progressPpm = status.progressPpm(),
+            progressPpm = truthfulProgressPpm(status, error),
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),
             payloadDownloadedBytes = status.allTimeDownload(),
@@ -5138,6 +5805,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
+            uploadOnlyChosen = uploadOnlyIntents.present(hash),
             trackers = trackerSummary(handle),
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),
@@ -5150,6 +5818,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             stopsAfterCheck = !paused &&
                 status.flags().and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero()
         )
+    }
+
+    /**
+     * libtorrent's progress is the current task's: a check that ends in a native error (for example a
+     * hybrid whose v1 and v2 hashes describe different data) stays in the checking state reading 100%
+     * with no verified piece. Report verified wanted bytes instead, so no consumer reads that as complete.
+     */
+    private fun truthfulProgressPpm(status: TorrentStatus, nativeError: String?): Int {
+        val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+            status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+        if (nativeError == null || !checking) return status.progressPpm()
+        val wanted = status.totalWanted()
+        if (wanted <= 0L) return 0
+        return (status.totalWantedDone().coerceIn(0L, wanted) * 1_000_000L / wanted).toInt()
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
@@ -5249,6 +5931,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             "A saved Local torrent could not be verified. Its download files are still reserved."
         const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
+        const val MANUAL_TRACKER_REQUEST_SPACING_MS = 60_000L
+        const val MAX_WEB_SEEDS = 20
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
         const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")

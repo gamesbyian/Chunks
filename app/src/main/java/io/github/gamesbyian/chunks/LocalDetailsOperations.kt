@@ -72,6 +72,45 @@ internal interface LocalDetailsPort {
     fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming files is unavailable")
+    /** O215: fresh native super-seeding flag; null when it cannot be read. */
+    fun superSeeding(infoHash: String): Boolean? = null
+    /** O215: verified-seed-only super-seeding change, confirmed by readback and saved. */
+    fun setSuperSeeding(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome =
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.NOT_FOUND
+    /** O218: this transfer's own DHT/PEX allowance and the engine-wide facts; null when unknown. */
+    fun discovery(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferDiscovery? = null
+    /** O218: one confirmed per-transfer DHT/PEX change; narrowing only. */
+    fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean): io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome =
+        io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.NOT_FOUND
+    /** O216: (native upload-only flag, the person's own choice); null when unknown. */
+    fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = null
+    /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
+    fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
+        io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
+    /** O220: web seeds by scheme and host with live web-seed traffic; null when unknown. */
+    fun webSeedView(infoHash: String): io.github.gamesbyian.chunks.engine.LocalWebSeedView? = null
+    /** O221: fresh native byte counters; null when unknown. */
+    fun transferCounters(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferCounters? = null
+    /** O219: redacted per-tracker readback; null when unknown. */
+    fun trackerEntries(infoHash: String): List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = null
+    /** O219: the person's own announce request; keeps each tracker's minimum interval. */
+    fun requestReannounce(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
+        io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
+    /** O220: add one BEP 19 web seed; refused for private torrents and credential-bearing addresses. */
+    fun addWebSeed(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
+        io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
+    /** O220: remove the exact reviewed web seed. */
+    fun removeWebSeed(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
+        io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
+    /** O219: add one tracker as a new last tier; refused for private torrents. */
+    fun addTracker(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
+        io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    /** O219: remove the exact reviewed tracker entry; refused for private torrents. */
+    fun removeTracker(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
+        io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    /** O219: the person's own swarm-count (scrape) request; never announces. */
+    fun requestScrape(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
+        io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -148,6 +187,21 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String) =
         engine.renameFile(infoHash, token, savePath, index, newName)
+    override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
+    override fun setSuperSeeding(infoHash: String, on: Boolean) = engine.setSuperSeeding(infoHash, on)
+    override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)
+    override fun discovery(infoHash: String) = engine.discovery(infoHash)
+    override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = engine.setDiscovery(infoHash, dht, pex)
+    override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
+    override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
+    override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
+    override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
+    override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
+    override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
+    override fun addTracker(infoHash: String, url: String) = engine.addTracker(infoHash, url)
+    override fun addWebSeed(infoHash: String, url: String) = engine.addWebSeed(infoHash, url)
+    override fun removeWebSeed(infoHash: String, token: String) = engine.removeWebSeed(infoHash, token)
+    override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -289,6 +343,12 @@ internal fun LocalDetailsOperations(
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
+            LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
+            LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
+            LocalDetailsDiscovery(infoHash, locked, engine, ::change)
+            LocalDetailsTrackers(infoHash, locked, engine, ::change)
+            LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
+            LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
             if (!locked) androidx.compose.runtime.key(infoHash) {

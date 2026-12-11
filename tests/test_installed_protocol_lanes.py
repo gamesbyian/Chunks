@@ -99,6 +99,23 @@ class LaneTests(unittest.TestCase):
         self.assertIn("if: always() && !inputs.diagnostic_local_document", workflow)
         self.assertIn("pattern: chunks-protocol-lane-*", workflow)
 
+    def test_pending_magnet_death_receipt_requires_restore_before_review_and_no_replay(self):
+        runner = (ROOT / "tools/installed_protocol_client.sh").read_text()
+        phase = runner.split("run_local_add_death() {", 1)[1].split("\n# Independent runners", 1)[0]
+        self.assertIn('--require-case "$class#freshProcessCanReviewOriginalMagnetWithoutReplayingIt"', phase)
+        self.assertIn('phase2_receipt_status=$?', phase)
+        self.assertIn("grep -Fc 'exact-pending-job-restored-stopped-before-review'", phase)
+        self.assertIn("grep -Fc 'fresh-review-without-replayed-add'", phase)
+        self.assertNotIn('tail -80 "$after"', phase)
+        witness = (ROOT / "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalInstalledAddProcessDeathTest.kt").read_text()
+        fresh = witness.split("fun freshProcessCanReviewOriginalMagnetWithoutReplayingIt()", 1)[1]
+        self.assertLess(fresh.index("exact-pending-job-restored-stopped-before-review"),
+                        fresh.index("ActivityScenario.launch"))
+        self.assertIn("job.nativeReviewToken == token", fresh)
+        self.assertIn("job.stopped", fresh)
+        self.assertIn("owner.session.attemptedTicket == null", fresh)
+        self.assertEqual(3, fresh.count("assertSameStoppedRegistration()") - 1)
+
     def test_mapping_method_has_a_dedicated_executed_case_without_a_broad_skip(self):
         exact = ("io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#"
                  "qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant")

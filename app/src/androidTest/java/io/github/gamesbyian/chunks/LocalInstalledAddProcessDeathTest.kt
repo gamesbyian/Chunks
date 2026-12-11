@@ -115,8 +115,32 @@ class LocalInstalledAddProcessDeathTest {
 
     @Test fun freshProcessCanReviewOriginalMagnetWithoutReplayingIt() {
         requireDisposableRunner()
+        // O205/#2712: the durable pending-magnet record restores the
+        // already registered job stopped. Read it BEFORE delivering another
+        // VIEW, so a replay caused by the review cannot satisfy this witness.
+        val restored = LocalEngineHolder.get(context)
+        val place = LocalDownloadPlaces.choices(context).single { it.place.kind == LocalPlaceKind.APP_STORAGE }
+        assertTrue(place.verified)
+        val initial = restored.list().filter { it.infoHash.equals(hash, true) }
+        assertEquals("Exactly one durable pending registration before VIEW", 1, initial.size)
+        val token = initial.single().nativeReviewToken
+        assertTrue("Restored native registration has a current identity", token.isNotBlank())
+        fun assertSameStoppedRegistration() {
+            val jobs = restored.list().filter { it.infoHash.equals(hash, true) }
+            assertEquals("No duplicate or missing pending registration", 1, jobs.size)
+            val job = jobs.single()
+            assertTrue("The review must not replace the restored native handle", job.nativeReviewToken == token)
+            assertTrue("Restore does not resume an unverified Start", job.stopped)
+            assertFalse(job.metadataKnown)
+            assertEquals(false, LocalUniversalAddAdapter.observedPayloadStarted(job))
+            assertEquals(0L, job.payloadDownloadedBytes)
+            assertTrue("The exact originally reviewed Place is retained",
+                java.io.File(job.savePath).canonicalFile == place.place.root.canonicalFile)
+        }
+        assertSameStoppedRegistration()
+        Log.i("ChunksLocalAddDeath", "exact-pending-job-restored-stopped-before-review")
         val incoming = Intent(Intent.ACTION_VIEW, Uri.parse(magnet), context, MainActivity::class.java)
-        ActivityScenario.launch<MainActivity>(incoming).use {
+        ActivityScenario.launch<MainActivity>(incoming).use { scenario ->
             val field = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
             rule.waitUntil(30_000) { rule.onAllNodes(field).fetchSemanticsNodes().size == 1 }
             val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
@@ -129,13 +153,15 @@ class LocalInstalledAddProcessDeathTest {
             // A fresh review is available, with no previous ticket or result.
             assertFalse(journey.hasReceiptState("Start unverified"))
             assertFalse(journey.hasReceiptState("Verified"))
-            // Starting the real engine for an independent inventory read
-            // restores durable jobs, but it must not replay the unresolved source.
-            val restored = LocalEngineHolder.get(context)
-            assertEquals(0, restored.list().count { it.infoHash.equals(hash, true) })
+            scenario.onActivity { activity ->
+                val owner = androidx.lifecycle.ViewModelProvider(activity)[LocalAddAttemptOwner::class.java]
+                assertTrue("Incoming source is reviewed, not silently dispatched", owner.sourceDraft.value == magnet)
+                assertTrue("No fresh Add ticket", owner.session.attemptedTicket == null)
+            }
+            assertSameStoppedRegistration()
             journey.activate(ChunksSemantics.FOOTER_TRANSFERS)
             rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_ADD_RECEIPT)).assertDoesNotExist()
-            assertEquals(0, restored.list().count { it.infoHash.equals(hash, true) })
+            assertSameStoppedRegistration()
             Log.i("ChunksLocalAddDeath", "fresh-review-without-replayed-add")
         }
     }

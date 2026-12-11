@@ -10,6 +10,10 @@ The owner states that the specification has evolved during development but Chunk
 
 
 
+## D-DEPENDENCY-FIRST-EXECUTION-20261211 | Owner-authorized engineering organization
+
+Apply the [dependency-first dispatch](WORK-QUEUE.md#dependency-first-completion-dispatch) to complete the single current Android specification efficiently. Bring full verified torrent identity, durable admission and operation ownership forward; start compatible verified-byte/storage and native capability slices concurrently where actual staffing and shared interfaces allow. Start bounded feasibility and proof-debt investigations early, then widen dependent client, automation, publication and portability consumers on demonstrated owners. Keep the existing safety and acceptance requirements, genuine capability limitations and explicit deferrals. The owner authorizes practical task sequencing and repo instruction updates, not a fixed agent roster, new product scope, or a relaxation of the release gate. Track modeled implementation effort separately from qualification and feasibility using the [dated assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md); never present its assumed weights as measured engineering time. Continue functional/accessibility work within each feature; comprehensive visual refinement remains after functional completion.
+
 ## D-NATIVE-ENGINE-CAPABILITIES-20261209 | Owner, binding
 
 Adopt [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) following the exact-tag audit (#2679): meaningful native engine controls, not raw unsafe parameters, with evidence-backed capability limits. On full-queue Start, the person may select any or all active jobs, even more than required, and independently choose Pause, Stop, Return to queue, Remove (keep data), or Remove & delete data. Separate destructive approval and existing payload ownership/verification rules apply. Every reviewed choice must be honored, never silently reduced to one victim. Queue/force alternatives retain distinct semantics. This is part of the one current product and completion gate, not a future milestone. Existing safety restrictions and deliberate exclusions remain binding.

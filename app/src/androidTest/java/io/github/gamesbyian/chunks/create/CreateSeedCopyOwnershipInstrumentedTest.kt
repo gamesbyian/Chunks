@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +43,48 @@ class CreateSeedCopyOwnershipInstrumentedTest {
             assertFalse(Files.isSymbolicLink(File(root, "episode.bin").toPath()))
         } finally {
             engine.close()
+            root.deleteRecursively() // own disposable test root only
+        }
+    }
+
+    /**
+     * E1/O176 on Android: a created hybrid is copied, registered through the verified BEP 52
+     * path (both full digests persisted) and fully verified; a separate engine then downloads
+     * it from that seed and its bytes are compared exactly.
+     */
+    @Test fun aCreatedHybridSeedsThroughVerifiedRegistrationAndAPeerGetsExactBytes() {
+        val root = File(context.cacheDir, "seed-copy-hybrid-" + System.nanoTime())
+        assertTrue(root.mkdirs())
+        val files = linkedMapOf("b.bin" to ByteArray(40_001) { (it % 241).toByte() },
+            "a/c.bin" to ByteArray(5_000) { (it % 239).toByte() })
+        val source = TorrentMetainfoBuilder.Request("Hybrid set", files.map { (path, bytes) ->
+            TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) { ByteArrayInputStream(bytes) }
+        }, pieceLength = 16 * 1024, hybrid = true)
+        val expected = TorrentMetainfoBuilder.build(source)
+        val place = File(root, "place").apply { assertTrue(mkdirs()) }
+        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, stateDirectory = File(root, "seed-state")))
+        val leecher = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true))
+        try {
+            seeder.start(); leecher.start()
+            val outcome = CreateSeedCopy.copyVerifyAndSeed(source, expected, place, seeder)
+            assertTrue("Actual Android hybrid copy must seed: $outcome", outcome is CreateSeedCopy.Outcome.Seeding)
+            outcome as CreateSeedCopy.Outcome.Seeding
+            assertEquals(expected.infoHashV2, seeder.readVerifiedInfohashes(outcome.infoHash)?.identity?.v2)
+            val target = File(root, "peer").apply { assertTrue(mkdirs()) }
+            val hash = (leecher.addStopped(expected.torrent, target,
+                listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort())))
+                as io.github.gamesbyian.chunks.engine.LocalAddResult.AddedStopped).status.infoHash
+            leecher.resume(hash)
+            val deadline = System.currentTimeMillis() + 90_000
+            while (leecher.status(hash)?.progressPpm != 1_000_000) {
+                assertTrue("peer did not finish", System.currentTimeMillis() < deadline); Thread.sleep(100)
+            }
+            assertTrue(leecher.flushCompletedForLibraryRead(hash, timeoutMs = 30_000L))
+            for ((path, bytes) in files) assertArrayEquals(path, bytes, File(target, "Hybrid set/$path").readBytes())
+        } finally {
+            leecher.close(); seeder.close()
             root.deleteRecursively() // own disposable test root only
         }
     }

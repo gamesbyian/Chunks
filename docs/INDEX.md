@@ -28,6 +28,8 @@
 
 **Development efficiency and capability dependencies:** [2026-11-27 review](audits/DEVELOPMENT-EFFICIENCY-2026-11-27.md) maps existing implementation owners to ten reuse opportunities, qualifies dependency/CI strategy and proposes evidence-weighted progress; execution remains in WORK-QUEUE R5, #2176/#10/#687.
 
+**CI reliability hardening (owner 2026-12-11):** [WORK-QUEUE R0 campaign](WORK-QUEUE.md#ci-reliability-hardening-campaign) defines CI-R01–CI-R14, the evidence/experiment exits and finite measurement/closeout contract. [#2716](https://github.com/gamesbyian/Chunks/issues/2716) indexes completion receipts under #9/#687; [CI-POLICY](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test) remains the acceptance authority. No additional product-release gate.
+
 # Chunks documentation index
 
 > **Forensic follow-through (2026-11-23):** [Source-pinned audit](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md) (historical evidence), [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) (active dispositions), #687 (tracking index). **Pass 2 (2026-11-25):** [engineering audit](audits/ENGINEERING-AUDIT-2026-11-25.md), executable as [R0 pass-2 dispositions](WORK-QUEUE.md#r0-audit-pass-2-dispositions-2026-11-25). Domain contracts remain normative; atlas is future scope only.
@@ -48,6 +50,8 @@
 **Native engine capability adoption (owner 2026-12-09):** [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) · [exact tagged API audit](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md). Multi-select full-queue admission and meaningful native modes, settings, creation and diagnostic controls are binding with capability proof; raw unsafe flags remain excluded.
 
 **Unified closure inventory:** [one outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and [contract-range, client-method and branch trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). One current specification and one release gate; all adopted C1/E1–E4 and advanced capabilities included. No independent dispatch queue.
+
+**Remaining-effort measurement (2026-12-11 snapshot):** [Per-outcome implementation and qualification assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md) classifies all registered outcomes, separates scope-weighted implementation estimates from verification and feasibility, and preserves the single closure register. Planning estimate only, not scope or acceptance authority.
 
 **Completion authorities:** [Executable backend-first work queue](WORK-QUEUE.md) → [technical completeness ledger](TECHNICAL-COMPLETENESS-LEDGER.md) → [release acceptance gate](RELEASE-ACCEPTANCE.md). The [November 19 source/branch/issue/CI audit](archive/DAY-ONE-REPO-AUDIT-2026-11-19.md) and [pre-audit queue](WORK-QUEUE-HISTORY-2026-11-19.md) are historical snapshots. [Next dispatch handoff](NEXT-PUSH-HANDOFF-2026-11-08.md) gives orientation and verification commands; [QUALITY-LEDGER](QUALITY-LEDGER.md) indexes evidence; owning PRs/issues record new receipts.
 
