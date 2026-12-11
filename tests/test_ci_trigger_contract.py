@@ -604,6 +604,15 @@ class SharedDebugRouteTests(unittest.TestCase):
         self.assertEqual(set(), select_paths(self.routes, ["docs/CI-POLICY.md"]))
         self.assertEqual(set(LANES), select_paths(self.routes, ["tools/ci_shared_debug_routes.py"]))
 
+    def test_shared_operation_contract_routes_integration_lanes(self):
+        root = "app/src/main/java/io/github/gamesbyian/chunks/"
+        for path in ("rpc/ClientOperations.kt", "rpc/TorrentClient.kt"):
+            with self.subTest(path=path):
+                self.assertEqual({"native", "protocol", "combined", "remove", "api29"},
+                                 select_paths(self.routes, [root + path]))
+        self.assertEqual({"native", "api29"},
+                         select_paths(self.routes, [root + "LocalTorrentClient.kt"]))
+
     def test_native_pin_routes_all_installed_lanes_and_minified_smoke(self):
         path = "app/native/libtorrent4j-native.properties"
         self.assertEqual(set(LANES), select_paths(self.routes, [path]))
