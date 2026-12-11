@@ -55,9 +55,10 @@ class LocalAnonymousModeEngineTest {
         return "http://127.0.0.1:${server.address.port}/announce"
     }
 
-    private fun payload(name: String, trackerUrl: String? = null, private: Boolean = false): Pair<File, ByteArray> {
+    private fun payload(name: String, trackerUrl: String? = null, private: Boolean = false,
+                        bytes: Int = 64 * 1024): Pair<File, ByteArray> {
         val root = File(temp.newFolder("seed-$name"), name).apply { mkdirs() }
-        File(root, "data.bin").writeBytes(ByteArray(64 * 1024).also { Random(name.hashCode().toLong()).nextBytes(it) })
+        File(root, "data.bin").writeBytes(ByteArray(bytes).also { Random(name.hashCode().toLong()).nextBytes(it) })
         val builder = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).setPrivate(private)
         if (trackerUrl != null) builder.addTracker(trackerUrl)
         return root to builder.generate().entry().bencode()
@@ -65,7 +66,7 @@ class LocalAnonymousModeEngineTest {
 
     /** The client name a separate leecher engine reports for [seeder] while connected. */
     private fun clientSeenByPeer(seeder: LocalTorrentEngine, name: String): String {
-        val (root, torrent) = payload(name)
+        val (root, torrent) = payload(name, bytes = 256 * 1024)
         val seed = (seeder.addStopped(torrent, root.parentFile) as LocalAddResult.AddedStopped).status.infoHash
         assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed).outcome)
         waitFor { seeder.status(seed)?.state == LocalTransferState.SEEDING }
@@ -75,10 +76,28 @@ class LocalAnonymousModeEngineTest {
         val hash = (leecher.addStopped(torrent, target) as LocalAddResult.AddedStopped).status.infoHash
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(hash).outcome)
         assertTrue(leecher.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        // Observe after actual payload progress, not the first nonempty peer
+        // identifier during initial connection. Do not wait for the expected
+        // identity: the predicate is identical for ordinary and anonymous arms.
         var seen: String? = null
-        waitFor { leecher.connectedPeers(hash).orEmpty().firstOrNull()?.client?.takeIf { it.isNotEmpty() || seen != null }
-            ?.let { seen = it } != null || leecher.status(hash)?.progressPpm == 1_000_000 }
-        waitFor { leecher.status(hash)?.progressPpm == 1_000_000 }
+        var lastProgress = 0
+        var lastPeers = 0
+        var partial = false
+        try {
+            waitFor {
+                val status = leecher.status(hash)
+                lastProgress = status?.progressPpm?.coerceIn(0, 1_000_000) ?: 0
+                val peers = leecher.connectedPeers(hash).orEmpty()
+                lastPeers = peers.size.coerceAtMost(3)
+                partial = status != null && status.error == null &&
+                    status.doneBytes >= 16 * 1024L && lastProgress in 1..999_999
+                if (partial) seen = peers.singleOrNull()?.client?.takeIf { it.isNotEmpty() }
+                seen != null
+            }
+            waitFor { leecher.status(hash)?.progressPpm == 1_000_000 }
+        } catch (failure: AssertionError) {
+            throw AssertionError("CHUNKS_SAFE_DIAG anonymous-peer progress=$lastProgress peers=$lastPeers partial=$partial observed=${seen != null}", failure)
+        }
         assertTrue(leecher.flushCompletedForLibraryRead(hash, timeoutMs = 20_000L))
         assertArrayEquals(File(root, "data.bin").readBytes(), File(target, "$name/data.bin").readBytes())
         return requireNotNull(seen) { "the peer was never observed connected" }
@@ -92,9 +111,11 @@ class LocalAnonymousModeEngineTest {
     @Test fun peersNoLongerGetTheVersionStringButStillIdentifyLibtorrentFromThePeerId() {
         val ordinary = clientSeenByPeer(engine(anonymous = false), "Ordinary")
         val hidden = clientSeenByPeer(engine(anonymous = true), "Anonymous")
-        assertTrue("ordinary handshake version string: $ordinary", ordinary.startsWith("libtorrent/"))
-        assertTrue("no handshake version string: $hidden", !hidden.contains('/') && hidden != ordinary)
-        assertTrue("still identifiable from the peer id: $hidden", hidden.startsWith("libtorrent"))
+        val ordinaryVersion = ordinary.startsWith("libtorrent/")
+        val anonymousVersionHidden = !hidden.contains('/') && hidden != ordinary
+        val anonymousIdentifiable = hidden.startsWith("libtorrent")
+        assertTrue("CHUNKS_SAFE_DIAG anonymous-identity ordinaryVersion=$ordinaryVersion anonymousVersionHidden=$anonymousVersionHidden anonymousIdentifiable=$anonymousIdentifiable",
+            ordinaryVersion && anonymousVersionHidden && anonymousIdentifiable)
     }
 
     /**

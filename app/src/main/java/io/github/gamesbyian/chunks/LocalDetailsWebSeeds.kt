@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,23 +21,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome
 import io.github.gamesbyian.chunks.engine.LocalWebSeedView
 import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * O220 web seeds in canonical Local Details, read-only: each web seed by scheme and host only (the
- * rest of its address is never shown), plain HTTP named as unencrypted, and the traffic now coming
- * from web-seed connections. Read on expand or Refresh only, off the main thread.
+ * O220 web seeds in canonical Local Details: each web seed by scheme and host only (the rest of its
+ * address is never shown), plain HTTP named as unencrypted, the traffic now coming from web-seed
+ * connections, and the person's own reviewed add and remove. Read on expand, Refresh or after a change,
+ * off the main thread; changes go through the shared local change fence.
  */
 @Composable
-internal fun LocalDetailsWebSeeds(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalDetailsWebSeeds(
+    infoHash: String,
+    locked: Boolean,
+    engine: () -> LocalDetailsPort?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit
+) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalWebSeedView?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
-    LaunchedEffect(infoHash, expanded, refresh) {
+    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
+    LaunchedEffect(infoHash, expanded, revision, refresh) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
             try { engine()?.webSeedView(infoHash) }
@@ -50,12 +61,71 @@ internal fun LocalDetailsWebSeeds(infoHash: String, engine: () -> LocalDetailsPo
         Text(if (expanded) "Hide web seeds" else "Web seeds…")
     }
     if (!expanded) return
+    // Not saveable: a typed address may hold a private path and must not enter saved state.
+    var confirming by remember(infoHash) { mutableStateOf<String?>(null) }
+    var address by remember(infoHash) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (line in localWebSeedLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
+        val current = view
+        val lines = localWebSeedLines(current)
+        if (current == null || current.seeds.isEmpty() || current.tokens.size != current.seeds.size) {
+            for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(lines.first(), style = MaterialTheme.typography.bodySmall)
+            for ((index, seed) in current.seeds.withIndex()) {
+                val token = current.tokens[index]
+                Text(localWebSeedLine(seed), style = MaterialTheme.typography.bodySmall)
+                val name = localWebSeedName(seed)
+                if (confirming == token) {
+                    Text("Remove $name from this transfer? Files already downloaded stay, and other sources are not changed.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = { confirming = null; change { port -> localWebSeedEditFeedback(port.removeWebSeed(infoHash, token)) } },
+                        enabled = !locked,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
+                    ) { Text("Remove web seed") }
+                    OutlinedButton(onClick = { confirming = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep web seed") }
+                } else OutlinedButton(
+                    onClick = { confirming = token },
+                    enabled = !locked,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)
+                ) { Text("Remove $name…") }
+            }
+            Text(lines.last(), style = MaterialTheme.typography.bodySmall)
+        }
+        if (current != null) {
+            OutlinedTextField(
+                value = address, onValueChange = { address = it.take(2048) },
+                label = { Text("Web seed address to add") }, singleLine = true, enabled = !locked,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS))
+            OutlinedButton(
+                onClick = {
+                    val proposed = address
+                    change { port ->
+                        val outcome = port.addWebSeed(infoHash, proposed)
+                        if (outcome == LocalWebSeedEditOutcome.APPLIED || outcome == LocalWebSeedEditOutcome.APPLIED_NOT_SAVED) address = ""
+                        localWebSeedEditFeedback(outcome)
+                    }
+                },
+                enabled = !locked && address.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
+            ) { Text("Add web seed") }
+        }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
         ) { Text("Refresh web seeds") }
     }
+}
+
+internal fun localWebSeedName(seed: Pair<String, String>): String =
+    if (seed.first.isEmpty()) "Web seed with an unreadable address"
+    else "${seed.second} (${seed.first.uppercase(java.util.Locale.ROOT)})"
+
+internal fun localWebSeedLine(seed: Pair<String, String>): String = when (seed.first) {
+    "" -> "A web seed with an unreadable address."
+    "http" -> "${seed.second} (HTTP, not encrypted: the network can see what is downloaded from it)."
+    else -> "${seed.second} (HTTPS)."
 }
 
 internal fun localWebSeedLines(view: LocalWebSeedView?): List<String> {
@@ -64,14 +134,27 @@ internal fun localWebSeedLines(view: LocalWebSeedView?): List<String> {
     return buildList {
         add("Web seeds are web servers that also hold the files. Every piece from them is checked like a piece " +
             "from a peer. They are shown by address only.")
-        for ((scheme, host) in view.seeds) add(when (scheme) {
-            "" -> "A web seed with an unreadable address."
-            "http" -> "$host (HTTP, not encrypted: the network can see what is downloaded from it)."
-            else -> "$host (HTTPS)."
-        })
+        for (seed in view.seeds) add(localWebSeedLine(seed))
         add(if (view.connected == 0) "No web seed is in use now. The engine uses them while it still wants data."
             else "${view.connected} web seed ${if (view.connected == 1) "connection" else "connections"} in use now: " +
                 "${Units.bytes(view.receivedWhileConnected)} received over ${if (view.connected == 1) "it" else "them"}, " +
                 "${Units.bytes(view.downBytesPerSecond.toLong())}/s.")
     }
+}
+
+internal fun localWebSeedEditFeedback(outcome: LocalWebSeedEditOutcome): String = when (outcome) {
+    LocalWebSeedEditOutcome.APPLIED -> "The web seeds for this transfer are changed and saved."
+    LocalWebSeedEditOutcome.APPLIED_NOT_SAVED ->
+        "The web seeds are changed, but saving them could not be confirmed. The change may not be kept after a restart."
+    LocalWebSeedEditOutcome.PRIVATE -> "A private torrent's files come only from its own swarm, and a transfer whose file " +
+        "information has not arrived cannot use a web seed, so web seeds are not changed here. Nothing was changed."
+    LocalWebSeedEditOutcome.INVALID ->
+        "That is not a web seed address. Use an http or https address with a host and no spaces. Nothing was changed."
+    LocalWebSeedEditOutcome.CREDENTIALS -> "That address contains a user name or password. Chunks would keep it and " +
+        "send it to the server, so it is not added. Nothing was changed."
+    LocalWebSeedEditOutcome.DUPLICATE -> "That web seed is already listed. Nothing was changed."
+    LocalWebSeedEditOutcome.LIMIT -> "This transfer already has twenty web seeds. Nothing was changed."
+    LocalWebSeedEditOutcome.CHANGED -> "The web seeds changed since they were shown. Refresh and review them again. Nothing was changed."
+    LocalWebSeedEditOutcome.UNCONFIRMED -> "The engine did not confirm the change. Refresh before another change; nothing was retried."
+    LocalWebSeedEditOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
 }
