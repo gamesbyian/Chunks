@@ -4,9 +4,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.test.uiautomator.UiDevice
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,21 +47,56 @@ class AddArtworkChoiceInstrumentedTest {
             onlineLookupConsent = false, automaticLookup = false,
             showArtwork = true, downloadArtwork = true))
         val automatic = mutableStateOf(true)
+        val changes = AtomicInteger()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val target = hasTestTag(ChunksSemantics.ADD_ARTWORK_CHOICE) and hasText(label)
         rule.setContent {
             MaterialTheme {
                 AddArtworkChoice(automatic = automatic.value, enabled = true,
-                    onAutomatic = { automatic.value = it })
+                    onAutomatic = { changes.incrementAndGet(); automatic.value = it })
             }
         }
-        rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("Artwork & metadata").fetchSemanticsNodes().isNotEmpty()
+        // Preserve a real single UI click. Require a unique actionable
+        // control before each click; never replay an uncertain action.
+        val disclosure = hasText("Artwork & metadata")
+        ForegroundFocusWitness.atBoundary(
+            ForegroundFocusWitness.Stage.ARTWORK_DISCLOSURE, device, rule.activity.packageName,
+            { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+        ) {
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(disclosure and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            rule.onNode(disclosure).performClick()
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(target and isEnabled() and hasClickAction()).fetchSemanticsNodes().size == 1
+            }
         }
-        rule.onNodeWithText("Artwork & metadata").performClick()
-        rule.onNodeWithText(label).assertIsOn()
-        rule.onNodeWithText(label).performClick().assertIsOff()
-        rule.runOnIdle {
-            org.junit.Assert.assertFalse(automatic.value)
-            org.junit.Assert.assertFalse(media.loadSettings().onlineLookupConsent)
+        rule.onNode(target).assertIsOn()
+        var clickAttempted = false
+        try {
+            ForegroundFocusWitness.atBoundary(
+                ForegroundFocusWitness.Stage.ARTWORK_TOGGLE, device, rule.activity.packageName,
+                { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+            ) {
+                clickAttempted = true
+                rule.onNode(target).performClick()
+                rule.waitUntil(5_000) { changes.get() > 0 }
+                rule.onNode(target).assertIsOff()
+                rule.runOnIdle {
+                    org.junit.Assert.assertEquals("Exactly one opt-out callback", 1, changes.get())
+                    org.junit.Assert.assertFalse(automatic.value)
+                    org.junit.Assert.assertFalse(media.loadSettings().onlineLookupConsent)
+                }
+            }
+        } catch (failure: Throwable) {
+            // Capture actual callback count without another semantics lookup.
+            // Preserve the failure and do not replay the click.
+            runCatching {
+                android.util.Log.i(ForegroundFocusWitness.TAG,
+                    "CHUNKS_SAFE_DIAG artwork-toggle attempted=$clickAttempted callbacks=${changes.get().coerceAtMost(3)}")
+            }
+            throw failure
         }
     }
 

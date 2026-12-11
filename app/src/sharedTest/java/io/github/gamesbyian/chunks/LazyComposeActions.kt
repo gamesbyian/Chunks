@@ -108,40 +108,68 @@ internal object LazyComposeActions {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         var detached: Throwable? = null
         var lastCount = 0
-        while (true) {
-            if (scrollToTarget) scrollIntoView(rule, target, useUnmergedTree)
-            val nodes = rule.onAllNodes(target, useUnmergedTree).fetchSemanticsNodes()
-            lastCount = nodes.size
-            val node = nodes.singleOrNull()
-            if (node != null && SemanticsActions.OnClick in node.config &&
-                SemanticsProperties.Disabled !in node.config) {
-                var dispatched = false
-                try {
-                    // Re-fetch the full match before selecting its action, so
-                    // a newly composed duplicate cannot be hidden by an ID filter.
-                    val current = rule.onNode(target, useUnmergedTree).fetchSemanticsNode()
-                    val click = current.config.getOrNull(SemanticsActions.OnClick)?.action
-                    if (current.id == node.id && SemanticsProperties.Disabled !in current.config && click != null) {
-                        rule.runOnUiThread {
-                            // A lazy row can leave the viewport between lookup and this UI turn.
-                            // Check attachment before invoking any part of the click action.
-                            if (!current.layoutInfo.isAttached || current.layoutInfo.isDeactivated) return@runOnUiThread
-                            dispatched = true
-                            if (!click()) throw AssertionError("The one-shot click action returned false")
+        var lastEnabled = false
+        var lastActionable = false
+        var dispatchedEver = false
+        var phase = "lookup"
+        try {
+            while (true) {
+                phase = "reveal"
+                if (scrollToTarget) scrollIntoView(rule, target, useUnmergedTree)
+                phase = "lookup"
+                val nodes = rule.onAllNodes(target, useUnmergedTree).fetchSemanticsNodes()
+                lastCount = nodes.size
+                val node = nodes.singleOrNull()
+                lastEnabled = node != null && SemanticsProperties.Disabled !in node.config
+                lastActionable = node != null && SemanticsActions.OnClick in node.config
+                if (node != null && SemanticsActions.OnClick in node.config &&
+                    SemanticsProperties.Disabled !in node.config) {
+                    var dispatched = false
+                    try {
+                        // Re-fetch the full match before selecting its action, so
+                        // a newly composed duplicate cannot be hidden by an ID filter.
+                        phase = "refetch"
+                        val current = rule.onNode(target, useUnmergedTree).fetchSemanticsNode()
+                        val click = current.config.getOrNull(SemanticsActions.OnClick)?.action
+                        if (current.id == node.id && SemanticsProperties.Disabled !in current.config && click != null) {
+                            rule.runOnUiThread {
+                                // A lazy row can leave the viewport between lookup and this UI turn.
+                                // Check attachment before invoking any part of the click action.
+                                if (!current.layoutInfo.isAttached || current.layoutInfo.isDeactivated) return@runOnUiThread
+                                dispatched = true
+                                dispatchedEver = true
+                                phase = "dispatch"
+                                if (!click()) throw AssertionError("The one-shot click action returned false")
+                            }
+                            if (dispatched) return
                         }
-                        if (dispatched) return
+                    } catch (failure: Throwable) {
+                        // Only a re-fetch failure, raised before the click, may be re-located.
+                        if (dispatched || !undispatched(failure)) throw failure
+                        detached = failure
                     }
-                } catch (failure: Throwable) {
-                    // Only a re-fetch failure, raised before the click, may be re-located.
-                    if (dispatched || !undispatched(failure)) throw failure
-                    detached = failure
                 }
+                if (SystemClock.elapsedRealtime() > deadline) throw AssertionError(
+                    if (lastCount > 1) "Ambiguous click target: $lastCount nodes match"
+                    else "Click target was not unique and enabled in time (detached each time: ${detached != null})",
+                    detached)
+                phase = "idle"
+                rule.waitForIdle()
             }
-            if (SystemClock.elapsedRealtime() > deadline) throw AssertionError(
-                if (lastCount > 1) "Ambiguous click target: $lastCount nodes match"
-                else "Click target was not unique and enabled in time (detached each time: ${detached != null})",
-                detached)
-            rule.waitForIdle()
+        } catch (failure: Throwable) {
+            // #2716: last successfully observed preconditions, not another
+            // semantics lookup that could hang or replace the original failure.
+            val category = when (failure) {
+                is AssertionError -> "assertion"
+                is IllegalStateException -> "illegal-state"
+                else -> "other"
+            }
+            runCatching {
+                android.util.Log.i("ChunksFocusWitness",
+                    "CHUNKS_SAFE_DIAG compose-action phase=$phase category=$category " +
+                        "nodes=${lastCount.coerceIn(0, 3)} enabled=$lastEnabled actionable=$lastActionable dispatched=$dispatchedEver")
+            }
+            throw failure
         }
     }
 

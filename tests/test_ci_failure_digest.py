@@ -426,6 +426,29 @@ class DigestTests(unittest.TestCase):
 
 
 class NativeForegroundLogTests(unittest.TestCase):
+    def test_compose_action_and_artwork_diagnostics_are_bounded(self):
+        source = (Path(__file__).resolve().parents[1] / "tools/native_add_prebuilt.sh").read_text()
+        body = source.split("safe_focus_diagnostics() {", 1)[1].split("\n}\n", 1)[0]
+        valid = [
+            "CHUNKS_SAFE_DIAG compose-action phase=lookup category=illegal-state nodes=0 enabled=false actionable=false dispatched=false",
+            "CHUNKS_SAFE_DIAG artwork-toggle attempted=true callbacks=0",
+        ]
+        rejected = [valid[0].replace("nodes=0", "nodes=99"), valid[1] + " private/path",
+                    valid[0].replace("category=illegal-state", "category=private")]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            log = directory / "fixture"
+            log.write_text("\n".join(valid + rejected) + "\n")
+            adb = directory / "adb"
+            adb.write_text('#!/bin/sh\ncat "$FOCUS_FIXTURE"\n')
+            adb.chmod(0o755)
+            env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
+                       FOCUS_FIXTURE=str(log))
+            result = subprocess.run(
+                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(valid, result.stdout.splitlines())
+
     def test_picker_confirmation_failure_keeps_only_fixed_diagnostics(self):
         source = (Path(__file__).resolve().parents[1] / "tools/native_add_prebuilt.sh").read_text()
         body = source.split("safe_focus_diagnostics() {", 1)[1].split("\n}\n", 1)[0]

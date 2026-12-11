@@ -24,6 +24,8 @@ internal object ForegroundFocusWitness {
         SEEDING_KEYBOARD_RETURN("seeding-keyboard-return"),
         CREATE_HASH_READBACK("create-hash-readback"),
         DISCOVERY_ACTION("discovery-action"),
+        ARTWORK_DISCLOSURE("artwork-disclosure"),
+        ARTWORK_TOGGLE("artwork-toggle"),
         INFORMATION_CLIPBOARD_FOCUS("information-clipboard-focus"),
         INFORMATION_CLIPBOARD_READ("information-clipboard-read"),
         DISCOVERY_ADD_FOOTER("discovery-add-footer"),
