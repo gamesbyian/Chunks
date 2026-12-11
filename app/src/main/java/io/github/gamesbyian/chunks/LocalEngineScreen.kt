@@ -1235,7 +1235,9 @@ internal fun LocalEngineScreen(
                         Pair<LocalAddResult, io.github.gamesbyian.chunks.engine.LocalCommandResult?> =
                         { boundary, returned -> withContext(Dispatchers.IO) {
                             localTorrentAddWitness("place-and-artwork-check")
-                            val verifiedRoot = LocalDownloadPlaces.materialize(selected)
+                            val verifiedRoot = LocalDownloadPlaces.materialize(selected) { failure ->
+                                localTorrentAddWitness("place-root-detail kind=${selected.kind.name} reason=${failure.name}")
+                            }
                             val preflight = prepareLocalAddPlaceAndArtwork(
                                 root = verifiedRoot,
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,

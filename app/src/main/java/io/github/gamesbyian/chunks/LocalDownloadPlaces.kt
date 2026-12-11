@@ -142,12 +142,24 @@ internal object LocalDownloadPlaces {
      * Downloads/Chunks Downloads if needed and re-verify writes right before
      * the engine uses the folder. Returns null instead of a false success.
      */
-    fun materialize(place: LocalDownloadPlace): File? {
+    fun materialize(place: LocalDownloadPlace): File? = materialize(place) {}
+
+    // The callback reports the actual failed gate, never a path or exception.
+    // It does not run an additional probe, change the selected root or retry.
+    fun materialize(place: LocalDownloadPlace, onRefused: (LocalPlaceFailure) -> Unit): File? {
         val root = when (place.kind) {
             LocalPlaceKind.PUBLIC_DOWNLOADS -> place.root.parentFile
                 ?.let { LocalPlaceWriteProbe.ensureChild(it, place.root.name) }
             else -> place.root.takeIf { it.isDirectory || it.mkdirs() }
-        } ?: return null
-        return root.takeIf { LocalPlaceWriteProbe.verify(it) == null }
+        } ?: run {
+            onRefused(LocalPlaceFailure.ROOT_UNAVAILABLE)
+            return null
+        }
+        val failure = LocalPlaceWriteProbe.verifyFailure(root)
+        if (failure != null) {
+            onRefused(failure)
+            return null
+        }
+        return root
     }
 }
