@@ -301,5 +301,48 @@ class ClipboardFocusFailureFingerprintTest(unittest.TestCase):
             self.assertNotIn("Caused by:", report.read_text())
 
 
+class ClipboardReadFocusFailureFingerprintTest(unittest.TestCase):
+    CLASS = ClipboardFocusFailureFingerprintTest.CLASS
+    TEST = ClipboardFocusFailureFingerprintTest.TEST
+    MESSAGE = "java.lang.AssertionError: Clipboard fixture 1: Activity did not regain window focus within 5 s."
+    DIAG = "CHUNKS_SAFE_DIAG clipboard-read-focus fixture=1 focus=clipboard-overlay"
+    CAUSE = ClipboardFocusFailureFingerprintTest.CAUSE.replace("30000", "5000")
+
+    def status(self, stack, klass=CLASS, test=TEST, code="-2"):
+        return "\n".join((
+            "INSTRUMENTATION_STATUS: class=" + klass,
+            "INSTRUMENTATION_STATUS: test=" + test,
+            "INSTRUMENTATION_STATUS: stack=" + stack,
+            "INSTRUMENTATION_STATUS_CODE: " + code,
+        ))
+
+    def test_read_focus_failure_keeps_the_exact_safe_witness_and_stays_red(self):
+        raw = self.status(self.MESSAGE + "\n" + self.DIAG + self.CAUSE)
+        diagnostics = focus_diagnostics(raw)
+        self.assertEqual({(self.CLASS, self.TEST): self.DIAG}, diagnostics)
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "TEST-read-focus.xml"
+            write_junit([TestResult(self.CLASS, self.TEST, "failed")], report, diagnostics)
+            failure = ET.parse(report).find(".//failure")
+            self.assertIsNotNone(failure)
+            self.assertEqual(self.DIAG, failure.text)
+            self.assertNotIn("Caused by:", report.read_text())
+
+    def test_rejects_other_cases_and_changed_or_untrusted_stack_lines(self):
+        valid = self.MESSAGE + "\n" + self.DIAG + self.CAUSE
+        for raw in (
+            self.status(valid, klass="foreign.Class"),
+            self.status(valid, test="otherTest"),
+            self.status(valid, code="0"),
+            self.status(valid.replace("fixture=1", "fixture=2")),
+            self.status(valid.replace("fixture=1", "fixture=99")),
+            self.status(valid.replace("clipboard-overlay", "private.example")),
+            self.status(valid.replace("5000 ms", "30000 ms")),
+            self.status(valid + "\n" + self.DIAG),
+            self.status(valid + "\nhttps://private.example/passkey"),
+        ):
+            self.assertEqual({}, focus_diagnostics(raw))
+
+
 if __name__ == "__main__":
     unittest.main()

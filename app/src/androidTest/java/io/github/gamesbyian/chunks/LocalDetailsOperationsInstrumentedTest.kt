@@ -3,18 +3,20 @@ package io.github.gamesbyian.chunks
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -49,7 +52,7 @@ import org.libtorrent4j.TorrentBuilder
  */
 @RunWith(AndroidJUnit4::class)
 class LocalDetailsOperationsInstrumentedTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var work: File
     private val engines = ArrayList<LocalTorrentEngine>()
@@ -244,9 +247,21 @@ class LocalDetailsOperationsInstrumentedTest {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             val displayed = "Source: cross-seed.bin\nCandidate: candidate-renamed.bin · ${bytes.size} bytes"
             waitText(displayed)
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            try {
+                rule.awaitClipboardDialogFocus(rule.activity, device)
+            } catch (timeout: ComposeTimeoutException) {
+                runCatching { rule.recordClipboardCheckpoint(rule.activity, device, "mapping", "before-copy") }
+                throw timeout
+            }
             LazyComposeActions.activateOnce(rule, hasText("Copy displayed mapping") and hasClickAction(),
                 scrollToTarget = false)
-            rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == displayed }
+            try {
+                rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == displayed }
+            } catch (timeout: ComposeTimeoutException) {
+                runCatching { rule.recordClipboardCheckpoint(rule.activity, device, "mapping", "readback") }
+                throw timeout
+            }
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             assertArrayEquals(bytes, payload.readBytes())
             assertEquals(listOf(hash), engine.completeIdentityInventory())

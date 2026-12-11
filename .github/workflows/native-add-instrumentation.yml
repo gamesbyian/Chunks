@@ -166,6 +166,31 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/engine/LocalPartialResumeProcessDeathInstrumentedTest.kt"
       - "tools/installed_partial_resume_death.sh"
       - ".github/workflows/installed-partial-resume-death.yml"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleLibraryMediaStoreCopy.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalMultiLibraryMediaStoreCopy.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalLibraryCopy.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalSingleLibraryMediaStoreCopyInstrumentedTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalMultiZipMediaStoreExport.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreZipBatchJournal.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalMultiZipMediaStoreExportInstrumentedTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalZipBatchColdRestoreInstrumentedTest.kt"
+      - "tools/batch_cold_restore_probe.sh"
+      - "tools/test_batch_cold_restore_probe_mock.sh"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExport.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExportInstrumentedTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreDocumentPublication.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStorePublicationJournal.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStorePublicationJournalTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreDocumentPublicationInstrumentedTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt"
+      - "app/src/test/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalTest.kt"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemovalInstrumentedTest.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt"
+      - "tools/check_owned_mediastore_case_contract.py"
+      - "tools/owned_mediastore_document_probe.sh"
+      - "tools/test_owned_mediastore_document_probe_mock.sh"
+      - ".github/workflows/storage-owned-mediastore-documents.yml"
       - "tools/ci_shared_debug_routes.json"
       - "tools/ci_shared_debug_routes.py"
       - "app/native/libtorrent4j-native.properties"
@@ -206,6 +231,7 @@ jobs:
       remove: ${{ steps.routes.outputs.remove }}
       api29: ${{ steps.routes.outputs.api29 }}
       resume: ${{ steps.routes.outputs.resume }}
+      owned_documents: ${{ steps.routes.outputs.owned_documents }}
       cross_seed: ${{ steps.routes.outputs.cross_seed }}
       cross_seed_focused: ${{ steps.routes.outputs.cross_seed_focused }}
     steps:
@@ -509,4 +535,13 @@ jobs:
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.resume == 'true' && (needs.build-once.result == 'success' || (needs.build-once.result == 'skipped' && needs.select.outputs.native != 'true' && needs.select.outputs.protocol != 'true')) }}
     uses: ./.github/workflows/installed-partial-resume-death.yml
     with:
+      artifact_name: ${{ needs.build-once.outputs.artifact-name || '' }}
+
+  owned-documents:
+    needs: [select, build-once]
+    # A failed shared build must not trigger a second, independent build.
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.owned_documents == 'true' && (needs.build-once.result == 'success' || needs.build-once.result == 'skipped') }}
+    uses: ./.github/workflows/storage-owned-mediastore-documents.yml
+    with:
+      same_run_apks: ${{ needs.build-once.result == 'success' }}
       artifact_name: ${{ needs.build-once.outputs.artifact-name || '' }}

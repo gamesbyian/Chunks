@@ -1,0 +1,80 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferCounters
+import io.github.gamesbyian.chunks.model.Units
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * O221 transfer statistics in canonical Local Details: the native engine's own byte counters for one
+ * transfer, read on request (expanded or Refresh only, never polled), off the main thread. Values are
+ * selectable text so they can be copied; nothing here names a peer, address or tracker.
+ */
+@Composable
+internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?) {
+    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    var view by remember(infoHash) { mutableStateOf<LocalTransferCounters?>(null) }
+    var refresh by remember(infoHash) { mutableIntStateOf(0) }
+    LaunchedEffect(infoHash, expanded, refresh) {
+        if (!expanded) return@LaunchedEffect
+        view = withContext(Dispatchers.IO) {
+            try { engine()?.transferCounters(infoHash) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+    OutlinedButton(onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+        Text(if (expanded) "Hide transfer statistics" else "Transfer statistics…")
+    }
+    if (!expanded) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (line in localCounterLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedButton(onClick = { refresh++ },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
+        ) { Text("Refresh statistics") }
+    }
+}
+
+internal fun localCounterLines(view: LocalTransferCounters?): List<String> {
+    if (view == null) return listOf("Statistics could not be read. The local engine may not be running.")
+    return listOf(
+        "Since this transfer last started: received ${Units.bytes(view.sinceReceived)} " +
+            "(${Units.bytes(view.sincePayloadReceived)} file data, ${Units.bytes(view.sinceReceivedOverhead)} protocol overhead); " +
+            "sent ${Units.bytes(view.sinceSent)} (${Units.bytes(view.sincePayloadSent)} file data, " +
+            "${Units.bytes(view.sinceSentOverhead)} protocol overhead).",
+        "Discarded after failing a piece check: ${Units.bytes(view.failedBytes)}. " +
+            "Received again after already arriving: ${Units.bytes(view.redundantBytes)}.",
+        "All time file data: received ${Units.bytes(view.allTimePayloadReceived)}, sent ${Units.bytes(view.allTimePayloadSent)} " +
+            "(the engine adds to these about once a second).",
+        "These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps " +
+            "are not included, and the counts since the last start reset when the transfer stops or the engine restarts."
+    )
+}

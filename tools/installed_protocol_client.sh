@@ -431,18 +431,25 @@ run_local_add_death() {
   local phase2_status=0
   timeout --signal=TERM --kill-after=15s 7m adb shell am instrument --user 0 -w -r -e class "$class#freshProcessCanReviewOriginalMagnetWithoutReplayingIt" \
     -e chunks_local_add_death authorized "$runner" > "$after" 2>&1 || phase2_status=$?
+  local phase2_receipt_status=0
+  python3 tools/parse_instrumentation_stream.py --raw "$after" \
+    --junit "$out/TEST-local-add-death-phase2.xml" \
+    --require-case "$class#freshProcessCanReviewOriginalMagnetWithoutReplayingIt" ||
+    phase2_receipt_status=$?
+  echo "CHUNKS_LOCAL_ADD_DEATH_RESULT: adb_exit=$phase2_status receipt_exit=$phase2_receipt_status"
   abort_on_instrument_timeout "$phase2_status" "LOCAL-death-phase2"
-  if [ "$phase2_status" -ne 0 ] || ! instrumentation_passed "$after" 1; then
-    tail -80 "$after"
+  if [ "$phase2_status" -ne 0 ] || [ "$phase2_receipt_status" -ne 0 ] ||
+      ! instrumentation_passed "$after" 1; then
     echo "::error::Fresh-process Local Add safety verification failed"
     return 1
   fi
   # grep -q exits at the first match and could SIGPIPE logcat: read it whole.
   local death_log
   death_log="$(adb logcat -d -s ChunksLocalAddDeath:I)" || return 1
-  grep -Fq 'fresh-review-without-replayed-add' <<<"$death_log" || return 1
+  [[ "$(grep -Fc 'exact-pending-job-restored-stopped-before-review' <<<"$death_log" || true)" == 1 ]] || return 1
+  [[ "$(grep -Fc 'fresh-review-without-replayed-add' <<<"$death_log" || true)" == 1 ]] || return 1
   echo "CHUNKS_INSTALLED_PROTOCOL: LOCAL process-death journey finished after $((SECONDS - phase_started))s"
-  echo "CHUNKS_INSTALLED_PROTOCOL: LOCAL unresolved metadata observation did not replay on process restart" |
+  echo "CHUNKS_INSTALLED_PROTOCOL: LOCAL restored exact pending registration stopped; fresh review did not replay Add" |
     tee -a "$GITHUB_STEP_SUMMARY"
 }
 # Independent runners own their own emulator and daemon state. The foreign

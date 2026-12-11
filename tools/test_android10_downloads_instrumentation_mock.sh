@@ -8,6 +8,21 @@ mkdir -p "$temp/bin" "$temp/device"
 cat > "$temp/bin/adb" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
+emit_completed_cases() {
+  local count="$1" skip="${2:-0}" i status noun=tests
+  for ((i=1; i<=count; i++)); do
+    printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.MockHarnessTest' \
+      "INSTRUMENTATION_STATUS: test=example$i" "INSTRUMENTATION_STATUS: numtests=$count" \
+      'INSTRUMENTATION_STATUS_CODE: 1'
+    status=0
+    if [[ "$skip" == 1 && "$i" == 1 ]]; then status=-3; fi
+    printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.MockHarnessTest' \
+      "INSTRUMENTATION_STATUS: test=example$i" "INSTRUMENTATION_STATUS_CODE: $status"
+  done
+  if [[ "$count" == 1 ]]; then noun=test; fi
+  printf 'OK (%s %s)\n' "$count" "$noun"
+  if [[ "${3:-0}" == 0 ]]; then echo 'INSTRUMENTATION_CODE: -1'; fi
+}
 case "$1" in
   get-state) echo device ;;
   logcat)
@@ -92,7 +107,12 @@ case "$1" in
       am)
         printf 'instrument\n' >> "$MOCK_DIR/instruments"
         case "$*" in
-          *Android10StoragePermissionDialogInstrumentedTest*) printf 'OK (1 test)\n' ;;
+          *Android10StoragePermissionDialogInstrumentedTest*)
+            if [[ "${MOCK_PERMISSION_SUMMARY_ONLY:-0}" == 1 ]]; then
+              printf 'OK (1 test)\n'
+            else
+              emit_completed_cases 1
+            fi ;;
           *LocalPublicDownloadsPlaceInstrumentedTest*)
             if [[ "${MOCK_DOWNLOADS_TIMEOUT:-0}" == 1 ]]; then
               echo 'secret-fixture-sentinel'
@@ -104,13 +124,11 @@ case "$1" in
                 'INSTRUMENTATION_STATUS_CODE: 1' 'secret-fixture-sentinel'
               exit 0
             fi
-            [[ "$MOCK_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (19 tests)\n'
+            emit_completed_cases 19 "$MOCK_SKIP" "${MOCK_DOWNLOADS_MISSING_TERMINATOR:-0}"
             ;;
-          *LocalEngineServiceInstrumentedTest*) printf 'OK (3 tests)\n' ;;
+          *LocalEngineServiceInstrumentedTest*) emit_completed_cases 3 ;;
           *LocalResumeFileReaderInstrumentedTest*)
-            [[ "$MOCK_RESUME_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (2 tests)\n'
+            emit_completed_cases 2 "$MOCK_RESUME_SKIP"
             ;;
           *ExclusiveFsyncJournalInstrumentedTest*)
             if [[ "${MOCK_JOURNAL_CRASH:-0}" == 1 ]]; then
@@ -121,21 +139,17 @@ case "$1" in
               printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest' 'INSTRUMENTATION_STATUS: test=fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal' 'INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: secret-fixture-sentinel' '    at io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest.fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal(ExclusiveFsyncJournalInstrumentedTest.kt:42)' 'INSTRUMENTATION_STATUS_CODE: -2' 'INSTRUMENTATION_CODE: -1'
               exit 0
             fi
-            [[ "$MOCK_JOURNAL_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (2 tests)\n'
+            emit_completed_cases 2 "$MOCK_JOURNAL_SKIP"
             ;;
           *LocalResumeEventStoreInstrumentedTest*)
-            [[ "$MOCK_EVENT_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (%s tests)\n' "${MOCK_EVENT_TEST_COUNT:-13}"
+            emit_completed_cases "${MOCK_EVENT_TEST_COUNT:-13}" "$MOCK_EVENT_SKIP"
             ;;
           *RemoteBoundedReadsInstrumentedTest*)
-            [[ "$MOCK_BOUNDED_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (2 tests)\n'
+            emit_completed_cases 2 "$MOCK_BOUNDED_SKIP"
             ;;
           *LocalPayloadAccessInstrumentedTest*LocalCompletedMediaFilesInstrumentedTest*)
             if [[ "${MOCK_PAYLOAD_TIMEOUT:-0}" == 1 ]]; then exit 124; fi
-            [[ "$MOCK_PAYLOAD_SKIP" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
-            printf 'OK (5 tests)\n'
+            emit_completed_cases 5 "$MOCK_PAYLOAD_SKIP"
             ;;
           *) exit 1 ;;
         esac
@@ -254,6 +268,22 @@ interrupted_receipt="$(dirname "$receipt")/failure-diagnostics.txt"
 grep -Eq '^CHUNKS_ANDROID10_INTERRUPTED: adb_exit=0 started=1 .* terminator=missing ' "$interrupted_receipt"
 grep -Fxq 'CHUNKS_ANDROID10_INTERRUPTED_DEVICE: adb_state=device boot=complete target_process=present' "$interrupted_receipt"
 ! grep -Fq 'secret-fixture-sentinel' "$interrupted_receipt" "$temp/downloads-interrupted.log"
+
+: > "$MOCK_DIR/instruments"
+if MOCK_PERMISSION_SUMMARY_ONLY=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/summary-only.log" 2>&1; then
+  echo 'An API29 summary with zero named cases was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 1 ]]
+grep -Eq 'adb_exit=0 started=0 passed=0 .* terminator=missing' "$failure_receipt"
+
+: > "$MOCK_DIR/instruments"
+if MOCK_DOWNLOADS_MISSING_TERMINATOR=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/missing-terminator.log" 2>&1; then
+  echo 'An API29 stream with no terminator was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 2 ]]
+grep -Eq 'adb_exit=0 started=19 passed=19 .* terminator=missing' "$failure_receipt"
 
 : > "$MOCK_DIR/instruments"
 if MOCK_RESUME_SKIP=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-resume.log" 2>&1; then

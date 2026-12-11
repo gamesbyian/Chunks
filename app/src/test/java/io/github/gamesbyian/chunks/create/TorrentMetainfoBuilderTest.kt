@@ -67,6 +67,118 @@ class TorrentMetainfoBuilderTest {
         } finally { engine.close() }
     }
 
+    /**
+     * O176 hybrid creation: unsorted input with files shorter than, equal to and longer than a
+     * piece (one with a partial last block), nested folders and an empty file. Accepted by the
+     * app's independent BEP 52 reader (file tree, piece layers, Merkle roots, padding, v1/v2
+     * agreement) and by libtorrent with the same two digests; the real engine then verifies
+     * every piece of the existing payload, and a separate peer downloads it byte-exact.
+     */
+    @Test fun hybridMetainfoIsAcceptedByTheIndependentReaderAndLibtorrentAndSeedsExactBytes() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = File(temp.newFolder("hybrid-src"), "Hybrid Set").apply { mkdirs() }
+        val random = Random(52)
+        val sizes = linkedMapOf("b/late.bin" to 100_000, "a.bin" to 32_768, "B/upper.bin" to 3, "b/empty.txt" to 0,
+            "z.bin" to 70_001, "a/inner/deep.bin" to 16_385)
+        sizes.forEach { (path, size) ->
+            File(root, path).apply { parentFile.mkdirs() }.writeBytes(ByteArray(size).also(random::nextBytes))
+        }
+        val request = Request("Hybrid Set", sizes.keys.map { entry(root, it.split('/')) }, pieceLength = 32 * 1024,
+            hybrid = true, trackerTiers = listOf(listOf("udp://tracker.example:6969/announce")))
+        val result = TorrentMetainfoBuilder.build(request)
+        val v2 = requireNotNull(result.infoHashV2)
+        assertEquals(64, v2.length)
+
+        val reviewed = TorrentMetainfoReader.reviewForAdd(result.torrent)
+        assertEquals(result.infoHashV1, reviewed.infoHashV1)
+        assertEquals(v2, reviewed.v2InfoHash)
+        assertEquals(sizes.size, reviewed.files.count { !it.padding })
+        assertEquals("v1 file order follows the bytewise-sorted v2 file tree",
+            listOf("B/upper.bin", "a/inner/deep.bin", "a.bin", "b/empty.txt", "b/late.bin", "z.bin"),
+            reviewed.files.filterNot { it.padding }.map { it.path.removePrefix("Hybrid Set/") })
+        val native = TorrentInfo.bdecode(result.torrent)
+        assertEquals(result.infoHashV1, native.infoHashes().v1.toHex())
+        assertEquals(v2, native.infoHashes().swig().getV2().to_hex())
+        assertTrue(result.magnet!!.contains("&xt=urn:btmh:1220$v2"))
+        // Deterministic: the same files and choices give the same definition.
+        assertArrayEquals(result.torrent, TorrentMetainfoBuilder.build(request).torrent)
+
+        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true)).also { it.start() }
+        val leecher = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true)).also { it.start() }
+        try {
+            val seed = (seeder.addStopped(result.torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped)
+                .status.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed).outcome)
+            waitFor("the engine verified every piece") { seeder.status(seed)?.progressPpm == 1_000_000 }
+            val target = temp.newFolder("hybrid-peer")
+            val hash = (leecher.addStopped(result.torrent, target,
+                listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped)
+                .status.infoHash
+            assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(hash).outcome)
+            waitFor("the peer downloaded everything") { leecher.status(hash)?.progressPpm == 1_000_000 }
+            assertTrue(leecher.flushCompletedForLibraryRead(hash, timeoutMs = 20_000L))
+            for (path in sizes.keys) assertArrayEquals(path, File(root, path).readBytes(),
+                File(target, "Hybrid Set/$path").readBytes())
+            assertFalse("virtual padding is never written", File(target, "Hybrid Set/.pad").exists())
+        } finally { leecher.close(); seeder.close() }
+    }
+
+    @Test fun singleFileHybridHasOneTreeEntryAndBothDigests() {
+        DesktopLibtorrent.ensureLoaded()
+        for (size in listOf(1, 16_384, 16_385, 65_536, 200_000)) {
+            val bytes = ByteArray(size) { (it * 31).toByte() }
+            val result = TorrentMetainfoBuilder.build(Request("clip.mp4",
+                listOf(Entry(listOf("clip.mp4"), size.toLong()) { ByteArrayInputStream(bytes) }),
+                pieceLength = 16 * 1024, hybrid = true))
+            val reviewed = TorrentMetainfoReader.reviewForAdd(result.torrent)
+            assertEquals("size $size", result.infoHashV2, reviewed.v2InfoHash)
+            assertEquals(0L, result.paddingBytes)
+            val native = TorrentInfo.bdecode(result.torrent)
+            assertEquals("size $size", result.infoHashV2, native.infoHashes().swig().getV2().to_hex())
+            assertEquals(result.infoHashV1, native.infoHashes().v1.toHex())
+        }
+        val v1 = TorrentMetainfoBuilder.build(Request("x", listOf(Entry(listOf("x"), 3) { ByteArrayInputStream(byteArrayOf(1, 2, 3)) })))
+        assertNull("v1 creation is unchanged", v1.infoHashV2)
+        assertFalse(TorrentMetainfoReader.declaresV2(v1.torrent))
+    }
+
+    /**
+     * Independent root oracle. The native check of a hybrid relies on its v1 piece hashes (a
+     * deliberately wrong v2 root for a sub-piece file still reached 100% locally), so seeding
+     * alone does not prove the v2 roots. libtorrent's own hybrid builder over the same files and
+     * piece size must give every file exactly the same pieces root.
+     */
+    @Test fun everyV2RootMatchesLibtorrentsOwnHybridBuilder() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = File(temp.newFolder("oracle"), "Oracle").apply { mkdirs() }
+        val random = Random(1220)
+        val sizes = listOf(1, 3, 16_383, 16_384, 16_385, 32_768, 40_000, 65_536, 100_001, 0)
+        sizes.forEachIndexed { i, size -> File(root, "f$i.bin").writeBytes(ByteArray(size).also(random::nextBytes)) }
+        for (piece in listOf(16 * 1024, 64 * 1024)) {
+            val ours = TorrentInfo.bdecode(TorrentMetainfoBuilder.build(Request("Oracle",
+                sizes.indices.map { entry(root, listOf("f$it.bin")) }, pieceLength = piece, hybrid = true)).torrent)
+            val reference = TorrentInfo.bdecode(TorrentBuilder().path(root).pieceSize(piece).generate().entry().bencode())
+            fun roots(info: TorrentInfo): Map<String, String> {
+                val files = info.files()
+                return (0 until files.numFiles()).filter { !files.padFileAt(it) && files.fileSize(it) > 0 }
+                    .associate { files.filePath(it).replace('\\', '/') to files.swig().root(it).to_hex() }
+            }
+            val expected = roots(reference)
+            assertEquals("piece $piece", sizes.count { it > 0 }, expected.size)
+            assertEquals("piece $piece", expected, roots(ours))
+        }
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 60_000
+        while (!condition()) {
+            assertTrue(what, System.currentTimeMillis() < deadline)
+            Thread.sleep(100)
+        }
+    }
+
     @Test fun alignedMetainfoDeclaresUniquePaddingAndRealFileOffsets() {
         DesktopLibtorrent.ensureLoaded()
         val sizes = listOf(7, 0, 7, 11, 0)

@@ -1,0 +1,94 @@
+package io.github.gamesbyian.chunks.engine
+
+import com.sun.net.httpserver.HttpServer
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.util.Random
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * O220 (NATIVE-ENGINE-CAPABILITIES): the Details web-seed view names a web seed by scheme and host
+ * only and attributes live traffic to the web-seed connection while it serves. The local server is
+ * throttled so the connection is observed mid-transfer; the download must still complete exactly.
+ */
+class LocalWebSeedViewEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private var engine: LocalTorrentEngine? = null
+    private var server: HttpServer? = null
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engine?.close(); server?.stop(0) }
+
+    private fun waitFor(timeoutMs: Long, what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+
+    private fun sha256(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** Single-range HTTP server (as BEP 19 requires) that sends its body in 16 KiB steps. */
+    private fun serveSlowly(bytes: ByteArray, stepDelayMs: Long): HttpServer = HttpServer.create(
+        InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).apply {
+        createContext("/media/sample.ogg") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            val match = range?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
+            val start = match?.groupValues?.get(1)?.toInt() ?: 0
+            val end = match?.groupValues?.get(2)?.takeIf { it.isNotEmpty() }?.toInt() ?: (bytes.size - 1)
+            val body = bytes.copyOfRange(start, minOf(end, bytes.size - 1) + 1)
+            if (match != null) exchange.responseHeaders.set("Content-Range", "bytes $start-${start + body.size - 1}/${bytes.size}")
+            exchange.sendResponseHeaders(if (match != null) 206 else 200, body.size.toLong())
+            exchange.responseBody.use { out ->
+                for (offset in body.indices step 16 * 1024) {
+                    out.write(body, offset, minOf(16 * 1024, body.size - offset)); out.flush(); Thread.sleep(stepDelayMs)
+                }
+            }
+        }
+        start()
+    }
+
+    @Test fun webSeedViewAttributesLiveTrafficToTheWebSeedAndNamesOnlyItsHost() {
+        val payload = ByteArray(256 * 1024).also { Random(10).nextBytes(it) }
+        val source = File(temp.newFolder("source"), "sample.ogg").apply { writeBytes(payload) }
+        val http = serveSlowly(payload, stepDelayMs = 150).also { server = it }
+        val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024)
+            .addUrlSeed("http://127.0.0.1:${http.address.port}/media/sample.ogg")
+            .generate().entry().bencode()
+        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engine = it }
+        val destination = temp.newFolder("destination")
+        val hash = (local.addStopped(torrent, destination) as LocalAddResult.AddedStopped).status.infoHash
+        val stopped = requireNotNull(local.webSeedView(hash))
+        assertEquals(listOf("http" to "127.0.0.1"), stopped.seeds)
+        assertEquals(0, stopped.connected)
+        // libtorrent's SSRF mitigation refuses a loopback web seed with a query, so the path stands in for a secret.
+        assertTrue("the path is never shown: $stopped", !stopped.toString().contains("media") && !stopped.toString().contains("sample.ogg"))
+
+        assertEquals(LocalCommandOutcome.VERIFIED, local.resume(hash).outcome)
+        waitFor(60_000, "web-seed traffic") { (local.webSeedView(hash)?.receivedWhileConnected ?: 0) > 0 }
+        val live = requireNotNull(local.webSeedView(hash))
+        assertEquals(1, live.connected)
+        assertTrue("attributed bytes never exceed the file: $live", live.receivedWhileConnected <= payload.size + 64 * 1024)
+        assertEquals("no BitTorrent peer took part", 0, local.connectedPeers(hash).orEmpty()
+            .count { it.address != "127.0.0.1" || it.port != http.address.port })
+
+        waitFor(120_000, "completion") {
+            local.status(hash)?.let { it.progressPpm == 1_000_000 && it.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED) } == true
+        }
+        assertTrue(local.flushCompletedForLibraryRead(hash, timeoutMs = 30_000))
+        assertEquals(sha256(payload), sha256(File(destination, "sample.ogg").readBytes()))
+        assertEquals("" to "unreadable address", local.redactedWebSeed("ftp://example.org/file"))
+    }
+}

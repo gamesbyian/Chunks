@@ -481,7 +481,10 @@ internal fun LocalTransferCard(
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown) {
+            if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown && transfer.uploadOnlyChosen) {
+                Text("Upload only (your choice): sharing verified pieces, requesting none. Turn it off in " +
+                    "Upload only… to continue downloading.", style = MaterialTheme.typography.bodySmall)
+            } else if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown) {
                 Text("Running in upload-only mode: libtorrent is not requesting file pieces. " +
                     "This can follow a disk write error; inspect the error above and available storage.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
