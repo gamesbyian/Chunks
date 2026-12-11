@@ -29,6 +29,26 @@ adb install -r -t "$dir/chunks-test.apk"
 adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
 
+safe_focus_diagnostics() {
+  # Accept only fixed test-only labels and Boolean fields. Do not print
+  # logcat lines, package/window dumps or arbitrary assertion messages.
+  local raw
+  raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' 'ChunksDiscoveryWitness:I' '*:S' 2>/dev/null)" || return 0
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
+    tail -n 4 || true
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG foreground-focus stage=(clipboard-uri-read|files-manifest-copy|nested-zip-review-copy|nested-zip-publish-copy|zip-keyboard-return|seeding-keyboard-return|create-hash-readback|information-clipboard-focus|information-clipboard-read|discovery-action|discovery-add-footer|discovery-open|discovery-back|discovery-reopen|discovery-enable|discovery-query|discovery-search|discovery-compare|discovery-next|discovery-review) focus=(unavailable|anr-dialog|crash-dialog|none|chunks|ime|documents-ui|permission-controller|launcher|system-ui|other) anrVisible=(true|false|unavailable) activityFocused=(true|false|unavailable) anrOwner=(none|launcher|messages|chunks|other|unavailable)$' |
+    awk 'NR <= 4 { print; next } { last[NR % 4] = $0 } END { for (i = (NR > 8 ? NR - 3 : 5); i <= NR; i++) print last[i % 4] }' || true
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)$' |
+    tail -n 7 || true
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG local-backing (stage=(first|second) device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false)|comparison device_same=(true|false) inode_same=(true|false) size_same=(true|false) modified_same=(true|false) changed_same=(true|false))$' |
+    tail -n 3 || true
+}
+
+
 isolated_failed=0
 # Require a real native substring gesture and the visible copy action on a clean
 # installed window. The separate paired runtime witness checks Android's floating
@@ -48,6 +68,7 @@ if (( index == 0 )); then
   if (( clipboard_adb_status != 0 || clipboard_receipt_status != 0 )); then
     isolated_failed=1
     echo "CHUNKS_PREBUILT_INSTRUMENT: clipboard shard=$index adb_exit=$clipboard_adb_status receipt_exit=$clipboard_receipt_status"
+    safe_focus_diagnostics
   fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 fi
@@ -63,24 +84,6 @@ if (( index == 0 )); then
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 fi
 
-safe_focus_diagnostics() {
-  # Accept only fixed test-only labels and Boolean fields. Do not print
-  # logcat lines, package/window dumps or arbitrary assertion messages.
-  local raw
-  raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' 'ChunksDiscoveryWitness:I' '*:S' 2>/dev/null)" || return 0
-  printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
-    tail -n 4 || true
-  printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG foreground-focus stage=(clipboard-uri-read|files-manifest-copy|nested-zip-review-copy|nested-zip-publish-copy|zip-keyboard-return|seeding-keyboard-return|create-hash-readback|discovery-action) focus=(unavailable|anr-dialog|crash-dialog|none|chunks|ime|documents-ui|permission-controller|launcher|system-ui|other) anrVisible=(true|false|unavailable) activityFocused=(true|false|unavailable)$' |
-    tail -n 8 || true
-  printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)$' |
-    tail -n 7 || true
-  printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG local-backing (stage=(first|second) device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false)|comparison device_same=(true|false) inode_same=(true|false) size_same=(true|false) modified_same=(true|false) changed_same=(true|false))$' |
-    tail -n 3 || true
-}
 
 # Execute each real watched-folder journey once with clean app data before
 # the broad invocation can accumulate activity/provider/engine state.
