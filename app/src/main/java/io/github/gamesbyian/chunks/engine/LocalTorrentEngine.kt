@@ -227,6 +227,33 @@ data class LocalTransferStatus(
     val uploadOnlyChosen: Boolean = false
 )
 
+/**
+ * O219: how one tracker last answered this transfer. WORKING means an announce was accepted since
+ * the transfer last started; NOT_CONTACTED means it is not announced to now (never, or stopped).
+ */
+enum class LocalTrackerState { WORKING, CONTACTING, FAILING, NOT_CONTACTED }
+
+/**
+ * O219: one tracker of one transfer, redacted to its scheme and host: never the path, query,
+ * user info or tracker message, which can carry a private passkey. Counts are the tracker's own
+ * last scrape or announce reply (null when it has not said).
+ */
+data class LocalTrackerEntry(
+    val tier: Int,
+    val scheme: String,
+    val host: String,
+    val state: LocalTrackerState,
+    val failures: Int,
+    val seeders: Int?,
+    val leechers: Int?,
+    val completed: Int?,
+    /** A person's announce request is registered and waits for the tracker's minimum interval. */
+    val announceRequested: Boolean = false
+)
+
+/** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
+enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
+
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
 data class LocalTrackerSummary(val total: Int, val working: Int, val updating: Int, val failing: Int)
 
@@ -3284,6 +3311,88 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
 
+    /** O219: last manual tracker request per transfer and kind, so a person cannot flood trackers. */
+    private val manualTrackerRequests = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** O219: redacted per-tracker readback for one exact transfer, in tier order; null when unknown. */
+    internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
+        synchronized(this) {
+            val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
+            handle.trackers().take(limit.coerceIn(0, 200)).map { entry ->
+                // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
+                // uncontacted tracker also reads; state comes from slots with real activity only.
+                val infos = entry.endpoints().filter { it.enabled() }
+                    .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
+                    .filter { it.start_sent || it.updating || it.fails > 0 ||
+                        it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0 }
+                val state = when {
+                    infos.any { it.updating } -> LocalTrackerState.CONTACTING
+                    infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
+                    infos.any { it.start_sent } -> LocalTrackerState.WORKING
+                    else -> LocalTrackerState.NOT_CONTACTED
+                }
+                fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
+                    infos.map(read).filter { it >= 0 }.maxOrNull()
+                val (scheme, host) = redactedTracker(entry.url())
+                LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
+                    count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
+                    announceRequested = infos.any { it.triggered_manually })
+            }.sortedBy { it.tier }
+        }
+    } catch (_: Exception) { null }
+
+    /** Scheme and host only; anything unreadable is named, never echoed. */
+    internal fun redactedTracker(url: String): Pair<String, String> = try {
+        val uri = java.net.URI(url.trim())
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val host = uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (host == null || scheme !in setOf("http", "https", "udp")) "" to "unreadable address" else scheme to host
+    } catch (_: Exception) { "" to "unreadable address" }
+
+    /**
+     * O219: ask this running transfer's trackers to announce now. The native request keeps each
+     * tracker's own minimum interval (no IGNORE_MIN_INTERVAL), so the announce may be sent later;
+     * the readback shows it as requested until then. Each tracker is named by index: the pinned
+     * binding's no-argument force_reannounce changes nothing. A person may ask at most once a
+     * minute per transfer. A stopped transfer is not announced.
+     */
+    internal fun requestReannounce(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
+        manualTrackerRequest(infoHash, "announce", nowMs, needsRunning = true) { handle ->
+            for (index in 0 until minOf(handle.trackers().size, 50)) handle.forceReannounce(0, index)
+        }
+
+    /**
+     * O219: ask each tracker (at most the first eight) for this transfer's swarm counts. A scrape
+     * reports counts only; it does not announce this device and changes no transfer state.
+     */
+    internal fun requestScrape(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
+        manualTrackerRequest(infoHash, "scrape", nowMs, needsRunning = false) { handle ->
+            for (index in 0 until minOf(handle.trackers().size, 8)) handle.scrapeTracker(index)
+        }
+
+    private fun manualTrackerRequest(
+        infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle) -> Unit
+    ): LocalTrackerRequestOutcome {
+        val key = normal(infoHash)
+        synchronized(this) {
+            val handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalTrackerRequestOutcome.NOT_FOUND
+            val trackers = try { handle.trackers().size } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+            if (trackers == 0) return LocalTrackerRequestOutcome.NO_TRACKERS
+            if (needsRunning) {
+                val paused = try { handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
+                    catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+                if (paused) return LocalTrackerRequestOutcome.STOPPED
+            }
+            val slot = "$key/$kind"
+            val last = manualTrackerRequests[slot]
+            if (last != null && nowMs - last in 0 until MANUAL_TRACKER_REQUEST_SPACING_MS) return LocalTrackerRequestOutcome.TOO_SOON
+            // Recorded before dispatch: a failed or uncertain send still spends the request.
+            manualTrackerRequests[slot] = nowMs
+            return try { send(handle); LocalTrackerRequestOutcome.REQUESTED }
+            catch (_: Exception) { LocalTrackerRequestOutcome.UNCONFIRMED }
+        }
+    }
+
     private fun readStoredResume(key: String): AddTorrentParams? = try {
         resumeEvents?.current(key)?.let { bytes ->
             val error = error_code()
@@ -5349,7 +5458,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 else -> LocalTransferState.UNKNOWN
             },
             stopped = paused,
-            progressPpm = status.progressPpm(),
+            progressPpm = truthfulProgressPpm(status, error),
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),
             payloadDownloadedBytes = status.allTimeDownload(),
@@ -5375,6 +5484,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             stopsAfterCheck = !paused &&
                 status.flags().and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero()
         )
+    }
+
+    /**
+     * libtorrent's progress is the current task's: a check that ends in a native error (for example a
+     * hybrid whose v1 and v2 hashes describe different data) stays in the checking state reading 100%
+     * with no verified piece. Report verified wanted bytes instead, so no consumer reads that as complete.
+     */
+    private fun truthfulProgressPpm(status: TorrentStatus, nativeError: String?): Int {
+        val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+            status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+        if (nativeError == null || !checking) return status.progressPpm()
+        val wanted = status.totalWanted()
+        if (wanted <= 0L) return 0
+        return (status.totalWantedDone().coerceIn(0L, wanted) * 1_000_000L / wanted).toInt()
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
@@ -5474,6 +5597,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             "A saved Local torrent could not be verified. Its download files are still reserved."
         const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
         const val READBACK_SAMPLES = 20_000
+        const val MANUAL_TRACKER_REQUEST_SPACING_MS = 60_000L
         const val PREVIEW_FIRST_DEADLINE_MS = 1_000
         const val PREVIEW_DEADLINE_STEP_MS = 250
         val identityPattern = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")

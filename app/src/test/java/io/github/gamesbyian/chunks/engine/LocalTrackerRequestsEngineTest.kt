@@ -1,0 +1,169 @@
+package io.github.gamesbyian.chunks.engine
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.URLDecoder
+import java.util.Random
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+/**
+ * O219 (NATIVE-ENGINE-CAPABILITIES): the redacted per-tracker readback and the person's own
+ * announce and scrape requests, observed at a real HTTP tracker on this machine: what is actually
+ * sent, that a stopped transfer is never announced, that minimum intervals are kept, that repeated
+ * requests are spaced, and that a passkey in the tracker URL never reaches the readback.
+ *
+ * The tracker listens on this machine's own non-loopback IPv4 address: libtorrent's SSRF mitigation
+ * (kept on) refuses loopback trackers on any path but `/announce`, which includes every scrape.
+ */
+class LocalTrackerRequestsEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val engines = ArrayList<LocalTorrentEngine>()
+    private var tracker: HttpServer? = null
+    private val announces = AtomicInteger()
+    private val scrapes = AtomicInteger()
+
+    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @After fun stop() { engines.forEach { runCatching { it.close() } }; tracker?.stop(0) }
+
+    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        .also { it.start(); engines += it }
+
+    private fun waitFor(timeoutMs: Long = 30_000, what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline)
+                fail("Timed out waiting for $what; announces=${announces.get()} scrapes=${scrapes.get()}")
+            Thread.sleep(50)
+        }
+    }
+
+    private fun hostAddress(): InetAddress = requireNotNull(NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }.flatMap { it.inetAddresses.toList() }
+        .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress }) {
+        "this witness needs a non-loopback IPv4 address on the test machine"
+    }
+
+    /** The raw 20-byte info_hash a request carried (BEP 3 percent-encoding; '+' is literal). */
+    private fun infoHash(rawQuery: String): ByteArray = rawQuery.split('&')
+        .first { it.startsWith("info_hash=") }.removePrefix("info_hash=").replace("+", "%2B")
+        .let { URLDecoder.decode(it, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1) }
+
+    private fun startTracker(passkey: String, loopback: Boolean = false, minInterval: Int = 1): String {
+        val address = if (loopback) InetAddress.getLoopbackAddress() else hostAddress()
+        val server = HttpServer.create(InetSocketAddress(address, 0), 0)
+        fun reply(exchange: HttpExchange, body: ByteArray) {
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/announce") { exchange ->
+            announces.incrementAndGet()
+            reply(exchange, "d8:completei2e10:incompletei1e8:intervali1800e12:min intervali${minInterval}e5:peers0:e".toByteArray())
+        }
+        server.createContext("/scrape") { exchange ->
+            scrapes.incrementAndGet()
+            val body = ByteArrayOutputStream()
+            body.write("d5:filesd20:".toByteArray())
+            body.write(infoHash(exchange.requestURI.rawQuery))
+            body.write("d8:completei5e10:downloadedi7e10:incompletei3eeee".toByteArray())
+            reply(exchange, body.toByteArray())
+        }
+        server.start()
+        tracker = server
+        return "http://${address.hostAddress}:${server.address.port}/announce?passkey=$passkey"
+    }
+
+    private fun added(engine: LocalTorrentEngine, url: String?, seed: Long = 3): String {
+        val root = File(temp.newFolder(), "Tracked").apply { mkdirs() }
+        File(root, "data.bin").writeBytes(ByteArray(32 * 1024).also { Random(seed).nextBytes(it) })
+        val builder = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+        if (url != null) builder.addTracker(url)
+        return (engine.addStopped(builder.generate().entry().bencode(), root.parentFile) as LocalAddResult.AddedStopped)
+            .status.infoHash
+    }
+
+    @Test fun readbackNamesOnlySchemeAndHostNeverThePasskey() {
+        val passkey = "SECRETPASSKEY0123456789"
+        val engine = engine()
+        val hash = added(engine, startTracker(passkey, loopback = true))
+        val entry = requireNotNull(engine.trackerEntries(hash)).single()
+        assertEquals("http" to "127.0.0.1", entry.scheme to entry.host)
+        assertFalse(entry.toString().contains(passkey))
+        assertEquals("a stopped transfer's tracker is not reported as responding",
+            LocalTrackerState.NOT_CONTACTED, entry.state)
+        assertEquals("" to "unreadable address", engine.redactedTracker("ftp://user:$passkey@example.org/x"))
+        assertEquals("udp" to "tracker.example.org", engine.redactedTracker("udp://Tracker.Example.org:1337/$passkey"))
+    }
+
+    @Test fun aStoppedTransferIsNeverAnnouncedButCanBeScrapedOnceAMinute() {
+        val engine = engine()
+        val hash = added(engine, startTracker("k1"))
+        assertEquals(LocalTrackerRequestOutcome.STOPPED, engine.requestReannounce(hash))
+        val now = System.currentTimeMillis()
+        assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestScrape(hash, now))
+        waitFor(what = "the scrape reply") { engine.trackerEntries(hash)?.single()?.seeders == 5 }
+        val entry = requireNotNull(engine.trackerEntries(hash)).single()
+        assertEquals(Triple(5, 3, 7), Triple(entry.seeders, entry.leechers, entry.completed))
+        assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestScrape(hash, now + 59_000))
+        Thread.sleep(1_500)
+        assertEquals("a refused request sends nothing", 1, scrapes.get())
+        assertEquals("a scrape never announces this device", 0, announces.get())
+    }
+
+    private fun runningAndAnnounced(engine: LocalTorrentEngine, url: String): String {
+        val hash = added(engine, url)
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+        waitFor(what = "the first announce") { engine.trackerEntries(hash)?.single()?.state == LocalTrackerState.WORKING }
+        assertEquals(1, announces.get())
+        return hash
+    }
+
+    @Test fun aRequestedAnnounceIsSentOnceTheTrackersMinimumIntervalAllowsAndRepeatsAreSpaced() {
+        val engine = engine()
+        val hash = runningAndAnnounced(engine, startTracker("k2", minInterval = 1))
+        Thread.sleep(1_500)
+        val now = System.currentTimeMillis()
+        assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestReannounce(hash, now))
+        waitFor(what = "the requested announce") { announces.get() == 2 }
+        assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestReannounce(hash, now + 59_000))
+        Thread.sleep(2_500)
+        assertEquals("a refused request sends nothing", 2, announces.get())
+        assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestReannounce(hash, now + 60_000))
+        waitFor(what = "the later requested announce") { announces.get() == 3 }
+        assertEquals(LocalTrackerRequestOutcome.NOT_FOUND, engine.requestReannounce("0".repeat(40)))
+    }
+
+    @Test fun aRequestedAnnounceWaitsForTheTrackersMinimumIntervalAndIsReadBackAsRequested() {
+        val engine = engine()
+        val hash = runningAndAnnounced(engine, startTracker("k3", minInterval = 120))
+        assertFalse(engine.trackerEntries(hash)!!.single().announceRequested)
+        assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestReannounce(hash))
+        waitFor(what = "the request readback") { engine.trackerEntries(hash)?.single()?.announceRequested == true }
+        Thread.sleep(3_000)
+        assertEquals("the request does not bypass the tracker's minimum interval", 1, announces.get())
+        assertTrue(engine.trackerEntries(hash)!!.single().announceRequested)
+    }
+
+    @Test fun aTransferWithoutTrackersSendsNothing() {
+        val engine = engine()
+        val hash = added(engine, url = null, seed = 4)
+        assertTrue(engine.trackerEntries(hash)!!.isEmpty())
+        assertEquals(LocalTrackerRequestOutcome.NO_TRACKERS, engine.requestScrape(hash))
+        assertEquals(LocalTrackerRequestOutcome.NO_TRACKERS, engine.requestReannounce(hash))
+    }
+}
