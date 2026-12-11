@@ -100,7 +100,7 @@ jobs:
       - name: Install real torrent client daemons
         if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
         run: |
-          bash tools/apt_install_retry.sh transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
+          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
           # The packages start their own system services on default ports, and
           # Ubuntu's AppArmor profile confines transmission-daemon to its own
           # state paths. Use only the test's disposable loopback instances.

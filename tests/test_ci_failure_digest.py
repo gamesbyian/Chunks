@@ -1,5 +1,6 @@
 """Offline negative controls for CI evidence summaries (never use protected logs)."""
 import json
+import os
 import tempfile
 import unittest
 import subprocess
@@ -422,6 +423,65 @@ class DigestTests(unittest.TestCase):
         self.assertEqual("DuplicateTestIdentity", result["invalid_reports"][0]["problem"])
         self.assertFalse(result["evidence_executed"])
         self.assertTrue(rejects_unverified_green(result, "success", True))
+
+
+class NativeForegroundLogTests(unittest.TestCase):
+    def test_picker_confirmation_failure_keeps_only_fixed_diagnostics(self):
+        source = (Path(__file__).resolve().parents[1] / "tools/native_add_prebuilt.sh").read_text()
+        body = source.split("safe_focus_diagnostics() {", 1)[1].split("\n}\n", 1)[0]
+        line = ("CHUNKS_SAFE_DIAG watched-root stage=confirm-grant providerRow=present "
+                "drawerOpen=false folderVisible=true childVisible=false drawerOpens=1 "
+                "surface=framework showRootsVisible=false launcherAnr=true waitClicked=true")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            log = directory / "fixture"
+            log.write_text(line + "\n" + line + " /private/path\n" +
+                           line.replace("stage=confirm-grant", "stage=private-token") + "\n")
+            adb = directory / "adb"
+            adb.write_text('#!/bin/sh\ncat "$FOCUS_FIXTURE"\n')
+            adb.chmod(0o755)
+            env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
+                       FOCUS_FIXTURE=str(log))
+            result = subprocess.run(
+                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+        self.assertEqual([line], result.stdout.splitlines())
+
+    def test_allowlist_preserves_earliest_and_latest_available_focus_evidence(self):
+        # Exercise the actual runner's filter, not a duplicate Python classifier.
+        source = (Path(__file__).resolve().parents[1] / "tools/native_add_prebuilt.sh").read_text()
+        body = source.split("safe_focus_diagnostics() {", 1)[1].split("\n}\n", 1)[0]
+        stages = ["information-clipboard-focus", "information-clipboard-read",
+                  "discovery-add-footer", "discovery-open", "discovery-back",
+                  "discovery-reopen", "discovery-enable", "discovery-query",
+                  "discovery-search", "discovery-review"]
+        lines = [
+            "CHUNKS_SAFE_DIAG foreground-focus stage=" + stage +
+            " focus=anr-dialog anrVisible=true activityFocused=unavailable anrOwner=launcher"
+            for stage in stages
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            log = directory / "fixture"
+            log.write_text("\n".join(lines + [
+                lines[0] + " https://private.invalid/token",
+                lines[1].replace("anrOwner=launcher", "anrOwner=private-package"),
+            ]) + "\n")
+            adb = directory / "adb"
+            adb.write_text('#!/bin/sh\ncat "$FOCUS_FIXTURE"\n')
+            adb.chmod(0o755)
+            env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
+                       FOCUS_FIXTURE=str(log))
+            result = subprocess.run(
+                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+        self.assertEqual(lines[:4] + lines[-4:], result.stdout.splitlines())
+        self.assertNotIn("private", result.stdout)
+        # Isolated clipboard failures must be reported before the clean app reset.
+        isolated = source.split('echo "CHUNKS_PREBUILT_INSTRUMENT: clipboard shard=', 1)[1]
+        self.assertLess(isolated.index("safe_focus_diagnostics"), isolated.index("pm clear"))
 
 
 if __name__ == "__main__":

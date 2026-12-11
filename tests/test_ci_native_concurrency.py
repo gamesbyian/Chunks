@@ -75,5 +75,25 @@ class NativeRunCancellationTests(unittest.TestCase):
         )
 
 
+    def test_lifecycle_qualifies_ready_and_manual_candidates_without_rebuilding_drafts(self):
+        source = (ROOT / ".github/workflows/android-fgs-timeout-repro.yml").read_text()
+        self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", source)
+        self.assertIn("  api35-fgs-timeout:\n"
+                      "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n",
+                      source)
+        self.assertIn("  workflow_dispatch:", source)
+        self.assertIn("cancel-in-progress: true", source)
+        self.assertIn("      - name: Compile app and instrumented tests\n"
+                      "        run: bash tools/retry_gradle_maven_central_429.sh "
+                      "--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest", source)
+        # The ready/manual paths still execute both independent emulator guests
+        # and every existing lifecycle witness.
+        self.assertEqual(2, source.count("uses: reactivecircus/android-emulator-runner@v2"))
+        for witness in ("process_death_repro.sh", "installed_reused_uri_fixture.sh",
+                        "fgs_timeout_repro.sh", "installed_local_space_hold.sh",
+                        "reboot_repro.sh", "local_intake_journey.sh"):
+            self.assertIn("bash tools/" + witness, source)
+
+
 if __name__ == "__main__":
     unittest.main()

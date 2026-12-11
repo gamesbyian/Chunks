@@ -3,6 +3,46 @@
   "note": "Each control breaks one named safety invariant in a copy of the source and expects at least one of the listed JVM tests to FAIL. A control that survives is a witness gap, not a pass. Run locally with tools/invariant_controls.py; never commit a mutated file. Controls whose mutation is masked by a second, redundant guard (equivalent mutants, e.g. '..' and absolute ZIP paths are also refused by the blank-segment and trailing-dot rules) are not kept. Tier limit (2026-11-26): the Local Add enablement conditions in LocalEngineScreen used to survive every JVM control because the JVM harness always satisfied them; they now live in the pure LocalAddAvailability with a witness per condition, but the composable's wiring of the facts into it is witnessed only by installed journeys. Defensive-only branches that no reachable scenario can drive (e.g. the RemoteUniversalAddAdapter catch that maps a failure after the load boundary to a refusal-or-rethrow: RTorrentRemote already converts every post-dispatch failure to Uncertain) are pinned by a behavior test but not kept as controls. Seed-copy exclusivity (CREATE_NEW) and free-space refusal survive the JVM tests (the acquisition-race test hooks a different layer; free space cannot be forced); both remain witnessed only by the real-engine and installed journeys. The ticket/opt-out checks in RemoteCredentialLock.saveVerifiedPairIfCurrent are repeated inside the roster and vault saves, so removing the outer one is an equivalent mutant; the behavior is pinned by RememberedLoginPersistenceTest.",
   "controls": [
     {
+      "id": "remote-preset-journal-crosses-clients",
+      "invariant": "Go back is offered only for the exact verified client whose preset it reverses",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientConnectionPreset.kt",
+      "old": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier[key]\n",
+      "new": "    @Synchronized fun earlier(key: String): NativeNetwork? = earlier.values.lastOrNull()\n",
+      "tests": [
+        "*NativeNetworkEditTest"
+      ]
+    },
+    {
+      "id": "remote-preset-go-back-forgotten-on-leaving",
+      "invariant": "Go back survives leaving and reopening the client's settings in the same app process",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/NativeNetworkSettings.kt",
+      "old": "                            presetJournalKey?.let { ConnectionPresetJournal.record(it, beforePreset) }\n",
+      "new": "",
+      "tests": [
+        "*NativeNetworkEditTest"
+      ]
+    },
+    {
+      "id": "archive-cleanup-deletes-wanted-file",
+      "invariant": "Archive cleanup deletes only files the stopped transfer skips, never a file it still wants",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                    if (file.wanted || file.priority != 0)\n",
+      "new": "                    if (false)\n",
+      "tests": [
+        "*LocalSkippedFileRemovalEngineTest.onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart"
+      ]
+    },
+    {
+      "id": "archive-cleanup-deletes-changed-volume",
+      "invariant": "Archive cleanup refuses before deleting anything when a volume is not the exact file that was checked",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "                        return LocalOriginalRemoval.Refused(\"\\\"${file.path}\\\" changed since it was checked; nothing was deleted\")\n",
+      "new": "                        Unit\n",
+      "tests": [
+        "*LocalSkippedFileRemovalEngineTest.onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart"
+      ]
+    },
+    {
       "id": "reported-directory-verifies-payload-move",
       "invariant": "An exact client's reported folder does not verify physical relocation of the reviewed files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientOperations.kt",

@@ -2462,6 +2462,71 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
+     * Delete exact payload files that one STOPPED job no longer wants (priority 0), such as the
+     * volumes of an archive after a separately verified extraction (STORAGE-AND-EXTRACTION,
+     * O054). Each item names a native file index and the exact file reviewed at that index.
+     * Refused unless the job is still the reviewed registration in the same Place, stopped and
+     * not checking, every item is skipped and still the exact single-link file, and no other job
+     * claims or backs those paths. Each file is observed again immediately before it is deleted.
+     * Folders are never removed.
+     */
+    internal fun removeSkippedStoppedFiles(
+        infoHash: String, reviewToken: String, savePath: String,
+        items: Map<Int, LocalExclusiveRename.Identity>
+    ): LocalOriginalRemoval {
+        val key = normal(infoHash)
+        if (items.isEmpty()) return LocalOriginalRemoval.Refused("Nothing was selected")
+        synchronized(this) {
+            synchronized(handles) {
+                val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
+                    ?: return LocalOriginalRemoval.Refused("The transfer is no longer listed")
+                val native = try {
+                    readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
+                } catch (_: Exception) { null } ?: return LocalOriginalRemoval.Refused("The transfer's files cannot be confirmed")
+                val review = try { stoppedPriorityReview(key, handle, native.files) } catch (_: Exception) { null }
+                    ?: return LocalOriginalRemoval.Refused("Stop the transfer to delete these files")
+                if (review.registration != reviewToken || review.place != savePath ||
+                    checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key) ||
+                    renameJournal?.read(key) != null)
+                    return LocalOriginalRemoval.Refused("The transfer changed since review; nothing was deleted")
+                val root = File(review.place)
+                val chosen = items.keys.sorted().map { index ->
+                    val file = native.files.singleOrNull { it.index == index }
+                        ?: return LocalOriginalRemoval.Refused("A selected file is not part of this transfer")
+                    if (file.wanted || file.priority != 0)
+                        return LocalOriginalRemoval.Refused("Only files this transfer skips can be deleted; nothing was deleted")
+                    file
+                }
+                val paths = chosen.map { it.path }
+                val keys = LocalPayloadCollisionSurvey.ownershipKeys(root, paths)
+                    ?: return LocalOriginalRemoval.Refused("The transfer's folder cannot be confirmed")
+                competingBackingProblem(key, keys)?.let { return LocalOriginalRemoval.Refused(it) }
+                if (checkedPayloadReservations.claimedByOthers(key, keys))
+                    return LocalOriginalRemoval.Refused("Another transfer uses these files; nothing was deleted")
+                for (file in chosen) {
+                    if (LocalExclusiveRename.observe(root.toPath().resolve(file.path)) !=
+                        LocalExclusiveRename.Observed(items.getValue(file.index), 1))
+                        return LocalOriginalRemoval.Refused("\"${file.path}\" changed since it was checked; nothing was deleted")
+                }
+                var removed = 0
+                var bytes = 0L
+                for (file in chosen) {
+                    val path = root.toPath().resolve(file.path)
+                    val identity = items.getValue(file.index)
+                    if (LocalExclusiveRename.observe(path) != LocalExclusiveRename.Observed(identity, 1))
+                        return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" changed")
+                    try { Files.delete(path) } catch (_: Exception) {
+                        return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" could not be deleted")
+                    }
+                    removed++
+                    bytes += identity.backing.size
+                }
+                return LocalOriginalRemoval.Removed(removed, bytes, 0)
+            }
+        }
+    }
+
+    /**
      * Reattach reviewed files of one exact STOPPED registration in place (TRANSFER-FILE-RECOVERY,
      * Local per-file mapping admission). [proposed] maps native file indices to Place-relative
      * paths of files that already exist there; it is merged over any committed reviewed map.
