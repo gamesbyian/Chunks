@@ -48,6 +48,17 @@ PYCONF
 qbittorrent-nox --profile="$ROOT/qb" >"$ROOT/qb.log" 2>&1 &
 
 if [ -n "$PY" ]; then
+  # Exact distro package versions identify the disposable fixture on a
+  # moving hosted image. Only fixed package labels and safe version tokens
+  # are emitted, never config files, credentials or arbitrary exception text.
+  fixture_version() {
+    local value
+    value=$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null) || value=unavailable
+    [[ "$value" =~ ^[A-Za-z0-9.+:~_-]{1,128}$ ]] || value=unavailable
+    printf '%s' "$value"
+  }
+  printf 'CHUNKS_DELUGE_FIXTURE: deluged=%s deluge-web=%s python3-libtorrent=%s\n' \
+    "$(fixture_version deluged)" "$(fixture_version deluge-web)" "$(fixture_version python3-libtorrent)"
   start_deluge_daemon() {
     local fixture=$1 port=$2
     # Keep the disposable daemon in a child we can wait on. With internal
@@ -57,6 +68,7 @@ if [ -n "$PY" ]; then
       PYTHONFAULTHANDLER=1 "$PY" /usr/bin/deluged -d -c "$ROOT/$fixture" -p "$port" \
         -L warning -l "$ROOT/$fixture.log" || status=$?
       printf 'CHUNKS_DELUGE_PROCESS: fixture=%s exit_status=%d\n' "$fixture" "$status"
+      printf 'CHUNKS_DELUGE_PROCESS_TIME: fixture=%s utc=%s\n' "$fixture" "$(date -u +%FT%TZ)"
     ) >"$ROOT/$fixture-process.log" 2>&1 &
   }
   echo "localclient:localpass:10" > "$ROOT/de/auth"
