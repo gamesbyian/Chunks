@@ -219,6 +219,13 @@ PYFIXTURE
     -e chunks_protocol_pass_b64 "$(b64 chunkspass)" "$runner" >"$raw" 2>&1 || status=$?
   timeout 8s adb logcat -d -v raw -s 'ChunksMappingJourney:I' '*:S' 2>/dev/null |
     tr -d '\r' | grep -E '^(qbit-mapping-[a-z-]{4,50}|connect-dispatched-once)$' | tee "$stages" || true
+  # Preserve the bounded case receipt even if adb or the instrumentation
+  # summary is red. The old short-circuit hid the first failing boundary.
+  local mapping_receipt_status=0
+  python3 tools/parse_instrumentation_stream.py --raw "$raw" \
+    --junit "$out/TEST-qbittorrent-mapping.xml" --require-case "$phase" ||
+    mapping_receipt_status=$?
+  echo "CHUNKS_MAPPING_RESULT: adb_exit=$status receipt_exit=$mapping_receipt_status"
   abort_on_instrument_timeout "$status" "QBITTORRENT-mapping"
   curl -fsS --max-time 5 'http://127.0.0.1:18181/__chunks_add_response_fault/counts' |
     python3 -c '
@@ -233,9 +240,8 @@ print(f"CHUNKS_MAPPING_RELAY: blocked={blocked} successful_exports={exports} "
 if blocked != 0 or exports < 5 or logins < 1 or inventory < 1:
     raise SystemExit("The mapping relay did not observe the required read-only traffic")
 ' | tee "$out/qbittorrent-mapping-relay.txt" || relay_status=$?
-  if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1 ||
-    ! python3 tools/parse_instrumentation_stream.py --raw "$raw" \
-      --junit "$out/TEST-qbittorrent-mapping.xml" --require-case "$phase"; then
+  if [ "$status" -ne 0 ] || [ "$mapping_receipt_status" -ne 0 ] ||
+    ! instrumentation_passed "$raw" 1; then
     echo '::error::The exact qBittorrent mapping case did not pass'
     return 1
   fi

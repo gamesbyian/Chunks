@@ -146,6 +146,42 @@ if (( index == 1 )); then
     echo 'CHUNKS_PREBUILT_INSTRUMENT: isolated physical hardlink case failed'
   fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+  # #2698: a successful isolated picker/app clear has repeatedly left an
+  # unrelated launcher ANR alive throughout the subsequent broad shard.
+  # Test a fresh Android boot at this independent invocation boundary.
+  # Preserve earlier host JUnit and screenshots; never replay any test.
+  safe_focus_diagnostics
+  read_boot_id() { timeout 8s adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r\n'; }
+  valid_boot_id() { [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; }
+  serial="$(timeout 5s adb get-serialno)"
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]]
+  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+  before_boot="$(read_boot_id)"
+  valid_boot_id "$before_boot"
+  timeout --kill-after=5s 20s adb reboot
+  timeout --kill-after=5s 150s adb wait-for-device
+  deadline=$((SECONDS + 180))
+  new_boot=0
+  for ((probe=0; probe<90 && SECONDS<deadline; probe++)); do
+    completed="$(timeout 8s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" || completed=""
+    candidate="$(read_boot_id 2>/dev/null)" || candidate=""
+    if [[ "$completed" == 1 ]] && valid_boot_id "$candidate" && [[ "$candidate" != "$before_boot" ]]; then
+      new_boot=1
+      break
+    fi
+    sleep 2
+  done
+  if (( ! new_boot )); then
+    echo 'CHUNKS_NATIVE_ISOLATION: no fresh completed Android boot' >&2
+    exit 1
+  fi
+  [[ "$(timeout 5s adb get-serialno)" == "$serial" ]]
+  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
+  # The exact same installed pair remains in use; only the independent
+  # broad invocation receives a new OS process lifetime.
+  adb shell pm list instrumentation | grep -F \
+    'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
+  echo 'CHUNKS_NATIVE_ISOLATION: shard=1 boot_id_changed=true boot_completed=true'
 fi
 # The exact disposable-daemon mapping method is required by its own protocol lane.
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
