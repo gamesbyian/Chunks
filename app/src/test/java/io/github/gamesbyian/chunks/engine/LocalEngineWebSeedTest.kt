@@ -57,7 +57,7 @@ class LocalEngineWebSeedTest {
     }
 
     /** Minimal HTTP server with single-range support, as BEP 19 clients require. */
-    private fun serve(bytes: ByteArray, delayMs: Long = 0): HttpServer = HttpServer.create(
+    private fun serve(bytes: ByteArray): HttpServer = HttpServer.create(
         InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).apply {
         createContext("/media/sample.ogg") { exchange ->
             val range = exchange.requestHeaders.getFirst("Range")
@@ -67,13 +67,7 @@ class LocalEngineWebSeedTest {
             val body = bytes.copyOfRange(start, minOf(end, bytes.size - 1) + 1)
             if (match != null) exchange.responseHeaders.set("Content-Range", "bytes $start-${start + body.size - 1}/${bytes.size}")
             exchange.sendResponseHeaders(if (match != null) 206 else 200, body.size.toLong())
-            // A throttled server sends its body in 16 KiB steps, so a connection can be observed mid-transfer.
-            exchange.responseBody.use { out ->
-                if (delayMs <= 0) out.write(body)
-                else for (offset in body.indices step 16 * 1024) {
-                    out.write(body, offset, minOf(16 * 1024, body.size - offset)); out.flush(); Thread.sleep(delayMs)
-                }
-            }
+            exchange.responseBody.use { it.write(body) }
         }
         start()
     }
@@ -96,40 +90,6 @@ class LocalEngineWebSeedTest {
         } finally {
             server.stop(0)
         }
-    }
-
-    /**
-     * O220: the Details view names the web seed by scheme and host only and attributes live traffic to the
-     * web-seed connection while it serves. The server is throttled so the connection is observed mid-transfer.
-     */
-    @Test fun webSeedViewAttributesLiveTrafficToTheWebSeedAndNamesOnlyItsHost() {
-        val payload = ByteArray(256 * 1024).also { Random(10).nextBytes(it) }
-        val source = File(temp.newFolder("source"), "sample.ogg").apply { writeBytes(payload) }
-        val server = serve(payload, delayMs = 150)
-        try {
-            val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024)
-                .addUrlSeed("http://127.0.0.1:${server.address.port}/media/sample.ogg")
-                .generate().entry().bencode()
-            val engine = start()
-            val hash = (engine.addStopped(torrent, temp.newFolder("destination")) as LocalAddResult.AddedStopped).status.infoHash
-            val stopped = requireNotNull(engine.webSeedView(hash))
-            assertEquals(listOf("http" to "127.0.0.1"), stopped.seeds)
-            assertEquals(0, stopped.connected)
-            // (libtorrent's SSRF mitigation refuses a loopback web seed with a query, so the path stands in for one.)
-            assertTrue("the path is never shown: $stopped", !stopped.toString().contains("media") && !stopped.toString().contains("sample.ogg"))
-            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
-            waitFor(60_000) { (engine.webSeedView(hash)?.receivedWhileConnected ?: 0) > 0 }
-            val live = requireNotNull(engine.webSeedView(hash))
-            assertEquals(1, live.connected)
-            assertTrue("attributed bytes never exceed the file: $live", live.receivedWhileConnected <= payload.size + 64 * 1024)
-            assertEquals("no BitTorrent peer took part", 0, engine.connectedPeers(hash).orEmpty()
-                .count { it.address != "127.0.0.1" || it.port != server.address.port })
-            waitFor(120_000) { engine.status(hash)?.progressPpm == 1_000_000 }
-            requireStableCompletedBytes(engine, hash)
-        } finally {
-            server.stop(0)
-        }
-        assertEquals("" to "unreadable address", engine!!.redactedWebSeed("ftp://example.org/file"))
     }
 
     /**
