@@ -95,6 +95,7 @@ internal fun CreateTorrentScreen(
     var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
     var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
     var seedReview by remember { mutableStateOf<SeedReview?>(null) }
+    var superSeed by remember { mutableStateOf(false) }
     var seeding by remember { mutableStateOf<CreateSeedCopy.Outcome.Seeding?>(null) }
     var copying by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -278,7 +279,8 @@ internal fun CreateTorrentScreen(
             val seeded = seeding
             if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
-                    "runs and this device is reachable; manage it from On this device.", ChunksTone.COMPLETE)
+                    "runs and this device is reachable; manage it from On this device." +
+                    (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
             else {
                 ChunksBanner("Not seeding yet",
                     "Nobody can download these files until a BitTorrent app that has them is running and reachable.",
@@ -298,13 +300,21 @@ internal fun CreateTorrentScreen(
                     review != null -> {
                         Text(review.summary, style = MaterialTheme.typography.bodyMedium)
                         review.warning?.let { ChunksBanner("Peers may not find this device", it, ChunksTone.ERROR) }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(value = superSeed, role = Role.Checkbox, onValueChange = { superSeed = it }),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = superSeed, onCheckedChange = null)
+                            Text("Start as a super-seed: offer each peer one piece at a time to spread a new torrent " +
+                                "with less upload. Slower with few peers; some private trackers do not allow it.",
+                                modifier = Modifier.padding(start = 8.dp))
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionTile("Copy and seed", ChunksColors.Green, {
                                 val request = finished.request
                                 seedReview = null; cancel.set(false); copying = 0L; message = null
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.IO) {
-                                        seedCopyOnLocal(context, request, done,
+                                        seedCopyOnLocal(context, request, done, superSeed,
                                             onProgress = { n -> scope.launch { copying = n } }) { cancel.get() }
                                     }
                                     copying = null
@@ -416,7 +426,7 @@ internal fun makeSeedCopyReview(
 /** Android side of [CreateSeedCopy]: verified Place, the shared engine, and its foreground service. */
 internal fun seedCopyOnLocal(
     context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Result,
-    onProgress: (Long) -> Unit, isCancelled: () -> Boolean
+    superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
         ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
@@ -424,12 +434,22 @@ internal fun seedCopyOnLocal(
         ?: return CreateSeedCopy.Outcome.Refused("${place.title} could not be prepared for writing. Nothing was copied.")
     val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context, requireSpeedReadback = true) }
         catch (_: Exception) { return CreateSeedCopy.Outcome.Refused("The local engine could not start. Nothing was copied.") }
-    val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled)
+    val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled,
+        superSeed = superSeed)
     if (outcome is CreateSeedCopy.Outcome.Seeding) {
         try { io.github.gamesbyian.chunks.LocalEngineService.start(context) } catch (_: Exception) { }
     }
     return outcome
 }
+
+/** The O215 initial-seeding result after a verified seed copy; ordinary seeding continues either way. */
+internal fun createdSuperSeedingNote(outcome: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome): String =
+    when (outcome) {
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED -> "Super-seeding is on and saved."
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED_NOT_SAVED ->
+            "Super-seeding is on, but saving it could not be confirmed; it may not be kept after a restart."
+        else -> "Super-seeding could not be turned on, so it seeds normally. You can try again from its Details."
+    }
 
 internal fun fileName(name: String?): String =
     (name ?: "shared").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120) + ".torrent"

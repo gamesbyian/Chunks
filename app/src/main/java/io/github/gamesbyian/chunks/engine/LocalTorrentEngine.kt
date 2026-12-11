@@ -255,6 +255,13 @@ data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesP
 /** Native lifecycle outcomes: verified state, explicit preflight refusal, uncertain mutation, or absence. */
 enum class LocalCommandOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
 
+/**
+ * O215 super-seeding change. APPLIED: fresh readback matches and (when the engine keeps state)
+ * the exact-handle resume save committed. APPLIED_NOT_SAVED: readback matches, durability unknown.
+ * NOT_VERIFIED_SEED: refused before any write. UNCONFIRMED: the native flag did not read back.
+ */
+enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
+
 /** A complete copy of one stopped job's payload, made for "Move files to another place". */
 internal data class LocalRelocationCopy(
     val infoHash: String,
@@ -3831,6 +3838,51 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
+    }
+
+    /** O215: fresh read of this transfer's native super-seeding (BEP 16) flag, or null when unknown. */
+    internal fun superSeeding(infoHash: String): Boolean? = try {
+        synchronized(this) {
+            handles[normal(infoHash)]?.takeIf { it.isValid }?.status(true)?.flags()
+                ?.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)?.non_zero()
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * O215: turn super-seeding on or off for one exact transfer. Turning it on is refused
+     * unless a fresh native status shows a verified complete seed (every piece hash-checked,
+     * not checking, no error), so it never applies to a download. The change counts only after
+     * a fresh readback shows the requested flag; it is then persisted through the exact-handle
+     * resume save, whose failure is reported as unknown durability, never retried. Touches no
+     * payload, file priority, queue position, rate limit or Start/Stop state.
+     */
+    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalSuperSeedingOutcome {
+        require(readbackTimeoutMs in 0L..60_000L)
+        val key = normal(infoHash)
+        try {
+            synchronized(this) {
+                if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
+                val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                if (on) {
+                    val status = handle.status(true)
+                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
+                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    if (!status.hasMetadata() || !status.isSeeding || checking ||
+                        status.errorCode()?.isError != false || checkedStartProblems.containsKey(key))
+                        return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
+                    handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+                } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+            }
+        } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
+        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
+        while (superSeeding(infoHash) != on) {
+            // A build without native super-seeding leaves the flag unchanged.
+            if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
+            Thread.sleep(25)
+        }
+        if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
+        return if (saveResumeDataFor(infoHash)) LocalSuperSeedingOutcome.APPLIED
+        else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
     /**

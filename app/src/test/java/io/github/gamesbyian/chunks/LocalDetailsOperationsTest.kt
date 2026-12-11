@@ -72,6 +72,13 @@ class LocalDetailsOperationsTest {
         override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
             dataReceipt.also { calls += "removeData:$token" }
         override fun previewDeleteWithData(review: LocalTransferStatus) = dataPreview
+        var superSeed: Boolean? = false
+        var superSeedOutcome = io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED
+        override fun superSeeding(infoHash: String) = superSeed
+        override fun setSuperSeeding(infoHash: String, on: Boolean) = superSeedOutcome.also {
+            calls += "superSeed:$infoHash:$on"
+            if (it == io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED) superSeed = on
+        }
     }
 
     @Before fun freshLocalReadback() {
@@ -282,5 +289,51 @@ class LocalDetailsOperationsTest {
         rule.waitUntil(5_000) { runCatching {
             rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKERS).assertExists() }.isSuccess }
         rule.onNodeWithText("Trackers: 1 of 3 responding.").assertExists()
+    }
+
+    @Test fun superSeedingIsReadOnOpenTurnedOnForAVerifiedSeedAndReadBack() {
+        val port = FakePort(status)
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Super-seeding is off for this transfer.")
+        assertTrue("opening the panel writes nothing", port.calls.isEmpty())
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE).assertHeightIsAtLeast(48.dp)
+            .assertIsEnabled().performClick()
+        waitText("Super-seeding is on and saved.")
+        waitText("Super-seeding is on for this transfer.")
+        assertEquals(listOf("superSeed:$hash:true"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun superSeedingCannotBeTurnedOnForAnIncompleteTransfer() {
+        val port = FakePort(status.copy(state = LocalTransferState.DOWNLOADING, progressPpm = 500_000))
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).performClick()
+        waitText("available only while this transfer is a complete, verified seed")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun anUnsavedSuperSeedingChangeIsReportedAsUncertainDurability() {
+        val port = FakePort(status).apply {
+            superSeed = true
+            superSeedOutcome = io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).performClick()
+        waitText("Super-seeding is on for this transfer.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE).performClick()
+        waitText("Super-seeding is off, but saving it could not be confirmed.")
+        assertEquals(listOf("superSeed:$hash:false"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun aStaleListOffersNoSuperSeedingChange() {
+        val port = FakePort(status)
+        show(port, stale = true)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).performClick()
+        waitText("Super-seeding is off for this transfer.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE).assertIsNotEnabled()
+        assertTrue(port.calls.isEmpty())
     }
 }

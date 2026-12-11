@@ -74,6 +74,21 @@ class CreateSeedCopyTest {
         }
     }
 
+    /** O215 optional initial seeding: applied only after the copy verified, read back from the engine. */
+    @Test fun anOptionalInitialSuperSeedIsAppliedToTheVerifiedCopy() {
+        val req = request()
+        val created = TorrentMetainfoBuilder.build(req)
+        val seeder = engine()
+        val outcome = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("super"), seeder, superSeed = true)
+        assertTrue("$outcome", outcome is CreateSeedCopy.Outcome.Seeding)
+        outcome as CreateSeedCopy.Outcome.Seeding
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED, outcome.superSeeding)
+        assertEquals(true, seeder.superSeeding(outcome.infoHash))
+        val ordinary = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("plain"), engine())
+            as CreateSeedCopy.Outcome.Seeding
+        assertNull("not asked for, not applied", ordinary.superSeeding)
+    }
+
     @Test fun neverOverwritesAndRefusesFilesThatChangedAfterCreation() {
         val root = temp.newFolder("place2")
         File(root, "Shared set").mkdirs()

@@ -20,7 +20,7 @@ Acceptance: real Local and each capable remote with five active and a sixth paus
 
 ## Adopted native feature outcomes (O215–O225)
 
-- O215 Super-seeding: expert per-transfer toggle and optional reviewed initial seeding mode in Create & Share, only for verified complete seeds; actual peer propagation and mode readback, reset/restart, privacy and tracker constraints.
+- O215 Super-seeding: expert per-transfer toggle and optional reviewed initial seeding mode in Create & Share, only for verified complete seeds; actual peer propagation and mode readback, reset/restart, privacy and tracker constraints. *Local implementation (2026-12-11):* Details **Super-seeding…** panel and Create & Share **Start as a super-seed** (default off), with real-native JVM proof of a verified-seed-only enable, readback, the peer-visible effect and restart; installed and signed-package qualification remain.
 - O216 Upload-only: explicit per-job user policy, separate from existing engine admission/error UPLOAD_MODE holds. Show wanted incomplete data and no additional payload download, preserve verified uploads where allowed, explicit exit and no safety-hold bypass.
 - O217 Share mode: default-off expert swarm-contribution mode; explain selective acquisition, may never finish, file priority/streaming conflicts, accounting, disable/recovery and no implicit publication or unapproved traffic. Verify actual selective native behavior.
 - O218 Discovery: inheritable global/per-job DHT, PEX, LSD controls, DHT fallback and bounded custom bootstrap/read-only/privacy options where supported; private flag/global Off/required proxy and VPN always win. Explicit source, readback, reset, leak negatives, no anonymity claim.

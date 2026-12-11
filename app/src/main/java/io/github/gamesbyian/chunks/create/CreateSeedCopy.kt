@@ -25,7 +25,9 @@ internal object CreateSeedCopy {
     const val SPACE_MARGIN = 64L * 1024 * 1024
 
     sealed class Outcome {
-        data class Seeding(val infoHash: String, val copy: File) : Outcome()
+        /** [superSeeding] is the O215 initial-seeding result when it was asked for, else null. */
+        data class Seeding(val infoHash: String, val copy: File,
+            val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome? = null) : Outcome()
         data class Refused(val reason: String) : Outcome()
     }
 
@@ -36,7 +38,9 @@ internal object CreateSeedCopy {
         engine: LocalTorrentEngine,
         onProgress: (Long) -> Unit = {},
         isCancelled: () -> Boolean = { false },
-        verifyTimeoutMs: Long = 120_000
+        verifyTimeoutMs: Long = 120_000,
+        /** O215 optional initial seeding: super-seed, applied only once every piece is verified. */
+        superSeed: Boolean = false
     ): Outcome {
 
         fun safeSegment(value: String) = value.isNotEmpty() && value != "." && value != ".." &&
@@ -235,6 +239,7 @@ internal object CreateSeedCopy {
             }
             Thread.sleep(200)
         }
-        return Outcome.Seeding(hash, target)
+        // The engine re-checks for a verified complete seed; a refusal leaves ordinary seeding.
+        return Outcome.Seeding(hash, target, if (superSeed) engine.setSuperSeeding(hash, true) else null)
     }
 }

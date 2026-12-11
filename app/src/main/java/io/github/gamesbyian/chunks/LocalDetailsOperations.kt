@@ -72,6 +72,11 @@ internal interface LocalDetailsPort {
     fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming files is unavailable")
+    /** O215: fresh native super-seeding flag; null when it cannot be read. */
+    fun superSeeding(infoHash: String): Boolean? = null
+    /** O215: verified-seed-only super-seeding change, confirmed by readback and saved. */
+    fun setSuperSeeding(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome =
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.NOT_FOUND
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -148,6 +153,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String) =
         engine.renameFile(infoHash, token, savePath, index, newName)
+    override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
+    override fun setSuperSeeding(infoHash: String, on: Boolean) = engine.setSuperSeeding(infoHash, on)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
@@ -289,6 +296,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
+            LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
             if (!locked) androidx.compose.runtime.key(infoHash) {

@@ -115,6 +115,8 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_FILES = "chunks.details.local.files"
     const val DETAILS_LOCAL_REACHABILITY = "chunks.details.local.reachability"
     const val DETAILS_LOCAL_PEERS = "chunks.details.local.peers"
+    const val DETAILS_LOCAL_SUPER_SEEDING = "chunks.details.local.super-seeding"
+    const val DETAILS_LOCAL_SUPER_SEEDING_TOGGLE = "chunks.details.local.super-seeding.toggle"
     const val DETAILS_LOCAL_PREVIEW = "chunks.details.local.preview"
     const val DETAILS_LOCAL_METAINFO_REVIEW = "chunks.details.local.metainfo-review"
     const val DETAILS_LOCAL_METAINFO_SHARE = "chunks.details.local.metainfo-share"
