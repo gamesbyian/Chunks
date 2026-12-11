@@ -28,8 +28,11 @@ class LocalMagnetSelectOnlyEngineTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
+    // While a magnet fetches metadata it is upload-only, so the seed may close the now-redundant
+    // connection; with libtorrent's default 60 s reconnect delay the Start after metadata could
+    // then wait past the deadline on a slow runner. Same-host tests set it low, as elsewhere.
     private fun engine() = LocalTorrentEngine(LocalEngineConfig(
-        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true
+        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1
     )).also { it.start(); engines += it }
 
     private fun waitFor(timeoutMs: Long = 30_000, what: String, condition: () -> Boolean) {
