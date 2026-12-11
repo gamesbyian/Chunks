@@ -110,6 +110,9 @@ on:
       - '.github/workflows/seedhost-kotlin-adapter-smoke.yml'
       - '.github/workflows/seedhost-public-add-smoke.yml'
       - 'tests/test_ci_failure_digest.py'
+      - 'tools/ci_exact_case_diagnostic.py'
+      - 'tests/test_ci_exact_case_diagnostic.py'
+      - 'tests/test_gradle_offline_r8_probe.py'
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
@@ -277,6 +280,9 @@ on:
       - '.github/workflows/seedhost-kotlin-adapter-smoke.yml'
       - '.github/workflows/seedhost-public-add-smoke.yml'
       - 'tests/test_ci_failure_digest.py'
+      - 'tools/ci_exact_case_diagnostic.py'
+      - 'tests/test_ci_exact_case_diagnostic.py'
+      - 'tests/test_gradle_offline_r8_probe.py'
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
@@ -519,3 +525,5 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_failure_digest.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_orchestration.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_exact_case_diagnostic.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_offline_r8_probe.py

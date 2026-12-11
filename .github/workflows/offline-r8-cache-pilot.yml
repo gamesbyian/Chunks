@@ -1,0 +1,94 @@
+name: Offline R8 dependency cache pilot
+
+# CI-R10 feasibility experiment, not a routine product or release gate.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/offline-r8-cache-pilot.yml"
+      - "tools/gradle_readonly_cache_probe.sh"
+      - "tools/gradle_readonly_cache_probe.init.gradle"
+      - "tools/minified_smoke.sh"
+      - "tests/test_gradle_offline_r8_probe.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+  CHUNKS_R8_API: "35"
+  CHUNKS_R8_PREBUILT_ONLY: "1"
+
+concurrency:
+  group: chunks-offline-r8-cache-pilot-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  offline-r8-pilot:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify full build pilot and fail-closed controls
+        run: |
+          bash -n tools/gradle_readonly_cache_probe.sh tools/minified_smoke.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_gradle_readonly_cache_probe tests.test_gradle_offline_r8_probe tests.test_minified_smoke_digest
+          python3 tools/check_gradle_toolchain_pins.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned Android compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Independently compile R8 APKs using an isolated read-only dependency cache
+        run: bash tools/gradle_readonly_cache_probe.sh --full-r8
+      - name: Enable disposable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Verify pinned API35 Google APIs system image
+        run: bash tools/install_android35_image_retry.sh
+      - name: Install only the independently compiled offline R8 pair
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash tools/minified_smoke.sh
+      - name: Emit source-bound R8 test receipt
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite r8-qa-minified --status "$CHUNKS_JOB_STATUS" --require-executed \
+            --glob 'app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
+            --output "$RUNNER_TEMP/chunks-offline-r8-digest.json"
+      - name: Require the real exact installed R8 witness
+        if: success()
+        run: python3 tools/require_minified_smoke_digest.py "$RUNNER_TEMP/chunks-offline-r8-digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-offline-r8-pilot-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/chunks-offline-r8/
+            ${{ runner.temp }}/chunks-offline-r8-digest.json
+            app/build/outputs/qaminified-installed-identity.txt
+            app/build/outputs/androidTest-results/
+          retention-days: 14
+          if-no-files-found: warn
