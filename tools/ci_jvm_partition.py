@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from xml.etree import ElementTree as ET
 
 from tools.ci_partition_inventory import (
     capture, checked_cases, compare, load, require, validate_origin,
@@ -131,7 +132,7 @@ def main(argv=None):
         else:
             result = compare_campaign(args.artifacts, load(args.jobs), os.environ, source, tree)
             print("CHUNKS_JVM_PARTITION " + json.dumps(result, sort_keys=True))
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, ET.ParseError):
         print("CHUNKS_JVM_PARTITION rejected missing, failed or mismatched evidence", file=sys.stderr)
         return 1
     return 0
