@@ -31,6 +31,10 @@ permissions:
   contents: read
   actions: read
 
+# Bind newly compiled APK version metadata to the checked-out commit.
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+
 concurrency:
   group: chunks-exact-case-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
