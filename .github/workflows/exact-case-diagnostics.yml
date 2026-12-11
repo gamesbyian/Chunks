@@ -1,0 +1,168 @@
+name: Exact disposable case diagnostics
+
+# CI-R07 pilot. These receipts are explicitly diagnostic-only, never broad acceptance.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/exact-case-diagnostics.yml"
+      - "tools/ci_exact_case_diagnostic.py"
+      - "tools/ci_exact_case_diagnostic.sh"
+      - "tests/test_ci_exact_case_diagnostic.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      jvm_case:
+        type: choice
+        description: Exact disposable JVM case (none disables this job)
+        options: [none, anonymous-peer, anonymous-setting, combined-large-text]
+        default: anonymous-peer
+      installed_case:
+        type: choice
+        description: Exact disposable API35 case (none disables this job)
+        options: [none, artwork-toggle, artwork-hidden, discovery-open, archive-registration]
+        default: artwork-toggle
+      apk_producer_run:
+        type: string
+        description: Optional exact-source successful manual Installed Universal Add APK run ID
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chunks-exact-case-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  diagnostic-select:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      JVM_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
+      INSTALLED_CASE: ${{ inputs.installed_case || 'artwork-hidden' }}
+      APK_PRODUCER: ${{ inputs.apk_producer_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate selected diagnostic cases and receipt controls
+        run: |
+          set -euo pipefail
+          bash -n tools/ci_exact_case_diagnostic.sh
+          python3 -m unittest tests.test_ci_exact_case_diagnostic
+          [[ "$JVM_CASE" != none || "$INSTALLED_CASE" != none ]]
+          if [[ "$JVM_CASE" != none ]]; then
+            python3 -m tools.ci_exact_case_diagnostic selector jvm "$JVM_CASE"
+          fi
+          if [[ "$INSTALLED_CASE" != none ]]; then
+            python3 -m tools.ci_exact_case_diagnostic selector installed "$INSTALLED_CASE"
+          fi
+          [[ -z "$APK_PRODUCER" || ( "$INSTALLED_CASE" != none && "$APK_PRODUCER" =~ ^[0-9]{1,20}$ ) ]]
+
+  diagnostic-jvm:
+    needs: diagnostic-select
+    if: inputs.jvm_case != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      DIAGNOSTIC_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Verify pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Execute exact JVM diagnostic
+        run: bash tools/ci_exact_case_diagnostic.sh jvm "$DIAGNOSTIC_CASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-exact-case-diagnostic-jvm-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-exact-case-jvm/
+          retention-days: 14
+          if-no-files-found: warn
+
+  diagnostic-installed:
+    needs: diagnostic-select
+    if: inputs.installed_case != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'artwork-hidden' }}
+      APK_RUN_ID: ${{ inputs.apk_producer_run || github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse only an independently verified exact-source producer
+        if: inputs.apk_producer_run != ''
+        uses: ./.github/actions/reuse-installed-apks
+        with:
+          run-id: ${{ inputs.apk_producer_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-java@v4
+        if: inputs.apk_producer_run == ''
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: inputs.apk_producer_run == ''
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        if: inputs.apk_producer_run == ''
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Build and freeze exact diagnostic debug APKs
+        if: inputs.apk_producer_run == ''
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          dir="$RUNNER_TEMP/shared-installed-apks"
+          mkdir -p "$dir"
+          cp app/build/outputs/apk/debug/app-debug.apk "$dir/app.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$dir/test.apk"
+          git rev-parse HEAD > "$dir/source-sha"
+          git rev-parse HEAD^{tree} > "$dir/source-tree"
+          (cd "$dir" && sha256sum app.apk test.apk > SHA256SUMS)
+      - name: Enable disposable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Verify pinned API35 Google APIs system image
+        run: bash tools/install_android35_image_retry.sh
+      - name: Execute exact installed diagnostic
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash tools/ci_exact_case_diagnostic.sh installed "$DIAGNOSTIC_CASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-exact-case-diagnostic-installed-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-exact-case-installed/
+          retention-days: 14
+          if-no-files-found: warn
