@@ -1,0 +1,20 @@
+// Diagnostic-only complementary class partitions. Never used by normal foundation.
+import org.gradle.api.tasks.testing.Test
+
+def part = System.getenv("CHUNKS_JVM_PART")
+if (!(part in ["full", "engine", "remaining"])) {
+    throw new GradleException("Unknown JVM partition")
+}
+gradle.beforeProject { project ->
+    if (project.path == ":app") {
+        project.tasks.withType(Test).configureEach { task ->
+            if (task.name == "testDebugUnitTest") {
+                if (part == "engine") {
+                    task.filter.includeTestsMatching("io.github.gamesbyian.chunks.engine.*")
+                } else if (part == "remaining") {
+                    task.filter.excludeTestsMatching("io.github.gamesbyian.chunks.engine.*")
+                }
+            }
+        }
+    }
+}

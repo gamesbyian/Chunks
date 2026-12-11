@@ -1,0 +1,115 @@
+name: JVM partition measurement pilot
+
+# CI-R11 only. Ordinary foundation tests and APK gates are untouched.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/jvm-partition-pilot.yml"
+      - "tools/ci_jvm_partition.init.gradle"
+      - "tools/ci_jvm_partition.py"
+      - "tests/test_ci_jvm_partition.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+
+concurrency:
+  group: chunks-jvm-partition-pilot-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: jvm-partition-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [full, engine, remaining]
+    env:
+      CHUNKS_JVM_PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fail-closed partition controls before Android setup
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_jvm_partition
+          python3 tools/check_gradle_toolchain_pins.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned Android compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Prefetch pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Execute JVM inventory partition
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          out="$RUNNER_TEMP/chunks-jvm-partition"
+          mkdir "$out"
+          status=0
+          timeout --kill-after=15s 22m gradle --no-daemon --no-build-cache --no-configuration-cache \
+            --init-script tools/ci_jvm_two_forks.init.gradle \
+            --init-script tools/ci_jvm_partition.init.gradle \
+            :app:testDebugUnitTest || status=$?
+          python3 -m tools.ci_jvm_partition capture --part "$CHUNKS_JVM_PART" --command-exit "$status" \
+            --reports app/build/test-results/testDebugUnitTest --output "$out/inventory.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-partition-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition/inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  compare:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require all three successful same-attempt jobs
+        env:
+          MATRIX_RESULT: ${{ needs.measure.result }}
+        run: test "$MATRIX_RESULT" = success
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunks-jvm-partition-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/partition-artifacts
+          merge-multiple: false
+      - name: Verify exact case parity and report actual job durations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/partition-jobs.json"
+          python3 -m tools.ci_jvm_partition compare --artifacts "$RUNNER_TEMP/partition-artifacts" \
+            --jobs "$RUNNER_TEMP/partition-jobs.json" | tee "$RUNNER_TEMP/partition-result.txt"
+          cat "$RUNNER_TEMP/partition-result.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: chunks-jvm-partition-comparison-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/partition-result.txt
+          if-no-files-found: error
+          retention-days: 14
