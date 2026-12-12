@@ -191,6 +191,10 @@ on:
       - "tools/owned_mediastore_document_probe.sh"
       - "tools/test_owned_mediastore_document_probe_mock.sh"
       - ".github/workflows/storage-owned-mediastore-documents.yml"
+      - "app/src/test/java/io/github/gamesbyian/chunks/engine/NativeDeleteFlagsLinuxProbeTest.kt"
+      - ".github/workflows/native-delete-boundary-research.yml"
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/NativeDeleteFilesBoundaryInstrumentedTest.kt"
+      - "tools/native_delete_android_probe.sh"
       - "tools/ci_shared_debug_routes.json"
       - "tools/ci_shared_debug_routes.py"
       - "app/native/libtorrent4j-native.properties"
@@ -203,7 +207,7 @@ on:
       scope:
         description: Select installed debug journeys
         type: choice
-        options: [native, protocol, both, combined, remove, api29, resume, cross-seed, all]
+        options: [native, protocol, both, combined, remove, api29, resume, owned_documents, native_delete, cross-seed, all]
         default: native
 
 permissions:
@@ -232,6 +236,7 @@ jobs:
       api29: ${{ steps.routes.outputs.api29 }}
       resume: ${{ steps.routes.outputs.resume }}
       owned_documents: ${{ steps.routes.outputs.owned_documents }}
+      native_delete: ${{ steps.routes.outputs.native_delete }}
       cross_seed: ${{ steps.routes.outputs.cross_seed }}
       cross_seed_focused: ${{ steps.routes.outputs.cross_seed_focused }}
     steps:
@@ -542,6 +547,15 @@ jobs:
     # A failed shared build must not trigger a second, independent build.
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.owned_documents == 'true' && (needs.build-once.result == 'success' || needs.build-once.result == 'skipped') }}
     uses: ./.github/workflows/storage-owned-mediastore-documents.yml
+    with:
+      same_run_apks: ${{ needs.build-once.result == 'success' }}
+      artifact_name: ${{ needs.build-once.outputs.artifact-name || '' }}
+
+  native-delete:
+    needs: [select, build-once]
+    # Preserve standalone build only when no shared producer was selected.
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.native_delete == 'true' && (needs.build-once.result == 'success' || needs.build-once.result == 'skipped') }}
+    uses: ./.github/workflows/native-delete-boundary-research.yml
     with:
       same_run_apks: ${{ needs.build-once.result == 'success' }}
       artifact_name: ${{ needs.build-once.outputs.artifact-name || '' }}
