@@ -9,8 +9,19 @@ out="${RUNNER_TEMP:?}/chunks-exact-case-$tier"
 # New path per attempt/runner; never silently reuse a previous result.
 test ! -e "$out"
 mkdir -p "$out/reports"
-git rev-parse HEAD > "$out/source-sha"
-git rev-parse HEAD^{tree} > "$out/source-tree"
+producer="$RUNNER_TEMP/failed-native-producer.json"
+if [[ "$tier" == installed && -f "$producer" ]]; then
+  git rev-parse HEAD > "$out/harness-sha"
+  git rev-parse HEAD^{tree} > "$out/harness-tree"
+  cp "$producer" "$out/producer.json"
+  GITHUB_SHA="$(jq -er .source "$producer")"
+  export GITHUB_SHA
+  printf '%s\n' "$GITHUB_SHA" > "$out/source-sha"
+  jq -er .tree "$producer" > "$out/source-tree"
+else
+  git rev-parse HEAD > "$out/source-sha"
+  git rev-parse HEAD^{tree} > "$out/source-tree"
+fi
 status=0
 raw_args=()
 case "$tier" in
@@ -39,7 +50,9 @@ case "$tier" in
     [[ "$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')" == 35 ]]
     [[ "$(timeout 10s adb shell getprop ro.product.cpu.abi | tr -d '\r\n')" == x86_64 ]]
     # Stage verifies both exact-source/tree artifacts again, even on reuse.
-    bash tools/reuse_installed_apks.sh stage
+    if [[ ! -f "$producer" ]]; then
+      bash tools/reuse_installed_apks.sh stage
+    fi
     pkg=io.github.gamesbyian.chunks
     verify_apk() {
       local package="$1" apk="$2" path reply proof
