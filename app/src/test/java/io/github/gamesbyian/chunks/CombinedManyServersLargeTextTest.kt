@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -28,6 +29,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -51,10 +53,83 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w320dp-h700dp-mdpi")
 class CombinedManyServersLargeTextTest {
     @get:Rule val rule = createComposeRule()
+    private val fixture = CombinedManyServersFixture(rule)
+
+    @Test fun twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent() {
+        fixture.show()
+        // Privacy and search resolve off main, after a valid but incomplete
+        // LazyColumn can already scroll. Observe the exact item before scrolling.
+        rule.waitUntil(5_000) { fixture.transferIsInScrollableInventory() }
+        val list = rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN)
+        list.performScrollToNode(hasText(fixture.transferTitle))
+        rule.onNodeWithText(fixture.transferTitle).assertExists()
+        val detail = "Details for ${fixture.transferTitle} on " + serverEnvironmentLabel(fixture.activeScope)
+        list.performScrollToNode(androidx.compose.ui.test.hasContentDescription(detail))
+        rule.onNodeWithContentDescription(detail).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
+        rule.onNodeWithText("Exact infohash: ${fixture.hash}").assertDoesNotExist()
+        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
+        rule.onNodeWithText("Exact infohash: ${fixture.hash}").performScrollTo().assertExists()
+        // Saved accounts are restored read-only (at most one read each); that
+        // never opens Details elsewhere, starts an engine or sends a command.
+        assertTrue("Each saved account is read at most once", fixture.readEachSavedProfileAtMostOnce())
+        assertNull(LocalEngineHolder.current())
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+    fun finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting() {
+        fixture.show()
+        // The environment toggles are always visible (no Filters step). With many servers the
+        // row scrolls horizontally; the final server stays reachable and toggles in place.
+        rule.onNode(hasScrollToIndexAction())
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES))
+        val last = androidx.compose.ui.test.hasContentDescription("Showing Remote · Seedbox 12", substring = true)
+        rule.onNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES))
+            .performScrollToNode(last)
+        rule.onNode(last).performClick()
+        rule.waitForIdle()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Hidden: Remote · Seedbox 12", substring = true)).assertExists()
+        assertTrue("Toggling a chip never adds reads beyond one restore each",
+            fixture.readEachSavedProfileAtMostOnce())
+        assertNull(LocalEngineHolder.current())
+    }
+}
+
+/** Controlled read-only inventory readiness at the original large-text boundary. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w320dp-h700dp-mdpi")
+class CombinedPrivacyReadinessTest {
+    @get:Rule val rule = createComposeRule()
+    private val fixture = CombinedManyServersFixture(rule)
+
+    @Test fun combinedScrollNeedsTheExactRowAfterPrivacyRead() {
+        val privacyRead = HeldPrivacyRead()
+        try {
+            fixture.show(privacyRead)
+            rule.waitUntil(5_000) { privacyRead.started.count == 0L }
+            val list = rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN) and hasScrollToIndexAction())
+            list.assertExists()
+            assertFalse("The row stays hidden before the privacy read", fixture.transferIsInScrollableInventory())
+            val failure = assertThrows(AssertionError::class.java) {
+                list.performScrollToNode(hasText(fixture.transferTitle))
+            }
+            assertTrue(failure.message.orEmpty().contains("No node found that matches"))
+        } finally {
+            privacyRead.release()
+        }
+        rule.waitUntil(5_000) { fixture.transferIsInScrollableInventory() }
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).performScrollToNode(hasText(fixture.transferTitle))
+        rule.onNodeWithText(fixture.transferTitle).assertExists()
+    }
+}
+
+private class CombinedManyServersFixture(private val rule: ComposeContentTestRule) {
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
-    private val hash = "e".repeat(40)
-    private val activeScope = "https://active.example/RPC2\u0000owner"
-    private val transferTitle = "Public completed archive"
+    val hash = "e".repeat(40)
+    val activeScope = "https://active.example/RPC2\u0000owner"
+    val transferTitle = "Public completed archive"
     private val transferKey = UnifiedTransferKey.of(requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(activeScope)), hash)
     private val savedReads = AtomicInteger()
     private val profiles = (1..12).map { n ->
@@ -65,7 +140,7 @@ class CombinedManyServersLargeTextTest {
             listOnly = { savedReads.incrementAndGet(); emptyList() })
     }
 
-    private fun show(privacyRead: HeldPrivacyRead? = null) {
+    fun show(privacyRead: HeldPrivacyRead? = null) {
         assertTrue(CombinedViewPreferences(context).save(UnifiedTransferQuery()))
         rule.setContent {
             val d = LocalDensity.current
@@ -89,87 +164,44 @@ class CombinedManyServersLargeTextTest {
         }
     }
 
-    private fun transferIsInScrollableInventory(): Boolean {
+    fun transferIsInScrollableInventory(): Boolean {
         val inventory = rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN))
             .fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull() ?: return false
         val indexForKey = inventory.config.getOrNull(SemanticsProperties.IndexForKey) ?: return false
         return rule.runOnUiThread { indexForKey(combinedTransferItemKey(transferKey)) >= 0 }
     }
 
-    @Test fun twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent() {
-        show()
-        // Privacy and search resolve off main, after a valid but incomplete
-        // LazyColumn can already scroll. Observe the exact item before scrolling.
-        rule.waitUntil(5_000) { transferIsInScrollableInventory() }
-        val list = rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN)
-        list.performScrollToNode(hasText(transferTitle))
-        rule.onNodeWithText(transferTitle).assertExists()
-        val detail = "Details for $transferTitle on " + serverEnvironmentLabel(activeScope)
-        list.performScrollToNode(androidx.compose.ui.test.hasContentDescription(detail))
-        rule.onNodeWithContentDescription(detail).performClick()
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
-        rule.onNodeWithText("Exact infohash: $hash").assertDoesNotExist()
-        rule.onNodeWithText("Show technical details").performScrollTo().performClick()
-        rule.onNodeWithText("Exact infohash: $hash").performScrollTo().assertExists()
-        // Saved accounts are restored read-only (at most one read each); that
-        // never opens Details elsewhere, starts an engine or sends a command.
-        assertTrue("Each saved account is read at most once", savedReads.get() <= profiles.size)
-        assertNull(LocalEngineHolder.current())
+    fun readEachSavedProfileAtMostOnce(): Boolean = savedReads.get() <= profiles.size
+}
+
+private class HeldPrivacyRead {
+    val started = CountDownLatch(1)
+    private val released = CountDownLatch(1)
+    private val current = AtomicReference<HeldPrivacyRead?>(this)
+
+    fun release() {
+        current.set(null)
+        released.countDown()
     }
 
-    @Test fun combinedScrollNeedsTheExactRowAfterPrivacyRead() {
-        val privacyRead = HeldPrivacyRead()
-        try {
-            show(privacyRead)
-            rule.waitUntil(5_000) { privacyRead.started.count == 0L }
-            val list = rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN) and hasScrollToIndexAction())
-            list.assertExists()
-            assertFalse("The row stays hidden before the privacy read", transferIsInScrollableInventory())
-            val failure = assertThrows(AssertionError::class.java) {
-                list.performScrollToNode(hasText(transferTitle))
-            }
-            assertTrue(failure.message.orEmpty().contains("No node found that matches"))
-        } finally {
-            privacyRead.release.countDown()
-        }
-        rule.waitUntil(5_000) { transferIsInScrollableInventory() }
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).performScrollToNode(hasText(transferTitle))
-        rule.onNodeWithText(transferTitle).assertExists()
-    }
-
-    @Test
-    @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
-    fun finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting() {
-        show()
-        // The environment toggles are always visible (no Filters step). With many servers the
-        // row scrolls horizontally; the final server stays reachable and toggles in place.
-        rule.onNode(hasScrollToIndexAction())
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES))
-        val last = androidx.compose.ui.test.hasContentDescription("Showing Remote · Seedbox 12", substring = true)
-        rule.onNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES))
-            .performScrollToNode(last)
-        rule.onNode(last).performClick()
-        rule.waitForIdle()
-        rule.onNode(androidx.compose.ui.test.hasContentDescription("Hidden: Remote · Seedbox 12", substring = true)).assertExists()
-        assertTrue("Toggling a chip never adds reads beyond one restore each",
-            savedReads.get() <= profiles.size)
-        assertNull(LocalEngineHolder.current())
-    }
-
-    private class HeldPrivacyRead {
-        val started = CountDownLatch(1)
-        val release = CountDownLatch(1)
-
-        fun wrap(base: Context): Context = object : ContextWrapper(base) {
+    fun wrap(base: Context): Context {
+        val gate = current
+        val app = object : ContextWrapper(base.applicationContext) {
             override fun getApplicationContext(): Context = this
 
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-                if (name == "chunks_transfer_privacy_policy_v1" && Thread.currentThread() != Looper.getMainLooper().thread) {
-                    started.countDown()
-                    check(release.await(12, TimeUnit.SECONDS)) { "The control did not release its privacy read" }
+                if (name == "chunks_transfer_privacy_policy_v1" &&
+                    Thread.currentThread() != Looper.getMainLooper().thread) {
+                    gate.get()?.let {
+                        it.started.countDown()
+                        check(it.released.await(12, TimeUnit.SECONDS)) { "The control did not release its privacy read" }
+                    }
                 }
                 return super.getSharedPreferences(name, mode)
             }
+        }
+        return object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = app
         }
     }
 }

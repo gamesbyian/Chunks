@@ -22,7 +22,7 @@ CASES = {
         "anonymous-peer": PKG + "engine.LocalAnonymousModeEngineTest#peersNoLongerGetTheVersionStringButStillIdentifyLibtorrentFromThePeerId",
         "anonymous-setting": PKG + "engine.LocalAnonymousModeEngineTest#theSettingReadsBackAtStartAndAtRuntime",
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
-        "combined-privacy-readiness": PKG + "CombinedManyServersLargeTextTest#combinedScrollNeedsTheExactRowAfterPrivacyRead",
+        "combined-privacy-readiness": PKG + "CombinedPrivacyReadinessTest#combinedScrollNeedsTheExactRowAfterPrivacyRead",
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
         "discovery-sign-in": PKG + "discovery.DiscoverScreenTest#savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource",
