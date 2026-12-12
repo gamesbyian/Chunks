@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -82,7 +85,13 @@ class AddArtworkChoiceInstrumentedTest {
             ) {
                 clickAttempted = true
                 rule.onNode(target).performClick()
-                rule.waitUntil(5_000) { changes.get() > 0 }
+                // The callback can run before Compose publishes the updated semantics.
+                // Read the same control again without dispatching another click.
+                val off = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
+                rule.waitUntil(5_000) {
+                    changes.get() > 0 &&
+                        rule.onAllNodes(target).fetchSemanticsNodes().singleOrNull()?.let(off::matches) == true
+                }
                 rule.onNode(target).assertIsOff()
                 rule.runOnIdle {
                     org.junit.Assert.assertEquals("Exactly one opt-out callback", 1, changes.get())
