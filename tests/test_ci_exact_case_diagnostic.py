@@ -141,6 +141,26 @@ class ExactCaseTests(unittest.TestCase):
                 self.assertEqual([], report["observed_order"])
                 self.assertNotIn(unknown, str(report))
 
+    def test_create_share_cohort_requires_both_actual_create_case_outcomes(self):
+        group = INSTALLED_GROUPS["create-share-cohort"]
+        self.assertEqual(exact_case("installed", "create-share-review"), group[1])
+        self.assertEqual(",".join(group), diagnostic_selector("installed", "create-share-cohort"))
+        klass, method = group[1].split("#")
+        frame = f"{klass}.{method}(InstalledCreateShareHandoffInstrumentedTest.kt:79)"
+        raw = self.group_stream(group, [0, -2]).replace(
+            "INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: https://private.invalid/path\n"
+            f"\tat {frame}\n\tat other.Class.run(Class.kt:50)\nINSTRUMENTATION_STATUS_CODE: -2",
+        )
+        report = verify_installed_group("create-share-cohort", raw, self.path, 1, self.env)
+        self.assertTrue(report["serial_order_confirmed"])
+        self.assertEqual(["passed", "failed"], [row["outcome"] for row in report["observed_order"]])
+        self.assertFalse(report["passed"])
+        self.assertEqual([frame], report["failed_source_frames"])
+        self.assertNotIn("private.invalid", str(report))
+        self.assertFalse(verify_installed_group("create-share-cohort", self.group_stream(group[1:]),
+                                               self.path, 0, self.env)["passed"])
+
     def jvm_group_receipt(self, events, outcomes=None, status=0):
         group = JVM_GROUPS["combined-large-text-cohort"]
         suite = ET.Element("testsuite")
