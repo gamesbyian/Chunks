@@ -66,6 +66,22 @@ class DebugPublicationTests(unittest.TestCase):
         self.assertIn('"$obsolete" != "$current"', s)
         self.assertNotIn("actions/upload-artifact@", s)
 
+    def test_distributable_apks_require_pinned_isolated_worker_before_publication(self):
+        for workflow, builds in ((FILE, 2), (FILE.with_name("release-apk.yml"), 1)):
+            with self.subTest(workflow=workflow.name):
+                source = workflow.read_text()
+                self.assertIn("ref: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41", source)
+                prepare = source.index("bash tools/build_rar_worker_overlay.sh build")
+                self.assertLess(prepare, source.index("gradle --no-daemon"))
+                self.assertEqual(builds, source.count(
+                    '-Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker"'))
+                self.assertNotIn("chunksArchiveTestJni", source)
+                verify = source.index("verify_native_dependency_notices.py --require-rar-worker")
+                self.assertLess(source.rindex("gradle --no-daemon"), verify)
+                self.assertLess(verify, source.index("sha256sum", verify))
+                self.assertIn("zipalign", source[verify:])
+        self.assertIn('for artifact in "$apk" app/build/outputs/apk/debug/chunks-preview.apk', FILE.read_text())
+
     def test_reviewed_immutable_action_revisions(self):
         s = FILE.read_text()
         for action in PINS:
