@@ -8,6 +8,7 @@ on:
       - ".github/workflows/exact-case-diagnostics.yml"
       - "tools/ci_exact_case_diagnostic.py"
       - "tools/ci_exact_case_diagnostic.sh"
+      - "tools/ci_exact_jvm_order.init.gradle"
       - "tests/test_ci_exact_case_diagnostic.py"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
@@ -15,7 +16,7 @@ on:
       jvm_case:
         type: choice
         description: Exact disposable JVM case (none disables this job)
-        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-session, deluge-connect-stall, discovery-enable]
+        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-large-text-cohort, combined-session, deluge-connect-stall, discovery-enable]
         default: anonymous-peer
       installed_case:
         type: choice
@@ -45,8 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      JVM_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
-      INSTALLED_CASE: ${{ inputs.installed_case || 'artwork-cohort' }}
+      JVM_CASE: ${{ inputs.jvm_case || 'combined-large-text-cohort' }}
+      INSTALLED_CASE: ${{ inputs.installed_case || 'archive-registration' }}
       APK_PRODUCER: ${{ inputs.apk_producer_run }}
     steps:
       - uses: actions/checkout@v4
@@ -60,8 +61,8 @@ jobs:
             python3 -m tools.ci_exact_case_diagnostic selector jvm "$JVM_CASE"
           fi
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            python3 -m tools.ci_exact_case_diagnostic selector jvm combined-session
-            python3 -m tools.ci_exact_case_diagnostic selector jvm discovery-enable
+            python3 -m tools.ci_exact_case_diagnostic selector jvm combined-large-text
+            python3 -m tools.ci_exact_case_diagnostic selector jvm combined-large-text-cohort
           fi
           if [[ "$INSTALLED_CASE" != none ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector installed "$INSTALLED_CASE"
@@ -76,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: ${{ fromJSON(github.event_name == 'pull_request' && '["discovery-enable"]' || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
+        case: ${{ fromJSON(github.event_name == 'pull_request' && '["combined-large-text","combined-large-text-cohort"]' || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
     env:
       DIAGNOSTIC_CASE: ${{ matrix.case }}
     steps:
@@ -115,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 28
     env:
-      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'artwork-cohort' }}
+      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'archive-registration' }}
       APK_RUN_ID: ${{ inputs.apk_producer_run || github.run_id }}
     steps:
       - uses: actions/checkout@v4
