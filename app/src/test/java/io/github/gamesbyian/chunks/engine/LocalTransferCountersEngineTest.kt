@@ -152,6 +152,16 @@ class LocalTransferCountersEngineTest {
             sent.sincePayloadSent in size.toLong()..(size.toLong() + leech.redundantBytes))
         assertEquals(0L, sent.failedBytes)
         assertEquals("a seed downloads nothing", 0L, sent.sincePayloadReceived)
+
+        // Each session has one job. Compare the separate session stats alert
+        // with the known wire fixture after the real payload has been flushed.
+        val rows = kotlinx.coroutines.runBlocking { requireNotNull(leecher.sessionStatistics?.read()) }
+        fun counter(label: String) = rows.single { it.startsWith("$label · ") }.substringAfter(" · ").toLong()
+        val failed = counter("Failed hash check bytes")
+        assertTrue("Session failure bytes must have arrived on the wire", failed in pieceSize.toLong()..badSent.get())
+        assertTrue(counter("Received payload bytes") >= size + failed)
+        assertTrue(counter("Received bytes including protocol") > counter("Received payload bytes"))
+        assertTrue(rows.none { "data.bin" in it || "Counted" in it || hash in it || "127.0.0.1" in it })
     }
 
     @Test fun anUnknownTransferHasNoCounters() {

@@ -3609,6 +3609,7 @@ internal fun LocalEngineScreen(
             WhatsNewPanel()
             ProjectReleaseNotes()
             DiagnosticSummaryPanel()
+            SessionStatisticsPanel()
         }
         } // full Options controls retained but visually hidden while searching
         } // Options presentation

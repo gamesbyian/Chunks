@@ -39,3 +39,15 @@ Intentional exclusions: unsafe seed/no-verify/disable-hash-checks shortcuts, arb
 ## Integration and release acceptance
 
 Native adoption is one deliverable, not a later milestone or separate release. Reuse existing F02.06, F04.08–15, F04.21, F05.09/10, F08.10–12, F13.01–03, E1, Create & Share and dependency/security contracts. Rank through P4/P6 and R0/R4 as applicable. Qualify affected real Local and remote variants, signed packaged ABIs, exact full identity and no-replay safety. UI functional and accessibility acceptance separate from deferred visual atlas. Retain existing user defaults, existing compatible saves and all safety fences. No completion credit for new documentation.
+
+### O221 session sample
+
+Options → About Chunks → Engine statistics reads the next delivered
+libtorrent session alert on demand. It does not start or restore an engine.
+The 19 counters reset with the session. The 10 gauges are observations at
+sample time. Resolve index and type from the loaded runtime, show unavailable
+for unsupported or negative values and never synthesize a zero. Only the
+fixed aggregate labels and numbers are eligible for sensitive clipboard copy.
+A closed engine, replaced session or four-second wait invalidates the read.
+No native alert or sample history is stored. Separate Details counters keep
+their own transfer-specific reset semantics.
