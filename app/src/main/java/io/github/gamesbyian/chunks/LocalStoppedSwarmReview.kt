@@ -19,7 +19,7 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun job(row: LocalTransferStatus): Job? {
-        if (!row.stopped || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
+        if (!row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             row.state != LocalTransferState.DOWNLOADING || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || !File(row.savePath).isAbsolute ||
             row.doneBytes !in 0 until row.wantedBytes || row.verifiedV2Identity?.let { it.v1 == null } == true)

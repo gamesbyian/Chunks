@@ -23,6 +23,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -81,7 +82,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 val hash = id.lowercase(java.util.Locale.ROOT)
                 pair = null
                 message = "Checking registrations…"
-                work = scope.launch {
+                work = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         val found = withContext(Dispatchers.IO) {
                             val a = engine.status(hash)?.let(LocalStoppedSwarmReview::job)
@@ -95,6 +96,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                         }
                     } finally { work = null }
                 }
+                work?.start()
             }) { Text("Review both jobs") }
         pair?.let { (source, target) ->
             Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
@@ -103,12 +105,12 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (work != null || !current()) return@OutlinedButton
                 message = "Checking pieces…"
-                work = scope.launch {
+                work = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         val result = withContext(Dispatchers.IO) {
                             val context = currentCoroutineContext()
                             LocalStoppedSwarmReview.check(engine, source, target, { context.isActive && current() }) {
-                                message = "Read $it of ${source.size * 4} bytes"
+                                if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
                             }
                         }
                         if (current()) message = if (result == null)
@@ -117,6 +119,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             "${result.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.compatible} payload bytes. No bytes recovered."
                     } finally { work = null }
                 }
+                work?.start()
             }) { Text("Check compatible pieces") }
         }
         if (work != null) OutlinedButton(modifier = touch, onClick = {
