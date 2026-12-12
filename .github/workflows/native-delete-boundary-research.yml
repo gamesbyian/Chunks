@@ -81,7 +81,7 @@ jobs:
           fi
       - name: Compile isolated Android app and test APK
         if: ${{ !inputs.same_run_apks }}
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Freeze one exact Android APK pair
         if: ${{ !inputs.same_run_apks }}
         run: |
