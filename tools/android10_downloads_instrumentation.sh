@@ -231,7 +231,7 @@ timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
 status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
-fail_if_skipped_or_failed "$status" 3 "Android 10 foreground download service"
+fail_if_skipped_or_failed "$status" 4 "Android 10 foreground download service"
 # 4. Native resume reader must refuse FIFO/symlink/hardlink substitution on
 #    actual Android 10, not only API35 or synthetic desktop test fixtures.
 set +e

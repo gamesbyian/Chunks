@@ -126,7 +126,7 @@ case "$1" in
             fi
             emit_completed_cases 19 "$MOCK_SKIP" "${MOCK_DOWNLOADS_MISSING_TERMINATOR:-0}"
             ;;
-          *LocalEngineServiceInstrumentedTest*) emit_completed_cases 3 ;;
+          *LocalEngineServiceInstrumentedTest*) emit_completed_cases "${MOCK_SERVICE_TEST_COUNT:-4}" ;;
           *LocalResumeFileReaderInstrumentedTest*)
             emit_completed_cases 2 "$MOCK_RESUME_SKIP"
             ;;
@@ -321,6 +321,12 @@ fi
 grep -F 'terminator=rejected process_crash=true' "$temp/journal-CRASH.log"
 grep -F 'CHUNKS_ANDROID10_FAILURE_LOCATION: io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournalInstrumentedTest.fifoSymlinkOversizedAndHardlinkCannotBeAdoptedAsJournal(ExclusiveFsyncJournalInstrumentedTest.kt:42)' "$temp/journal-FAILURE.log"
 : > "$MOCK_DIR/instruments"
+if MOCK_SERVICE_TEST_COUNT=3 bash "$root/android10_downloads_instrumentation.sh" > "$temp/stale-service.log" 2>&1; then
+  echo 'Foreground service suite missing its ownership control was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 3 ]]
+: > "$MOCK_DIR/instruments"
 if MOCK_EVENT_TEST_COUNT=11 bash "$root/android10_downloads_instrumentation.sh" > "$temp/stale-resume-events.log" 2>&1; then
   echo 'Immutable resume receipt missing the two identity and metainfo cases was accepted' >&2
   exit 1
@@ -356,4 +362,4 @@ fi
 [[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
 grep -Fxq 'CHUNKS_API29_PAYLOAD_STAGE external-read-granted' "$temp/timeout-payload.log"
 ! grep -Fq 'secret-fixture-sentinel' "$temp/timeout-payload.log"
-echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+3+2+2+13+2+5 cases passed; stale install or resume count, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'
+echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+4+2+2+13+2+5 cases passed; stale install, service count or resume count, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'
