@@ -99,6 +99,20 @@ class ExactCaseTests(unittest.TestCase):
         self.assertEqual("bounded", bounded["observation"])
         self.assertEqual(32, len(bounded["stages"]))
 
+    def test_interrupted_single_installed_case_requires_an_actual_start_identity(self):
+        expected = exact_case("installed", "artwork-toggle")
+        events = self.group_stream([expected], terminal=False)
+        missing_outcome = events[:events.rindex("INSTRUMENTATION_STATUS: class=")]
+        receipt = verify("installed", "artwork-toggle", [], 124, self.env, raw=missing_outcome)
+        self.assertEqual(expected, receipt["started_without_outcome"])
+        self.assertFalse(receipt["passed"])
+
+        wrong = self.group_stream(["private.unexpected#value"], terminal=False)
+        wrong = wrong[:wrong.rindex("INSTRUMENTATION_STATUS: class=")]
+        rejected = verify("installed", "artwork-toggle", [], 124, self.env, raw=wrong)
+        self.assertIsNone(rejected["started_without_outcome"])
+        self.assertNotIn("private.unexpected", str(rejected))
+
     def test_no_arbitrary_or_wrong_tier_selector(self):
         for tier, alias in (("installed", "anonymous-peer"), ("jvm", "*"),
                             ("installed", "seedhost"), ("installed", "; echo unsafe")):

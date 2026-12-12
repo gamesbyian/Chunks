@@ -162,6 +162,9 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
         if (len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == expected
                 and cases[0].outcome == observed[0]["outcome"]):
             frames = failure_locations(raw)
+    prefix, started = ([], None)
+    if tier == "installed" and raw is not None and not matched:
+        prefix, started = installed_callback_prefix(raw, {expected})
     return {
         "schema": 1, "diagnostic_only": True, "tier": tier, "case": expected,
         "command_exit": exit_status, "passed": bool(exit_status == 0 and matched),
@@ -169,6 +172,7 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
         "run_attempt": digest["run_attempt"], "evidence": digest,
         "failed_source_lines": failed_source_lines(paths, expected, digest, expected_id),
         "failed_source_frames": frames,
+        "unverified_callback_prefix": prefix, "started_without_outcome": started,
         "stream_witness": interrupted_stream_witness(raw) if tier == "installed" and raw is not None else None,
     }
 
