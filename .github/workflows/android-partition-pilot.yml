@@ -1,0 +1,204 @@
+name: Android two versus three shard measurement pilot
+
+# CI-R12 only. Same-run, same-APK reference and candidate; no ordinary gate change.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/android-partition-pilot.yml"
+      - "tools/ci_android_partition_pilot.py"
+      - "tests/test_ci_android_partition_pilot.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+
+concurrency:
+  group: chunks-android-partition-pilot-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  partition-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check exact runner variants and negative controls before provisioning
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_android_partition_pilot tests.test_ci_partition_inventory
+          python3 tools/check_native_atlas_contract.py
+
+  partition-build:
+    needs: partition-preflight
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    outputs:
+      app-sha256: ${{ steps.freeze.outputs.app_sha256 }}
+      test-sha256: ${{ steps.freeze.outputs.test_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Compile and freeze the single exact debug APK pair
+        id: freeze
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          out="$RUNNER_TEMP/chunks-partition-apks"
+          mkdir "$out"
+          cp app/build/outputs/apk/debug/app-debug.apk "$out/app.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$out/test.apk"
+          git rev-parse HEAD > "$out/source-sha"
+          git rev-parse HEAD^{tree} > "$out/source-tree"
+          (cd "$out" && sha256sum app.apk test.apk > SHA256SUMS && sha256sum --strict --check SHA256SUMS)
+          echo "app_sha256=$(sha256sum "$out/app.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "test_sha256=$(sha256sum "$out/test.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunks-android-partition-apks-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-partition-apks/
+          retention-days: 14
+          if-no-files-found: error
+
+  partition-guest:
+    needs: partition-build
+    name: partition-${{ matrix.count }}-${{ matrix.index }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {count: 2, index: 0}
+          - {count: 2, index: 1}
+          - {count: 3, index: 0}
+          - {count: 3, index: 1}
+          - {count: 3, index: 2}
+    env:
+      CHUNKS_NATIVE_ADD_SHARD_COUNT: ${{ matrix.count }}
+      CHUNKS_NATIVE_ADD_SHARD_INDEX: ${{ matrix.index }}
+      CHUNKS_EXPECTED_APP_SHA256: ${{ needs.partition-build.outputs.app-sha256 }}
+      CHUNKS_EXPECTED_TEST_SHA256: ${{ needs.partition-build.outputs.test-sha256 }}
+      CHUNKS_PARTITION_PROOF_DIR: ${{ runner.temp }}/chunks-partition-receipt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-android-partition-apks-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-prebuilt
+      - name: Verify producer bytes and prepare the reviewed scratch-only runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          dir="$RUNNER_TEMP/chunks-prebuilt"
+          test "$(cat "$dir/source-sha")" = "$GITHUB_SHA"
+          test "$(cat "$dir/source-tree")" = "$(git rev-parse HEAD^{tree})"
+          test "$(awk '{print $2}' "$dir/SHA256SUMS")" = $'app.apk\ntest.apk'
+          (cd "$dir" && sha256sum --strict --check SHA256SUMS)
+          test "$(sha256sum "$dir/app.apk" | cut -d' ' -f1)" = "$CHUNKS_EXPECTED_APP_SHA256"
+          test "$(sha256sum "$dir/test.apk" | cut -d' ' -f1)" = "$CHUNKS_EXPECTED_TEST_SHA256"
+          ln "$dir/app.apk" "$dir/chunks-app.apk"
+          ln "$dir/test.apk" "$dir/chunks-test.apk"
+          mkdir "$CHUNKS_PARTITION_PROOF_DIR"
+          cp "$dir/source-sha" "$dir/source-tree" "$CHUNKS_PARTITION_PROOF_DIR/"
+          python3 -m tools.ci_android_partition_pilot generate --count "$CHUNKS_NATIVE_ADD_SHARD_COUNT" \
+            --output "$RUNNER_TEMP/chunks-partition-runner.sh"
+          bash -n "$RUNNER_TEMP/chunks-partition-runner.sh"
+          sha256sum "$RUNNER_TEMP/chunks-partition-runner.sh" | cut -d' ' -f1 > "$CHUNKS_PARTITION_PROOF_DIR/runner-sha256"
+      - name: Enable Android emulator KVM
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Retry pinned API35 Google APIs system-image installation before emulator boot
+        run: bash tools/install_android35_image_retry.sh
+      - name: Run native partition from exact-source installed APKs
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/chunks-partition-runner.sh"
+      - name: Preserve source-bound JUnit digest and actual screenshots even on red
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p "$CHUNKS_PARTITION_PROOF_DIR/screenshots"
+          if [ -d "$RUNNER_TEMP/chunks-add-native-review" ]; then
+            find "$RUNNER_TEMP/chunks-add-native-review" -maxdepth 1 -type f -name '*.png' -exec cp -t "$CHUNKS_PARTITION_PROOF_DIR/screenshots" {} +
+          fi
+          python3 tools/ci_failure_digest.py --suite "api35-native-add-shard-$CHUNKS_NATIVE_ADD_SHARD_INDEX" \
+            --status "$CHUNKS_JOB_STATUS" --require-executed \
+            --glob 'app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
+            --output "$CHUNKS_PARTITION_PROOF_DIR/digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-android-partition-${{ github.run_attempt }}-${{ matrix.count }}-${{ matrix.index }}
+          path: ${{ runner.temp }}/chunks-partition-receipt/
+          retention-days: 14
+          if-no-files-found: error
+
+  partition-compare:
+    needs: [partition-build, partition-guest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHUNKS_REVIEWED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      CHUNKS_EXPECTED_APP_SHA256: ${{ needs.partition-build.outputs.app-sha256 }}
+      CHUNKS_EXPECTED_TEST_SHA256: ${{ needs.partition-build.outputs.test-sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunks-android-partition-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/chunks-partition-evidence
+      - name: Compare live current-attempt jobs, exact inventory, witnesses and timing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/partition-jobs.json"
+          python3 -m tools.ci_android_partition_pilot compare \
+            --jobs "$RUNNER_TEMP/partition-jobs.json" --artifacts "$RUNNER_TEMP/chunks-partition-evidence" \
+            --output "$RUNNER_TEMP/chunks-partition-comparison.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunks-android-partition-comparison-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-partition-comparison.json
+          retention-days: 14
+          if-no-files-found: error
