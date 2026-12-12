@@ -15,7 +15,9 @@ class LocalSessionStatisticsTest {
             val source = requireNotNull(engine.sessionStatistics)
             repeat(2) {
                 val rows = requireNotNull(source.read())
-                assertEquals(33, rows.size)
+                assertEquals(32, rows.size)
+                assertEquals(29, rows.count { it.substringAfterLast(" · ").toLongOrNull() != null })
+                assertTrue(rows.sumOf { it.length + 1 } <= 8192)
                 assertFalse(rows.any { it.contains("unavailable") })
                 assertTrue(rows.contains("Received payload bytes · 0"))
                 assertTrue(rows.contains("Connected peers · 0"))

@@ -97,8 +97,7 @@ internal class LocalSessionStatistics {
                     add("$label · $observed")
                 }
             }
-            add("This device · One engine sample across all transfers")
-            add("Values can overlap. All readings are counts or bytes.")
+            add("This device · One sample across all transfers. Counts and byte totals can overlap.")
             group("Totals since engine start · reset on restart", totals)
             group("At sample time", gauges)
         }
