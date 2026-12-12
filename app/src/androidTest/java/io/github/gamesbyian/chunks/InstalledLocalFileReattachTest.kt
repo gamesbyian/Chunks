@@ -71,6 +71,8 @@ class InstalledLocalFileReattachTest {
             stateDirectory = state)).also { it.start() }
         var first: LocalTorrentEngine? = engine()
         var second: LocalTorrentEngine? = null
+        val readback = LocalFixtureReadback(rule)
+        var primaryFailure: Throwable? = null
         try {
             val device = requireNotNull(first)
             val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
@@ -100,6 +102,7 @@ class InstalledLocalFileReattachTest {
                 rule.onAllNodesWithText("Use this file for the transfer…").fetchSemanticsNodes().isNotEmpty()
             }
             rule.onNodeWithText("Use this file for the transfer…").performClick()
+            readback.expectAfterDispatch(device, hash)
             rule.onNodeWithText("Use this file").performClick()
             // Wait for the terminal outcome (the engine's own check is bounded at 120 s) and
             // report whatever it says, so a refusal or an unverified result is diagnosable.
@@ -119,7 +122,7 @@ class InstalledLocalFileReattachTest {
             // releases the process-wide fence, which this bare composable has no pump for.
             val fence = LocalMutationFence.revision
             assertTrue(fence.blocksMutations())
-            assertTrue(fence.acceptObservation(fence.snapshot(), device.list()))
+            readback.accept(device, hash)
             assertFalse(fence.blocksMutations())
 
             device.close()
@@ -135,13 +138,14 @@ class InstalledLocalFileReattachTest {
             }
             assertArrayEquals(canary, declared.readBytes())
             assertArrayEquals(bytes, renamed.readBytes())
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            // Never leave the shared fence latched for later tests in this process.
-            LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Any>()) }
-            first?.close()
-            second?.close()
-            place.deleteRecursively()
-            state.deleteRecursively()
+            readback.tearDown(primaryFailure,
+                { first?.close() }, { second?.close() },
+                { assertTrue("Remove the reattachment test place", place.deleteRecursively()) },
+                { assertTrue("Remove the reattachment engine state", state.deleteRecursively()) })
         }
     }
 }

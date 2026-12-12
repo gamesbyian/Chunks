@@ -129,6 +129,8 @@ class InstalledLocalFileRenameTest {
         }
         var first: LocalTorrentEngine? = engine()
         var second: LocalTorrentEngine? = null
+        val readback = LocalFixtureReadback(rule)
+        var primaryFailure: Throwable? = null
         try {
             val device = requireNotNull(first)
             val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
@@ -142,13 +144,12 @@ class InstalledLocalFileRenameTest {
                 ?.takeUnless { it.startsWith("Renaming") }
             fun attempt(name: String): String {
                 // The screen's next confirmed list observation releases the readback latch.
-                rule.runOnIdle {
-                    LocalMutationFence.revision.acceptObservation(LocalMutationFence.revision.snapshot(), emptyList<Unit>())
-                }
+                readback.accept(device, hash)
                 rule.onNodeWithTag("local.fileRename.begin").performClick()
                 rule.waitUntil(20_000) { rule.onAllNodesWithTag("local.fileRename.name").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithTag("local.fileRename.name").performTextReplacement(name)
                 rule.onNodeWithTag("local.fileRename.review").performClick()
+                readback.expectAfterDispatch(device, hash)
                 rule.onNodeWithTag("local.fileRename.confirm").performClick()
                 rule.waitUntil(150_000) { outcome() != null }
                 return requireNotNull(outcome())
@@ -170,6 +171,7 @@ class InstalledLocalFileRenameTest {
             assertEquals(listOf(renamed.name), device.files(hash)?.map { it.path })
             assertEquals(1_000_000, device.status(hash)?.progressPpm)
             assertTrue(device.status(hash)!!.stopped)
+            readback.accept(device, hash)
 
             device.close()
             first = null
@@ -180,14 +182,14 @@ class InstalledLocalFileRenameTest {
             seeding(reopened, hash)
             assertArrayEquals(bytes, renamed.readBytes())
             assertEquals(setOf(renamed.name, occupant.name), place.list()!!.toSet())
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            // The last rename leaves the process-wide fence awaiting a screen readback; release
-            // it so later cases in the same instrumentation process see an unlocked Details.
-            LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Unit>()) }
-            first?.close()
-            second?.close()
-            place.deleteRecursively()
-            state.deleteRecursively()
+            readback.tearDown(primaryFailure,
+                { first?.close() }, { second?.close() },
+                { assertTrue("Remove the rename test place", place.deleteRecursively()) },
+                { assertTrue("Remove the rename engine state", state.deleteRecursively()) })
         }
     }
 }

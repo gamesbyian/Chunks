@@ -575,17 +575,31 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             )
             return result, trace.read_text().splitlines()
 
-    def test_artwork_details_evidence_is_allowlisted_and_preserves_red(self):
+    def test_first_failure_evidence_is_allowlisted_and_preserves_red(self):
         allowed = ("CHUNKS_SAFE_DIAG artwork-details lifecycle=RESUMED snapshot=true "
                    "matching=1 actionable=0 inRoot=1")
+        back = ("CHUNKS_SAFE_DIAG discovery-back-readiness lifecycle=RESUMED "
+                "activityFocused=true appWindow=true discoveryRoots=2")
         result, _ = self.run_shard(
             picker_exit=1,
-            diagnostics=f"{allowed}\n{allowed} private-text\n{allowed.replace('matching=1', 'matching=4')}",
+            diagnostics=(f"{allowed}\n{back}\n{back} private-text\n"
+                         f"{allowed.replace('matching=1', 'matching=4')}\n"
+                         f"{back.replace('discoveryRoots=2', 'discoveryRoots=4')}"),
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(allowed, result.stdout.splitlines())
+        self.assertIn(back, result.stdout.splitlines())
         self.assertNotIn("private-text", result.stdout)
         self.assertNotIn("matching=4", result.stdout)
+        self.assertNotIn("discoveryRoots=4", result.stdout)
+
+    def test_artwork_readback_evidence_preserves_an_unavailable_snapshot(self):
+        allowed = ("CHUNKS_SAFE_DIAG artwork-readback category=timeout lifecycle=STARTED "
+                   "focused=false optedOut=true nodes=unavailable renderedOff=unavailable")
+        result, _ = self.run_shard(picker_exit=1, diagnostics=f"{allowed}\n{allowed} private-text")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(allowed, result.stdout.splitlines())
+        self.assertNotIn("private-text", result.stdout)
 
     def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
         for clipboard_exit, media_exit, picker_exit, expected in (

@@ -11,11 +11,13 @@ import android.content.SharedPreferences
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
@@ -124,18 +126,38 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     // second Back: require the actual destination either way.
                     var dismissedKnownAnr = false
                     var nextProbeAt = 0L
-                    rule.waitUntil(10_000) {
-                        var focused = false
-                        scenario.onActivity { focused = it.hasWindowFocus() }
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (!focused && !dismissedKnownAnr && now >= nextProbeAt) {
-                            nextProbeAt = now + 500L
-                            dismissedKnownAnr =
-                                io.github.gamesbyian.chunks.dismissExactUnrelatedSystemAnr(device)
+                    var lifecycle: Lifecycle.State? = null
+                    var activityFocused: Boolean? = null
+                    var appWindow: Boolean? = null
+                    var discoveryRoots: Int? = null
+                    try {
+                        rule.waitUntil(10_000) {
+                            lifecycle = scenario.state
+                            activityFocused = null
+                            appWindow = null
+                            discoveryRoots = null
+                            scenario.onActivity { activityFocused = it.hasWindowFocus() }
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (activityFocused != true && !dismissedKnownAnr && now >= nextProbeAt) {
+                                nextProbeAt = now + 500L
+                                dismissedKnownAnr =
+                                    io.github.gamesbyian.chunks.dismissExactUnrelatedSystemAnr(device)
+                            }
+                            lifecycle = scenario.state
+                            if (activityFocused != true || lifecycle != Lifecycle.State.RESUMED) return@waitUntil false
+                            appWindow = device.currentPackageName == context.packageName
+                            if (appWindow != true) return@waitUntil false
+                            discoveryRoots = rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().size
+                            discoveryRoots == 1
                         }
-                        focused && scenario.state == Lifecycle.State.RESUMED &&
-                            device.currentPackageName == context.packageName &&
-                            rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().size == 1
+                    } catch (failure: Throwable) {
+                        runCatching {
+                            android.util.Log.i(ForegroundFocusWitness.TAG,
+                                "CHUNKS_SAFE_DIAG discovery-back-readiness lifecycle=${lifecycle?.name ?: "unavailable"} " +
+                                    "activityFocused=${activityFocused ?: "unavailable"} appWindow=${appWindow ?: "unavailable"} " +
+                                    "discoveryRoots=${discoveryRoots?.coerceAtMost(3) ?: "unavailable"}")
+                        }
+                        throw failure
                     }
                     val reported = device.pressBack()
                     try {
@@ -163,7 +185,13 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 assertEquals(setOf(firstHost, secondHost), requests.toSet())
                 tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
                 at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
-                    LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction())
+                    val next = hasText("Next listing") and hasClickAction()
+                    // Searching the lazy list while the comparison is being composed can
+                    // scroll its stateful row away. Wait for the current row's control before
+                    // revealing it, then dispatch the same action once without another search.
+                    rule.waitUntil(10_000) { rule.onAllNodes(next).fetchSemanticsNodes().size == 1 }
+                    rule.onNode(next).performScrollTo().assertIsDisplayed()
+                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
                 }
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
