@@ -126,7 +126,7 @@ case "$1" in
             fi
             emit_completed_cases 19 "$MOCK_SKIP" "${MOCK_DOWNLOADS_MISSING_TERMINATOR:-0}"
             ;;
-          *LocalEngineServiceInstrumentedTest*) emit_completed_cases 3 ;;
+          *LocalEngineServiceInstrumentedTest*) emit_completed_cases 4 ;;
           *LocalResumeFileReaderInstrumentedTest*)
             emit_completed_cases 2 "$MOCK_RESUME_SKIP"
             ;;
