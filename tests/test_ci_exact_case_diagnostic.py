@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.ci_exact_case_diagnostic import exact_case, verify
+from tools.ci_exact_case_diagnostic import (
+    INSTALLED_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group,
+)
 
 
 class ExactCaseTests(unittest.TestCase):
@@ -81,6 +83,64 @@ class ExactCaseTests(unittest.TestCase):
         ET.ElementTree(suite).write(self.path)
         self.assertEqual([], self.check(1)["failed_source_lines"])
 
+    def group_stream(self, identities, outcomes=None, interleaved=False, terminal=True):
+        def event(identity, code):
+            klass, method = identity.split("#")
+            return (f"INSTRUMENTATION_STATUS: class={klass}\n"
+                    f"INSTRUMENTATION_STATUS: test={method}\n"
+                    f"INSTRUMENTATION_STATUS: numtests={len(identities)}\n"
+                    f"INSTRUMENTATION_STATUS_CODE: {code}\n")
+        ends = outcomes or [0] * len(identities)
+        if interleaved:
+            text = "".join(event(identity, 1) for identity in identities)
+            text += "".join(event(identity, code) for identity, code in zip(identities, ends))
+        else:
+            text = "".join(event(identity, 1) + event(identity, code)
+                           for identity, code in zip(identities, ends))
+        return text + ("INSTRUMENTATION_CODE: -1\n" if terminal else "")
+
+    def group_receipt(self, raw, status=0):
+        return verify_installed_group("artwork-cohort", raw, self.path, status, self.env)
+
+    def test_artwork_cohort_reports_actual_serial_order_and_red_predecessors(self):
+        group = list(INSTALLED_GROUPS["artwork-cohort"])
+        self.assertEqual(",".join(group), diagnostic_selector("installed", "artwork-cohort"))
+        with self.assertRaises(ValueError):
+            diagnostic_selector("jvm", "artwork-cohort")
+        # A different actual runner order is valid and must be reported as such.
+        observed = list(reversed(group))
+        raw = self.group_stream(observed)
+        report = self.group_receipt(raw)
+        self.assertTrue(report["passed"])
+        self.assertTrue(report["diagnostic_only"])
+        self.assertTrue(report["serial_order_confirmed"])
+        self.assertEqual(observed, [row["case"] for row in report["observed_order"]])
+        self.assertFalse(self.group_receipt(raw, 124)["passed"])
+        for code in (-2, -1, -3, -4):
+            with self.subTest(code=code):
+                red = self.group_receipt(self.group_stream(observed, [0, code, 0, 0]))
+                self.assertFalse(red["passed"])
+                self.assertTrue(red["serial_order_confirmed"])
+                self.assertEqual(observed[1], red["observed_order"][1]["case"])
+                self.assertNotEqual("passed", red["observed_order"][1]["outcome"])
+
+    def test_cohort_rejects_partial_wrong_duplicate_and_interleaved_runs(self):
+        group = list(INSTALLED_GROUPS["artwork-cohort"])
+        unknown = "private.marker#unrequested"
+        for raw in (self.group_stream(group[:-1]),
+                    self.group_stream(group[:-1] + [unknown]),
+                    self.group_stream(group[:-1] + [group[0]]),
+                    self.group_stream(group, interleaved=True),
+                    self.group_stream(group, terminal=False)):
+            with self.subTest(raw=raw[:32]):
+                if self.path.exists():
+                    self.path.unlink()
+                report = self.group_receipt(raw)
+                self.assertFalse(report["passed"])
+                self.assertFalse(report["serial_order_confirmed"])
+                self.assertEqual([], report["observed_order"])
+                self.assertNotIn(unknown, str(report))
+
     def test_runner_restricts_device_and_uses_both_apk_byte_checks(self):
         root = Path(__file__).resolve().parents[1]
         runner = (root / "tools/ci_exact_case_diagnostic.sh").read_text()
@@ -91,3 +151,7 @@ class ExactCaseTests(unittest.TestCase):
         self.assertIn('--require-case "$selector"', runner)
         self.assertIn('--tests "$selector"', runner)
         self.assertIn('--exit-status "$status"', runner)
+        self.assertIn('verify-group installed "$alias_name"', runner)
+        self.assertEqual(1, runner.count("adb shell am instrument"))
+        workflow = (root / ".github/workflows/exact-case-diagnostics.yml").read_text()
+        self.assertIn("artwork-details, artwork-disabled, artwork-cohort", workflow)

@@ -20,7 +20,7 @@ on:
       installed_case:
         type: choice
         description: Exact disposable API35 case (none disables this job)
-        options: [none, artwork-toggle, artwork-hidden, discovery-open, archive-registration]
+        options: [none, artwork-toggle, artwork-hidden, artwork-details, artwork-disabled, artwork-cohort, discovery-open, archive-registration]
         default: artwork-toggle
       apk_producer_run:
         type: string
@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 5
     env:
       JVM_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
-      INSTALLED_CASE: ${{ inputs.installed_case || 'discovery-open' }}
+      INSTALLED_CASE: ${{ inputs.installed_case || 'artwork-cohort' }}
       APK_PRODUCER: ${{ inputs.apk_producer_run }}
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 28
     env:
-      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'discovery-open' }}
+      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'artwork-cohort' }}
       APK_RUN_ID: ${{ inputs.apk_producer_run || github.run_id }}
     steps:
       - uses: actions/checkout@v4
