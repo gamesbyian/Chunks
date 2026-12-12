@@ -1,6 +1,18 @@
 # Unified closure evidence appendix: canonical clauses, concrete clients, branches, issue ownership
 
+**Product continuation (December 12).**
+
+- [O051 #2762](https://github.com/gamesbyian/Chunks/pull/2762) Normal preview and release workflows now require the pinned worker, notices and two ABI packages. Android x86_64 and host corpus evidence exists. Verify encrypted inputs, cancellation recovery, physical ARM64 and the actual signed candidate. Unbundled developer installs retain the explicit refusal. [Decoder and package checks](https://github.com/gamesbyian/Chunks/actions/runs/49030023771) cover head `339212c9`.
+- [O184 #2767](https://github.com/gamesbyian/Chunks/pull/2767) Encrypted shared roster, authenticated Connect and fresh read-only Transfers for supported aria2. Keep GID separate from torrent identity. Complete additional-client variants, account and server replacement evidence and installed reconnect coverage. [Installed API 35/37](https://github.com/gamesbyian/Chunks/actions/runs/49033419962) covers head `7ec73cd8` including an API 37 rerun after transport failure. [Installed integration](https://github.com/gamesbyian/Chunks/actions/runs/49033421507) passed on that head.
+
 Anchor [`6006700aa85efc3eadeaf47a41029eabf8ad9bf3`](https://github.com/gamesbyian/Chunks/blob/6006700aa85efc3eadeaf47a41029eabf8ad9bf3) (main tree `93a0494253e775450683d328d342645aaadc575d`). Companion to [single outcome register](ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md); not a second queue or acceptance certificate. Source ranges refer to the pinned historical main bytes, not these amended docs. Owner's current specification and single goalpost governs all adopted Android work; supersedes earlier scope/milestone labels. No owner PC used.
+
+**December 12 evidence supplement.** The original census remains dated. These two partial outcomes retain their existing classes. Each integration used the owner-deferred visual atlas waiver. Skips are excluded from execution counts.
+
+| Outcome | Tested source and qualification | Integrated source and remaining boundary |
+|---|---|---|
+| O176 | [a1a1770e79a991d1ea6ebdfb4eeae649a6d8ee6c](https://github.com/gamesbyian/Chunks/pull/2760#issuecomment-7661036312), 555 native executions, 78 skipped | [b32701ca](https://github.com/gamesbyian/Chunks/commit/b32701cac9ecc65efb657ece692e0db6bf3cbb5f) creates pure-v2 definitions. Public import, pure-v2 seeding and installed round trip remain open. |
+| O105 | [1466986d5faf1a333a0108fd16c073cc4b8879a0](https://github.com/gamesbyian/Chunks/pull/2766#issuecomment-7661744370), 556 native executions, 78 skipped, owned documents on API 29 and 35 | [db004ea6](https://github.com/gamesbyian/Chunks/commit/db004ea6a065dc9565304b012bae59709a3c70b5) adds Skip before owned Downloads publication. Generic SAF, Replace, automatic conflict discovery, nested and larger outputs remain open. |
 
 ## 1. Audit method and quantitative receipts
 

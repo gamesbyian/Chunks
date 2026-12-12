@@ -47,6 +47,23 @@ class LocalLibraryCopySelectionTest {
         }
     }
 
+    @Test fun skipPreservesReviewedOrderAndRejectsMissingOrAmbiguousNames() {
+        val root = File("not-opened")
+        val files = listOf("c.txt", "a.bin", "b.json").mapIndexed { index, name ->
+            LibraryCopyFile(File(root, name), name, index + 1L)
+        }
+        val source = LocalLibraryCopySource(root, files)
+        val selected = requireNotNull(source.excluding(setOf("a.bin")))
+        assertEquals(root, selected.sourceRoot)
+        assertEquals(listOf(files.first(), files.last()), selected.files)
+        assertEquals(4L, selected.bytes)
+        assertEquals(files, source.excluding(emptySet())?.files)
+        assertEquals(listOf(files.last()), source.excluding(setOf("a.bin", "c.txt"))?.files)
+        assertNull(source.excluding(setOf("A.bin")))
+        assertNull(source.excluding(files.map { it.outputPath }.toSet()))
+        assertNull(LocalLibraryCopySource(root, files + files.first()).excluding(setOf("c.txt")))
+    }
+
     @Test fun emptyOrAllSkippedSelectionCannotBePublished() {
         assertNull(LocalLibraryCopySelection.completeWanted(emptyList()))
         assertNull(LocalLibraryCopySelection.completeWanted(listOf(file(0, wanted = false))))

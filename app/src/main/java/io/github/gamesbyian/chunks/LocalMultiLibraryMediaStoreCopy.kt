@@ -9,8 +9,8 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import java.io.InputStream
 
 /**
- * Explicit, bounded Keep both publication of every wanted file of a finished
- * Local transfer. All original bytes are checked before any Downloads row is
+ * Explicit, bounded Keep both publication of selected wanted files of a finished
+ * Local transfer. All selected bytes are checked before any Downloads row is
  * inserted. Each new row and the batch intent use existing durable journals.
  * No generic SAF, nested output, Replace, payload deletion or automatic retry.
  */
@@ -23,7 +23,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val state: State,
         val message: String,
         val published: List<Published> = emptyList(),
-        val remaining: Int = 0
+        val remaining: Int = 0,
+        val skipped: List<String> = emptyList()
     )
     private data class Member(val name: String, val size: Long, val input: InputStream, val sha256: String)
     private fun blocked(message: String) = Result(State.BLOCKED, message)
@@ -36,6 +37,24 @@ internal object LocalMultiLibraryMediaStoreCopy {
                     it.sizeBytes > 0L
             }
 
+    data class Review(
+        val engine: LocalTorrentEngine,
+        val infoHash: String,
+        val token: String,
+        val source: LocalLibraryCopySource
+    )
+
+    fun review(engine: LocalTorrentEngine, infoHash: String, expectedToken: String): Review? = runCatching {
+        val transfer = engine.status(infoHash) ?: return null
+        if (!transfer.infoHash.equals(infoHash, ignoreCase = true) ||
+            expectedToken.isBlank() || transfer.nativeReviewToken != expectedToken || transfer.error != null ||
+            !transfer.metadataKnown || transfer.progressPpm != 1_000_000 ||
+            transfer.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
+            return null
+        val source = LocalLibraryCopySource.of(engine, transfer)?.takeIf(::eligible) ?: return null
+        Review(engine, infoHash, expectedToken, source)
+    }.getOrNull()
+
     fun copyNew(
         context: Context,
         engine: LocalTorrentEngine,
@@ -44,35 +63,31 @@ internal object LocalMultiLibraryMediaStoreCopy {
         cancelled: () -> Boolean = { false }
     ): Result {
         if (cancelled()) return blocked("Cancelled before destination creation.")
-        val initial = runCatching { engine.status(infoHash) }.getOrNull()
-            ?: return blocked("The exact transfer is unavailable.")
-        val token = initial.nativeReviewToken
-        if (token.isBlank() || (expectedNativeReviewToken != null && token != expectedNativeReviewToken))
-            return blocked("The reviewed transfer changed. No destination was created.")
-        fun snapshot(): LocalLibraryCopySource? {
-            val transfer = engine.status(infoHash) ?: return null
-            if (!transfer.infoHash.equals(infoHash, ignoreCase = true) ||
-                transfer.nativeReviewToken != token || transfer.error != null ||
-                !transfer.metadataKnown || transfer.progressPpm != 1_000_000 ||
-                transfer.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
-                return null
-            return LocalLibraryCopySource.of(engine, transfer)
+        val token = expectedNativeReviewToken ?: runCatching { engine.status(infoHash)?.nativeReviewToken }.getOrNull()
+        val reviewed = token?.let { review(engine, infoHash, it) } ?: return blocked("The completed batch is unavailable.")
+        return copyReviewed(context, engine, reviewed, emptySet(), cancelled)
+    }
+
+    fun copyReviewed(
+        context: Context, engine: LocalTorrentEngine, reviewed: Review, skipped: Set<String>,
+        cancelled: () -> Boolean
+    ): Result {
+        val exclusions = skipped.toSet()
+        val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
+        val infoHash = reviewed.infoHash
+        fun sameInventory(): Boolean {
+            if (engine !== reviewed.engine) return false
+            val now = review(engine, infoHash, reviewed.token)?.source ?: return false
+            return now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
-        val source = runCatching { snapshot() }.getOrNull()
-            ?: return blocked("The transfer's complete wanted files are not available.")
-        if (!eligible(source))
-            return blocked("Only 2–8 completed flat supported files, up to 64 MiB total, can be copied. No destination was created.")
-        fun sameInventory(): Boolean = runCatching {
-            val now = snapshot()
-            now != null && now.sourceRoot == source.sourceRoot && now.files == source.files
-        }.getOrDefault(false)
+        if (cancelled() || !sameInventory()) return blocked("The reviewed files changed or the copy was cancelled.")
         if (cancelled() || !runCatching { engine.flushCompletedForLibraryRead(infoHash, 30_000L) }
                 .getOrDefault(false) || !sameInventory())
             return blocked("The exact completed transfer or its native cache could not be confirmed. No destination was created.")
 
         var result: Result? = null
         var publicationStarted = false
-        return try {
+        val response = try {
             withVerifiedMembers(source, cancelled) { members ->
                 val outcome = if (cancelled() || !sameInventory()) {
                     blocked("The source selection changed or was cancelled before creation.")
@@ -90,6 +105,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
                 blocked("A source file changed, was cancelled or could not be safely read. No destination was created.")
             }
         }
+        return response.copy(skipped = exclusions.toList())
     }
 
     // The roster is already bounded to eight members. Check all members before creating a row,
@@ -112,6 +128,17 @@ internal object LocalMultiLibraryMediaStoreCopy {
         cancelled: () -> Boolean,
         sameInventory: () -> Boolean
     ): Result {
+        fun publish(member: Member): OwnedMediaStoreDocumentPublication.Receipt {
+            val mime = requireNotNull(OwnedMediaStoreDocumentPublication.flatMemberMime(member.name))
+            return OwnedMediaStoreDocumentPublication.publishVerified(
+                context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled)
+        }
+        // A single remaining selection already has a durable per-document journal.
+        if (members.size == 1) {
+            val receipt = publish(members.single())
+            return Result(State.COPIED, "Created one verified Downloads copy.",
+                listOf(Published(members.single().name, receipt.publishedName, receipt.uri)))
+        }
         val batch = try {
             OwnedMediaStoreZipBatchJournal.begin(context, members.map { it.name },
                 OwnedMediaStoreZipBatchJournal.Kind.LIBRARY)
@@ -127,15 +154,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
                         "Stopped after " + receipts.size + " verified copies. Earlier files and originals were preserved.",
                         receipts.toList(), members.size - index)
                 }
-                val mime = when (member.name.substringAfterLast('.')) {
-                    "txt" -> "text/plain"
-                    "json" -> "application/json"
-                    "torrent" -> "application/x-bittorrent"
-                    else -> "application/octet-stream"
-                }
                 try {
-                    val row = OwnedMediaStoreDocumentPublication.publishVerified(
-                        context, member.name, mime, member.input, member.size, member.sha256, cancelled = cancelled)
+                    val row = publish(member)
                     receipts += Published(member.name, row.publishedName, row.uri)
                     journal.rowPublished(index, row)
                 } catch (_: Exception) {

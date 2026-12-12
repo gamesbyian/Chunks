@@ -1,0 +1,202 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import io.github.gamesbyian.chunks.LocalStartCapacity.Action
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
+import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Runs only inside runCombinedLifecycle's Local lease. Every operation uses the existing engine command. */
+internal class LocalCapacityStartReview(
+    private val engine: LocalTorrentEngine,
+    private val hash: String,
+    private val batch: Set<String>,
+    private val current: () -> Boolean,
+    private val verifyPolicy: () -> Boolean,
+    private val evidence: MutableList<String>,
+    private val owner: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
+) {
+    class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, Map<String, Any>>)
+    class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
+
+    private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, id)
+
+    /** One outstanding journal record per actual dispatch. Never persist names, scopes or callbacks. */
+    private suspend fun recorded(
+        row: LocalTransferStatus,
+        kind: ProtocolOperationKind,
+        send: suspend () -> LocalCommandOutcome
+    ): LocalCommandOutcome {
+        val ticket = owner.begin(receiptKey(row.infoHash), row.nativeReviewToken, kind)
+            ?: return LocalCommandOutcome.REFUSED
+        try {
+            if (!owner.possibleWrite(ticket)) {
+                evidence += "Could not save the pending action. No request sent for this transfer."
+                return LocalCommandOutcome.REFUSED
+            }
+            val outcome = send()
+            if (outcome == LocalCommandOutcome.VERIFIED)
+                owner.complete(ticket, ClientOperationOutcome.Verified(row.infoHash, null))
+            else if (outcome == LocalCommandOutcome.REFUSED)
+                owner.complete(ticket, ClientOperationOutcome.Refused(row.infoHash, "Refused before dispatch"))
+            return outcome
+        } finally {
+            // Leaves possible writes UNKNOWN on cancellation, lost readback or exception.
+            owner.cancel(ticket)
+        }
+    }
+
+    private fun read(): LocalStartCapacity? = synchronized(engine) {
+        val limits = engine.queueActivity() ?: return null
+        val roster = engine.list()
+        if (limits.jobs.size != roster.size || roster.any { it.nativeReviewToken.isBlank() }) return null
+        val target = roster.singleOrNull { it.infoHash == hash && it.stopped } ?: return null
+        val protected = roster.filter { row ->
+            row.infoHash in batch || row.stopsAfterCheck || row.error != null || row.uploadOnly ||
+                !row.metadataKnown || row.name.isBlank() || !row.savePath.startsWith("/")
+        }.mapTo(mutableSetOf()) { it.infoHash }
+        LocalStartCapacity(target, roster, limits, protected)
+    }
+
+    private fun verified(row: LocalTransferStatus): Boolean {
+        val registration = engine.readVerifiedInfohashes(row.infoHash) ?: return false
+        return registration.nativeRegistration == row.nativeReviewToken &&
+            registration.identity.v1 == row.infoHash && registration.identity.v2 == null
+    }
+
+    suspend fun start(review: suspend (Request) -> Approval?): LocalCommandOutcome {
+        val context = currentCoroutineContext()
+        fun allowed() = context.isActive && current() && engine.capacityStartAllowed()
+        fun refuse(message: String): LocalCommandOutcome {
+            evidence += message
+            return LocalCommandOutcome.REFUSED
+        }
+        val plan = read() ?: return refuse("Refresh the complete Local queue before starting.")
+        if (owner.receipt(receiptKey(hash))?.blocksWrites == true)
+            return refuse("Check the previous operation in Details before starting.")
+        if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
+        if (plan.counts().none { it.binding }) {
+            return engine.resumeFromCapacityReview(hash) {
+                allowed() && read()?.let { plan.matches(it, emptyMap()) } == true
+            }.outcome
+        }
+        if (!verified(plan.target) || plan.limits.sessionHeld)
+            return refuse("The target identity or session state needs a fresh review.")
+        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
+        val eligible = if (knownCategories) plan.eligible.filter(::verified) else emptyList()
+        val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
+            plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash })
+        val scopes = eligible.mapNotNull { row -> engine.queueDeletionScope(row)?.let { row.infoHash to it } }.toMap()
+        if (!allowed()) return refuse("The reviewed client changed.")
+        val approval = review(Request(reviewed, scopes)) ?: return refuse("Queue review cancelled. No queue changes sent.")
+        val choices = approval.choices.toMap()
+        val deletes = choices.filterValues { it == Action.DELETE }.keys
+        if (deletes != approval.deletionConsent || !scopes.keys.containsAll(deletes) ||
+            (if (approval.overrideLimit) choices.isNotEmpty() else !reviewed.approved(choices)))
+            return refuse("Review all selected actions and deletion scopes again.")
+        val done = linkedMapOf<String, Action>()
+        fun fresh(): Boolean {
+            if (!allowed()) return false
+            val latest = read() ?: return false
+            return reviewed.matches(latest, done) && verified(plan.target) &&
+                eligible.all { row ->
+                    row.infoHash !in choices || row.infoHash in done || verified(row) &&
+                        (row.infoHash !in deletes || engine.queueDeletionScope(row) == scopes[row.infoHash])
+                }
+        }
+        if (!verifyPolicy() || !fresh()) return refuse("Queue or policy changed. No changes sent. Review again.")
+        val selected = eligible.filter { it.infoHash in choices }
+        if (selected.any { owner.receipt(receiptKey(it.infoHash))?.blocksWrites == true })
+            return refuse("Check previous operations in Details before changing the queue.")
+        val receipts = selected.map { row -> "${row.name} · ${choices.getValue(row.infoHash).label} · not attempted" }.toMutableList()
+        try {
+            for ((index, row) in selected.withIndex()) {
+                context.ensureActive()
+                val key = row.infoHash
+                val action = choices.getValue(key)
+                val label = "${row.name} · ${action.label}"
+                if (!verifyPolicy() || !fresh()) return refuse("Queue changed. Remaining actions and Start withheld.")
+                val kind = when (action) {
+                    Action.HOLD -> ProtocolOperationKind.STOP
+                    Action.RETURN -> ProtocolOperationKind.RETURN_TO_QUEUE
+                    Action.REMOVE -> ProtocolOperationKind.REMOVE
+                    Action.DELETE -> ProtocolOperationKind.REMOVE_DATA
+                }
+                val outcome = recorded(row, kind) {
+                    if (!verifyPolicy() || !fresh()) return@recorded LocalCommandOutcome.REFUSED
+                    receipts[index] = "$label · uncertain"
+                    val confirmed = when (action) {
+                        Action.RETURN -> return@recorded engine.returnToQueueIfMatching(row, ::fresh)
+                        Action.HOLD -> {
+                            val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
+                            stopped.outcome == LocalCommandOutcome.VERIFIED && engine.saveResumeDataFor(key)
+                        }
+                        Action.REMOVE -> synchronized(engine) {
+                            fresh() && engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                        } && drained(key)
+                        Action.DELETE -> {
+                            val receipt = synchronized(engine) {
+                                if (!fresh()) return@recorded LocalCommandOutcome.REFUSED
+                                engine.removeWithDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                            }
+                            val absence = awaitDeleteReadback(receipt)
+                            val retired = drained(key)
+                            receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
+                            receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&
+                                absence == LocalDeleteDataReadback.ABSENT
+                        }
+                    }
+                    if (confirmed) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+                }
+                if (outcome != LocalCommandOutcome.VERIFIED)
+                    return refuse("Action not confirmed. Start withheld. Check Transfers before another change.")
+                done[key] = action
+                receipts[index] = if (action == Action.DELETE) "$label · job and file absence confirmed"
+                    else "$label · confirmed"
+                if (!fresh()) return refuse("The observed queue changed. Remaining actions and Start withheld.")
+            }
+            if (!verifyPolicy() || !fresh()) return refuse("Start withheld. Review current policy and capacity.")
+            return recorded(plan.target, ProtocolOperationKind.START) {
+                if (!verifyPolicy()) return@recorded LocalCommandOutcome.REFUSED
+                engine.resumeFromCapacityReview(hash) {
+                    fresh() && (approval.overrideLimit || read()?.counts()?.none { it.binding } == true)
+                }.outcome
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return LocalCommandOutcome.UNCERTAIN
+        } finally {
+            evidence.addAll(receipts)
+        }
+    }
+
+    private suspend fun drained(key: String): Boolean = withTimeoutOrNull(5_000) {
+        while (!engine.retiredNativeHandleDrained(key)) delay(100)
+        engine.completeIdentityInventory()?.contains(key) == false
+    } == true
+}
+
+
+internal fun LocalCapacityDialog.startHandler(
+    context: Context, chosen: Set<UnifiedTransferKey>, results: MutableList<String>, current: () -> Boolean
+): suspend (LocalTorrentEngine, String) -> LocalCommandOutcome {
+    val batch = chosen.filter { it.environment == EnvironmentSnapshots.LOCAL }.map { it.infoHash }.toSet()
+    return { engine, hash ->
+        LocalCapacityStartReview(engine, hash, batch,
+            current = { current() && LocalEngineHolder.current() === engine },
+            verifyPolicy = { LocalEngineHolder.verifySpeedForStart(context, engine) },
+            evidence = results).start(::review)
+    }
+}
