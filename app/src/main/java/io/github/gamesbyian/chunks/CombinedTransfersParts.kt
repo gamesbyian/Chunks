@@ -224,7 +224,7 @@ internal fun toggleScope(scope: EnvironmentViewScope, id: EnvironmentId): Enviro
 
 /** Estimate only for a started, size-known, incomplete row with a reported rate. */
 internal fun combinedTimeLeft(row: UnifiedTransferObservation): String? {
-    if (row.started != true || row.metadataPending == true) return null
+    if (row.started != true || row.metadataPending == true || row.localQueueWait != null) return null
     val size = row.sizeBytes ?: return null
     val ppm = row.progressPpm ?: return null
     val remaining = size - (size.toDouble() * ppm / 1_000_000).toLong()
@@ -234,7 +234,7 @@ internal fun combinedTimeLeft(row: UnifiedTransferObservation): String? {
 /** The shared observed state phrase for each row and expert grouping. */
 internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Boolean): String =
     // Same words as the local device and rTorrent rows, from observed facts only.
-    if (row.metadataPending == true) "Fetching metadata" else when (row.started) {
+    row.localQueueWait ?: if (row.metadataPending == true) "Fetching metadata" else when (row.started) {
         true -> when {
             // Existing exact-path bytes are being hash-verified before any download
             // (FOREIGN-PARTIAL-TORRENT-RECOVERY P0); the percentage is check progress.

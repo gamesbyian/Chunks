@@ -106,6 +106,18 @@ public class NativeQueueCapacityTest {
             await(jobs, 1, 1, 2);
             session.applySettings(limits(0, 1, -1, 1));
             await(jobs, 0, 1, 1);
+            // A manual Stop must withdraw from admission even when already
+            // waiting. Reopening capacity must leave that exact job held.
+            manual.unsetFlags(TorrentFlags.AUTO_MANAGED);
+            manual.pause();
+            session.applySettings(limits(2, 1, -1, 1));
+            await(jobs.subList(1, 4), 1, 1, 2);
+            Thread.sleep(2300); // beyond the configured management interval
+            TorrentStatus stopped = manual.status(TorrentHandle.QUERY_NAME);
+            assertTrue(stopped.flags().and_(TorrentFlags.PAUSED).non_zero());
+            assertFalse(stopped.flags().and_(TorrentFlags.AUTO_MANAGED).non_zero());
+            manual.setFlags(TorrentFlags.AUTO_MANAGED);
+            await(jobs, 2, 1, 3);
             session.applySettings(limits(1, 0, -1, 1));
             await(jobs, 1, 0, 1);
             session.applySettings(limits(2, 2, 0, 1));

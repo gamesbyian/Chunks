@@ -71,3 +71,22 @@ Transfers receipt card when a complete visible Local inventory no longer
 contains that job. Registration absence cannot establish file deletion.
 Successful readbacks clear their entries. The journal does not retain a
 complete history or a resumable plan. No command is replayed.
+
+### Session-scoped automatic admission in a reviewed Local Start
+
+An explicit **Return to queue** enrolls an already running, identified manual
+download or seed in libtorrent automatic management. It can keep running or
+be readmitted immediately. The prediction therefore credits **zero** slots for
+Return. Other choices still have to provide enough capacity. Bulk commands
+apply to the entire selection only when each selected job supports the action.
+Permanent deletion retains its independent review.
+
+Automatic pause is a queue wait, never proof of a user Stop. Manual Stop
+withdraws the job from admission before pausing. Existing stopped restore
+remains in force after engine restart. Active and waiting jobs can exchange
+slots while a review is open, so changed bystanders invalidate the plan.
+Settings writes remain blocked while automatic jobs are registered. Queue
+next, persistent automatic admission and guaranteed preemption remain open.
+The direct pinned JNI witness checks that a waiting job manually stopped
+stays held beyond the management interval after capacity rises and admits
+again only after re-enrollment.

@@ -91,8 +91,8 @@ internal class LocalCapacityStartReview(
                 allowed() && read()?.let { plan.matches(it, emptyMap()) } == true
             }.outcome
         }
-        if (!verified(plan.target) || plan.limits.sessionHeld || plan.limits.jobs.any { it.managed })
-            return refuse("The target identity or manual scheduling state needs a fresh review.")
+        if (!verified(plan.target) || plan.limits.sessionHeld)
+            return refuse("The target identity or session state needs a fresh review.")
         val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
         val eligible = if (knownCategories) plan.eligible.filter(::verified) else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
@@ -103,13 +103,13 @@ internal class LocalCapacityStartReview(
         val choices = approval.choices.toMap()
         val deletes = choices.filterValues { it == Action.DELETE }.keys
         if (deletes != approval.deletionConsent || !scopes.keys.containsAll(deletes) ||
-            (if (approval.overrideLimit) choices.isNotEmpty() else !reviewed.sufficient(choices.keys)))
+            (if (approval.overrideLimit) choices.isNotEmpty() else !reviewed.approved(choices)))
             return refuse("Review all selected actions and deletion scopes again.")
         val done = linkedMapOf<String, Action>()
         fun fresh(): Boolean {
             if (!allowed()) return false
             val latest = read() ?: return false
-            return latest.limits.jobs.none { it.managed } && reviewed.matches(latest, done) && verified(plan.target) &&
+            return reviewed.matches(latest, done) && verified(plan.target) &&
                 eligible.all { row ->
                     row.infoHash !in choices || row.infoHash in done || verified(row) &&
                         (row.infoHash !in deletes || engine.queueDeletionScope(row) == scopes[row.infoHash])
@@ -129,6 +129,7 @@ internal class LocalCapacityStartReview(
                 if (!verifyPolicy() || !fresh()) return refuse("Queue changed. Remaining actions and Start withheld.")
                 val kind = when (action) {
                     Action.HOLD -> ProtocolOperationKind.STOP
+                    Action.RETURN -> ProtocolOperationKind.RETURN_TO_QUEUE
                     Action.REMOVE -> ProtocolOperationKind.REMOVE
                     Action.DELETE -> ProtocolOperationKind.REMOVE_DATA
                 }
@@ -136,6 +137,7 @@ internal class LocalCapacityStartReview(
                     if (!verifyPolicy() || !fresh()) return@recorded LocalCommandOutcome.REFUSED
                     receipts[index] = "$label · uncertain"
                     val confirmed = when (action) {
+                        Action.RETURN -> return@recorded engine.returnToQueueIfMatching(row, ::fresh)
                         Action.HOLD -> {
                             val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
                             stopped.outcome == LocalCommandOutcome.VERIFIED && engine.saveResumeDataFor(key)

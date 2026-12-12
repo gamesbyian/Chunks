@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -39,6 +40,9 @@ class LocalCapacityDialogTest {
         rule.onNodeWithText("0 selected of 1 active").assertExists()
         click("Select all eligible for Pause")
         rule.onNodeWithText("1 selected of 1 active").assertExists()
+        click("All selected · Return to queue")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Review Make room and start"))
+        rule.onNodeWithText("Review Make room and start").assertIsNotEnabled()
         click("Clear selection")
         click("Remove and delete data")
         click("Review Make room and start")

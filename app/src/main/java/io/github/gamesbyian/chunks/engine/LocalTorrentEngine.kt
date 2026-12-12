@@ -226,7 +226,9 @@ data class LocalTransferStatus(
      * O216: the person chose upload-only for this transfer. Distinct from [uploadOnly], which is
      * libtorrent's flag and is also set by the engine's own path holds or after a write failure.
      */
-    val uploadOnlyChosen: Boolean = false
+    val uploadOnlyChosen: Boolean = false,
+    val automaticallyManaged: Boolean = false,
+    val waitingForSlot: Boolean = false
 )
 
 /**
@@ -972,7 +974,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val pending = checkedFirstStarts[key] ?: return false
                 if (stoppedVerificationRequests.contains(key)) return false
                 val state = handle.status(TorrentHandle.QUERY_NAME)
-                if (!state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+                if (state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+                    !state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
                     !state.hasMetadata() || awaitingMetadata.contains(key)) return false
                 val (survey, problem) = firstStartSurvey(key, pending, handle)
                 if (problem != null || survey !is LocalPayloadCollisionSurvey.Result.ExistingPaths)
@@ -2297,7 +2300,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Foreign partial adoption maps declared names; a reviewed per-file layout is excluded.
         if (effectiveMaps.containsKey(key)) return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (!status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
         val count = files.numFiles()
@@ -2355,7 +2359,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (!status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
         val count = files.numFiles()
@@ -2638,7 +2643,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
                     val status = handle.status(TorrentHandle.QUERY_NAME)
-                    status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() && status.progressPpm() == 1_000_000
+                    !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
+                        status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() && status.progressPpm() == 1_000_000
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
@@ -3208,6 +3214,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
                     indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
+                    state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
                     startWhenMetadataArrives.contains(key))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
@@ -3293,10 +3300,32 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
+    /** Only an already running, reviewed transfer may opt into session scheduling.
+     * A paused automatic transfer remains eligible and is never a stopped-file witness. */
+    internal fun returnToQueueIfMatching(
+        reviewed: LocalTransferStatus, authorize: () -> Boolean
+    ): LocalCommandOutcome {
+        val key = reviewed.infoHash
+        val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
+            val now = snapshot(key, handle) ?: return@command false
+            if (reviewed.nativeReviewToken.isBlank() || now.nativeReviewToken != reviewed.nativeReviewToken ||
+                now.stopped || now.automaticallyManaged || now.error != null || !now.metadataKnown ||
+                now.stopsAfterCheck || now.uploadOnly || now.state !in setOf(LocalTransferState.DOWNLOADING,
+                    LocalTransferState.SEEDING, LocalTransferState.FINISHED) || !authorize()) return@command false
+            handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
+            true
+        }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
+        val row = result.status ?: return LocalCommandOutcome.UNCERTAIN
+        return if (row.nativeReviewToken == reviewed.nativeReviewToken && row.automaticallyManaged &&
+            row.error == null) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+    }
+
     private fun pauseNative(key: String, handle: TorrentHandle) {
         // Stop supersedes pending Add-and-start consent and recheck auto-stop.
         startWhenMetadataArrives.remove(key)
         stopAfterMagnetCheck.remove(key, handle)
+        handle.unsetFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
         handle.unsetFlags(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY)
         handle.pause()
     }
@@ -5900,7 +5929,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             infoHash = hash,
             name = status.name(),
             state = transferState(status.state()),
-            stopped = paused,
+            stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+            automaticallyManaged = status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+            waitingForSlot = paused && status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             progressPpm = truthfulProgressPpm(status, error),
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),

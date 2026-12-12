@@ -58,6 +58,7 @@ class LocalCapacityStartReviewTest {
                 when (key) {
                     jobs[1] -> Action.REMOVE
                     jobs[2] -> Action.DELETE
+                    jobs[4] -> Action.RETURN
                     else -> Action.HOLD
                 }
             }
@@ -85,6 +86,11 @@ class LocalCapacityStartReviewTest {
             }
             assertEquals(receipts.toString(), LocalCommandOutcome.VERIFIED, outcome)
             assertEquals(5, receipts.count { it.endsWith("confirmed") })
+            val returned = requireNotNull(engine.status(jobs[4]))
+            assertTrue(returned.automaticallyManaged)
+            assertFalse(returned.stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(jobs[4]).outcome)
+            assertFalse(requireNotNull(engine.status(jobs[4])).automaticallyManaged)
             for (i in listOf(0, 3, 4)) assertTrue(requireNotNull(engine.status(jobs[i])).stopped)
             assertNull(engine.status(jobs[1]))
             assertNull(engine.status(jobs[2]))
@@ -98,7 +104,8 @@ class LocalCapacityStartReviewTest {
             assertEquals("START", pending.last().kind)
             assertEquals("REMOVE_DATA", pending.single { it.hash == jobs[2] }.kind)
             assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
-            assertEquals(3, pending.count { it.kind == "STOP" })
+            assertEquals("RETURN_TO_QUEUE", pending.single { it.hash == jobs[4] }.kind)
+            assertEquals(2, pending.count { it.kind == "STOP" })
             assertTrue(pending.all { it.phase == "POSSIBLE_WRITE" && it.profileId == EnvironmentSnapshots.LOCAL.value })
             assertTrue(journal.load().isEmpty())
 

@@ -33,6 +33,22 @@ class LocalStartCapacityTest {
         assertTrue(review(limits = caps.copy(downloads = -1, overall = -1)).counts().none { it.binding })
     }
 
+    @Test fun returnMayRemainActiveAndCannotPromiseRoom() {
+        val plan = review()
+        val returned = mapOf(job(1).infoHash to Action.RETURN)
+        assertFalse(plan.approved(returned))
+        assertTrue(plan.approved(returned + (job(2).infoHash to Action.HOLD)))
+        assertFalse(plan.matches(plan, returned))
+        for (waiting in listOf(true, false)) {
+            val row = job(1).copy(automaticallyManaged = true, waitingForSlot = waiting)
+            val observed = review(listOf(row) + roster.drop(1))
+            assertTrue(plan.matches(observed, returned))
+            assertFalse(plan.matches(observed, emptyMap()))
+            assertEquals(if (waiting) 4 else 5, observed.active.size)
+            assertFalse(observed.canReturn(row))
+        }
+    }
+
     @Test fun mixedReadbackRequiresEveryDispositionAndUnchangedBystanders() {
         val done = mapOf(job(1).infoHash to Action.HOLD, job(2).infoHash to Action.REMOVE, job(3).infoHash to Action.DELETE)
         val after = listOf(job(1).copy(stopped = true), job(4).copy(progressPpm = 404), job(5), job(6))

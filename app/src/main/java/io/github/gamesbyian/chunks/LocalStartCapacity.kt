@@ -12,7 +12,7 @@ internal class LocalStartCapacity(
     val protected: Set<String>
 ) {
     enum class Action(val label: String) {
-        HOLD("Pause / Stop"), REMOVE("Remove and keep data"), DELETE("Remove and delete data")
+        HOLD("Pause / Stop"), RETURN("Return to queue"), REMOVE("Remove and keep data"), DELETE("Remove and delete data")
     }
 
     enum class Slot(val label: String) {
@@ -27,8 +27,9 @@ internal class LocalStartCapacity(
             (if (binding) " · full" else if (over) " · over" else "")
     }
 
-    val active = roster.filterNot { it.stopped }.sortedBy { it.infoHash }
+    val active = roster.filterNot { it.stopped || it.waitingForSlot }.sortedBy { it.infoHash }
     val eligible = active.filter { it.infoHash !in protected }
+    private val byEligibleId = eligible.associateBy { it.infoHash }
     fun category(job: LocalTransferStatus) = when (job.state) {
         LocalTransferState.DOWNLOADING -> Slot.DOWNLOAD
         LocalTransferState.SEEDING, LocalTransferState.FINISHED -> Slot.SEED
@@ -49,6 +50,15 @@ internal class LocalStartCapacity(
             (if (occupies(target)) 1 else 0), cap)
     }
 
+    fun canReturn(row: LocalTransferStatus) = !row.automaticallyManaged &&
+        category(row) in setOf(Slot.DOWNLOAD, Slot.SEED) && byEligibleId[row.infoHash] == row
+
+    // Automatic jobs may keep running or immediately regain admission.
+    fun freed(choices: Map<String, Action>) = choices.filterValues { it != Action.RETURN }.keys
+
+    fun approved(choices: Map<String, Action>) = sufficient(freed(choices)) &&
+        choices.all { (id, action) -> action != Action.RETURN || byEligibleId[id]?.let(::canReturn) == true }
+
     fun sufficient(selected: Set<String>): Boolean =
         selected.isNotEmpty() && eligible.map { it.infoHash }.containsAll(selected) &&
             counts(selected).none { (it.slot == Slot.TOTAL || it.slot == category(target)) && it.over }
@@ -57,11 +67,15 @@ internal class LocalStartCapacity(
     fun matches(current: LocalStartCapacity, done: Map<String, Action>): Boolean {
         if (target.infoHash != current.target.infoHash ||
             limits.copy(jobs = emptyList()) != current.limits.copy(jobs = emptyList())) return false
-        val expected = roster.filter { done[it.infoHash] == null || done[it.infoHash] == Action.HOLD }
+        val expected = roster.filter { done[it.infoHash] !in setOf(Action.REMOVE, Action.DELETE) }
         val byHash = current.roster.associateBy { it.infoHash }
         return expected.size == byHash.size && byHash.size == current.roster.size && expected.all { old ->
             val row = byHash[old.infoHash] ?: return@all false
-            old.nativeReviewToken.isNotBlank() && old.nativeReviewToken == row.nativeReviewToken &&
+            val action = done[old.infoHash]
+            val managed = action == Action.RETURN || (old.automaticallyManaged && action != Action.HOLD)
+            row.automaticallyManaged == managed &&
+                (action == Action.RETURN || row.waitingForSlot == old.waitingForSlot) &&
+                old.nativeReviewToken.isNotBlank() && old.nativeReviewToken == row.nativeReviewToken &&
                 old.name == row.name && old.savePath == row.savePath && old.state == row.state &&
                 old.metadataKnown == row.metadataKnown && old.uploadOnly == row.uploadOnly &&
                 old.error == row.error && old.stopsAfterCheck == row.stopsAfterCheck &&

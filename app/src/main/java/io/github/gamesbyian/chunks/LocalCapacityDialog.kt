@@ -71,6 +71,11 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
     var deleting by remember(request) { mutableStateOf(false) }
     val deletes = choices.filterValues { it == Action.DELETE }.keys
     val selectedRows = plan.active.filter { it.infoHash in choices }
+    fun available(action: Action, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus) = when (action) {
+        Action.RETURN -> plan.canReturn(row)
+        Action.DELETE -> row.infoHash in request.deletionScopes
+        else -> true
+    }
     val list = androidx.compose.runtime.key(preview, deleting) { rememberLazyListState() }
     val touch = Modifier.heightIn(min = 48.dp)
     Dialog(onDismissRequest = { finish(null) }) {
@@ -88,16 +93,24 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     if (plan.category(plan.target) == null || plan.active.any { plan.category(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
-                    plan.counts(choices.keys).forEach { Text(it.line()) }
+                    plan.counts(plan.freed(choices)).forEach { Text(it.line()) }
                     Text("${choices.size} selected of ${plan.active.size} active", Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
                     })
                     if (!preview) {
-                        Text("Choose any number. Pause and Stop both hold until resumed. Return to queue and Queue next need automatic scheduling, which is unavailable for these manual transfers.")
+                        Text("Choose any number. Pause and Stop both hold until resumed. Return to queue allows automatic starts until engine restart. It may keep running and frees no guaranteed slot. Restored jobs start stopped. Queue next is unavailable because admission order is not guaranteed.")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
                                 touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
                             OutlinedButton({ choices = emptyMap() }, touch) { Text("Clear selection") }
+                            if (selectedRows.isNotEmpty()) {
+                                for (action in Action.entries) {
+                                    OutlinedButton({ choices = choices.mapValues { action } }, touch,
+                                        enabled = selectedRows.all { available(action, it) }) {
+                                        Text("All selected · ${action.label}")
+                                    }
+                                }
+                            }
                         }
                     }
                     OutlinedButton({ finish(null) }, touch) { Text("Cancel") }
@@ -119,7 +132,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             Text("Unavailable · selected Start target, protected state or unverified registration.")
                         } else {
                             for (action in Action.entries) {
-                                val enabled = action != Action.DELETE || id in request.deletionScopes
+                                val enabled = available(action, row)
                                 OutlinedButton(onClick = {
                                     choices = if (chosen == action) choices - id else choices + (id to action)
                                 }, enabled = enabled, modifier = touch.semantics {
@@ -128,7 +141,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                                 }) {
                                     Text(if (chosen == action) "Selected · ${action.label}" else action.label)
                                 }
-                                if (!enabled) Text("Deletion needs verified exclusive files and stable file identities.")
+                                if (!enabled && action == Action.RETURN)
+                                    Text(if (row.automaticallyManaged) "Already automatically managed." else "Only downloading or seeding jobs can return.")
+                                if (!enabled && action == Action.DELETE) Text("Deletion needs verified exclusive files and stable file identities.")
                             }
                         }
                     }
@@ -141,7 +156,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     }
                 }
                 item {
-                    if (!preview && choices.isNotEmpty() && !plan.sufficient(choices.keys))
+                    if (!preview && choices.isNotEmpty() && !plan.approved(choices))
                         Text("Select transfers that free every required slot.")
                     if (choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No changes will be sent to other transfers.")
                     Button(onClick = {
@@ -150,7 +165,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             deletes.isNotEmpty() && !deleting -> deleting = true
                             else -> finish(Approval(choices, deletes, choices.isEmpty()))
                         }
-                    }, enabled = choices.isEmpty() || plan.sufficient(choices.keys), modifier = touch) {
+                    }, enabled = choices.isEmpty() || plan.approved(choices), modifier = touch) {
                         Text(when {
                             deleting -> "Delete listed files, apply changes and start"
                             preview && deletes.isNotEmpty() -> "Review permanent deletion"
