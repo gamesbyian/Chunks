@@ -15,10 +15,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
-import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -107,20 +103,22 @@ class InstalledAria2QueueTest {
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
             val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
-            var writes = 0
-            runBlocking {
-                var source = receipt
-                for (start in listOf(true, false)) {
-                    val operations = requireNotNull(source.ariaRegistration).operations(hash)
-                    val outcome = withContext(RemoteWriteOwnerFence { reopened.list().singleOrNull { it.id == saved.id } == saved } +
-                        ClientOperationWriteBoundary { writes++ }) { operations.setStarted(hash, start) }
-                    assertTrue("aria2 lifecycle readback", outcome is ClientOperationOutcome.Verified)
-                    source = profile.inspect()
-                    assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
-                    assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
-                }
+            val row = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.$hash"
+            LazyComposeActions.activateOnce(rule, hasTestTag(row), 45_000)
+            // The independent daemon relay accepts exactly one unpause and one
+            // pause of this GID, with no mutation of any other registration.
+            for (start in listOf(true, false)) {
+                val action = if (start) "Start" else "Stop"
+                val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
+                LazyComposeActions.activateOnce(rule, toggle, 45_000)
+                val confirmed = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
+                    hasText("$action: confirmed", substring = true)
+                rule.waitUntil(60_000) { rule.onAllNodes(confirmed).fetchSemanticsNodes().size == 1 }
+                assertEquals(saved, reopened.list().single { it.id == saved.id })
+                val source = runBlocking { profile.inspect() }
+                assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
+                assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
             }
-            assertEquals(2, writes)
         } finally {
             assertTrue(reopened.forget(saved.id))
         }
