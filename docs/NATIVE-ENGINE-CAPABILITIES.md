@@ -100,3 +100,21 @@ errors. A paused session, a protected Local collection, an incomplete
 review or a changed registration blocks the edit. Existing start and speed
 policies are checked again before writing. Verification covers the setting,
 not a guaranteed admission order. Refresh to observe later activity.
+
+### Selective share-mode witness (O217)
+
+The pinned host JNI test uses a seed, a share-mode relay and three consumers
+on loopback. It disables discovery, fixes the share target at two and allows
+multiple peers on one address. A further peer attaches after the seed and
+two consumers are visible. Two downstream files must independently match a
+piece acquired by the relay, whose payload counters must prove a partial
+download and onward transfer. This is a controlled fixture. Demand and
+timing on other swarms can differ.
+
+An empty share-mode relay can already report finished. Clearing the flag
+alone leaves the file ignored. The test holds the relay, clears the flag,
+restores its known starting priority and checks wanted bytes and the held
+state. Production admission still needs explicit traffic consent, durable
+priority recovery, conflict handling for file selection and streaming,
+separate accounting and exclusion from completion and publication paths.
+No production switch is enabled by this test.
