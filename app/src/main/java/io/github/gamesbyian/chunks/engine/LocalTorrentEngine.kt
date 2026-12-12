@@ -3295,6 +3295,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
     }
 
+    /** Only the registration returned by this Create operation can be started or paused. */
+    internal fun setCreatedStarted(created: LocalTransferStatus, start: Boolean): LocalCommandResult {
+        created.verifiedV2Identity?.let { return setVerifiedStarted(it, created.nativeReviewToken, start) }
+        fun matches(row: LocalTransferStatus?) = created.nativeReviewToken.isNotBlank() &&
+            row?.nativeReviewToken == created.nativeReviewToken && row.infoHash == created.infoHash &&
+            row.verifiedV2Identity == null && row.savePath == created.savePath
+        val result = if (start) resumeWithReview(created.infoHash, 5_000, authorize = { matches(status(created.infoHash)) })
+            else pauseIfMatching(created) { matches(it) }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result
+        return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+    }
+
     internal fun saveVerifiedStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
         if (identity.v2 == null) return false
         val key = identity.legacyLocator()
@@ -4401,13 +4413,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * resume save, whose failure is reported as unknown durability, never retried. Touches no
      * payload, file priority, queue position, rate limit or Start/Stop state.
      */
-    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalSuperSeedingOutcome {
+    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
+        reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
-        try {
+        val dispatched = try {
             synchronized(this) {
                 if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                if (reviewed != null) {
+                    val current = snapshot(key, handle) ?: return LocalSuperSeedingOutcome.UNCONFIRMED
+                    if (reviewed.infoHash != key || reviewed.nativeReviewToken.isBlank() ||
+                        reviewed.nativeReviewToken != current.nativeReviewToken ||
+                        reviewed.verifiedV2Identity != current.verifiedV2Identity)
+                        return LocalSuperSeedingOutcome.UNCONFIRMED
+                }
                 if (on) {
                     val status = handle.status(true)
                     val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
@@ -4417,16 +4437,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
                     handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
                 } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+                handle
             }
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (superSeeding(infoHash) != on) {
+        while (!synchronized(this) {
+            if (handles[key] !== dispatched) return LocalSuperSeedingOutcome.UNCONFIRMED
+            superSeeding(key) == on
+        }) {
             // A build without native super-seeding leaves the flag unchanged.
             if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
-        return if (saveResumeDataFor(infoHash)) LocalSuperSeedingOutcome.APPLIED
+        return if (saveResumeDataFor(key, 3_000, dispatched)) LocalSuperSeedingOutcome.APPLIED
         else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 

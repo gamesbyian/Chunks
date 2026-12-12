@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.ByteBuffer
@@ -29,6 +30,7 @@ internal object CreateSeedCopy {
         /** [superSeeding] is the O215 initial-seeding result when it was asked for, else null. */
         data class Seeding(val infoHash: String, val copy: File,
             val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome? = null) : Outcome()
+        data class Unconfirmed(val copy: File) : Outcome()
         data class Refused(val reason: String) : Outcome()
     }
 
@@ -227,29 +229,45 @@ internal object CreateSeedCopy {
 
         // E1: a hybrid registers only through the engine's verified path, with both full digests
         // independently re-derived from these exact bytes, never through the unchecked v1 entry.
-        val added = if (expected.infoHashV2 == null) engine.addStopped(expected.torrent, root) else {
-            val identity = try { TorrentMetainfoReader.reviewForAdd(expected.torrent).hybridIdentity() }
-                catch (_: Exception) { null }
-            if (identity == null || identity.v1 != expected.infoHashV1 || identity.v2 != expected.infoHashV2)
-                return Outcome.Refused("The created hybrid torrent could not be verified. The copy is kept at ${target.path}.")
-            engine.addStoppedChecked(expected.torrent, root, identity)
-        }
-        if (added !is LocalAddResult.AddedStopped) return Outcome.Refused(
-            ((added as? LocalAddResult.Refused)?.reason ?: "The local engine did not accept the torrent") +
-                ". The copy is kept at ${target.path}.")
-        val hash = added.status.infoHash
-        if (engine.resume(hash).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Refused(
-            "The local engine did not confirm starting. The torrent is added and stopped; start it from On this device.")
-        val deadline = System.currentTimeMillis() + verifyTimeoutMs
-        while (engine.status(hash)?.progressPpm != 1_000_000) {
-            if (System.currentTimeMillis() > deadline) {
-                engine.pause(hash)
-                return Outcome.Refused("The local engine could not verify every piece of the copy, so it is " +
-                    "not seeding. The torrent is stopped in On this device.")
+        try {
+            val added = if (expected.infoHashV2 == null) engine.addStopped(expected.torrent, root) else {
+                val identity = try { TorrentMetainfoReader.reviewForAdd(expected.torrent).hybridIdentity() }
+                    catch (_: Exception) { null }
+                if (identity == null || identity.v1 != expected.infoHashV1 || identity.v2 != expected.infoHashV2)
+                    return Outcome.Refused("The created hybrid torrent could not be verified. The copy is kept at ${target.path}.")
+                engine.addStoppedChecked(expected.torrent, root, identity)
             }
-            Thread.sleep(200)
+            if (added !is LocalAddResult.AddedStopped) return Outcome.Refused(
+                ((added as? LocalAddResult.Refused)?.reason ?: "The local engine did not accept the torrent") +
+                    ". The copy is kept at ${target.path}.")
+            val created = added.status
+            val hash = created.infoHash
+            if (hash != expected.infoHashV1 || created.nativeReviewToken.isBlank() ||
+                created.verifiedV2Identity?.v2 != expected.infoHashV2 ||
+                (expected.infoHashV2 != null && created.verifiedV2Identity?.v1 != hash)) return Outcome.Unconfirmed(target)
+            if (engine.setCreatedStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
+            fun current() = engine.status(hash)?.takeIf {
+                it.nativeReviewToken == created.nativeReviewToken && it.savePath == created.savePath &&
+                    it.verifiedV2Identity == created.verifiedV2Identity && !it.stopped && it.error == null
+            }
+            val deadline = System.nanoTime() + verifyTimeoutMs * 1_000_000L
+            while (true) {
+                val row = current() ?: return Outcome.Unconfirmed(target)
+                if (row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000) break
+                if (System.nanoTime() >= deadline) {
+                    if (engine.setCreatedStarted(created, false).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
+                    return Outcome.Refused("The local engine could not verify every piece of the copy. " +
+                        "The torrent is stopped in On this device.")
+                }
+                Thread.sleep(200)
+            }
+            val applied = if (superSeed) engine.setSuperSeeding(hash, true, reviewed = created) else null
+            if (current()?.state != LocalTransferState.SEEDING) return Outcome.Unconfirmed(target)
+            return Outcome.Seeding(hash, target, applied)
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            // Registration or Start may already have reached the session. Never resubmit it here.
+            return Outcome.Unconfirmed(target)
         }
-        // The engine re-checks for a verified complete seed; a refusal leaves ordinary seeding.
-        return Outcome.Seeding(hash, target, if (superSeed) engine.setSuperSeeding(hash, true) else null)
     }
 }
