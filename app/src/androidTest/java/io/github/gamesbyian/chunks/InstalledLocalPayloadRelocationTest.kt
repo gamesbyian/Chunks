@@ -94,6 +94,21 @@ class InstalledLocalPayloadRelocationTest {
         }
         var opened: LocalTorrentEngine? = engine()
         var reopened: LocalTorrentEngine? = null
+        var pendingReadback: String? = null
+        var primaryFailure: Throwable? = null
+
+        fun acceptFixtureReadback(device: LocalTorrentEngine, hash: String) {
+            val fence = LocalMutationFence.revision
+            rule.waitUntil(5_000) {
+                val revision = fence.snapshot()
+                if (!fence.isCurrent(revision)) return@waitUntil false
+                val inventory = device.completeIdentityInventory() ?: return@waitUntil false
+                if (hash !in inventory) return@waitUntil false
+                rule.runOnUiThread { fence.acceptObservation(revision, inventory) && !fence.blocksMutations() }
+            }
+            pendingReadback = null
+        }
+
         try {
             val device = requireNotNull(opened)
             val hash = (device.addStoppedChecked(definition, first) as LocalAddResult.AddedStopped).status.infoHash
@@ -110,15 +125,13 @@ class InstalledLocalPayloadRelocationTest {
                         removeOriginals = { device.removeOriginalFiles(it) })
                 } }
             }
-            fun release() = rule.runOnIdle {
-                LocalMutationFence.revision.acceptObservation(LocalMutationFence.revision.snapshot(), emptyList<Unit>())
-            }
             fun outcome(): String? = rule.onAllNodesWithTag(ChunksSemantics.DETAILS_RELOCATE_OUTCOME).fetchSemanticsNodes()
                 .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("")
-            release()
+            acceptFixtureReadback(device, hash)
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CHOOSE).performClick()
             rule.waitUntil(20_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_RELOCATE_PLACE).fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_PLACE).performClick()
+            pendingReadback = hash
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CONFIRM).performClick()
             rule.waitUntil(150_000) { outcome() != null }
             expectOutcome("Copied", requireNotNull(outcome()))
@@ -128,9 +141,10 @@ class InstalledLocalPayloadRelocationTest {
             assertArrayEquals(episode, File(second, "Show/Season 1/Show.S01E01.mkv").readBytes())
             assertArrayEquals(notes, File(second, "Show/notes.txt").readBytes())
 
-            release()
+            acceptFixtureReadback(device, hash)
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE).performClick()
             assertTrue("opening the confirmation removes nothing", File(first, "Show/notes.txt").exists())
+            pendingReadback = hash
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE_CONFIRM).performClick()
             rule.waitUntil(150_000) { outcome()?.startsWith("Copied") == false }
             expectOutcome("Removed 2 original files", requireNotNull(outcome()))
@@ -138,6 +152,7 @@ class InstalledLocalPayloadRelocationTest {
             assertEquals("unrelated files stay", "keep", File(first, "unrelated.txt").readText())
             assertEquals(1_000_000, device.status(hash)?.progressPpm)
             assertTrue(device.status(hash)!!.stopped)
+            acceptFixtureReadback(device, hash)
 
             device.close()
             opened = null
@@ -147,19 +162,26 @@ class InstalledLocalPayloadRelocationTest {
             assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
             seeding(again, hash)
             assertArrayEquals(episode, File(second, "Show/Season 1/Show.S01E01.mkv").readBytes())
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            // Each confirmed change leaves the process-wide fence awaiting a screen readback;
-            // release it so later cases in the same instrumentation process see unlocked Details.
-            LocalMutationFence.revision.let {
-                it.settledMutation()
-                it.acceptObservation(it.snapshot(), emptyList<Unit>())
+            val cleanupFailures = mutableListOf<Throwable>()
+            fun clean(action: () -> Unit) {
+                runCatching(action).exceptionOrNull()?.let(cleanupFailures::add)
             }
-            opened?.close()
-            reopened?.close()
-            first.deleteRecursively()
-            second.deleteRecursively()
-            state.deleteRecursively()
-            source.parentFile?.deleteRecursively()
+            // The relocation coroutine owns settlement. Observe its exact
+            // fixture before closing the engine, even when the journey failed.
+            clean { pendingReadback?.let { acceptFixtureReadback(requireNotNull(opened), it) } }
+            clean { opened?.close() }
+            clean { reopened?.close() }
+            clean { assertTrue("Remove the relocation source place", first.deleteRecursively()) }
+            clean { assertTrue("Remove the relocation destination place", second.deleteRecursively()) }
+            clean { assertTrue("Remove the relocation engine state", state.deleteRecursively()) }
+            clean { assertTrue("Remove the relocation metainfo fixture", requireNotNull(source.parentFile).deleteRecursively()) }
+            val earlier = primaryFailure
+            if (earlier != null) cleanupFailures.forEach(earlier::addSuppressed)
+            else org.junit.runners.model.MultipleFailureException.assertEmpty(cleanupFailures)
         }
     }
 }
