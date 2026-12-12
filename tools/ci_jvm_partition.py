@@ -3,7 +3,9 @@
 import argparse
 from datetime import datetime
 import json
+import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -107,6 +109,101 @@ def compare_campaign(directory, payload, env, source, tree):
             "measurement": job_measurements(payload, expected["full"]["run_id"])}
 
 
+CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]{0,159}\Z")
+TIMING_FIELDS = {"class", "cases", "executed", "failed", "skipped",
+                 "valid_durations", "summed_case_seconds"}
+
+
+def balance_plan(digest, reference, expected, partition_count):
+    """Propose whole-class bins using measured summed case time, never a gate.
+
+    Inputs must come from the same successful full reference job, whose live
+    origin is supplied separately. Counts corroborate the timing inventory;
+    only a subsequent actual full/partition identity comparison proves parity.
+    """
+    require(type(partition_count) is int and 2 <= partition_count <= 4,
+            "unsupported advisory partition count")
+    cases = checked_cases(reference, expected)
+    require(expected["scope"] == "jvm-debug" and expected["part"] == "full" and
+            expected["profile"] == "linux-jvm17", "not a full JVM reference")
+    require(isinstance(digest, dict) and digest.get("schema_version") == 1 and
+            digest.get("source_sha") == expected["source_sha"] and
+            digest.get("run_id") == expected["run_id"] and
+            digest.get("run_attempt") == expected["attempt"] and
+            digest.get("suite") == "android-jvm" and
+            digest.get("reported_job_status") == "success" and
+            digest.get("evidence_executed") is True and digest.get("phase") == "none" and
+            digest.get("invalid_reports") == [], "not a successful same-origin timing digest")
+    passed = sum(v == "passed" for v in cases.values())
+    skipped = len(cases) - passed
+    junit = digest["junit"]
+    require(junit["tests"] == len(cases) and junit["executed"] == passed and
+            junit["skipped"] == skipped and junit["failed"] == 0 and
+            digest["test_identity_count"] == len(cases),
+            "reference and timing counts disagree")
+    timing = digest["timing"]
+    require(timing.get("class_inventory_complete") is True and
+            timing.get("class_inventory_truncated") is False and
+            timing["valid_case_durations"] == len(cases) and
+            timing["invalid_case_durations"] == 0 and timing["missing_case_durations"] == 0,
+            "incomplete measured timing inventory")
+    rows = timing["class_inventory"]
+    require(isinstance(rows, list) and partition_count <= len(rows) <= 10_000,
+            "invalid class inventory size")
+    names = set()
+    measured = []
+    total_cases = total_passed = total_skipped = 0
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == TIMING_FIELDS, "invalid timing row")
+        name = row["class"]
+        require(isinstance(name, str) and CLASS_NAME.fullmatch(name) is not None and
+                name not in names, "invalid or duplicate class")
+        names.add(name)
+        for key in ("cases", "executed", "failed", "skipped", "valid_durations"):
+            require(type(row[key]) is int and 0 <= row[key] <= len(cases), "invalid class counts")
+        require(row["cases"] > 0 and row["failed"] == 0 and
+                row["cases"] == row["executed"] + row["skipped"] == row["valid_durations"],
+                "class counts disagree")
+        seconds = row["summed_case_seconds"]
+        require(type(seconds) in (int, float) and math.isfinite(seconds) and
+                0 <= seconds <= 1_000_000, "invalid class duration")
+        measured.append((name, round(seconds * 1000), row["cases"], row["executed"]))
+        total_cases += row["cases"]
+        total_passed += row["executed"]
+        total_skipped += row["skipped"]
+    require((total_cases, total_passed, total_skipped) == (len(cases), passed, skipped),
+            "class inventory totals disagree")
+    require(sum(row[3] > 0 for row in measured) >= partition_count,
+            "not enough independently executed class groups")
+    # Longest processing time first; class count breaks zero-duration ties.
+    # Seed each bin with an executed class so no proposed bin is all skipped.
+    ordered = sorted(measured, key=lambda x: (-x[1], -x[2], x[0]))
+    bins = [{"part": "balanced-" + str(i + 1), "classes": [],
+             "summed_case_ms": 0, "cases": 0, "executed": 0}
+            for i in range(partition_count)]
+    seeds = [row for row in ordered if row[3] > 0][:partition_count]
+    remaining = [row for row in ordered if row[0] not in {seed[0] for seed in seeds}]
+
+    def assign(bucket, row):
+        name, duration, count, executed = row
+        bucket["classes"].append(name)
+        bucket["summed_case_ms"] += duration
+        bucket["cases"] += count
+        bucket["executed"] += executed
+
+    for bucket, row in zip(bins, seeds):
+        assign(bucket, row)
+    for row in remaining:
+        bucket = min(bins, key=lambda b: (b["summed_case_ms"], b["cases"], b["part"]))
+        assign(bucket, row)
+    for bucket in bins:
+        bucket["classes"].sort()
+    return {"schema": 1, "diagnostic_only": True, "origin": dict(expected),
+            "algorithm": "whole-class-longest-measured-duration-first",
+            "estimated_wall_time": False, "cases": len(cases),
+            "classes": len(names), "partitions": bins}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -118,6 +215,11 @@ def main(argv=None):
     v = sub.add_parser("compare")
     v.add_argument("--artifacts", required=True, type=Path)
     v.add_argument("--jobs", required=True, type=Path)
+    b = sub.add_parser("plan")
+    b.add_argument("--digest", required=True, type=Path)
+    b.add_argument("--reference", required=True, type=Path)
+    b.add_argument("--parts", required=True, type=int)
+    b.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         source, tree = checkout()
@@ -129,6 +231,16 @@ def main(argv=None):
                 output.write("\n")
             checked_cases(receipt, expected)
             print("CHUNKS_JVM_PARTITION captured_cases=" + str(receipt["case_count"]))
+        elif args.command == "plan":
+            expected = origin("full", os.environ, source, tree)
+            plan = balance_plan(load(args.digest), load(args.reference), expected, args.parts)
+            with args.output.open("x", encoding="utf-8") as output:
+                json.dump(plan, output, sort_keys=True)
+                output.write("\n")
+            print("CHUNKS_JVM_PARTITION_PLAN: " + json.dumps({
+                "parts": args.parts, "classes": plan["classes"], "cases": plan["cases"],
+                "loads": [{key: value for key, value in part.items() if key != "classes"}
+                          for part in plan["partitions"]]}, sort_keys=True))
         else:
             result = compare_campaign(args.artifacts, load(args.jobs), os.environ, source, tree)
             print("CHUNKS_JVM_PARTITION " + json.dumps(result, sort_keys=True))

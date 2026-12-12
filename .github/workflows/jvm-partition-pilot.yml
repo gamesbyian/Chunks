@@ -98,6 +98,28 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Propose measured whole-class allocations (advisory only)
+        if: success() && matrix.part == 'full'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/chunks-jvm-balance-plan"
+          mkdir "$out"
+          for count in 2 3 4; do
+            if ! python3 -m tools.ci_jvm_partition plan --parts "$count" \
+              --digest "$RUNNER_TEMP/chunks-jvm-partition-diagnostics/digest.json" \
+              --reference "$RUNNER_TEMP/chunks-jvm-partition/inventory.json" \
+              --output "$out/plan-$count.json"; then
+              echo "CHUNKS_JVM_PARTITION_PLAN: unavailable for $count partitions; no adoption evidence"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: success() && matrix.part == 'full'
+        with:
+          name: chunks-jvm-balance-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-jvm-balance-plan/
+          if-no-files-found: warn
+          retention-days: 14
+
   compare:
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: measure

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from tools.ci_jvm_partition import (
-    PARTS, STEP, artifact_name, compare_campaign, job_measurements, origin,
+    PARTS, STEP, artifact_name, balance_plan, compare_campaign, job_measurements, origin,
 )
 
 SOURCE, TREE = "a" * 40, "b" * 40
@@ -95,3 +95,87 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("/attempts/$GITHUB_RUN_ATTEMPT/jobs", workflow)
         self.assertNotIn("ci_jvm_partition.init.gradle",
                          (root / ".github/workflows/android-check.yml").read_text())
+
+
+class BalancePlanTests(unittest.TestCase):
+    def setUp(self):
+        self.expected = origin("full", ENV, SOURCE, TREE)
+        self.rows = []
+        cases = {}
+        for i, seconds in enumerate((90, 60, 50, 10, 5, 0)):
+            name = f"fixture.Class{i}"
+            count = 1
+            skip = 1 if i == 5 else 0
+            cases[hashlib.sha256(name.encode()).hexdigest()] = "skipped" if skip else "passed"
+            self.rows.append({"class": name, "cases": count, "executed": count - skip,
+                              "failed": 0, "skipped": skip, "valid_durations": count,
+                              "summed_case_seconds": seconds})
+        self.reference = {"schema": 1, "diagnostic_only": True, "origin": self.expected,
+                          "command_exit": 0, "case_count": len(cases), "cases": cases}
+        self.digest = {"schema_version": 1, "source_sha": SOURCE, "run_id": "12",
+                       "run_attempt": "2", "suite": "android-jvm", "reported_job_status": "success",
+                       "evidence_executed": True, "phase": "none", "invalid_reports": [],
+                       "junit": {"tests": 6, "executed": 5, "skipped": 1, "failed": 0},
+                       "test_identity_count": 6,
+                       "timing": {"class_inventory_complete": True, "class_inventory_truncated": False,
+                                  "valid_case_durations": 6, "invalid_case_durations": 0,
+                                  "missing_case_durations": 0, "class_inventory": self.rows}}
+
+    def test_whole_class_balancing_is_deterministic_and_covers_every_class(self):
+        plan = balance_plan(self.digest, self.reference, self.expected, 2)
+        self.assertTrue(plan["diagnostic_only"])
+        self.assertFalse(plan["estimated_wall_time"])
+        self.assertEqual(6, plan["cases"])
+        self.assertEqual(6, plan["classes"])
+        parts = plan["partitions"]
+        self.assertEqual(sorted(row["class"] for row in self.rows),
+                         sorted(name for part in parts for name in part["classes"]))
+        self.assertEqual(215000, sum(part["summed_case_ms"] for part in parts))
+        self.assertLessEqual(abs(parts[0]["summed_case_ms"] - parts[1]["summed_case_ms"]), 10000)
+        self.digest["timing"]["class_inventory"].reverse()
+        self.assertEqual(plan, balance_plan(self.digest, self.reference, self.expected, 2))
+        four = balance_plan(self.digest, self.reference, self.expected, 4)
+        self.assertTrue(all(p["executed"] > 0 for p in four["partitions"]))
+
+    def test_reject_wrong_origin_red_incomplete_duplicate_or_unusable_timings(self):
+        for mode in ("source", "run", "red", "incomplete", "duplicate", "missing",
+                     "bad-duration", "negative", "bad-class", "counts", "case-count"):
+            digest = deepcopy(self.digest)
+            rows = digest["timing"]["class_inventory"]
+            if mode == "source":
+                digest["source_sha"] = "c" * 40
+            elif mode == "run":
+                digest["run_attempt"] = "1"
+            elif mode == "red":
+                digest["reported_job_status"] = "failure"
+            elif mode == "incomplete":
+                digest["timing"]["class_inventory_complete"] = False
+            elif mode == "duplicate":
+                rows[1]["class"] = rows[0]["class"]
+            elif mode == "missing":
+                rows.pop()
+            elif mode == "bad-duration":
+                rows[0]["summed_case_seconds"] = float("nan")
+            elif mode == "negative":
+                rows[0]["summed_case_seconds"] = -1
+            elif mode == "bad-class":
+                rows[0]["class"] = "private/path"
+            elif mode == "counts":
+                rows[0]["executed"] = 0
+            else:
+                digest["junit"]["tests"] = 5
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                balance_plan(digest, self.reference, self.expected, 2)
+        for parts in (1, 5, True):
+            with self.assertRaises(ValueError):
+                balance_plan(self.digest, self.reference, self.expected, parts)
+
+    def test_reject_red_or_mismatched_reference_even_with_matching_timing(self):
+        ref = deepcopy(self.reference)
+        ref["command_exit"] = 1
+        with self.assertRaises(ValueError):
+            balance_plan(self.digest, ref, self.expected, 2)
+        ref = deepcopy(self.reference)
+        ref["origin"]["source_tree"] = "d" * 40
+        with self.assertRaises(ValueError):
+            balance_plan(self.digest, ref, self.expected, 2)
