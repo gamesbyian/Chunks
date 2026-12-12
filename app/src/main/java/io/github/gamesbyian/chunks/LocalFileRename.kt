@@ -52,6 +52,7 @@ internal object LocalFileRenamePlan {
     fun capture(port: LocalDetailsPort?, infoHash: String): Pair<Review?, String?> {
         val status = port?.status(infoHash) ?: return null to "The transfer is not available."
         if (!status.stopped || !status.metadataKnown) return null to "Stop the transfer before renaming a file."
+        port.fileRenamePlaceProblem(status.savePath)?.let { return null to it }
         val files = port.files(infoHash)?.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
             ?.sortedByDescending { it.sizeBytes }?.take(MAX_CHOICES)
             ?: return null to "The transfer's file list is unavailable."

@@ -107,6 +107,19 @@ internal object LocalDownloadPlaces {
     internal fun appDownloads(context: Context): File? =
         context.getExternalFilesDir("Downloads")?.apply { mkdirs() }?.takeIf { it.isDirectory }
 
+    /** File rename needs a directory isolated from other ordinary storage writers. */
+    fun fileRenameRoots(context: Context): List<File> = buildList {
+        add(context.filesDir)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val primary = runCatching { context.getExternalFilesDir("Downloads") }.getOrNull()
+            if (primary != null && runCatching {
+                    Environment.isExternalStorageEmulated(primary) && !Environment.isExternalStorageRemovable(primary)
+                }.getOrDefault(false)) {
+                add(primary)
+            }
+        }
+    }
+
     /** Off the main thread. Records the resolved root for read-only panels. */
     fun resolve(context: Context): LocalPlaceResolution {
         val remembered = LocalPlaceKind.fromKey(prefs(context).getString(KEY_DEFAULT, null))

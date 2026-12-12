@@ -1,0 +1,45 @@
+name: Standalone debug APK route qualification
+
+# CI-R13: explicit independent direct-build controls, not an automatic fallback.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/standalone-debug-build-pilot.yml"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chunks-standalone-debug-proof-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact source and standalone route controls
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
+          bash -n tools/native_delete_android_probe.sh tools/owned_mediastore_document_probe.sh tools/batch_cold_restore_probe.sh
+
+  owned-direct:
+    needs: preflight
+    uses: ./.github/workflows/storage-owned-mediastore-documents.yml
+    with:
+      same_run_apks: false
+      artifact_name: ''
+
+  native-delete-direct:
+    needs: preflight
+    uses: ./.github/workflows/native-delete-boundary-research.yml
+    with:
+      same_run_apks: false
+      artifact_name: ''

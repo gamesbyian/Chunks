@@ -47,6 +47,7 @@ internal object LocalEngineHolder {
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
                 stateDirectory = stateDirectory(context),
+                fileRenameRoots = { LocalDownloadPlaces.fileRenameRoots(context.applicationContext) },
                 diskIoMode = LocalDiskIoMode.POSIX,
                 peerProxy = proxy,
                 requiredRoute = if (route != null && savedProxy != null) LocalRequiredRoute.HELD else route,
