@@ -41,3 +41,25 @@ establish a separately reviewed Unicode and directory namespace policy,
 execution-only password entry and disposal in the isolated worker, no
 unattended password use, and Android missing-volume, interruption and recovery
 evidence. Encrypted multipart RAR5 still needs a suitable genuine fixture.
+
+## Single-volume RAR5 password checks
+
+A second, optional checkout is [rarfile at d2f7df6f](https://github.com/markokr/rarfile/tree/d2f7df6fc843dae356fd6b0a85971dc36fd6e757)
+with its [license](https://github.com/markokr/rarfile/blob/d2f7df6fc843dae356fd6b0a85971dc36fd6e757/LICENSE).
+Use the same patched build as above.
+
+```sh
+test "$(git -C "$RARFILE" rev-parse HEAD)" = d2f7df6fc843dae356fd6b0a85971dc36fd6e757
+python3 experiments/rar-password/verify.py "$work" "$SHARPCOMPRESS/tests/TestArchives/Archives" "$RARFILE/test/files"
+```
+
+The driver pins the Git blobs and RAR5 signature for `rar5-hpsw.rar`
+(encrypted headers) and `rar5-psw.rar` (encrypted files with visible headers).
+Only the public fixture password from the upstream tests is used. The two
+regular files must each equal the independently generated lines 000 through
+511 with LF endings. On December 12 each case refused missing and incorrect
+passwords, released no output on child death after the first decoded member,
+then delivered the exact 4,096 bytes from unchanged sealed input. These are
+single volumes. The surveyed rarfile, SharpCompress, junrar and libarchive
+fixture names did not establish a combined RAR5 multipart password case.
+Retain that separate requirement and the installed worker checks above.
