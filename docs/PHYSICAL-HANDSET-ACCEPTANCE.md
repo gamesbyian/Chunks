@@ -66,3 +66,27 @@ An Android emulator can establish a separate installed-app gate with an actual s
 5. **TalkBack and keyboard (#8):** with TalkBack on, operate phone list, server list, All environments (scope, sort direction, Select…, Start/Stop review, Open in its list, Environment colours) and confirm every control is announced with its environment and state; repeat with a hardware keyboard.
 
 Each manual check records the receipt above plus the exact observed outcome; a step that could not be performed is recorded as such, never as a pass.
+
+## Hosted physical qualification (O126, #569, checked 2026-12-12)
+
+No authorized device reservation or billing project was established. Never upload private fixtures, production accounts or protected-host credentials. No paid runs without approval. Check the live model, OS, primary ABI, device type, available minutes, artifact retention and allowed traffic before booking.
+
+| Facility | Access and cost | Qualification boundary |
+|---|---|---|
+| [Firebase Test Lab](https://firebase.google.com/docs/test-lab/usage-quotas-pricing) | Spark lists five physical runs/day. Blaze lists 30 physical minutes/day before $5/hour, rounded up by minute. Verify project quota. Use the [device catalog](https://firebase.google.com/docs/test-lab/android/available-testing-devices) and [instrumentation route](https://firebase.google.com/docs/test-lab/android/command-line). | Candidate for short on-device app storage and lifecycle tests. A matrix result alone cannot establish identical installed bytes, arbitrary adb access, external SAF, cellular handoff or sustained Doze. |
+| [AWS Device Farm](https://aws.amazon.com/device-farm/pricing/) | Physical devices at $0.17/device-minute after applicable trial. Check remaining trial in an authorized account. | Evaluate instrumentation and interactive remote access. Establish signing policy and shell access first. Reject repackaged APKs for exact-byte proof. Neither a shared device nor an interactive session guarantees removable storage, inbound peers or overnight background execution. |
+
+Request an authorized disposable physical Pixel API 35+ and an independent OEM arm64-v8a handset, plus Android 10 where available for legacy shared storage. These are requested slots, not confirmed availability. Preserve provider model/OS and physical allocation proof independently of adb properties. With direct adb on the authorized runner and a verified CI artifact, run:
+
+```sh
+CHUNKS_REQUIRE_ARM64=1 bash tools/physical_android_preflight.sh /path/to/chunks-debug.apk
+```
+
+The preflight binds the adjacent build receipt, installed single base APK digest, version, primary ABI and launch. A primary ABI observation does not prove that a particular decoder executed. If adb or installed bytes are unavailable, mark exact installation inconclusive. Run the applicable automated checks above on the same device, verifying no intervening rebuild or reinstall changed the digest. Record app-private and shared provider outcomes separately. Require explicit network permission before controlled peer traffic. Reserve VPN transitions, physical media removal, battery restrictions and multi-hour recovery for a device with those facilities.
+
+### Human accessibility checklist
+
+- At 200% text, navigate Transfers, Add, Details and client settings with TalkBack. Check focus order, exact client, transfer identity, action availability and spoken pending, success and failure states.
+- With a hardware keyboard, traverse every action in both orientations. Verify visible focus, scroll reachability and focus restoration on cancel and back.
+- Review multiple transfers, change selection and clear it. Confirm spoken count, individual actions and scope. Cancel deletion separately. Record missing controls as gaps.
+- Check reduced motion, contrast and redundant non-colour status. Record OEM, OS, accessibility service version and precise failures without private content.

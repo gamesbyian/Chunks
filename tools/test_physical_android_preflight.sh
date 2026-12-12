@@ -35,6 +35,7 @@ case "${1:-}" in
         [[ "${MOCK_GET_STATE_FAILURE:-0}" != 1 ]] || exit 23
         ;;
     install)
+        cp "$3" "$MOCK_INSTALL_FILE.apk"
         if [[ "${MOCK_INSTALL_FAILURE_TEXT:-0}" == 1 ]]; then
             printf 'Failure [INSTALL_FAILED_INVALID_APK]\n'
         else
@@ -45,11 +46,23 @@ case "${1:-}" in
     shell)
         shift
         case "${1:-}" in
+            pm)
+                [[ "$2 $3" == "path io.github.gamesbyian.chunks" ]]
+                printf 'package:/data/app/~~a_b==/io.github.gamesbyian.chunks-123==/base.apk\r\n'
+                if [[ "${MOCK_SPLIT:-0}" == 1 ]]; then echo package:/data/app/split.apk; fi
+                ;;
+            sha256sum)
+                [[ "$2" == /data/app/~~a_b==/io.github.gamesbyian.chunks-123==/base.apk ]]
+                if [[ "${MOCK_WRONG_BYTES:-0}" == 1 ]]; then echo altered >> "$MOCK_INSTALL_FILE.apk"; fi
+                printf '%s  %s\n' "$(sha256sum "$MOCK_INSTALL_FILE.apk" | cut -d ' ' -f1)" "$2"
+                if [[ "${MOCK_DIGEST_FAILURE:-0}" == 1 ]]; then exit 1; fi
+                ;;
             getprop)
                 case "${2:-}" in
                     ro.kernel.qemu|ro.boot.qemu) printf '%s\n' "${MOCK_QEMU:-0}" ;;
                     ro.build.version.sdk) printf '35\n' ;;
                     ro.build.version.release) printf '15\n' ;;
+                    ro.product.cpu.abi) printf '%s\n' "${MOCK_ABI:-arm64-v8a}" ;;
                     ro.product.model) printf 'Physical test fixture\n' ;;
                     *) exit 1 ;;
                 esac
@@ -182,6 +195,22 @@ for outcome in error other; do
     [[ -e "$MOCK_INSTALL_FILE" ]]
     rm "$MOCK_INSTALL_FILE"
 done
+if CHUNKS_REQUIRE_ARM64=1 MOCK_ABI=x86_64 bash "$repo/tools/physical_android_preflight.sh" "$apk"; then
+    echo "Wrong ABI admitted for ARM64 qualification" >&2
+    exit 1
+fi
+[[ ! -e "$MOCK_INSTALL_FILE" ]]
+for condition in MOCK_WRONG_BYTES MOCK_SPLIT MOCK_DIGEST_FAILURE; do
+    if env "$condition=1" bash "$repo/tools/physical_android_preflight.sh" "$apk"; then
+        echo "Invalid installed bytes accepted: $condition" >&2
+        exit 1
+    fi
+    [[ -e "$MOCK_INSTALL_FILE" ]]
+    rm "$MOCK_INSTALL_FILE"
+done
+output="$(CHUNKS_REQUIRE_ARM64=1 bash "$repo/tools/physical_android_preflight.sh" "$apk")"
+[[ "$output" == *"primary_abi=arm64-v8a"* ]]
+rm "$MOCK_INSTALL_FILE"
 printf 'tampered APK' >> "$apk"
 if bash "$repo/tools/physical_android_preflight.sh" "$apk" >/dev/null 2>&1; then
     echo "Modified APK was installed" >&2
